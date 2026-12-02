@@ -1,0 +1,21 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+build/
+
+# Local runtime state & user projects
+projects/
+local/
+tmp/
+.env
+.env.*
+
+# Python & Blender backups
+__pycache__/
+*.pyc
+*.blend1
+*.blend2
+
+# OS & logs
+.DS_Store
+*.log

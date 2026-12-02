@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-02T13:22:42Z",
+  "release_meta": {
+    "name": "Gemini Chan",
+    "version": "1.0.0",
+    "authors": [
+      "rorospica"
+    ],
+    "references": [
+      "zipzippipe"
+    ],
+    "copyright_information": "",
+    "contact_information": "",
+    "third_party_licenses": "",
+    "other_license_url": "",
+    "avatar_permission": "onlySeparatelyLicensedPerson",
+    "commercial_usage": "personalNonProfit",
+    "credit_notation": "required",
+    "allow_redistribution": false,
+    "modification": "prohibited",
+    "allow_excessively_violent_usage": false,
+    "allow_excessively_sexual_usage": false,
+    "allow_political_or_religious_usage": false,
+    "allow_antisocial_or_hate_usage": false
+  },
+  "verification": {
+    "vrm_spec_version": "1.0",
+    "humanoid_bone_count": 52,
+    "bound_expression_count": 13,
+    "spring_count": 20,
+    "collider_count": 9,
+    "mtoon_material_count": 328,
+    "thumbnail_embedded": true
+  },
+  "artifacts": {
+    "avatar.vrm": {
+      "sha256": "2e7783e35d691e6d40c82390c76e3bcaf931d31563887238a670ef5170a8bbef",
+      "bytes": 28793444
+    },
+    "avatar.blend": {
+      "sha256": "a6351cf8f47ad9e80df45c87c1c32f2f1b7ffd59614e82632cd9720a0db51ce5",
+      "bytes": 28134907
+    },
+    "thumbnail.png": {
+      "sha256": "6fe0a5a3330d384bb19767b586d4ebe56b45f42f070befa1c725fbcb88734677",
+      "bytes": 353928
+    },
+    "bundle.zip": {
+      "sha256": "c13e6d778ae8e4056c544d8676997b9f8c3787ffd7100b8f1dfebb5e68e515fc",
+      "bytes": 51227866
+    }
+  }
+}

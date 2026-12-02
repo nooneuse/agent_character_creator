@@ -1,0 +1,622 @@
+// SPDX-License-Identifier: Apache-2.0
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { createVrmPreviewController } from "/vrm_preview.js";
+import { createRefsController } from "/stage_refs.js";
+import { createCandidatesController } from "/stage_candidates.js";
+import { createGroupsController } from "/stage_groups.js";
+
+const VALID_TABS = new Set(["refs", "candidates", "groups", "proportion", "vrm"]);
+
+const workspaces = {
+  refs: document.getElementById("refsWorkspace"),
+  candidates: document.getElementById("candidatesWorkspace"),
+  groups: document.getElementById("groupsWorkspace"),
+  proportion: document.getElementById("proportionWorkspace"),
+  vrm: document.getElementById("vrmWorkspace"),
+};
+
+const tabButtons = {
+  refs: document.getElementById("tabRefsBtn"),
+  candidates: document.getElementById("tabCandidatesBtn"),
+  groups: document.getElementById("tabGroupsBtn"),
+  proportion: document.getElementById("tabProportionBtn"),
+  vrm: document.getElementById("tabVrmBtn"),
+};
+
+const newProjectBtn = document.getElementById("newProjectBtn");
+const newProjectModal = document.getElementById("newProjectModal");
+const newProjCloseBtn = document.getElementById("newProjCloseBtn");
+const newProjCancelBtn = document.getElementById("newProjCancelBtn");
+const newProjSubmitBtn = document.getElementById("newProjSubmitBtn");
+const newProjIdInput = document.getElementById("newProjIdInput");
+const newProjNameInput = document.getElementById("newProjNameInput");
+const newProjProviderSelect = document.getElementById("newProjProviderSelect");
+const newProjError = document.getElementById("newProjError");
+
+const container = document.getElementById("stageContainer");
+const loadingBanner = document.getElementById("loadingBanner");
+const errorBanner = document.getElementById("errorBanner");
+const projectSelect = document.getElementById("projectSelect");
+const revisionBadge = document.getElementById("revisionBadge");
+const refCard = document.getElementById("refCard");
+const refPreviewImg = document.getElementById("refPreviewImg");
+const overlayToggle = document.getElementById("overlayToggle");
+const overlayBar = document.getElementById("overlayBar");
+const overlayImg = document.getElementById("overlayImg");
+const overlayOpacity = document.getElementById("overlayOpacity");
+const overlayOpacityVal = document.getElementById("overlayOpacityVal");
+const overlayScale = document.getElementById("overlayScale");
+const overlayScaleVal = document.getElementById("overlayScaleVal");
+const overlayOffsetX = document.getElementById("overlayOffsetX");
+const overlayOffsetY = document.getElementById("overlayOffsetY");
+const cameraModeBtn = document.getElementById("cameraModeBtn");
+const headsTallVal = document.getElementById("headsTallVal");
+const skullHeightVal = document.getElementById("skullHeightVal");
+const baseNote = document.getElementById("baseNote");
+const saveBtn = document.getElementById("saveBtn");
+const saveStatus = document.getElementById("saveStatus");
+
+const controlsMap = {
+  scale: { slider: document.getElementById("scaleSlider"), num: document.getElementById("scaleNum") },
+  front: { slider: document.getElementById("frontSlider"), num: document.getElementById("frontNum") },
+  up: { slider: document.getElementById("upSlider"), num: document.getElementById("upNum") },
+  right: { slider: document.getElementById("rightSlider"), num: document.getElementById("rightNum") },
+  pitch: { slider: document.getElementById("pitchSlider"), num: document.getElementById("pitchNum") },
+};
+
+let currentProjectId = null;
+let currentRevision = null;
+let currentProjectData = null;
+let propState = null;
+let headGroup = new THREE.Group();
+let bodyGroup = new THREE.Group();
+let activeCameraMode = "ortho"; // "ortho" | "persp"
+let currentView = "front";
+let activeTab = "proportion"; // "proportion" | "vrm"
+let propRafId = null;
+
+const vrmController = createVrmPreviewController({
+  container: document.getElementById("vrmStageContainer"),
+  loadingBanner: document.getElementById("vrmLoadingBanner"),
+  errorBanner: document.getElementById("vrmErrorBanner"),
+  metaSummary: document.getElementById("vrmMetaSummary"),
+  downloadLink: document.getElementById("vrmDownloadLink"),
+  motionButtons: Array.from(document.querySelectorAll(".motion-btn")),
+  cameraButtons: Array.from(document.querySelectorAll(".vrm-cam-btn")),
+  pauseBtn: document.getElementById("vrmPauseBtn"),
+  speedSlider: document.getElementById("vrmSpeedSlider"),
+  speedVal: document.getElementById("vrmSpeedVal"),
+  physicsToggle: document.getElementById("vrmPhysicsToggle"),
+  helpersToggle: document.getElementById("vrmHelpersToggle"),
+  dragToggle: document.getElementById("vrmDragToggle"),
+  resetPhysicsBtn: document.getElementById("vrmResetPhysicsBtn"),
+  autoBlinkToggle: document.getElementById("vrmAutoBlinkToggle"),
+  autoTalkToggle: document.getElementById("vrmAutoTalkToggle"),
+  exprButtons: Array.from(document.querySelectorAll(".expr-btn")),
+  exprSliders: Array.from(document.querySelectorAll(".expr-slider")),
+  resetExprBtn: document.getElementById("vrmResetExprBtn"),
+  metaNameInput: document.getElementById("vrmMetaName"),
+  metaVersionInput: document.getElementById("vrmMetaVersion"),
+  metaAuthorsInput: document.getElementById("vrmMetaAuthors"),
+  metaReferencesInput: document.getElementById("vrmMetaReferences"),
+  metaCopyrightInput: document.getElementById("vrmMetaCopyright"),
+  metaContactInput: document.getElementById("vrmMetaContact"),
+  metaAvatarPermSelect: document.getElementById("vrmMetaAvatarPerm"),
+  metaCommercialSelect: document.getElementById("vrmMetaCommercial"),
+  metaCreditSelect: document.getElementById("vrmMetaCredit"),
+  metaModSelect: document.getElementById("vrmMetaMod"),
+  metaRedistToggle: document.getElementById("vrmMetaRedist"),
+  exportReleaseBtn: document.getElementById("vrmExportReleaseBtn"),
+  exportStatus: document.getElementById("vrmExportStatus"),
+  releaseDownloads: document.getElementById("vrmReleaseDownloads"),
+  relThumbPreview: document.getElementById("vrmRelThumbPreview"),
+  relDownloadVrm: document.getElementById("vrmRelDownloadVrm"),
+  relDownloadBlend: document.getElementById("vrmRelDownloadBlend"),
+  relDownloadBundle: document.getElementById("vrmRelDownloadBundle"),
+  onRevisionUpdated: (nextRev) => {
+    currentRevision = nextRev;
+    revisionBadge.textContent = `rev ${currentRevision}`;
+    if (currentProjectData?.project) {
+      currentProjectData.project.revision = nextRev;
+    }
+  },
+});
+
+// Three.js scene setup
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xe5e7ef);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NoToneMapping;
+container.appendChild(renderer.domElement);
+
+const perspCam = new THREE.PerspectiveCamera(32, 1, 0.05, 50);
+const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.05, 50);
+let activeCam = orthoCam;
+
+const orbitPersp = new OrbitControls(perspCam, renderer.domElement);
+const orbitOrtho = new OrbitControls(orthoCam, renderer.domElement);
+[orbitPersp, orbitOrtho].forEach((c) => {
+  c.enableDamping = true;
+  c.dampingFactor = 0.1;
+  c.target.set(0, 0.82, 0);
+});
+
+// Bright neutral studio lights (no harsh shadow darkening)
+scene.add(new THREE.HemisphereLight(0xffffff, 0xcfd4e3, 1.85));
+const frontDir = new THREE.DirectionalLight(0xffffff, 0.65);
+frontDir.position.set(1.2, 2.2, 3.0);
+scene.add(frontDir);
+const backDir = new THREE.DirectionalLight(0xffffff, 0.55);
+backDir.position.set(-1.5, 1.8, -3.0);
+scene.add(backDir);
+
+const grid = new THREE.GridHelper(3.0, 30, 0xb8bed0, 0xd4d8e4);
+grid.position.y = 0.0;
+scene.add(grid);
+scene.add(bodyGroup);
+scene.add(headGroup);
+
+function showError(msg) {
+  if (!msg) {
+    errorBanner.classList.add("hidden");
+    errorBanner.textContent = "";
+    return;
+  }
+  errorBanner.textContent = msg;
+  errorBanner.classList.remove("hidden");
+}
+
+function resizeRenderer() {
+  const w = Math.max(container.clientWidth, 1);
+  const h = Math.max(container.clientHeight, 1);
+  renderer.setSize(w, h, false);
+  const aspect = w / h;
+  perspCam.aspect = aspect;
+  perspCam.updateProjectionMatrix();
+
+  const halfH = 0.96;
+  orthoCam.left = -halfH * aspect;
+  orthoCam.right = halfH * aspect;
+  orthoCam.top = halfH;
+  orthoCam.bottom = -halfH;
+  orthoCam.updateProjectionMatrix();
+}
+
+window.addEventListener("resize", resizeRenderer);
+resizeRenderer();
+
+function setCameraView(view) {
+  currentView = view;
+  document.querySelectorAll(".view-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.view === view);
+  });
+  const dist = 3.2;
+  const target = new THREE.Vector3(0, 0.82, 0);
+  const posMap = {
+    front: new THREE.Vector3(0, target.y, dist),
+    left: new THREE.Vector3(dist, target.y, 0),
+    right: new THREE.Vector3(-dist, target.y, 0),
+    back: new THREE.Vector3(0, target.y, -dist),
+  };
+  const pos = posMap[view] || posMap.front;
+  [ [perspCam, orbitPersp], [orthoCam, orbitOrtho] ].forEach(([cam, ctrl]) => {
+    cam.position.copy(pos);
+    ctrl.target.copy(target);
+    cam.lookAt(target);
+    ctrl.update();
+  });
+}
+
+document.querySelectorAll(".view-btn").forEach((btn) => {
+  btn.addEventListener("click", () => setCameraView(btn.dataset.view));
+});
+
+cameraModeBtn.addEventListener("click", () => {
+  activeCameraMode = activeCameraMode === "ortho" ? "persp" : "ortho";
+  activeCam = activeCameraMode === "ortho" ? orthoCam : perspCam;
+  orbitOrtho.enabled = activeCameraMode === "ortho";
+  orbitPersp.enabled = activeCameraMode === "persp";
+  cameraModeBtn.textContent =
+    activeCameraMode === "ortho"
+      ? "当前：正交视图（点击切换透视）"
+      : "当前：透视视图（点击切换正交）";
+  setCameraView(currentView);
+});
+orbitOrtho.enabled = true;
+orbitPersp.enabled = false;
+setCameraView("front");
+
+function updateOverlayStyle() {
+  const show = overlayToggle.checked && Boolean(overlayImg.src);
+  overlayBar.classList.toggle("hidden", !overlayToggle.checked);
+  overlayImg.classList.toggle("hidden", !show);
+  if (!show) return;
+  const op = Number(overlayOpacity.value);
+  const sc = Number(overlayScale.value);
+  const ox = Number(overlayOffsetX.value);
+  const oy = Number(overlayOffsetY.value);
+  overlayOpacityVal.textContent = `${Math.round(op * 100)}%`;
+  overlayScaleVal.textContent = `${sc.toFixed(2)}×`;
+  overlayImg.style.opacity = String(op);
+  overlayImg.style.transform = `translate(calc(-50% + ${ox}px), calc(-50% + ${oy}px)) scale(${sc})`;
+}
+
+[overlayToggle, overlayOpacity, overlayScale, overlayOffsetX, overlayOffsetY].forEach((el) => {
+  el.addEventListener("input", updateOverlayStyle);
+});
+
+function readParams() {
+  return {
+    scale_mul: Number(controlsMap.scale.slider.value),
+    offset_front_m: Number(controlsMap.front.slider.value) / 100.0,
+    offset_up_m: Number(controlsMap.up.slider.value) / 100.0,
+    offset_right_m: Number(controlsMap.right.slider.value) / 100.0,
+    pitch_deg: Number(controlsMap.pitch.slider.value),
+  };
+}
+
+function writeParamsToUi(p) {
+  controlsMap.scale.slider.value = controlsMap.scale.num.value = Number(p.scale_mul ?? 1.0).toFixed(2);
+  controlsMap.front.slider.value = controlsMap.front.num.value = ((p.offset_front_m ?? 0) * 100).toFixed(1);
+  controlsMap.up.slider.value = controlsMap.up.num.value = ((p.offset_up_m ?? 0) * 100).toFixed(1);
+  controlsMap.right.slider.value = controlsMap.right.num.value = ((p.offset_right_m ?? 0) * 100).toFixed(1);
+  controlsMap.pitch.slider.value = controlsMap.pitch.num.value = Number(p.pitch_deg ?? 0).toFixed(1);
+  applyTransformLive();
+}
+
+function applyTransformLive() {
+  if (!propState) return;
+  const [px, py, pz] = propState.pivot_three;
+  const p = readParams();
+  headGroup.position.set(px + p.offset_right_m, py + p.offset_up_m, pz + p.offset_front_m);
+  headGroup.scale.setScalar(p.scale_mul);
+  headGroup.rotation.set(THREE.MathUtils.degToRad(p.pitch_deg), 0, 0);
+
+  // Update real-time head-to-body ratio estimate
+  const m = propState.metrics;
+  if (m) {
+    const newHeadH = m.head_height_m * p.scale_mul;
+    const newSkullTop = py + (m.skull_z_max - py) * p.scale_mul + p.offset_up_m;
+    const totalH = Math.max(0.1, newSkullTop - m.body_z_min);
+    const heads = totalH / Math.max(0.02, newHeadH);
+    headsTallVal.textContent = `${heads.toFixed(2)} 头身`;
+    skullHeightVal.textContent = `${newSkullTop.toFixed(3)} m`;
+  }
+}
+
+Object.values(controlsMap).forEach(({ slider, num }) => {
+  slider.addEventListener("input", () => {
+    num.value = slider.value;
+    saveStatus.textContent = "";
+    applyTransformLive();
+  });
+  num.addEventListener("input", () => {
+    slider.value = num.value;
+    saveStatus.textContent = "";
+    applyTransformLive();
+  });
+});
+
+document.getElementById("presetTeenBtn").addEventListener("click", () => {
+  writeParamsToUi({
+    scale_mul: 0.87,
+    offset_front_m: -0.022,
+    offset_up_m: 0.006,
+    offset_right_m: 0.0,
+    pitch_deg: 0.0,
+  });
+  saveStatus.textContent = "已预览「17岁少女比例 + 头部后收」，可继续细调后点击保存";
+  saveStatus.className = "save-status";
+});
+
+document.getElementById("resetBtn").addEventListener("click", () => {
+  writeParamsToUi({
+    scale_mul: 1.0,
+    offset_front_m: 0.0,
+    offset_up_m: 0.0,
+    offset_right_m: 0.0,
+    pitch_deg: 0.0,
+  });
+  saveStatus.textContent = "已重置到初始拼装基准 (1.00)";
+  saveStatus.className = "save-status";
+});
+
+function clearGroup(group) {
+  while (group.children.length > 0) {
+    const child = group.children[0];
+    group.remove(child);
+  }
+}
+
+function brightenMaterials(root) {
+  root.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    mats.forEach((mat) => {
+      mat.side = THREE.DoubleSide;
+      if (mat.map) {
+        mat.map.colorSpace = THREE.SRGBColorSpace;
+        // Slightly boost flat anime emissive feel so recesses stay clear like MToon
+        mat.emissiveMap = mat.map;
+        mat.emissive = new THREE.Color(0xffffff);
+        mat.emissiveIntensity = 0.28;
+      }
+      mat.roughness = 0.92;
+      mat.metalness = 0.0;
+      mat.needsUpdate = true;
+    });
+  });
+}
+
+const loader = new GLTFLoader();
+
+function loadGlb(url) {
+  return new Promise((resolve, reject) => {
+    loader.load(url, (gltf) => resolve(gltf.scene), undefined, reject);
+  });
+}
+
+async function loadProject(projectId) {
+  currentProjectId = projectId;
+  showError("");
+  loadingBanner.classList.remove("hidden");
+  saveStatus.textContent = "";
+
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+
+    currentProjectData = data;
+    currentRevision = data.project.revision;
+    revisionBadge.textContent = `rev ${currentRevision}`;
+    propState = data.proportion_state;
+
+    // Feed all stage controllers cleanly without blocking earlier stages if later GLBs aren't built yet
+    refsController.loadProjectData(data);
+    candidatesController.loadProjectData(data);
+    groupsController.loadProjectData(data);
+    vrmController.loadProjectData(data);
+
+    if (!data.files?.body_glb || !data.files?.head_glb || !propState?.pivot_three) {
+      clearGroup(bodyGroup);
+      clearGroup(headGroup);
+      refCard.classList.add("hidden");
+      baseNote.textContent = "该角色尚未完成第 4 步组装预览（可先在 1~3 标签完成审图、选模与分组）。";
+      showError("当前项目还没有生成头身比例预览 GLB，请先完成前序分件与组装。");
+      return;
+    }
+
+    if (data.files.three_view) {
+      refPreviewImg.src = data.files.three_view;
+      overlayImg.src = data.files.three_view;
+      refCard.classList.remove("hidden");
+    } else {
+      refCard.classList.add("hidden");
+    }
+
+    const baseHeadScale = data.assembly_params?.head_scale ?? 0.7;
+    baseNote.textContent = `当前底包基准 head_scale=${baseHeadScale} · 初始约 ${propState.metrics?.heads_tall ?? "--"} 头身`;
+
+    clearGroup(bodyGroup);
+    clearGroup(headGroup);
+
+    const [bodyScene, headScene] = await Promise.all([
+      loadGlb(`${data.files.body_glb}?t=${Date.now()}`),
+      loadGlb(`${data.files.head_glb}?t=${Date.now()}`),
+    ]);
+    brightenMaterials(bodyScene);
+    brightenMaterials(headScene);
+    bodyGroup.add(bodyScene);
+    headGroup.add(headScene);
+
+    writeParamsToUi(propState.params || {});
+    updateOverlayStyle();
+  } catch (err) {
+    showError(`加载失败：${err.message || err}`);
+  } finally {
+    loadingBanner.classList.add("hidden");
+  }
+}
+
+saveBtn.addEventListener("click", async () => {
+  if (!currentProjectId) return;
+  saveBtn.disabled = true;
+  saveStatus.textContent = "正在将比例与接缝写入 work/character.blend（保留 MToon 与物理分组）…";
+  saveStatus.className = "save-status";
+
+  try {
+    const p = readParams();
+    const res = await fetch(`/api/projects/${encodeURIComponent(currentProjectId)}/proportion`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        expected_revision: currentRevision,
+        ...p,
+      }),
+    });
+    const out = await res.json();
+    if (!res.ok) {
+      throw new Error(out.error || `HTTP ${res.status}`);
+    }
+    currentRevision = out.revision;
+    revisionBadge.textContent = `rev ${currentRevision}`;
+    propState = out.proportion_state;
+    saveStatus.textContent = `已成功保存至 work/character.blend（rev ${currentRevision} · 约 ${out.proportion_state?.current_metrics?.heads_tall ?? "--"} 头身）！`;
+    saveStatus.className = "save-status ok";
+  } catch (err) {
+    saveStatus.textContent = `保存失败：${err.message || err}`;
+    saveStatus.className = "save-status err";
+  } finally {
+    saveBtn.disabled = false;
+  }
+});
+
+function handleRevisionUpdate(nextRev, reloadFull = false) {
+  if (typeof nextRev === "number") {
+    currentRevision = nextRev;
+    revisionBadge.textContent = `rev ${currentRevision}`;
+  }
+  if (reloadFull && currentProjectId) {
+    loadProject(currentProjectId);
+  }
+}
+
+const refsController = createRefsController({
+  getRevision: () => currentRevision,
+  onMutated: handleRevisionUpdate,
+});
+
+const candidatesController = createCandidatesController({
+  getRevision: () => currentRevision,
+  onMutated: handleRevisionUpdate,
+});
+
+const groupsController = createGroupsController({
+  getRevision: () => currentRevision,
+  onMutated: handleRevisionUpdate,
+});
+
+async function refreshProjectList(selectedId = null) {
+  const res = await fetch("/api/projects");
+  const listData = await res.json();
+  const projects = listData.projects || [];
+  projectSelect.innerHTML = "";
+  projects.forEach((p) => {
+    const opt = document.createElement("option");
+    opt.value = p.id;
+    opt.textContent = `${p.name || p.id} (${p.id})`;
+    projectSelect.appendChild(opt);
+  });
+  if (selectedId && projects.some((p) => p.id === selectedId)) {
+    projectSelect.value = selectedId;
+  }
+  return projects;
+}
+
+async function bootstrap() {
+  const qs = new URLSearchParams(window.location.search);
+  const reqId = qs.get("project");
+  const rawTab = qs.get("tab") || "proportion";
+  const reqTab = VALID_TABS.has(rawTab) ? rawTab : "proportion";
+  setActiveTab(reqTab, false);
+  const projects = await refreshProjectList(reqId);
+  const initial = reqId && projects.some((p) => p.id === reqId) ? reqId : projects[0]?.id;
+  if (initial) {
+    projectSelect.value = initial;
+    await loadProject(initial);
+  } else {
+    showError("当前没有找到角色项目。");
+    loadingBanner.classList.add("hidden");
+  }
+}
+
+function setActiveTab(tab, pushUrl = true) {
+  activeTab = VALID_TABS.has(tab) ? tab : "proportion";
+  Object.entries(workspaces).forEach(([key, el]) => {
+    if (el) el.classList.toggle("hidden", key !== activeTab);
+  });
+  Object.entries(tabButtons).forEach(([key, btn]) => {
+    if (btn) btn.classList.toggle("active", key === activeTab);
+  });
+
+  if (pushUrl) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", activeTab);
+    window.history.replaceState({}, "", url);
+  }
+
+  refsController.setActive(activeTab === "refs");
+  candidatesController.setActive(activeTab === "candidates");
+  groupsController.setActive(activeTab === "groups");
+  vrmController.setActive(activeTab === "vrm");
+
+  if (activeTab === "proportion") {
+    resizeRenderer();
+    if (!propRafId) {
+      animate();
+    }
+  } else if (propRafId) {
+    cancelAnimationFrame(propRafId);
+    propRafId = null;
+  }
+}
+
+Object.entries(tabButtons).forEach(([key, btn]) => {
+  if (btn) btn.addEventListener("click", () => setActiveTab(key));
+});
+
+function closeNewProjectModal() {
+  newProjectModal.classList.add("hidden");
+  newProjError.textContent = "";
+}
+
+newProjectBtn.addEventListener("click", () => {
+  newProjError.textContent = "";
+  newProjIdInput.value = "";
+  newProjNameInput.value = "";
+  newProjectModal.classList.remove("hidden");
+  newProjIdInput.focus();
+});
+
+newProjCloseBtn.addEventListener("click", closeNewProjectModal);
+newProjCancelBtn.addEventListener("click", closeNewProjectModal);
+newProjectModal.addEventListener("click", (ev) => {
+  if (ev.target === newProjectModal) closeNewProjectModal();
+});
+
+newProjSubmitBtn.addEventListener("click", async () => {
+  const pid = newProjIdInput.value.trim();
+  const pname = newProjNameInput.value.trim() || pid;
+  const prov = newProjProviderSelect.value;
+  if (!pid) {
+    newProjError.textContent = "请输入项目 ID";
+    return;
+  }
+  newProjSubmitBtn.disabled = true;
+  newProjError.textContent = "";
+  try {
+    const res = await fetch("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: pid, name: pname, default_provider: prov }),
+    });
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+    closeNewProjectModal();
+    await refreshProjectList(pid);
+    const url = new URL(window.location.href);
+    url.searchParams.set("project", pid);
+    url.searchParams.set("tab", "refs");
+    window.history.replaceState({}, "", url);
+    setActiveTab("refs", false);
+    await loadProject(pid);
+  } catch (err) {
+    newProjError.textContent = `创建失败：${err.message || err}`;
+  } finally {
+    newProjSubmitBtn.disabled = false;
+  }
+});
+
+projectSelect.addEventListener("change", () => {
+  if (projectSelect.value) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("project", projectSelect.value);
+    window.history.replaceState({}, "", url);
+    loadProject(projectSelect.value);
+  }
+});
+
+function animate() {
+  if (activeTab !== "proportion") return;
+  propRafId = requestAnimationFrame(animate);
+  (activeCameraMode === "ortho" ? orbitOrtho : orbitPersp).update();
+  renderer.render(scene, activeCam);
+}
+
+bootstrap();

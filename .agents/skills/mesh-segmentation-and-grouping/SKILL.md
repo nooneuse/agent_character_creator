@@ -1,0 +1,65 @@
+---
+name: mesh-segmentation-and-grouping
+description: Run Tripo mesh segmentation on adopted head/body candidates, inspect part color-ID renders, fix minor floating accessories (e.g., back bow), classify parts into independent Texture Groups and Physics Groups, export grouped GLBs for UV/retexturing, and persist groups.json.
+---
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Stage 3: Coarse Mesh Segmentation & Dual Grouping (`mesh-segmentation-and-grouping`)
+
+Use this skill after the user has selected the winning head and body candidates (`stage: candidates_selected` in `projects/<id>/project.json`).
+
+## 1. Coarse Segmentation via Tripo API v3 (`POST /v3/mesh/segment`)
+
+1. **Direct `task_id` input**: Tripo Official API v3 `POST /v3/mesh/segment` accepts the `provider_task_id` of the adopted `P2-20260801` generation task directly—no manual triangulation or re-upload needed.
+2. **Recommended model & parameters**:
+   - `model`: `"v2.0-20260430"` (semantic segmentation with part splits)
+   - `segmentation_granularity`: `"balanced"` (recommended over `"simple"` so face/hair/hairpin and skirt/legs/bow/tail cleanly separate; confirm with user before calling `--confirmed`)
+   - `split_by_connectivity`: `true` (separates disconnected floating accessories like back bows, chains, and hair locks)
+3. **Submit head first, check `provider_task_id`, then submit body** using `server.cli job-submit --stage segment --confirmed`, and download both immediately via `job-wait-download` using slots `parts_head_segmented` and `parts_body_segmented` (`parts/*.glb`).
+4. **What `mesh/segment` outputs (observed reality)**:
+   - Returns `.glb` triangular meshes (quad topology from P2 is triangulated internally during segmentation), while **preserving existing `UVMap` and PBR textures**.
+   - With `split_by_connectivity: true`, ornate anime characters often yield ~100–220 individual parts (many `<100`-poly tiny charms/chain links/hair wisps). That is expected and easy to merge deterministically per group in Blender.
+
+## 2. Visual Part Inspection (`blender/render_preview.py inspect-parts`)
+
+Always inspect the raw split before grouping:
+
+```bash
+/Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
+  --python blender/render_preview.py -- inspect-parts \
+  --model projects/<id>/parts/parts_body_segmented.glb \
+  --color-output <qa_dir>/parts_body_colorid_4view.png \
+  --textured-output <qa_dir>/parts_body_textured_4view.png \
+  --inventory-json <qa_dir>/parts_body_inventory.json
+```
+
+Visually verify with `read_file`:
+- **Head**: face + eyes + mouth separated cleanly from bangs and hair.
+- **Body**: skirt cleanly separated from thighs/legs; floating accessories (such as back bows) separated so they can be nudged flush onto the torso; tail, sleeves, hands, and socks/shoes distinguishable.
+- Flag any unintended fusion and consult the user if manual Blender splitting is needed.
+
+## 3. Dual Independent Grouping Rules (`blender/group_parts.py`)
+
+Maintain **two completely independent groupings** (never permanently fuse swinging meshes like skirts into legs just for texturing!):
+
+1. **Texture Groups (up to 5)** — exported as individual `parts/group_<name>.glb` meshes strictly under 80k triangles (compatible with Tripo `POST /v3/mesh/uv`):
+   - `head`: face, eyes, lashes, brows, nose, mouth
+   - `hair`: hair locks, bangs, buns, cat ears, ahoge
+   - `upper_body`: neck, shoulders, upper back, bodice/top, straps, arms, sleeves, hands
+   - `lower_body`: skirt, overskirt flaps, waist chains, thighs/legs, thigh garter, socks, shoes (**keep lower garments + legs + footwear together in one `lower_body` texture group**)
+   - `accessories`: large body accessories (back bow, tail, trailing ribbons + star charms).
+   - **Coordinate collision rule (CRITICAL)**: Before Stage 4 UV/retexturing, head parts and body parts live in their own separate local 1.0 m coordinate spaces! Never merge unaligned head and body meshes into the same `group_accessories.glb`. Either keep tiny head accessories (like a `<300`-tri hairpin) in `hair` (matching head color palette and saving a 4K call) or export `accessories_head` separately—and state this transparently to the user.
+2. **Physics Groups (SpringBone vs Fixed)** — stored per object in `work/parts_classified.blend` and `parts/groups.json`:
+   - Swing groups: `swing_hair` (long lower locks), `swing_skirt` (skirt + overskirt + waist chains; SpringBone `center = hips`), `swing_tail`, `swing_ribbons`.
+   - `fixed`: face, upper hair/ears/buns/hairpin, upper body/arms/legs/shoes, and flush-nudged back bow.
+3. **Geometric nudges (e.g., floating back bow)**: Apply clean small vertex offsets (`nudges` in `group_rules.json`) BEFORE saving `work/parts_classified.blend` and exporting group GLBs so accessories sit flush against the body.
+
+## 4. Visual QA & Manifest Persistence
+
+1. Inspect both `qa_texture_groups_4view.png` and `qa_physics_groups_4view.png` via `read_file`.
+2. Persist `groups.json` and register all 5 exported group GLBs:
+   ```bash
+   python3 -m server.cli groups-set --id <id> --file projects/<id>/parts/groups.json
+   python3 -m server.cli asset-register --id <id> --slot part_group_<name> --file projects/<id>/parts/group_<name>.glb
+   ```
+3. Present the Texture/Physics QA renders and polycounts to the user before proceeding to Stage 4 UV/texturing (`mesh/uv` + `models/texture`).

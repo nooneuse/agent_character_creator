@@ -1,0 +1,58 @@
+{
+  "vrm_path": "gallery/gemini-chan/avatar.vrm",
+  "vrm_spec_version": "1.0",
+  "spring_spec_version": "1.0",
+  "extensions_used": [
+    "KHR_materials_unlit",
+    "KHR_materials_emissive_strength",
+    "VRMC_materials_mtoon",
+    "VRMC_vrm",
+    "VRMC_springBone"
+  ],
+  "meta": {
+    "allowAntisocialOrHateUsage": false,
+    "allowExcessivelySexualUsage": false,
+    "allowExcessivelyViolentUsage": false,
+    "allowPoliticalOrReligiousUsage": false,
+    "allowRedistribution": false,
+    "authors": [
+      "rorospica"
+    ],
+    "avatarPermission": "onlySeparatelyLicensedPerson",
+    "commercialUsage": "personalNonProfit",
+    "creditNotation": "required",
+    "licenseUrl": "https://vrm.dev/licenses/1.0/",
+    "modification": "prohibited",
+    "name": "Gemini Chan",
+    "references": [
+      "zipzippipe"
+    ],
+    "thumbnailImage": 648,
+    "version": "1.0.0"
+  },
+  "thumbnail_embedded": true,
+  "humanoid_bone_count": 52,
+  "expression_preset_count": 18,
+  "bound_expression_count": 13,
+  "bound_expressions": [
+    "aa",
+    "angry",
+    "blink",
+    "blinkLeft",
+    "blinkRight",
+    "ee",
+    "happy",
+    "ih",
+    "oh",
+    "ou",
+    "relaxed",
+    "sad",
+    "surprised"
+  ],
+  "mesh_count": 327,
+  "material_count": 328,
+  "mtoon_material_count": 328,
+  "spring_count": 20,
+  "collider_count": 9,
+  "total_length": 28793444
+}
