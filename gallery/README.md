@@ -9,3 +9,4 @@
 | 角色 | 版本 | 作者 | 核心规格 | 查看详情 |
 | --- | --- | --- | --- | --- |
 | **Gemini Chan** | `1.0.0` | `rorospica` (ref: `zipzippipe`) | VRM 1.0 · 52 骨骼 · 13 表情 · 20 物理链 · 9 碰撞体 | [gallery/gemini-chan/README.md](gemini-chan/README.md) |
+| **Gemini Chan Sweater** | `1.0.0` | `rorospica` (ref: `zipzippipe`) | VRM 1.0 · 52 骨骼 · 13 表情 · 23 物理链 · 9 碰撞体 · MToon×PBR 混搭 | [gallery/gemini-chan-sweater/README.md](gemini-chan-sweater/README.md) |

@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-08T08:37:28Z",
+  "release_meta": {
+    "name": "Gemini Chan Sweater",
+    "version": "1.0.0",
+    "authors": [
+      "rorospica"
+    ],
+    "references": [
+      "zipzippipe"
+    ],
+    "copyright_information": "",
+    "contact_information": "",
+    "third_party_licenses": "",
+    "other_license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+    "avatar_permission": "onlySeparatelyLicensedPerson",
+    "commercial_usage": "personalNonProfit",
+    "credit_notation": "required",
+    "allow_redistribution": false,
+    "modification": "allowModificationRedistribution",
+    "allow_excessively_violent_usage": false,
+    "allow_excessively_sexual_usage": false,
+    "allow_political_or_religious_usage": false,
+    "allow_antisocial_or_hate_usage": false
+  },
+  "verification": {
+    "vrm_spec_version": "1.0",
+    "humanoid_bone_count": 52,
+    "bound_expression_count": 13,
+    "spring_count": 23,
+    "collider_count": 9,
+    "mtoon_material_count": 12,
+    "thumbnail_embedded": true
+  },
+  "artifacts": {
+    "avatar.vrm": {
+      "sha256": "af249921f62be99710855656ed157ecab3ee96695f9e2c9435e2f11c1efb24b7",
+      "bytes": 50547100
+    },
+    "avatar.blend": {
+      "sha256": "45b47db6d69bf5fcde78e6e4b1306012fe8c8f1e81359b3cb5455ee16577f6a0",
+      "bytes": 49620121
+    },
+    "thumbnail.png": {
+      "sha256": "c90cc240831c8facf8927eb7148aa204ca7f819da3a0434ddd69a1b5f159e53d",
+      "bytes": 368772
+    },
+    "bundle.zip": {
+      "sha256": "76151c909ceb1b5307d6a9401d0b3d8f24aed4515c4056537d3742e327f915bc",
+      "bytes": 97142898
+    }
+  }
+}
