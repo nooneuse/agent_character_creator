@@ -829,6 +829,18 @@ export function createMaterialsController({
       projectData.groups = nextGroups || { texture_groups: {}, material_groups: {}, physics_groups: {} };
       renderStyleControls();
     },
+    async saveState() {
+      if (!projectId) return;
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/material-styles`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(materialStyles),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `保存材质配置失败 (HTTP ${res.status})`);
+      if (out.material_styles) materialStyles = out.material_styles;
+      renderStyleControls();
+    },
     getMaterialStyles() {
       return materialStyles;
     },

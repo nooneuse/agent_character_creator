@@ -35,6 +35,7 @@ const tabButtons = {
 };
 
 const newProjectBtn = document.getElementById("newProjectBtn");
+const saveProjectBtn = document.getElementById("saveProjectBtn");
 const settingsBtn = document.getElementById("settingsBtn");
 const newProjectModal = document.getElementById("newProjectModal");
 const newProjCloseBtn = document.getElementById("newProjCloseBtn");
@@ -42,7 +43,6 @@ const newProjCancelBtn = document.getElementById("newProjCancelBtn");
 const newProjSubmitBtn = document.getElementById("newProjSubmitBtn");
 const newProjIdInput = document.getElementById("newProjIdInput");
 const newProjNameInput = document.getElementById("newProjNameInput");
-const newProjProviderSelect = document.getElementById("newProjProviderSelect");
 const newProjError = document.getElementById("newProjError");
 
 const container = document.getElementById("stageContainer");
@@ -101,6 +101,8 @@ let activeCameraMode = "ortho"; // "ortho" | "persp"
 let currentView = "front";
 let activeTab = "proportion"; // "proportion" | "vrm"
 let propRafId = null;
+let lastSavedPropJson = null;
+let saveFlashTimer = null;
 
 const vrmController = createVrmPreviewController({
   container: document.getElementById("vrmStageContainer"),
@@ -558,6 +560,7 @@ async function loadProportionMeshesFromData(data) {
   headGroup.add(headScene);
 
   writeParamsToUi(propState.params || {});
+  lastSavedPropJson = JSON.stringify(readParams());
   updateOverlayStyle();
   loadingBanner.classList.add("hidden");
 }
@@ -625,6 +628,7 @@ saveBtn.addEventListener("click", async () => {
     currentRevision = out.revision;
     revisionBadge.textContent = `rev ${currentRevision}`;
     propState = out.proportion_state;
+    lastSavedPropJson = JSON.stringify(readParams());
     saveStatus.textContent = `已成功保存至 work/character.blend（rev ${currentRevision} · 约 ${out.proportion_state?.current_metrics?.heads_tall ?? "--"} 头身）！`;
     saveStatus.className = "save-status ok";
   } catch (err) {
@@ -908,10 +912,66 @@ newProjectModal.addEventListener("click", (ev) => {
   if (ev.target === newProjectModal) closeNewProjectModal();
 });
 
+async function saveAllProjectState() {
+  if (!currentProjectId || !saveProjectBtn) return;
+  if (saveFlashTimer) {
+    clearTimeout(saveFlashTimer);
+    saveFlashTimer = null;
+  }
+  saveProjectBtn.disabled = true;
+  saveProjectBtn.textContent = "保存中…";
+  showError("");
+  try {
+    await refsController.saveState?.();
+    await groupsController.saveState?.();
+    await materialsController.saveState?.();
+    await vrmController.saveReleaseMetaDraft?.();
+
+    const curPropJson = propState?.pivot_three ? JSON.stringify(readParams()) : null;
+    if (propState?.pivot_three && lastSavedPropJson && curPropJson !== lastSavedPropJson) {
+      const p = readParams();
+      const res = await fetch(`/api/projects/${encodeURIComponent(currentProjectId)}/proportion`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expected_revision: currentRevision,
+          ...p,
+        }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `保存头身比例失败 (HTTP ${res.status})`);
+      currentRevision = out.revision;
+      revisionBadge.textContent = `rev ${currentRevision}`;
+      propState = out.proportion_state;
+      lastSavedPropJson = JSON.stringify(readParams());
+    }
+
+    saveProjectBtn.textContent = "✓ 已保存";
+    saveFlashTimer = setTimeout(() => {
+      if (saveProjectBtn) saveProjectBtn.textContent = "💾 保存项目";
+    }, 2200);
+  } catch (err) {
+    showError(`保存项目失败：${err.message || err}`);
+    saveProjectBtn.textContent = "⚠ 保存失败";
+    saveFlashTimer = setTimeout(() => {
+      if (saveProjectBtn) saveProjectBtn.textContent = "💾 保存项目";
+    }, 2600);
+  } finally {
+    saveProjectBtn.disabled = false;
+  }
+}
+
+saveProjectBtn?.addEventListener("click", saveAllProjectState);
+window.addEventListener("keydown", (ev) => {
+  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "s") {
+    ev.preventDefault();
+    saveAllProjectState();
+  }
+});
+
 newProjSubmitBtn.addEventListener("click", async () => {
   const pid = newProjIdInput.value.trim();
   const pname = newProjNameInput.value.trim() || pid;
-  const prov = newProjProviderSelect.value;
   if (!pid) {
     newProjError.textContent = "请输入项目 ID";
     return;
@@ -922,7 +982,7 @@ newProjSubmitBtn.addEventListener("click", async () => {
     const res = await fetch("/api/projects", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: pid, name: pname, default_provider: prov }),
+      body: JSON.stringify({ id: pid, name: pname }),
     });
     const out = await res.json();
     if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);

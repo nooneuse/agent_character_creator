@@ -907,13 +907,46 @@ export function createVrmPreviewController(els) {
     focusCamera("front");
   });
 
+  function collectReleaseMetaForm() {
+    return {
+      name: (metaNameInput?.value || "").trim(),
+      version: (metaVersionInput?.value || "1.0.0").trim() || "1.0.0",
+      authors: (metaAuthorsInput?.value || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+      references: (metaReferencesInput?.value || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+      copyright_information: (metaCopyrightInput?.value || "").trim(),
+      contact_information: (metaContactInput?.value || "").trim(),
+      other_license_url: (metaOtherLicenseUrlInput?.value || "").trim(),
+      third_party_licenses: (metaThirdPartyLicensesInput?.value || "").trim(),
+      avatar_permission: metaAvatarPermSelect?.value || "onlyAuthor",
+      commercial_usage: metaCommercialSelect?.value || "personalNonProfit",
+      credit_notation: metaCreditSelect?.value || "required",
+      modification: metaModSelect?.value || "prohibited",
+      allow_redistribution: Boolean(metaRedistToggle?.checked),
+    };
+  }
+
+  async function saveReleaseMetaDraft() {
+    if (!activeProjectId) return;
+    const res = await fetch(`/api/projects/${encodeURIComponent(activeProjectId)}/release-meta`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(collectReleaseMetaForm()),
+    });
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error || `保存 VRM 元信息失败 (HTTP ${res.status})`);
+    return out.release_meta;
+  }
+
   exportReleaseBtn?.addEventListener("click", async () => {
     if (!activeProjectId) return;
-    const name = (metaNameInput?.value || "").trim();
-    const authors = (metaAuthorsInput?.value || "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const metaForm = collectReleaseMetaForm();
+    const { name, authors } = metaForm;
 
     if (!name) {
       if (exportStatus) {
@@ -941,22 +974,7 @@ export function createVrmPreviewController(els) {
     try {
       const payload = {
         expected_revision: activeProjectRevision,
-        name,
-        version: (metaVersionInput?.value || "1.0.0").trim() || "1.0.0",
-        authors,
-        references: (metaReferencesInput?.value || "")
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-        copyright_information: (metaCopyrightInput?.value || "").trim(),
-        contact_information: (metaContactInput?.value || "").trim(),
-        other_license_url: (metaOtherLicenseUrlInput?.value || "").trim(),
-        third_party_licenses: (metaThirdPartyLicensesInput?.value || "").trim(),
-        avatar_permission: metaAvatarPermSelect?.value || "onlyAuthor",
-        commercial_usage: metaCommercialSelect?.value || "personalNonProfit",
-        credit_notation: metaCreditSelect?.value || "required",
-        modification: metaModSelect?.value || "prohibited",
-        allow_redistribution: Boolean(metaRedistToggle?.checked),
+        ...metaForm,
       };
 
       const res = await fetch(`/api/projects/${encodeURIComponent(activeProjectId)}/export-release`, {
@@ -1075,5 +1093,6 @@ export function createVrmPreviewController(els) {
     setMode,
     loadProjectData,
     focusCamera,
+    saveReleaseMetaDraft,
   };
 }

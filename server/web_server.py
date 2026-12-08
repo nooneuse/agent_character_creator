@@ -473,6 +473,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "proportion/agent-bundle": self._handle_proportion_agent_bundle,
                 "proportion/neck-fix-bundle": self._handle_neck_fix_agent_bundle,
                 "export-release": self._handle_export_release,
+                "release-meta": self._handle_save_release_meta,
                 "ref-review": self._handle_save_ref_review,
                 "ref-prompts": self._handle_save_ref_prompts,
                 "profile/extract-bundle": self._handle_profile_extract_bundle,
@@ -570,7 +571,12 @@ class StudioHandler(BaseHTTPRequestHandler):
             )
             return
         name = str(body.get("name") or project_id).strip() or project_id
-        default_provider = str(body.get("default_provider") or "tokenhub").strip()
+        raw_provider = str(body.get("default_provider") or "").strip()
+        if not raw_provider:
+            settings_def = str((self.settings_store.load().get("defaults") or {}).get("model_provider") or "").strip()
+            default_provider = settings_def if settings_def in ALLOWED_MODEL_PROVIDERS else "tokenhub"
+        else:
+            default_provider = raw_provider
         if default_provider not in ALLOWED_MODEL_PROVIDERS:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Unsupported provider: {default_provider!r}"})
             return
@@ -583,6 +589,63 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
         self._send_json(HTTPStatus.CREATED, {"ok": True, "project": proj})
+
+    def _handle_save_release_meta(self, project_id: str) -> None:
+        body = self._parse_json_or_400()
+        if body is None:
+            return
+        try:
+            self.store.get_project(project_id)
+        except (ProjectNotFoundError, ValueError) as exc:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+            return
+
+        def _str_list(val: Any) -> List[str]:
+            if isinstance(val, list):
+                return [str(x).strip() for x in val if str(x).strip()]
+            if isinstance(val, str):
+                return [x.strip() for x in val.split(",") if x.strip()]
+            return []
+
+        avatar_perm = str(body.get("avatar_permission") or "onlyAuthor").strip()
+        if avatar_perm not in ("onlyAuthor", "onlySeparatelyLicensedPerson", "everyone"):
+            avatar_perm = "onlyAuthor"
+        commercial = str(body.get("commercial_usage") or "personalNonProfit").strip()
+        if commercial not in ("personalNonProfit", "personalProfit", "corporation"):
+            commercial = "personalNonProfit"
+        credit = str(body.get("credit_notation") or "required").strip()
+        if credit not in ("required", "unnecessary"):
+            credit = "required"
+        mod = str(body.get("modification") or "prohibited").strip()
+        if mod not in ("prohibited", "allowModification", "allowModificationRedistribution"):
+            mod = "prohibited"
+
+        clean = {
+            "name": str(body.get("name") or "").strip(),
+            "version": str(body.get("version") or "1.0.0").strip() or "1.0.0",
+            "authors": _str_list(body.get("authors")),
+            "references": _str_list(body.get("references")),
+            "copyright_information": str(body.get("copyright_information") or "").strip(),
+            "contact_information": str(body.get("contact_information") or "").strip(),
+            "third_party_licenses": str(body.get("third_party_licenses") or "").strip(),
+            "other_license_url": str(body.get("other_license_url") or "").strip(),
+            "avatar_permission": avatar_perm,
+            "commercial_usage": commercial,
+            "credit_notation": credit,
+            "allow_redistribution": bool(body.get("allow_redistribution", False)),
+            "modification": mod,
+            "allow_excessively_violent_usage": bool(body.get("allow_excessively_violent_usage", False)),
+            "allow_excessively_sexual_usage": bool(body.get("allow_excessively_sexual_usage", False)),
+            "allow_political_or_religious_usage": bool(body.get("allow_political_or_religious_usage", False)),
+            "allow_antisocial_or_hate_usage": bool(body.get("allow_antisocial_or_hate_usage", False)),
+        }
+        pdir = self.store.project_dir(project_id)
+        meta_path = pdir / "work" / "release_meta.json"
+        meta_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = meta_path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(clean, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, meta_path)
+        self._send_json(HTTPStatus.OK, {"ok": True, "release_meta": clean})
 
     def _handle_save_ref_review(self, project_id: str) -> None:
         body = self._parse_json_or_400()

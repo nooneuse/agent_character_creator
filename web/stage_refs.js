@@ -1157,6 +1157,41 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
       if (defaults) settingsDefaults = defaults;
       renderProviderStrip();
     },
+    async saveState() {
+      if (!projectId) return;
+      const r1 = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ref-review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expected_revision: getRevision(),
+          slots: reviewState.slots,
+          defects: reviewState.defects,
+        }),
+      });
+      const o1 = await r1.json();
+      if (!r1.ok) throw new Error(o1.error || `保存审图记录失败 (HTTP ${r1.status})`);
+      if (o1.ref_review) reviewState = o1.ref_review;
+      if (typeof o1.revision === "number") onMutated(o1.revision, false);
+
+      const r2 = await fetch(`/api/projects/${encodeURIComponent(projectId)}/profile`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(readProfileFormPayload()),
+      });
+      const o2 = await r2.json();
+      if (!r2.ok) throw new Error(o2.error || `保存特征档案失败 (HTTP ${r2.status})`);
+      if (o2.character_profile) characterProfile = o2.character_profile;
+
+      if (savedPrompts && Object.keys(savedPrompts).length > 0) {
+        const r3 = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ref-prompts`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompts: savedPrompts }),
+        });
+        const o3 = await r3.json();
+        if (!r3.ok) throw new Error(o3.error || `保存参考图提示词失败 (HTTP ${r3.status})`);
+      }
+    },
     setActive() {
       // Pure DOM workspace, no RAF loop needed
     },

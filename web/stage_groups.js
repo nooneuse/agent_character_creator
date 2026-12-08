@@ -1720,6 +1720,21 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       if (defaults) projectData.settings_defaults = defaults;
       renderActiveProviderBanner();
     },
+    async saveState() {
+      if (!projectId || partMap.size === 0) return;
+      const payload = buildGroupsPayloadFromPartMap();
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/groups`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expected_revision: getRevision(), ...payload }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `保存分组失败 (HTTP ${res.status})`);
+      rawGroups = out.groups;
+      renderStatsPanel();
+      if (typeof out.revision === "number") onMutated(out.revision, false);
+      onGroupsUpdated?.(rawGroups);
+    },
     applyViewPrefs(prefs) {
       const val = Number(prefs?.model_yaw_deg);
       if (![-90, 0, 90, 180].includes(val)) return;

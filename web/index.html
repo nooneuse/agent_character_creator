@@ -38,6 +38,7 @@
         <select id="projectSelect"></select>
       </label>
       <button id="newProjectBtn" class="ghost-btn small-btn" title="创建新的角色制作项目">+ 新建角色</button>
+      <button id="saveProjectBtn" class="ghost-btn small-btn" title="保存当前项目全部配置（参考图审校、特征档案、分组、比例与 VRM 元信息）">💾 保存项目</button>
       <button id="settingsBtn" class="ghost-btn small-btn" title="全局 API 密钥文件与本地工具设置"><span id="settingsDot" class="status-dot"></span>⚙ 设置</button>
       <span id="revisionBadge" class="badge">rev -</span>
     </div>
@@ -1216,22 +1217,11 @@
       </div>
       <label class="release-field">
         项目 ID（英文/数字/短横线）
-        <input type="text" id="newProjIdInput" placeholder="例如 miku-chan" />
+        <input type="text" id="newProjIdInput" placeholder="例如 gemini-chan" />
       </label>
       <label class="release-field">
         显示名称
-        <input type="text" id="newProjNameInput" placeholder="例如 初音酱 v1" />
-      </label>
-      <label class="release-field">
-        默认 3D 生成提供商
-        <select id="newProjProviderSelect">
-          <option value="tokenhub">腾讯云 TokenHub (tokenhub)</option>
-          <option value="tripo_cn">Tripo 官方 API 国内站 (tripo_cn)</option>
-          <option value="tripo_global">Tripo 官方 API 国际站 (tripo_global)</option>
-          <option value="tripo_web_cn">Tripo 网页端 国内站 4选1 (tripo_web_cn)</option>
-          <option value="tripo_web_global">Tripo 网页端 国际站 4选1 (tripo_web_global)</option>
-          <option value="manual_web">手动 / Agent 浏览器工作流 (manual_web)</option>
-        </select>
+        <input type="text" id="newProjNameInput" placeholder="例如 Gemini酱" />
       </label>
       <div id="newProjError" class="save-status err"></div>
       <div class="actions-row-tight">

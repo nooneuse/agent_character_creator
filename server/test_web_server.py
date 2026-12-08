@@ -1368,6 +1368,38 @@ class TestWebServerRelease(unittest.TestCase):
         self.assertEqual(b_re["files"]["vrm_filename"], "avatar_preview.vrm")
         self.assertTrue(b_re["stage4_textures"]["vrm_ready_blend_exists"])
 
+    def test_create_project_default_provider_and_release_meta_draft(self) -> None:
+        # 1. Create project without default_provider -> falls back to settings default ("tripo_web_cn")
+        self.settings_store.save({"defaults": {"model_provider": "tripo_web_cn"}})
+        st_cr, b_cr = self._request_json(
+            "/api/projects",
+            {"id": "gemini-chan", "name": "Gemini酱"},
+        )
+        self.assertEqual(st_cr, 201)
+        self.assertEqual(b_cr["project"]["default_provider"], "tripo_web_cn")
+
+        # 2. Save draft release_meta (even with empty authors) -> persisted and returned on GET
+        st_rm, b_rm = self._request_json(
+            "/api/projects/gemini-chan/release-meta",
+            {
+                "name": "Gemini酱",
+                "version": "1.0.0",
+                "authors": "",
+                "other_license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+                "third_party_licenses": "CC BY-NC-SA 4.0",
+            },
+        )
+        self.assertEqual(st_rm, 200)
+        self.assertEqual(b_rm["release_meta"]["name"], "Gemini酱")
+        self.assertEqual(b_rm["release_meta"]["authors"], [])
+        self.assertEqual(
+            b_rm["release_meta"]["other_license_url"],
+            "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+        )
+        st_get, b_get = self._request_json("/api/projects/gemini-chan")
+        self.assertEqual(st_get, 200)
+        self.assertEqual(b_get["release_meta"]["third_party_licenses"], "CC BY-NC-SA 4.0")
+
 
 if __name__ == "__main__":
     unittest.main()
