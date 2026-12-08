@@ -15,6 +15,12 @@ import sys
 
 import bpy
 
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
+from blender.expressions_vrm import audit_vrm_gltf_uv_normals, sanitize_vrm_materials_and_uvs  # noqa: E402
+
 
 VALID_AVATAR_PERMS = {"onlyAuthor", "onlySeparatelyLicensedPerson", "everyone"}
 VALID_COMMERCIAL_USAGES = {"personalNonProfit", "personalProfit", "corporation"}
@@ -246,6 +252,7 @@ def _inspect_release_vrm(vrm_path: str) -> dict:
         1 for m in gltf.get("materials", [])
         if "VRMC_materials_mtoon" in m.get("extensions", {})
     )
+    uv_normal_mismatch, missing_uv = audit_vrm_gltf_uv_normals(gltf)
 
     return {
         "vrm_path": vrm_path,
@@ -261,6 +268,8 @@ def _inspect_release_vrm(vrm_path: str) -> dict:
         "mesh_count": len(gltf.get("meshes", [])),
         "material_count": len(gltf.get("materials", [])),
         "mtoon_material_count": mtoon_count,
+        "uv_normal_mismatch_count": uv_normal_mismatch,
+        "missing_uv_primitive_count": missing_uv,
         "spring_count": len(sb_ext.get("springs", [])),
         "collider_count": len(sb_ext.get("colliders", [])),
         "total_length": total_len,
@@ -292,6 +301,8 @@ def _write_bundle(
             "spring_count": check_data["spring_count"],
             "collider_count": check_data["collider_count"],
             "mtoon_material_count": check_data["mtoon_material_count"],
+            "uv_normal_mismatch_count": check_data.get("uv_normal_mismatch_count", 0),
+            "missing_uv_primitive_count": check_data.get("missing_uv_primitive_count", 0),
             "thumbnail_embedded": check_data["thumbnail_embedded"],
         },
         "artifacts": {
@@ -373,6 +384,7 @@ def main() -> None:
 
     _render_thumbnail(arm, out_thumb)
     _apply_vrm1_meta(arm, meta, out_thumb)
+    sanitize_vrm_materials_and_uvs()
     try:
         bpy.ops.file.pack_all()
     except Exception:

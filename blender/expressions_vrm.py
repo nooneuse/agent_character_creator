@@ -138,6 +138,33 @@ def _classify_head_meshes() -> dict[str, list[bpy.types.Object]]:
     return dict(buckets)
 
 
+def _clear_mtoon_aux_textures(mat: bpy.types.Material) -> bool:
+    """Clear normal/emissive/matcap/rim/outline/uv-anim texture references on textureless MToon1 materials."""
+    ext = getattr(mat, "vrm_addon_extension", None)
+    m1 = getattr(ext, "mtoon1", None) if ext else None
+    if m1 is None:
+        return False
+    cleared = False
+    for holder in (m1.normal_texture, m1.emissive_texture):
+        idx = getattr(holder, "index", None)
+        if idx is not None and getattr(idx, "source", None) is not None:
+            idx.source = None
+            cleared = True
+    v = m1.extensions.vrmc_materials_mtoon
+    for attr in (
+        "matcap_texture",
+        "rim_multiply_texture",
+        "outline_width_multiply_texture",
+        "uv_animation_mask_texture",
+    ):
+        holder = getattr(v, attr, None)
+        idx = getattr(holder, "index", None) if holder is not None else None
+        if idx is not None and getattr(idx, "source", None) is not None:
+            idx.source = None
+            cleared = True
+    return cleared
+
+
 def _configure_clean_mtoon_mat(
     mat: bpy.types.Material,
     base_rgba: tuple[float, float, float, float],
@@ -158,11 +185,78 @@ def _configure_clean_mtoon_mat(
     v = m1.extensions.vrmc_materials_mtoon
     v.shade_color_factor = shade_rgb
     v.shade_multiply_texture.index.source = None
+    _clear_mtoon_aux_textures(mat)
     v.shading_toony_factor = toony
     v.shading_shift_factor = -0.35
     v.gi_equalization_factor = 0.95
     v.outline_width_mode = "none"
     v.parametric_rim_color_factor = (0.0, 0.0, 0.0)
+
+
+def sanitize_vrm_materials_and_uvs() -> dict[str, list[str]]:
+    """Ensure textureless MToon materials carry no normalTexture and every mesh has valid TEXCOORD_0 UVs."""
+    cleared_normal_materials: list[str] = []
+    added_uv_meshes: list[str] = []
+
+    for mat in bpy.data.materials:
+        ext = getattr(mat, "vrm_addon_extension", None)
+        m1 = getattr(ext, "mtoon1", None) if ext else None
+        if m1 is None or not getattr(m1, "enabled", False):
+            continue
+        base_idx = getattr(m1.pbr_metallic_roughness.base_color_texture, "index", None)
+        base_src = getattr(base_idx, "source", None) if base_idx is not None else None
+        if base_src is None:
+            if _clear_mtoon_aux_textures(mat):
+                cleared_normal_materials.append(mat.name)
+
+    for obj in sorted([o for o in bpy.data.objects if o.type == "MESH"], key=lambda o: o.name):
+        mesh = obj.data
+        if len(mesh.uv_layers) > 0:
+            continue
+        uv_layer = mesh.uv_layers.new(name="UVMap")
+        verts = mesh.vertices
+        if len(verts) > 0:
+            xs = [v.co.x for v in verts]
+            zs = [v.co.z for v in verts]
+            min_x, max_x = min(xs), max(xs)
+            min_z, max_z = min(zs), max(zs)
+            span_x = max(max_x - min_x, 1e-6)
+            span_z = max(max_z - min_z, 1e-6)
+            for loop in mesh.loops:
+                co = verts[loop.vertex_index].co
+                u = (co.x - min_x) / span_x
+                v = (co.z - min_z) / span_z
+                uv_layer.data[loop.index].uv = (u, v)
+        mesh.update()
+        added_uv_meshes.append(obj.name)
+
+    if cleared_normal_materials or added_uv_meshes:
+        print(
+            f"Sanitized VRM materials/UVs: cleared_normal_materials={cleared_normal_materials}, "
+            f"added_uv_meshes={added_uv_meshes}"
+        )
+    return {
+        "cleared_normal_materials": cleared_normal_materials,
+        "added_uv_meshes": added_uv_meshes,
+    }
+
+
+def audit_vrm_gltf_uv_normals(gltf: dict) -> tuple[int, int]:
+    """Return (uv_normal_mismatch_count, missing_uv_primitive_count) for a parsed glTF JSON dict."""
+    mats = gltf.get("materials", [])
+    uv_normal_mismatch = 0
+    missing_uv = 0
+    for mesh in gltf.get("meshes", []):
+        for prim in mesh.get("primitives", []):
+            attrs = prim.get("attributes", {})
+            has_uv = "TEXCOORD_0" in attrs
+            if not has_uv:
+                missing_uv += 1
+            mat_idx = prim.get("material")
+            mat = mats[mat_idx] if isinstance(mat_idx, int) and 0 <= mat_idx < len(mats) else {}
+            if not has_uv and "normalTexture" in mat:
+                uv_normal_mismatch += 1
+    return uv_normal_mismatch, missing_uv
 
 
 def _tint_inner_mouth_materials(buckets: dict[str, list[bpy.types.Object]]) -> None:
@@ -776,6 +870,7 @@ def _inspect_vrm_binary(vrm_path: str) -> dict:
         1 for m in gltf.get("materials", [])
         if "VRMC_materials_mtoon" in m.get("extensions", {})
     )
+    uv_normal_mismatch, missing_uv = audit_vrm_gltf_uv_normals(gltf)
 
     return {
         "vrm_path": vrm_path,
@@ -792,6 +887,8 @@ def _inspect_vrm_binary(vrm_path: str) -> dict:
         "mesh_count": len(gltf.get("meshes", [])),
         "material_count": len(gltf.get("materials", [])),
         "mtoon_material_count": mtoon_mats,
+        "uv_normal_mismatch_count": uv_normal_mismatch,
+        "missing_uv_primitive_count": missing_uv,
         "spring_spec_version": sb_ext.get("specVersion"),
         "spring_count": len(springs_summary),
         "collider_count": len(colliders_summary),
@@ -947,6 +1044,7 @@ def main() -> None:
     print(f"Mouth stretched faces (aa=1.0): {stretched_mouth_faces}")
 
     # Save updated work/character_vrm_ready.blend with all 13 Shape Keys & VRM binds
+    sanitize_vrm_materials_and_uvs()
     bpy.ops.wm.save_as_mainfile(filepath=blend_path)
 
     # Export updated VRM 1.0

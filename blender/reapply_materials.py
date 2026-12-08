@@ -22,7 +22,7 @@ from blender.assemble import (  # noqa: E402
     _default_mat_group,
     _ensure_vrm_addon_enabled,
 )
-from blender.expressions_vrm import _inspect_vrm_binary  # noqa: E402
+from blender.expressions_vrm import _inspect_vrm_binary, sanitize_vrm_materials_and_uvs  # noqa: E402
 
 PROTECTED_MAT_PREFIXES: Tuple[str, ...] = (
     "closed_lash_mtoon",
@@ -444,6 +444,7 @@ def main() -> None:
         if m not in active_mats and m.users == 0 and not _is_protected_mat(m):
             bpy.data.materials.remove(m)
 
+    sanitize_vrm_materials_and_uvs()
     bpy.ops.file.pack_all()
     bpy.ops.wm.save_as_mainfile(filepath=blend_path)
     print(
