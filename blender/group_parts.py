@@ -36,6 +36,26 @@ PHYS_COLORS: Dict[str, Tuple[float, float, float]] = {
     "swing_ribbons": (0.98, 0.72, 0.16),
 }
 
+MAT_COLORS: Dict[str, Tuple[float, float, float]] = {
+    "head": (0.95, 0.72, 0.56),
+    "hair": (0.35, 0.45, 0.95),
+    "upper_clothes": (0.92, 0.30, 0.55),
+    "upper_accessories": (0.98, 0.58, 0.18),
+    "upper_skin": (0.99, 0.80, 0.72),
+    "lower_clothes": (0.20, 0.78, 0.72),
+    "lower_accessories": (0.96, 0.82, 0.22),
+    "lower_skin": (0.96, 0.74, 0.65),
+    "accessories": (0.68, 0.42, 0.96),
+}
+
+
+def _default_mat_group(tex_grp: str) -> str:
+    if tex_grp == "upper_body":
+        return "upper_clothes"
+    if tex_grp == "lower_body":
+        return "lower_clothes"
+    return tex_grp
+
 
 def _clear_scene() -> None:
     bpy.ops.wm.read_homefile(use_empty=True)
@@ -278,15 +298,20 @@ def _assign_from_groups_json(
 ) -> Tuple[
     Dict[str, List[bpy.types.Object]],
     Dict[str, List[bpy.types.Object]],
+    Dict[str, List[bpy.types.Object]],
     Dict[str, List[str]],
     Dict[str, List[str]],
+    Dict[str, List[str]],
+    Dict[str, str],
     Dict[str, str],
     Dict[str, str],
 ]:
     tex_by_part: Dict[str, str] = {}
     phys_by_part: Dict[str, str] = {}
+    mat_by_part: Dict[str, str] = {}
     tex_notes: Dict[str, str] = {}
     phys_notes: Dict[str, str] = {}
+    mat_notes: Dict[str, str] = {}
 
     for tg, gmeta in (groups_doc.get("texture_groups") or {}).items():
         if isinstance(gmeta, dict):
@@ -300,21 +325,33 @@ def _assign_from_groups_json(
                 phys_notes[pg] = str(gmeta["note"])
             for p in gmeta.get("parts") or []:
                 phys_by_part[str(p)] = str(pg)
+    for mg, gmeta in (groups_doc.get("material_groups") or {}).items():
+        if isinstance(gmeta, dict):
+            if gmeta.get("note"):
+                mat_notes[mg] = str(gmeta["note"])
+            for p in gmeta.get("parts") or []:
+                mat_by_part[str(p)] = str(mg)
 
     tex_groups: Dict[str, List[bpy.types.Object]] = {}
     phys_groups: Dict[str, List[bpy.types.Object]] = {}
+    mat_groups: Dict[str, List[bpy.types.Object]] = {}
     tex_names: Dict[str, List[str]] = {}
     phys_names: Dict[str, List[str]] = {}
+    mat_names: Dict[str, List[str]] = {}
 
     for obj in all_meshes:
         tg = tex_by_part.get(obj.name, "unassigned")
         pg = phys_by_part.get(obj.name, "fixed")
+        mg = mat_by_part.get(obj.name) or _default_mat_group(tg)
         obj["acc_texture_group"] = tg
         obj["acc_physics_group"] = pg
+        obj["acc_material_group"] = mg
         tex_groups.setdefault(tg, []).append(obj)
         phys_groups.setdefault(pg, []).append(obj)
+        mat_groups.setdefault(mg, []).append(obj)
         tex_names.setdefault(tg, []).append(obj.name)
         phys_names.setdefault(pg, []).append(obj.name)
+        mat_names.setdefault(mg, []).append(obj.name)
 
     if strict_coords:
         for tg, objs in tex_groups.items():
@@ -326,7 +363,17 @@ def _assign_from_groups_json(
                     f"Coordinate collision in texture group '{tg}': mixes head and body parts"
                 )
 
-    return tex_groups, phys_groups, tex_names, phys_names, tex_notes, phys_notes
+    return (
+        tex_groups,
+        phys_groups,
+        mat_groups,
+        tex_names,
+        phys_names,
+        mat_names,
+        tex_notes,
+        phys_notes,
+        mat_notes,
+    )
 
 
 def main() -> None:
@@ -388,19 +435,30 @@ def main() -> None:
                     obj.data.update()
                     nudged_cnt += 1
             print(f"Applied per-part GLTF nudges to {nudged_cnt} objects")
-        tex_groups, phys_groups, tex_names_manifest, phys_names_manifest, tex_notes, phys_notes = (
-            _assign_from_groups_json(all_meshes, in_groups, args.strict_coords)
-        )
+        (
+            tex_groups,
+            phys_groups,
+            mat_groups,
+            tex_names_manifest,
+            phys_names_manifest,
+            mat_names_manifest,
+            tex_notes,
+            phys_notes,
+            mat_notes,
+        ) = _assign_from_groups_json(all_meshes, in_groups, args.strict_coords)
     else:
         with open(args.rules_json, "r", encoding="utf-8") as f:
             rules_cfg = json.load(f)
         _apply_nudges(all_meshes, rules_cfg.get("nudges", []))
         tex_groups = {}
         phys_groups = {}
+        mat_groups = {}
         tex_names_manifest = {}
         phys_names_manifest = {}
+        mat_names_manifest = {}
         tex_notes = dict(rules_cfg.get("texture_group_notes", {}) or {})
         phys_notes = dict(rules_cfg.get("physics_group_notes", {}) or {})
+        mat_notes = dict(rules_cfg.get("material_group_notes", {}) or {})
         rules = rules_cfg["rules"]
         for obj in all_meshes:
             m = _mesh_metrics(obj)
@@ -413,12 +471,16 @@ def main() -> None:
                 raise RuntimeError(f"Unclassified mesh part: {m}")
             tg = matched["texture_group"]
             pg = matched["physics_group"]
+            mg = matched.get("material_group") or _default_mat_group(tg)
             obj["acc_texture_group"] = tg
             obj["acc_physics_group"] = pg
+            obj["acc_material_group"] = mg
             tex_groups.setdefault(tg, []).append(obj)
             phys_groups.setdefault(pg, []).append(obj)
+            mat_groups.setdefault(mg, []).append(obj)
             tex_names_manifest.setdefault(tg, []).append(obj.name)
             phys_names_manifest.setdefault(pg, []).append(obj.name)
+            mat_names_manifest.setdefault(mg, []).append(obj.name)
         if args.strict_coords:
             for tg, objs in tex_groups.items():
                 if tg != "unassigned" and len({str(o.get("acc_source") or "") for o in objs}) > 1:
@@ -475,6 +537,14 @@ def main() -> None:
 
     groups_doc = {
         "texture_groups": tex_doc,
+        "material_groups": {
+            mg: {
+                "parts": sorted(mat_names_manifest[mg]),
+                "part_count": len(mat_names_manifest[mg]),
+                "note": mat_notes.get(mg, ""),
+            }
+            for mg in sorted(mat_names_manifest.keys())
+        },
         "physics_groups": {
             pg: {
                 "parts": sorted(phys_names_manifest[pg]),

@@ -474,12 +474,27 @@ function clearGroup(group) {
   }
 }
 
+function defaultMaterialGroupForTexture(texGrp) {
+  if (texGrp === "upper_body") return "upper_clothes";
+  if (texGrp === "lower_body") return "lower_clothes";
+  return texGrp || "";
+}
+
 function applyMaterialStylesLive(root, styles) {
   const grpStyles = styles?.groups || {};
   root.traverse((obj) => {
     if (!obj.isMesh || !obj.material) return;
-    const grp = obj.userData?.acc_texture_group || "";
-    const cfg = grp && grpStyles[grp] ? grpStyles[grp] : null;
+    const texGrp = obj.userData?.acc_texture_group || "";
+    const matGrp = obj.userData?.acc_material_group || defaultMaterialGroupForTexture(texGrp);
+    const cfg = (matGrp && grpStyles[matGrp]) || (texGrp && grpStyles[texGrp]) || null;
+    if (!obj.userData._accMatCloned) {
+      if (Array.isArray(obj.material)) {
+        obj.material = obj.material.map((m) => (m && typeof m.clone === "function" ? m.clone() : m));
+      } else if (typeof obj.material.clone === "function") {
+        obj.material = obj.material.clone();
+      }
+      obj.userData._accMatCloned = true;
+    }
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     mats.forEach((mat) => {
       mat.side = THREE.DoubleSide;
@@ -662,6 +677,10 @@ const groupsController = createGroupsController({
   onViewPrefsChanged(prefs) {
     candidatesController.applyViewPrefs?.(prefs);
   },
+  onGroupsUpdated(nextGroups) {
+    if (currentProjectData) currentProjectData.groups = nextGroups;
+    materialsController.updateGroups?.(nextGroups);
+  },
 });
 
 const materialsController = createMaterialsController({
@@ -693,6 +712,85 @@ const materialsController = createMaterialsController({
     showError("");
     await loadProportionMeshesFromData(out);
   },
+  async onVrmMaterialsHotSwapped(out) {
+    if (currentProjectData) {
+      if (out.files) currentProjectData.files = out.files;
+      if (out.stage56_vrm) currentProjectData.stage56_vrm = out.stage56_vrm;
+      if (out.stage4_textures) currentProjectData.stage4_textures = out.stage4_textures;
+      if (out.material_styles) currentProjectData.material_styles = out.material_styles;
+      if (out.proportion_state && Object.keys(out.proportion_state).length) {
+        propState = out.proportion_state;
+        currentProjectData.proportion_state = out.proportion_state;
+      }
+    }
+    if ((out.updated_targets || []).includes("character") && out.files?.body_glb && out.files?.head_glb) {
+      await loadProportionMeshesFromData({
+        files: out.files,
+        assembly_params: currentProjectData?.assembly_params || {},
+      });
+    }
+    if ((out.updated_targets || []).includes("vrm")) {
+      await vrmController.loadProjectData(
+        {
+          project: currentProjectData?.project || { id: currentProjectId, revision: out.revision },
+          files: out.files || currentProjectData?.files || {},
+          stage56_vrm: out.stage56_vrm || currentProjectData?.stage56_vrm || {},
+          release_meta: currentProjectData?.release_meta || {},
+        },
+        true
+      );
+    }
+  },
+});
+
+const vrmSyncMaterialsBtn = document.getElementById("vrmSyncMaterialsBtn");
+const vrmSyncMaterialsStatus = document.getElementById("vrmSyncMaterialsStatus");
+vrmSyncMaterialsBtn?.addEventListener("click", async () => {
+  if (!currentProjectId) return;
+  vrmSyncMaterialsBtn.disabled = true;
+  if (vrmSyncMaterialsStatus) {
+    vrmSyncMaterialsStatus.textContent = "正在无损热更新材质混搭到当前已绑骨 VRM（免重跑第 5~6 步）…";
+    vrmSyncMaterialsStatus.className = "save-status";
+  }
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(currentProjectId)}/materials/reapply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        expected_revision: currentRevision,
+        target: "vrm",
+      }),
+    });
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+    if (typeof out.revision === "number") handleRevisionUpdate(out.revision, false);
+    if (currentProjectData) {
+      if (out.files) currentProjectData.files = out.files;
+      if (out.stage56_vrm) currentProjectData.stage56_vrm = out.stage56_vrm;
+      if (out.stage4_textures) currentProjectData.stage4_textures = out.stage4_textures;
+      if (out.material_styles) currentProjectData.material_styles = out.material_styles;
+    }
+    await vrmController.loadProjectData(
+      {
+        project: currentProjectData?.project || { id: currentProjectId, revision: out.revision },
+        files: out.files || currentProjectData?.files || {},
+        stage56_vrm: out.stage56_vrm || currentProjectData?.stage56_vrm || {},
+        release_meta: currentProjectData?.release_meta || {},
+      },
+      true
+    );
+    if (vrmSyncMaterialsStatus) {
+      vrmSyncMaterialsStatus.textContent = `已同步最新材质混搭到预览 VRM (rev ${out.revision})，请确认后点击下方「写入元信息并导出正式版」。`;
+      vrmSyncMaterialsStatus.className = "save-status ok";
+    }
+  } catch (err) {
+    if (vrmSyncMaterialsStatus) {
+      vrmSyncMaterialsStatus.textContent = `同步失败：${err.message || err}`;
+      vrmSyncMaterialsStatus.className = "save-status err";
+    }
+  } finally {
+    vrmSyncMaterialsBtn.disabled = false;
+  }
 });
 
 const vrmPipelineController = createVrmPipelineController({

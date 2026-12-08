@@ -1,12 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 
 const GROUP_LABELS = {
-  head: "head 头部/脸",
+  head: "head 头部 / 脸部",
   hair: "hair 头发",
-  upper_body: "upper_body 上装",
-  lower_body: "lower_body 下装/腿鞋",
-  accessories: "accessories 配饰",
+  upper_clothes: "upper_clothes 上半身衣着",
+  upper_accessories: "upper_accessories 上半身饰品",
+  upper_skin: "upper_skin 上半身皮肤",
+  lower_clothes: "lower_clothes 下半身衣着",
+  lower_accessories: "lower_accessories 下半身饰品",
+  lower_skin: "lower_skin 下半身皮肤",
+  accessories: "accessories 独立大件配饰",
 };
+
+const CANONICAL_MAT_STYLE_ORDER = [
+  "head",
+  "hair",
+  "upper_clothes",
+  "upper_accessories",
+  "upper_skin",
+  "lower_clothes",
+  "lower_accessories",
+  "lower_skin",
+  "accessories",
+];
 
 const MATERIAL_PRESETS = {
   all_mtoon: {
@@ -14,18 +30,26 @@ const MATERIAL_PRESETS = {
     groups: {
       head: { mode: "mtoon_matte", roughness: 0.90, metallic: 0.0 },
       hair: { mode: "mtoon_matte", roughness: 0.80, metallic: 0.0 },
-      upper_body: { mode: "mtoon_matte", roughness: 0.85, metallic: 0.0 },
-      lower_body: { mode: "mtoon_matte", roughness: 0.85, metallic: 0.0 },
+      upper_clothes: { mode: "mtoon_matte", roughness: 0.85, metallic: 0.0 },
+      upper_accessories: { mode: "mtoon_matte", roughness: 0.78, metallic: 0.0 },
+      upper_skin: { mode: "mtoon_matte", roughness: 0.90, metallic: 0.0 },
+      lower_clothes: { mode: "mtoon_matte", roughness: 0.85, metallic: 0.0 },
+      lower_accessories: { mode: "mtoon_matte", roughness: 0.78, metallic: 0.0 },
+      lower_skin: { mode: "mtoon_matte", roughness: 0.90, metallic: 0.0 },
       accessories: { mode: "mtoon_matte", roughness: 0.78, metallic: 0.0 },
     },
   },
   hybrid_pbr_clothes: {
-    label: "脸/发卡通 + 衣物/饰品 PBR 亮光",
+    label: "脸/发/皮肤卡通 + 衣着/饰品 PBR 亮光",
     groups: {
       head: { mode: "mtoon_matte", roughness: 0.90, metallic: 0.0 },
       hair: { mode: "mtoon_gloss", roughness: 0.65, metallic: 0.0 },
-      upper_body: { mode: "pbr_gloss", roughness: 0.34, metallic: 0.06 },
-      lower_body: { mode: "pbr_gloss", roughness: 0.30, metallic: 0.08 },
+      upper_clothes: { mode: "pbr_gloss", roughness: 0.34, metallic: 0.06 },
+      upper_accessories: { mode: "pbr_gloss", roughness: 0.20, metallic: 0.30 },
+      upper_skin: { mode: "mtoon_matte", roughness: 0.90, metallic: 0.0 },
+      lower_clothes: { mode: "pbr_gloss", roughness: 0.30, metallic: 0.08 },
+      lower_accessories: { mode: "pbr_gloss", roughness: 0.20, metallic: 0.30 },
+      lower_skin: { mode: "mtoon_matte", roughness: 0.90, metallic: 0.0 },
       accessories: { mode: "pbr_gloss", roughness: 0.20, metallic: 0.28 },
     },
   },
@@ -34,8 +58,12 @@ const MATERIAL_PRESETS = {
     groups: {
       head: { mode: "pbr_gloss", roughness: 0.58, metallic: 0.0 },
       hair: { mode: "pbr_gloss", roughness: 0.40, metallic: 0.02 },
-      upper_body: { mode: "pbr_gloss", roughness: 0.32, metallic: 0.06 },
-      lower_body: { mode: "pbr_gloss", roughness: 0.28, metallic: 0.08 },
+      upper_clothes: { mode: "pbr_gloss", roughness: 0.32, metallic: 0.06 },
+      upper_accessories: { mode: "pbr_gloss", roughness: 0.18, metallic: 0.35 },
+      upper_skin: { mode: "pbr_gloss", roughness: 0.55, metallic: 0.0 },
+      lower_clothes: { mode: "pbr_gloss", roughness: 0.28, metallic: 0.08 },
+      lower_accessories: { mode: "pbr_gloss", roughness: 0.18, metallic: 0.35 },
+      lower_skin: { mode: "pbr_gloss", roughness: 0.55, metallic: 0.0 },
       accessories: { mode: "pbr_gloss", roughness: 0.18, metallic: 0.35 },
     },
   },
@@ -57,6 +85,7 @@ export function createMaterialsController({
   onMaterialsChanged,
   onAssembled,
   onReloaded,
+  onVrmMaterialsHotSwapped,
 }) {
   const texDetails = document.getElementById("matTexDetails");
   const texSummaryPill = document.getElementById("matTexSummaryPill");
@@ -96,12 +125,13 @@ export function createMaterialsController({
   const saveStylesBtn = document.getElementById("matSaveStylesBtn");
   const assembleBtn = document.getElementById("matAssembleBtn");
   const applyMaterialsBtn = document.getElementById("matApplyMaterialsBtn");
+  const hotSwapVrmBtn = document.getElementById("matHotSwapVrmBtn");
   const assembleStatus = document.getElementById("matAssembleStatus");
   const styleStatus = document.getElementById("matStyleStatus");
 
   let projectId = null;
   let projectData = null;
-  let stage4Textures = { groups: {}, classified_blend_exists: false, character_blend_exists: false };
+  let stage4Textures = { groups: {}, classified_blend_exists: false, character_blend_exists: false, vrm_ready_blend_exists: false };
   let materialStyles = structuredClone({
     preset: "all_mtoon",
     groups: MATERIAL_PRESETS.all_mtoon.groups,
@@ -234,6 +264,26 @@ export function createMaterialsController({
     });
   }
 
+  function getEffectiveMaterialGroupCounts() {
+    const counts = {};
+    const matGroupMeta = projectData?.groups?.material_groups || {};
+    const matKeys = Object.keys(matGroupMeta);
+    if (matKeys.length) {
+      matKeys.forEach((k) => {
+        const meta = matGroupMeta[k] || {};
+        counts[k] = typeof meta.part_count === "number" ? meta.part_count : (meta.parts || []).length;
+      });
+      return counts;
+    }
+    const texGroupMeta = projectData?.groups?.texture_groups || {};
+    Object.entries(texGroupMeta).forEach(([tg, meta]) => {
+      const mg = tg === "upper_body" ? "upper_clothes" : tg === "lower_body" ? "lower_clothes" : tg;
+      const cnt = typeof meta?.part_count === "number" ? meta.part_count : (meta?.parts || []).length;
+      counts[mg] = (counts[mg] || 0) + cnt;
+    });
+    return counts;
+  }
+
   function renderStyleControls() {
     if (!styleList) return;
     presetBtns.forEach((btn) => {
@@ -241,21 +291,40 @@ export function createMaterialsController({
       btn.className = `mat-preset-btn small-btn ${isMatch ? "secondary-btn" : "ghost-btn"}`;
     });
 
-    const grpKeys = Object.keys(stage4Textures.groups || {});
-    const keys = grpKeys.length ? grpKeys : Object.keys(MATERIAL_PRESETS.all_mtoon.groups);
+    const matGroupMeta = projectData?.groups?.material_groups || {};
+    const effectiveCounts = getEffectiveMaterialGroupCounts();
+    const hasAnyParts = Object.values(effectiveCounts).some((n) => n > 0);
+    const extraKeys = Object.keys(matGroupMeta).filter(
+      (k) => k !== "unassigned" && !CANONICAL_MAT_STYLE_ORDER.includes(k)
+    );
+    const keys = [...CANONICAL_MAT_STYLE_ORDER, ...extraKeys];
+    if (hotSwapVrmBtn) {
+      hotSwapVrmBtn.classList.toggle("hidden", !stage4Textures.vrm_ready_blend_exists);
+    }
     styleList.innerHTML = "";
 
     keys.forEach((grp) => {
       const cur = materialStyles.groups[grp] || { mode: "mtoon_matte", roughness: 0.85, metallic: 0.0 };
       materialStyles.groups[grp] = { ...cur };
+      const partCnt = Object.prototype.hasOwnProperty.call(effectiveCounts, grp) ? effectiveCounts[grp] : 0;
 
       const item = document.createElement("div");
       item.className = "mat-style-item";
+      if (hasAnyParts && partCnt === 0) {
+        item.style.opacity = "0.72";
+      }
 
       const head = document.createElement("div");
       head.className = "mat-style-head";
       const lbl = document.createElement("span");
-      lbl.textContent = GROUP_LABELS[grp] || grp;
+      const baseTitle = GROUP_LABELS[grp] || grp;
+      if (!hasAnyParts) {
+        lbl.textContent = baseTitle;
+      } else if (partCnt === 0) {
+        lbl.innerHTML = `${baseTitle} <span style="color:var(--muted); font-size:11px; font-weight:400;">(0件 · 需先在第3页分配)</span>`;
+      } else {
+        lbl.textContent = `${baseTitle} (${partCnt}件)`;
+      }
       const sel = document.createElement("select");
       [
         ["mtoon_matte", "卡通柔光 (MToon)"],
@@ -667,8 +736,65 @@ export function createMaterialsController({
     }
   }
 
+  async function runReapplyMaterials(target, triggerBtn, statusEl) {
+    if (!projectId) return;
+    if (triggerBtn) triggerBtn.disabled = true;
+    if (assembleBtn && assembleBtn !== triggerBtn) assembleBtn.disabled = true;
+    if (applyMaterialsBtn && applyMaterialsBtn !== triggerBtn) applyMaterialsBtn.disabled = true;
+    if (hotSwapVrmBtn && hotSwapVrmBtn !== triggerBtn) hotSwapVrmBtn.disabled = true;
+    if (statusEl) {
+      statusEl.textContent =
+        target === "character"
+          ? "正在无损热更新材质到 character.blend 并刷新预览（保留当前比例与修复）…"
+          : "正在无损热更新材质到已绑骨 VRM（免重做第 5~6 步绑骨与表情）…";
+      statusEl.className = "save-status";
+    }
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/materials/reapply`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expected_revision: getRevision(),
+          material_styles: materialStyles,
+          target,
+        }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (out.material_styles) materialStyles = out.material_styles;
+      if (out.stage4_textures) stage4Textures = out.stage4_textures;
+      renderGroupMatrix();
+      renderStyleControls();
+      if (typeof out.revision === "number") onMutated(out.revision, false);
+      if (statusEl) {
+        statusEl.textContent = `热更新成功 (${(out.updated_targets || []).join(" + ")} · rev ${out.revision})！`;
+        statusEl.className = "save-status ok";
+      }
+      await onVrmMaterialsHotSwapped?.(out);
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = `热更新失败：${err.message || err}`;
+        statusEl.className = "save-status err";
+      }
+    } finally {
+      if (assembleBtn) assembleBtn.disabled = false;
+      if (applyMaterialsBtn) applyMaterialsBtn.disabled = false;
+      if (hotSwapVrmBtn) hotSwapVrmBtn.disabled = false;
+    }
+  }
+
   assembleBtn?.addEventListener("click", () => runAssemble(assembleBtn, assembleStatus));
-  applyMaterialsBtn?.addEventListener("click", () => runAssemble(applyMaterialsBtn, styleStatus));
+  applyMaterialsBtn?.addEventListener("click", () => {
+    if (stage4Textures.character_blend_exists) {
+      runReapplyMaterials("character", applyMaterialsBtn, styleStatus);
+    } else {
+      runAssemble(applyMaterialsBtn, styleStatus);
+    }
+  });
+  hotSwapVrmBtn?.addEventListener("click", () => {
+    const target = stage4Textures.character_blend_exists ? "both" : "vrm";
+    runReapplyMaterials(target, hotSwapVrmBtn, styleStatus);
+  });
 
   return {
     loadProjectData(data) {
@@ -697,6 +823,11 @@ export function createMaterialsController({
       if (!projectData) projectData = {};
       if (providers) projectData.provider_status = providers;
       renderProviderBanner();
+    },
+    updateGroups(nextGroups) {
+      if (!projectData) projectData = {};
+      projectData.groups = nextGroups || { texture_groups: {}, material_groups: {}, physics_groups: {} };
+      renderStyleControls();
     },
     getMaterialStyles() {
       return materialStyles;

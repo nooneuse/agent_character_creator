@@ -20,6 +20,16 @@ if REPO_ROOT not in sys.path:
 
 from blender.render_preview import _render_4view_sheet, _setup_world_and_lights
 
+SKIN_MATERIAL_GROUPS = {"head", "upper_skin", "lower_skin"}
+
+
+def _default_mat_group(tex_grp: str) -> str:
+    if tex_grp == "upper_body":
+        return "upper_clothes"
+    if tex_grp == "lower_body":
+        return "lower_clothes"
+    return tex_grp
+
 
 def _bbox_of_objects(objs: List[bpy.types.Object]) -> Tuple[Vector, Vector]:
     pmin = Vector((1e9, 1e9, 1e9))
@@ -62,6 +72,7 @@ def _extract_classified_metadata(classified_blend: str) -> Dict[str, Any]:
                     "orig_name": str(o.get("acc_orig_name", o.name)),
                     "source": str(o.get("acc_source", grp)),
                     "physics_group": str(o.get("acc_physics_group", "fixed")),
+                    "material_group": str(o.get("acc_material_group") or _default_mat_group(grp)),
                     "center": ctr,
                     "dims": dims,
                     "polys": len(o.data.polygons),
@@ -153,10 +164,12 @@ def _assign_physics_metadata(
         obj["acc_texture_group"] = grp
         if rp:
             obj["acc_physics_group"] = rp["physics_group"]
+            obj["acc_material_group"] = str(rp.get("material_group") or _default_mat_group(grp))
             obj["acc_orig_name"] = rp["orig_name"]
             obj["acc_source"] = rp["source"]
         else:
             obj["acc_physics_group"] = "fixed"
+            obj["acc_material_group"] = _default_mat_group(grp)
 
 
 def _find_base_color_image(mat: bpy.types.Material) -> Optional[bpy.types.Image]:
@@ -590,22 +603,36 @@ def main() -> None:
         )
 
     style_groups = styles_cfg.get("groups") if isinstance(styles_cfg.get("groups"), dict) else {}
+    part_overrides = styles_cfg.get("part_overrides") if isinstance(styles_cfg.get("part_overrides"), dict) else {}
     converted_mtoon = 0
     mtoon_fallback_used = 0
     kept_pbr = 0
     mat_style_owner: Dict[str, Tuple[str, bool, float, float]] = {}
 
     for grp, objs in group_objs.items():
-        g_cfg = style_groups.get(grp) if isinstance(style_groups.get(grp), dict) else {}
-        g_mode = str(g_cfg.get("mode") or "mtoon_matte")
-        if g_mode not in ("mtoon_matte", "mtoon_gloss", "pbr_gloss"):
-            g_mode = "mtoon_matte"
-        g_rough = float(g_cfg.get("roughness", 0.30))
-        g_metal = float(g_cfg.get("metallic", 0.05))
-        is_head = grp == "head"
-        sig = (g_mode, is_head, round(g_rough, 3), round(g_metal, 3))
-
         for o in objs:
+            mat_grp = str(o.get("acc_material_group") or _default_mat_group(grp))
+            orig_name = str(o.get("acc_orig_name", o.name))
+            src = str(o.get("acc_source", grp))
+            prefixed_name = f"{src}__{orig_name}" if "__" not in orig_name else orig_name
+            g_cfg = (
+                part_overrides.get(o.name)
+                or part_overrides.get(prefixed_name)
+                or part_overrides.get(orig_name)
+                or style_groups.get(mat_grp)
+                or style_groups.get(grp)
+                or {}
+            )
+            if not isinstance(g_cfg, dict):
+                g_cfg = {}
+            g_mode = str(g_cfg.get("mode") or "mtoon_matte")
+            if g_mode not in ("mtoon_matte", "mtoon_gloss", "pbr_gloss"):
+                g_mode = "mtoon_matte"
+            g_rough = float(g_cfg.get("roughness", 0.30))
+            g_metal = float(g_cfg.get("metallic", 0.05))
+            is_skin = mat_grp in SKIN_MATERIAL_GROUPS
+            sig = (g_mode, is_skin, round(g_rough, 3), round(g_metal, 3))
+
             for s in o.material_slots:
                 mat = s.material
                 if not mat:
@@ -613,9 +640,9 @@ def main() -> None:
                 if mat.name in mat_style_owner:
                     if mat_style_owner[mat.name] == sig:
                         continue
-                    # Clone material so groups with distinct styles never share/overwrite each other
+                    # Clone material so material groups with distinct styles never share/overwrite each other
                     cloned = mat.copy()
-                    cloned.name = f"{mat.name}_{grp}"
+                    cloned.name = f"{mat.name}__{mat_grp}"
                     s.material = cloned
                     mat = cloned
                 mat_style_owner[mat.name] = sig
@@ -623,7 +650,7 @@ def main() -> None:
                     _apply_pbr_gloss_material(mat, roughness=g_rough, metallic=g_metal)
                     kept_pbr += 1
                 else:
-                    if _convert_to_mtoon1(mat, is_head=is_head, gloss=(g_mode == "mtoon_gloss")):
+                    if _convert_to_mtoon1(mat, is_head=is_skin, gloss=(g_mode == "mtoon_gloss")):
                         converted_mtoon += 1
                     else:
                         mtoon_fallback_used += 1
@@ -639,6 +666,7 @@ def main() -> None:
     _, skmax = _bbox_of_objects(head_objs or all_meshes)
     tex_stats: Dict[str, Any] = {}
     phys_stats: Dict[str, Any] = {}
+    mat_stats: Dict[str, Any] = {}
     for grp, objs in sorted(group_objs.items()):
         tex_stats[grp] = {
             "parts": len(objs),
@@ -649,6 +677,10 @@ def main() -> None:
         d = phys_stats.setdefault(pg, {"parts": 0, "polygons": 0})
         d["parts"] += 1
         d["polygons"] += len(o.data.polygons)
+        mg = str(o.get("acc_material_group") or _default_mat_group(str(o.get("acc_texture_group", "unassigned"))))
+        md = mat_stats.setdefault(mg, {"parts": 0, "polygons": 0})
+        md["parts"] += 1
+        md["polygons"] += len(o.data.polygons)
 
     params_doc = {
         "head_scale": args.head_scale,
@@ -667,6 +699,7 @@ def main() -> None:
         "pbr_materials_kept": kept_pbr,
         "material_styles": styles_cfg,
         "texture_groups": tex_stats,
+        "material_groups": mat_stats,
         "physics_groups": phys_stats,
         "warnings": (
             []

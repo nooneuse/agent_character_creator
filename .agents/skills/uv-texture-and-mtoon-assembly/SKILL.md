@@ -100,3 +100,22 @@ Before entering Stage 5 rigging, always inspect upward-angled chin/hair closeups
   2. **Close open back/underside of `group_head_010`** (`head_skull_back_cap`, skin MToon1) so upward camera angles never peer inside an open skull;
   3. **Fill hollow midriff/waist cutouts** (`body_midriff_skin`, closed quad-ring torso fitted behind front belts/waistband and inside back bodice/bow, with subtle navel shadow & matching skin MToon1).
 - Re-register `work/character.blend` under `work_character_blend` before Stage 5.
+
+## 6. Non-Destructive Material Hot-Swap After Rigging / Expressions (`blender/reapply_materials.py`)
+
+When the user tweaks `material_groups` (`parts/groups.json`) or `material_styles.json` later—even after Stage 5 rigging and Stage 6 facial expressions/eyelid polish—never re-run assembly/rigging/expressions from scratch:
+
+```bash
+/Applications/Blender.app/Contents/MacOS/Blender --background \
+  --python blender/reapply_materials.py -- \
+  --blend projects/<id>/work/character_vrm_ready.blend \
+  --material-styles-json projects/<id>/work/material_styles.json \
+  --groups-json projects/<id>/parts/groups.json \
+  --textures-dir projects/<id>/textures \
+  --out-vrm projects/<id>/exports/avatar_preview.vrm \
+  --out-vrm-check-json projects/<id>/work/vrm_preview_check.json
+```
+
+- Preserves 100% of `AvatarArmature`, weights, SpringBones, colliders, Shape Keys, VRM expression binds, and Stage 4/6 bespoke materials (`eyelid_curtain_mtoon`, `eyelid_crease_mtoon`, `closed_lash_mtoon`, `face_skin_lid_cleanup`, `mouth_cavity_mtoon`, `oral_*`, `tongue_mtoon`, `head_skull_back_cap_mat`, `body_midriff_skin_mat`).
+- Automatically recovers 4K PBR `MetallicRoughness` + `Normal` textures from `textures/texture_<tex_grp>_*.glb` whenever a group switches from MToon1 back to `pbr_gloss`, and routes `head`/`upper_skin`/`lower_skin` to soft skin MToon shading.
+- In Web Studio, trigger via `POST /api/projects/<id>/materials/reapply` (Stage 4「热更新材质」or Stage 7「同步最新材质混搭到当前 VRM」).

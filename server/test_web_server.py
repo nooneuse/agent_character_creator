@@ -1267,6 +1267,107 @@ class TestWebServerRelease(unittest.TestCase):
         self.assertTrue(b_ex["stage56_vrm"]["pre_expressions_backup_exists"])
         self.assertEqual(b_ex["stage56_vrm"]["vrm_check"]["bound_expression_count"], 13)
 
+    def test_material_groups_and_non_destructive_reapply(self) -> None:
+        fake_glb = b"glTF\x02\x00\x00\x00\x10\x00\x00\x00JSON{}"
+        pdir = self.store.project_dir("demo")
+        (pdir / "work").mkdir(parents=True, exist_ok=True)
+        (pdir / "exports").mkdir(parents=True, exist_ok=True)
+        (pdir / "textures").mkdir(parents=True, exist_ok=True)
+
+        # 1. Save 3-dimensional groups including 9-group material_groups
+        st_grp, b_grp = self._request_json(
+            "/api/projects/demo/groups",
+            {
+                "expected_revision": 1,
+                "texture_groups": {
+                    "head": {"parts": ["head__face"], "part_count": 1},
+                    "upper_body": {"parts": ["body__sweater", "body__arm", "body__ribbon"], "part_count": 3},
+                },
+                "material_groups": {
+                    "head": {"parts": ["head__face"], "part_count": 1},
+                    "upper_clothes": {"parts": ["body__sweater"], "part_count": 1},
+                    "upper_skin": {"parts": ["body__arm"], "part_count": 1},
+                    "upper_accessories": {"parts": ["body__ribbon"], "part_count": 1},
+                },
+                "physics_groups": {"fixed": {"parts": ["head__face", "body__sweater", "body__arm", "body__ribbon"], "part_count": 4}},
+            },
+        )
+        self.assertEqual(st_grp, 200)
+        self.assertIn("upper_skin", b_grp["groups"]["material_groups"])
+        rev = b_grp["revision"]
+
+        # 2. Save 9-group material_styles & verify legacy upper_body fallback
+        st_ms, b_ms = self._request_json(
+            "/api/projects/demo/material-styles",
+            {
+                "preset": "hybrid_pbr_clothes",
+                "groups": {
+                    "head": {"mode": "mtoon_matte", "roughness": 0.9, "metallic": 0.0},
+                    "upper_clothes": {"mode": "pbr_gloss", "roughness": 0.34, "metallic": 0.06},
+                    "upper_skin": {"mode": "mtoon_matte", "roughness": 0.9, "metallic": 0.0},
+                    "upper_accessories": {"mode": "pbr_gloss", "roughness": 0.16, "metallic": 0.85},
+                },
+            },
+        )
+        self.assertEqual(st_ms, 200)
+        self.assertEqual(b_ms["material_styles"]["groups"]["upper_skin"]["mode"], "mtoon_matte")
+        self.assertEqual(b_ms["material_styles"]["groups"]["upper_accessories"]["metallic"], 0.85)
+        self.assertIn("lower_skin", b_ms["material_styles"]["groups"])
+
+        # Legacy upper_body -> upper_clothes mirroring when split key is absent
+        (pdir / "work" / "material_styles.json").write_text(
+            json.dumps({"preset": "custom", "groups": {"upper_body": {"mode": "pbr_gloss", "roughness": 0.25, "metallic": 0.4}}}),
+            encoding="utf-8",
+        )
+        st_get, b_get = self._request_json("/api/projects/demo")
+        self.assertEqual(st_get, 200)
+        self.assertEqual(b_get["material_styles"]["groups"]["upper_clothes"]["mode"], "pbr_gloss")
+        self.assertEqual(b_get["material_styles"]["groups"]["upper_skin"]["mode"], "mtoon_matte")
+
+        # 3. Non-destructive reapply onto character.blend + character_vrm_ready.blend
+        (pdir / "work" / "character.blend").write_bytes(b"BLENDER_CHAR")
+        (pdir / "work" / "character_assembly_base.blend").write_bytes(b"BLENDER_BASE")
+        (pdir / "work" / "character_vrm_ready.blend").write_bytes(b"BLENDER_VRM_READY")
+        rel_vrm = pdir / "exports" / "avatar.vrm"
+        rel_vrm.write_bytes(fake_glb)
+        os.utime(rel_vrm, (1_700_000_000, 1_700_000_000))
+
+        cmds = []
+
+        def _fake_reapply(cmd, **kwargs):
+            cmds.append(list(cmd))
+            s = " ".join(cmd)
+            if "reapply_materials.py" in s and "--out-vrm" in cmd:
+                prev_vrm = pdir / "exports" / "avatar_preview.vrm"
+                prev_vrm.write_bytes(fake_glb)
+                os.utime(prev_vrm, (1_700_000_100, 1_700_000_100))
+                (pdir / "work" / "vrm_preview_check.json").write_text(
+                    json.dumps({"humanoid_bone_count": 52, "bound_expression_count": 13}), encoding="utf-8"
+                )
+            elif "apply_proportion.py" in s:
+                (pdir / "work" / "preview_body.glb").write_bytes(fake_glb)
+                (pdir / "work" / "preview_head.glb").write_bytes(fake_glb)
+            return mock.MagicMock(returncode=0, stdout="ok", stderr="")
+
+        with mock.patch("server.web_server.subprocess.run", side_effect=_fake_reapply):
+            st_re, b_re = self._request_json(
+                "/api/projects/demo/materials/reapply",
+                {
+                    "expected_revision": rev,
+                    "target": "both",
+                    "material_styles": b_ms["material_styles"],
+                },
+            )
+        self.assertEqual(st_re, 200)
+        self.assertEqual(b_re["updated_targets"], ["character", "vrm"])
+        self.assertEqual(len(cmds), 4)  # character.blend + base.blend + export-preview + vrm_ready.blend
+        self.assertNotIn("--overwrite-base", " ".join(cmds[2]))
+        self.assertIn("--groups-json", " ".join(cmds[3]))
+        self.assertIn("--out-vrm", " ".join(cmds[3]))
+        # Newer avatar_preview.vrm takes preview precedence over older avatar.vrm after hot-swap
+        self.assertEqual(b_re["files"]["vrm_filename"], "avatar_preview.vrm")
+        self.assertTrue(b_re["stage4_textures"]["vrm_ready_blend_exists"])
+
 
 if __name__ == "__main__":
     unittest.main()

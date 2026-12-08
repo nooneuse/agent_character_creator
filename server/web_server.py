@@ -41,7 +41,28 @@ RENDER_PREVIEW_SCRIPT = REPO_ROOT / "blender" / "render_preview.py"
 RIG_WEIGHT_SCRIPT = REPO_ROOT / "blender" / "rig_and_weight.py"
 SPRINGS_VRM_SCRIPT = REPO_ROOT / "blender" / "springs_and_vrm.py"
 EXPRESSIONS_VRM_SCRIPT = REPO_ROOT / "blender" / "expressions_vrm.py"
+REAPPLY_MATERIALS_SCRIPT = REPO_ROOT / "blender" / "reapply_materials.py"
 DONOR_VRM_BLEND = REPO_ROOT / "assets" / "donor" / "donor-vrm.blend"
+
+CANONICAL_MATERIAL_GROUPS: Tuple[str, ...] = (
+    "head",
+    "hair",
+    "upper_clothes",
+    "upper_accessories",
+    "upper_skin",
+    "lower_clothes",
+    "lower_accessories",
+    "lower_skin",
+    "accessories",
+)
+
+
+def _default_material_group_for_texture(tex_grp: str) -> str:
+    if tex_grp == "upper_body":
+        return "upper_clothes"
+    if tex_grp == "lower_body":
+        return "lower_clothes"
+    return tex_grp
 
 REF_SLOTS_ORDER: Tuple[str, ...] = (
     "concept_three_view",
@@ -194,10 +215,17 @@ class StudioHandler(BaseHTTPRequestHandler):
                     break
 
         vrm_rel = None
-        for cand in ("exports/avatar.vrm", "exports/avatar_preview.vrm"):
-            if (pdir / cand).is_file():
-                vrm_rel = cand
-                break
+        preview_cand = pdir / "exports" / "avatar_preview.vrm"
+        release_cand = pdir / "exports" / "avatar.vrm"
+        if preview_cand.is_file() and release_cand.is_file():
+            if preview_cand.stat().st_mtime > release_cand.stat().st_mtime + 0.5:
+                vrm_rel = "exports/avatar_preview.vrm"
+            else:
+                vrm_rel = "exports/avatar.vrm"
+        elif release_cand.is_file():
+            vrm_rel = "exports/avatar.vrm"
+        elif preview_cand.is_file():
+            vrm_rel = "exports/avatar_preview.vrm"
         if vrm_rel is None:
             reg_vrm = assets.get("export_avatar_preview", {}).get("path")
             if reg_vrm and (pdir / reg_vrm).is_file():
@@ -467,6 +495,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "textures/run-api": self._handle_run_texture_api,
                 "textures/upload": self._handle_upload_stage4_asset,
                 "material-styles": self._handle_save_material_styles,
+                "materials/reapply": self._handle_reapply_materials,
                 "assemble": self._handle_assemble_character,
                 "rig/export-input": self._handle_rig_export_input,
                 "rig/agent-bundle": self._handle_rig_agent_bundle,
@@ -1268,6 +1297,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         if not isinstance(tex_groups, dict) or not isinstance(phy_groups, dict):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "texture_groups and physics_groups must be objects"})
             return
+        mat_groups = body.get("material_groups") if isinstance(body.get("material_groups"), dict) else None
         part_nudges = body.get("part_nudges") if isinstance(body.get("part_nudges"), dict) else None
         try:
             updated = self.store.set_groups(
@@ -1276,6 +1306,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 physics_groups=phy_groups,
                 expected_revision=expected_rev,
                 part_nudges=part_nudges,
+                material_groups=mat_groups,
             )
         except Exception as exc:
             self._send_conflict_or_bad_request(project_id, exc)
@@ -1622,7 +1653,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             heading="## 当前角色特征档案（自动注入，来自 work/character_profile.json）",
         )
         instruction = (
-            f"# Agent 视觉分件与双维度分组任务包 ({project_id} · rev {proj['revision']})\n"
+            f"# Agent 视觉分件与三维度分组任务包 ({project_id} · rev {proj['revision']})\n"
             f"- 参考 Skill: `.agents/skills/mesh-segmentation-and-grouping/SKILL.md`\n\n"
             f"## 输入资产\n"
             + "\n".join(file_lines)
@@ -1631,14 +1662,24 @@ class StudioHandler(BaseHTTPRequestHandler):
             + "\n## 1. 生成分件彩色 ID / 原贴图对照四视图与零件清单（包含每个零件的空间包围盒）\n"
             + "\n".join(inspect_cmds)
             + "\n\n> 请先用 `read_file` 目视检查上述生成的 `*_colorid_4view.png`、`*_textured_4view.png` 以及参考三视图，结合 `*_inventory.json` 的空间坐标逐个归类所有 `head__*` 和 `body__*` 零件。\n\n"
-            "## 2. 双维度分组规范（严禁合并不同坐标系的头/身零件）\n"
-            "- **纹理组 (`texture_groups`)**：\n"
+            "## 2. 三维度分组规范（严禁合并不同坐标系的头/身零件）\n"
+            "- **维度一 · 纹理组 (`texture_groups`，5 组，管第 4 步 Smart UV 与 4K 重贴图，绝不拆分增加积分)**：\n"
             "  - `head`: 面部皮肤、眼睛、眉睫、鼻嘴及内耳轮廓等头部主体\n"
             "  - `hair`: 全部发丝/发片、刘海、马尾/双丸子等发型结构，以及附着在头部的发饰/兽耳（**提示**：头部与身体分处各自 1m 局部坐标系，严禁把 `head__*` 与 `body__*` 混进同一个纹理组；头部小发饰应留在 `hair` 或单拆 `accessories_head`）\n"
-            "  - `upper_body`: 脖颈、上装（内搭/外套/领饰等）、衣袖、手臂与手掌\n"
-            "  - `lower_body`: 下装（裙身/裤装/打底安全裤等）、腿部、袜子与鞋靴（下装与腿鞋必须在同一个 `lower_body` 纹理组，避免贴图割裂）\n"
+            "  - `upper_body`: 脖颈、上装（内搭/外套/领饰/胸饰等）、衣袖、手臂与手掌\n"
+            "  - `lower_body`: 下装（裙身/裤装/打底安全裤/腰链腿环等）、腿部、袜子与鞋靴（下装与腿鞋必须在同一个 `lower_body` 纹理组，避免贴图割裂）\n"
             "  - `accessories`: 身体侧独立大件配饰（如尾巴、大型背饰/腰饰、独立飘带挂件等）\n"
-            "- **物理组 (`physics_groups`)**：\n"
+            "- **维度二 · 材质组 (`material_groups`，9 组，共享上述 4K 贴图，仅决定第 4/7 页 MToon × PBR 混搭归属，0 额外积分)**：\n"
+            "  - `head`: 面部皮肤与眼嘴（`head` 纹理组默认继承）\n"
+            "  - `hair`: 头发与发饰（或可将头饰拆进 `upper_accessories`）\n"
+            "  - `upper_clothes`: 上半身衣着（毛衣/衬衫/外套/袖口等）\n"
+            "  - `upper_accessories`: 上半身饰品（领结/胸针/拉链扣/金属配饰等）\n"
+            "  - `upper_skin`: 上半身裸露皮肤（脖颈/锁骨/裸臂/手掌等，强烈建议单独设为卡通皮肤 MToon）\n"
+            "  - `lower_clothes`: 下半身衣着（裙子/裤装/打底裤/袜子/鞋靴）\n"
+            "  - `lower_accessories`: 下半身饰品（腰链/腿环/鞋扣等）\n"
+            "  - `lower_skin`: 下半身裸露皮肤（大腿/小腿膝盖等，强烈建议单独设为卡通皮肤 MToon）\n"
+            "  - `accessories`: 独立大件配饰（尾巴/大型背饰/飘带）\n"
+            "- **维度三 · 物理组 (`physics_groups`，5 组，管第 5 步 SpringBone 飘动)**：\n"
             "  - `fixed`: 固定骨骼权重部位（脸部、头顶主体、打底安全裤、腿脚鞋袜、躯干与贴身衣物等；注意内衬打底裤建议设为 `fixed` 避免穿透）\n"
             "  - `swing_hair`: 垂坠发束、长鬓角与需要物理晃动的发尾\n"
             "  - `swing_skirt`: 下装外层裙摆、垂片或摆动衣摆\n"
@@ -1647,10 +1688,10 @@ class StudioHandler(BaseHTTPRequestHandler):
             "## 3. 悬浮饰品无损贴合检查（可选 `part_nudges`）\n"
             "- 若在渲染图中观察到少数独立饰品（如发卡、挂饰、背饰）明显悬空，可在 `parts/groups.json` 增加 `\"part_nudges\": {\"head__tripo_part_X\": [dx, dy, dz]}`（单位：glTF 米，`+X` 右 / `+Y` 上 / `+Z` 前）；无需位移时省略即可。\n\n"
             "## 4. 写入 `parts/groups.json` 并登记同步\n"
-            f"1. 将完整双维度分组结果（及可选 `part_nudges`）写入 `projects/{project_id}/parts/groups.json`（每个零件名必须带 `head__` 或 `body__` 前缀，且 100% 覆盖上述所有 mesh）。\n"
+            f"1. 将完整三维度分组结果（含 `texture_groups`、`material_groups`、`physics_groups` 及可选 `part_nudges`）写入 `projects/{project_id}/parts/groups.json`（每个零件名必须带 `head__` 或 `body__` 前缀，且 100% 覆盖上述所有 mesh）。\n"
             f"2. 执行持久化同步命令：\n"
             f"   python3 -m server.cli groups-set --id {project_id} --file projects/{project_id}/parts/groups.json\n"
-            f"3. 完成后提示用户在 Web 工作室第 3 页点击右上角 **「↻ 刷新分组」**，即可直接在 3D 视口核对分组与位置，再点击 **「导出 5 组纹理 GLB」**。"
+            f"3. 完成后提示用户在 Web 工作室第 3 页点击右上角 **「↻ 刷新分组」**，即可切换纹理/材质/物理三维着色视图核对并点击 **「导出 5 组纹理 GLB」**。"
         )
         self._send_json(
             HTTPStatus.OK,
@@ -1677,6 +1718,7 @@ class StudioHandler(BaseHTTPRequestHandler):
 
         if isinstance(body.get("texture_groups"), dict) and isinstance(body.get("physics_groups"), dict):
             part_nudges = body.get("part_nudges") if isinstance(body.get("part_nudges"), dict) else None
+            mat_groups = body.get("material_groups") if isinstance(body.get("material_groups"), dict) else None
             try:
                 proj = self.store.set_groups(
                     project_id,
@@ -1684,6 +1726,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     physics_groups=body["physics_groups"],
                     expected_revision=expected_rev,
                     part_nudges=part_nudges,
+                    material_groups=mat_groups,
                 )
             except Exception as exc:
                 self._send_conflict_or_bad_request(project_id, exc)
@@ -1767,6 +1810,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             texture_groups=out_groups.get("texture_groups") or {},
             physics_groups=out_groups.get("physics_groups") or {},
             part_nudges=out_groups.get("part_nudges") if isinstance(out_groups.get("part_nudges"), dict) else {},
+            material_groups=out_groups.get("material_groups") if isinstance(out_groups.get("material_groups"), dict) else None,
         )
         exported_info: List[Dict[str, Any]] = []
         warnings: List[str] = []
@@ -1824,12 +1868,53 @@ class StudioHandler(BaseHTTPRequestHandler):
             "groups": {
                 "head": {"mode": "mtoon_matte", "roughness": 0.90, "metallic": 0.0},
                 "hair": {"mode": "mtoon_matte", "roughness": 0.80, "metallic": 0.0},
-                "upper_body": {"mode": "mtoon_matte", "roughness": 0.85, "metallic": 0.0},
-                "lower_body": {"mode": "mtoon_matte", "roughness": 0.85, "metallic": 0.0},
+                "upper_clothes": {"mode": "mtoon_matte", "roughness": 0.85, "metallic": 0.0},
+                "upper_accessories": {"mode": "mtoon_matte", "roughness": 0.78, "metallic": 0.0},
+                "upper_skin": {"mode": "mtoon_matte", "roughness": 0.90, "metallic": 0.0},
+                "lower_clothes": {"mode": "mtoon_matte", "roughness": 0.85, "metallic": 0.0},
+                "lower_accessories": {"mode": "mtoon_matte", "roughness": 0.78, "metallic": 0.0},
+                "lower_skin": {"mode": "mtoon_matte", "roughness": 0.90, "metallic": 0.0},
                 "accessories": {"mode": "mtoon_matte", "roughness": 0.78, "metallic": 0.0},
             },
             "part_overrides": {},
         }
+
+    @staticmethod
+    def _normalize_style_entry(cfg: Dict[str, Any]) -> Dict[str, Any]:
+        mode = str(cfg.get("mode") or "mtoon_matte").strip()
+        if mode not in ("mtoon_matte", "mtoon_gloss", "pbr_gloss"):
+            mode = "mtoon_matte"
+        try:
+            rough = max(0.04, min(1.0, round(float(cfg.get("roughness", 0.30)), 3)))
+        except (TypeError, ValueError):
+            rough = 0.30
+        try:
+            metal = max(0.0, min(1.0, round(float(cfg.get("metallic", 0.05)), 3)))
+        except (TypeError, ValueError):
+            metal = 0.05
+        return {"mode": mode, "roughness": rough, "metallic": metal}
+
+    @classmethod
+    def _normalize_material_styles_payload(cls, payload: Dict[str, Any], default_preset: str) -> Dict[str, Any]:
+        clean = cls._default_material_styles()
+        preset = str(payload.get("preset") or default_preset).strip()
+        if preset not in ("all_mtoon", "hybrid_pbr_clothes", "all_pbr", "custom"):
+            preset = "custom"
+        clean["preset"] = preset
+        in_groups = payload.get("groups")
+        if isinstance(in_groups, dict):
+            for grp, cfg in in_groups.items():
+                if not isinstance(cfg, dict):
+                    continue
+                clean["groups"][str(grp)] = cls._normalize_style_entry(cfg)
+            # Legacy compatibility: mirror upper_body/lower_body into *_clothes when split keys were omitted
+            if isinstance(in_groups.get("upper_body"), dict) and not isinstance(in_groups.get("upper_clothes"), dict):
+                clean["groups"]["upper_clothes"] = cls._normalize_style_entry(in_groups["upper_body"])
+            if isinstance(in_groups.get("lower_body"), dict) and not isinstance(in_groups.get("lower_clothes"), dict):
+                clean["groups"]["lower_clothes"] = cls._normalize_style_entry(in_groups["lower_body"])
+        if isinstance(payload.get("part_overrides"), dict):
+            clean["part_overrides"] = payload["part_overrides"]
+        return clean
 
     @classmethod
     def _load_material_styles(cls, pdir: Path) -> Dict[str, Any]:
@@ -1841,59 +1926,13 @@ class StudioHandler(BaseHTTPRequestHandler):
             loaded = json.loads(ms_path.read_text(encoding="utf-8"))
             if not isinstance(loaded, dict):
                 return base
-            preset = str(loaded.get("preset") or base["preset"]).strip()
-            if preset not in ("all_mtoon", "hybrid_pbr_clothes", "all_pbr", "custom"):
-                preset = "custom"
-            base["preset"] = preset
-            in_groups = loaded.get("groups")
-            if isinstance(in_groups, dict):
-                for grp, cfg in in_groups.items():
-                    if not isinstance(cfg, dict):
-                        continue
-                    mode = str(cfg.get("mode") or "mtoon_matte").strip()
-                    if mode not in ("mtoon_matte", "mtoon_gloss", "pbr_gloss"):
-                        mode = "mtoon_matte"
-                    try:
-                        rough = max(0.04, min(1.0, round(float(cfg.get("roughness", 0.30)), 3)))
-                    except (TypeError, ValueError):
-                        rough = 0.30
-                    try:
-                        metal = max(0.0, min(1.0, round(float(cfg.get("metallic", 0.05)), 3)))
-                    except (TypeError, ValueError):
-                        metal = 0.05
-                    base["groups"][str(grp)] = {"mode": mode, "roughness": rough, "metallic": metal}
-            if isinstance(loaded.get("part_overrides"), dict):
-                base["part_overrides"] = loaded["part_overrides"]
-            return base
+            return cls._normalize_material_styles_payload(loaded, default_preset=base["preset"])
         except Exception:
             return base
 
     @classmethod
     def _save_material_styles(cls, pdir: Path, payload: Dict[str, Any]) -> Dict[str, Any]:
-        clean = cls._default_material_styles()
-        preset = str(payload.get("preset") or "custom").strip()
-        if preset not in ("all_mtoon", "hybrid_pbr_clothes", "all_pbr", "custom"):
-            preset = "custom"
-        clean["preset"] = preset
-        in_groups = payload.get("groups")
-        if isinstance(in_groups, dict):
-            for grp, cfg in in_groups.items():
-                if not isinstance(cfg, dict):
-                    continue
-                mode = str(cfg.get("mode") or "mtoon_matte").strip()
-                if mode not in ("mtoon_matte", "mtoon_gloss", "pbr_gloss"):
-                    mode = "mtoon_matte"
-                try:
-                    rough = max(0.04, min(1.0, round(float(cfg.get("roughness", 0.30)), 3)))
-                except (TypeError, ValueError):
-                    rough = 0.30
-                try:
-                    metal = max(0.0, min(1.0, round(float(cfg.get("metallic", 0.05)), 3)))
-                except (TypeError, ValueError):
-                    metal = 0.05
-                clean["groups"][str(grp)] = {"mode": mode, "roughness": rough, "metallic": metal}
-        if isinstance(payload.get("part_overrides"), dict):
-            clean["part_overrides"] = payload["part_overrides"]
+        clean = cls._normalize_material_styles_payload(payload, default_preset="custom")
         clean["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
         ms_path = pdir / "work" / "material_styles.json"
@@ -2053,6 +2092,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             "groups": group_rows,
             "classified_blend_exists": (pdir / "work" / "parts_classified.blend").is_file(),
             "character_blend_exists": (pdir / "work" / "character.blend").is_file(),
+            "vrm_ready_blend_exists": (pdir / "work" / "character_vrm_ready.blend").is_file(),
             "preview_exists": preview_exists,
             "preview_stale": preview_stale,
             "textured_count": textured_count,
@@ -2501,6 +2541,207 @@ class StudioHandler(BaseHTTPRequestHandler):
         pdir = self.store.project_dir(project_id)
         clean = self._save_material_styles(pdir, body)
         self._send_json(HTTPStatus.OK, {"ok": True, "material_styles": clean})
+
+    def _run_reapply_on_blend(
+        self,
+        blend_path: Path,
+        ms_path: Path,
+        groups_json: Path,
+        textures_dir: Path,
+        out_vrm: Optional[Path] = None,
+        out_check_json: Optional[Path] = None,
+    ) -> subprocess.CompletedProcess[str]:
+        cmd = [
+            self.blender_bin,
+            "--background",
+            "--python",
+            str(REAPPLY_MATERIALS_SCRIPT),
+            "--",
+            "--blend",
+            str(blend_path),
+            "--material-styles-json",
+            str(ms_path),
+        ]
+        if groups_json.is_file():
+            cmd.extend(["--groups-json", str(groups_json)])
+        if textures_dir.is_dir():
+            cmd.extend(["--textures-dir", str(textures_dir)])
+        if out_vrm is not None:
+            cmd.extend(["--out-vrm", str(out_vrm)])
+        if out_check_json is not None:
+            cmd.extend(["--out-vrm-check-json", str(out_check_json)])
+        return subprocess.run(cmd, capture_output=True, text=True, check=False)
+
+    def _handle_reapply_materials(self, project_id: str) -> None:
+        body = self._parse_json_or_400()
+        if body is None:
+            return
+        loaded = self._load_proj_and_check_rev(project_id, body)
+        if loaded is None:
+            return
+        proj, expected_rev = loaded
+
+        req_target = str(body.get("target") or "auto").strip().lower()
+        if req_target not in ("auto", "character", "vrm", "both"):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"无效的 target 参数: {req_target!r}"})
+            return
+
+        pdir = self.store.project_dir(project_id)
+        if isinstance(body.get("material_styles"), dict):
+            styles = self._save_material_styles(pdir, body["material_styles"])
+        else:
+            styles = self._load_material_styles(pdir)
+        ms_path = pdir / "work" / "material_styles.json"
+        if not ms_path.is_file():
+            styles = self._save_material_styles(pdir, styles)
+
+        groups_json = pdir / "parts" / "groups.json"
+        textures_dir = pdir / "textures"
+        char_blend = pdir / "work" / "character.blend"
+        base_blend = pdir / "work" / "character_assembly_base.blend"
+        vrm_ready_blend = pdir / "work" / "character_vrm_ready.blend"
+        out_body_glb = pdir / "work" / "preview_body.glb"
+        out_head_glb = pdir / "work" / "preview_head.glb"
+        state_json = pdir / "work" / "proportion_state.json"
+        out_vrm = pdir / "exports" / "avatar_preview.vrm"
+        check_json = pdir / "work" / "vrm_preview_check.json"
+
+        targets: List[str] = []
+        if req_target == "character":
+            if not char_blend.is_file():
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "尚未找到 work/character.blend，请先组装角色模型。"})
+                return
+            targets.append("character")
+        elif req_target == "vrm":
+            if not vrm_ready_blend.is_file():
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "尚未找到 work/character_vrm_ready.blend，请先完成第 5 步绑骨物理。"})
+                return
+            targets.append("vrm")
+        else:
+            if char_blend.is_file():
+                targets.append("character")
+            if vrm_ready_blend.is_file():
+                targets.append("vrm")
+            if not targets:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": "尚未找到 work/character.blend 或 work/character_vrm_ready.blend，无法热更新材质。"},
+                )
+                return
+
+        updated_targets: List[str] = []
+        cur_rev = expected_rev
+        updated_proj = proj
+
+        if "character" in targets:
+            proc_c = self._run_reapply_on_blend(char_blend, ms_path, groups_json, textures_dir)
+            if proc_c.returncode != 0:
+                self._send_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    {"error": f"热更新 character.blend 材质失败 (exit {proc_c.returncode})", "detail": proc_c.stderr[-1200:]},
+                )
+                return
+            if base_blend.is_file():
+                proc_b = self._run_reapply_on_blend(base_blend, ms_path, groups_json, textures_dir)
+                if proc_b.returncode != 0:
+                    self._send_json(
+                        HTTPStatus.INTERNAL_SERVER_ERROR,
+                        {"error": f"热更新 character_assembly_base.blend 材质失败 (exit {proc_b.returncode})", "detail": proc_b.stderr[-1200:]},
+                    )
+                    return
+                cmd_exp = [
+                    self.blender_bin,
+                    "--background",
+                    "--python",
+                    str(APPLY_SCRIPT),
+                    "--",
+                    "export-preview",
+                    "--character-blend",
+                    str(char_blend),
+                    "--base-blend",
+                    str(base_blend),
+                    "--out-body-glb",
+                    str(out_body_glb),
+                    "--out-head-glb",
+                    str(out_head_glb),
+                    "--out-state-json",
+                    str(state_json),
+                ]
+                proc_exp = subprocess.run(cmd_exp, capture_output=True, text=True, check=False)
+                if proc_exp.returncode != 0:
+                    self._send_json(
+                        HTTPStatus.INTERNAL_SERVER_ERROR,
+                        {"error": f"刷新第 4 页预览 GLB 失败 (exit {proc_exp.returncode})", "detail": proc_exp.stderr[-1200:]},
+                    )
+                    return
+            updated_targets.append("character")
+            try:
+                updated_proj = self.store.register_asset(
+                    project_id,
+                    "work_character_blend",
+                    char_blend,
+                    source_meta={"stage": "materials_reapplied", "preset": styles.get("preset")},
+                    expected_revision=cur_rev,
+                )
+                cur_rev = int(updated_proj["revision"])
+            except RevisionConflictError as exc:
+                self._send_conflict_or_bad_request(project_id, exc)
+                return
+
+        if "vrm" in targets:
+            proc_v = self._run_reapply_on_blend(
+                vrm_ready_blend,
+                ms_path,
+                groups_json,
+                textures_dir,
+                out_vrm=out_vrm,
+                out_check_json=check_json,
+            )
+            if proc_v.returncode != 0:
+                self._send_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    {"error": f"无损热更新 VRM 材质失败 (exit {proc_v.returncode})", "detail": proc_v.stderr[-1200:]},
+                )
+                return
+            updated_targets.append("vrm")
+            try:
+                u1 = self.store.register_asset(
+                    project_id,
+                    "work_character_vrm_ready",
+                    vrm_ready_blend,
+                    source_meta={"stage": "materials_reapplied", "preset": styles.get("preset")},
+                    expected_revision=cur_rev,
+                )
+                updated_proj = self.store.register_asset(
+                    project_id,
+                    "export_avatar_preview",
+                    out_vrm,
+                    source_meta={"stage": "preview_vrm_materials_reapplied", "preset": styles.get("preset")},
+                    expected_revision=int(u1["revision"]),
+                )
+                cur_rev = int(updated_proj["revision"])
+            except RevisionConflictError as exc:
+                self._send_conflict_or_bad_request(project_id, exc)
+                return
+
+        new_assets = updated_proj.get("assets") or {}
+        new_groups = updated_proj.get("groups") or {}
+        prop_state = json.loads(state_json.read_text(encoding="utf-8")) if state_json.is_file() else {}
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "revision": updated_proj["revision"],
+                "updated_targets": updated_targets,
+                "material_styles": styles,
+                "proportion_state": prop_state,
+                "stage4_textures": self._build_stage4_textures_payload(
+                    pdir, project_id, new_assets, new_groups, updated_proj.get("jobs") or {}
+                ),
+                "stage56_vrm": self._build_stage56_payload(pdir, project_id, new_assets),
+                "files": self._build_files_payload(pdir, project_id, new_assets),
+            },
+        )
 
     def _handle_assemble_character(self, project_id: str) -> None:
         body = self._parse_json_or_400()

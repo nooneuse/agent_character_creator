@@ -20,8 +20,39 @@ const PHY_CATALOG = {
   swing_ribbons: { label: "丝带 / 配饰物理", color: 0xfab829 },
 };
 
+const MAT_CATALOG = {
+  head: { label: "头部 / 脸部", color: 0xf2b88f },
+  hair: { label: "头发", color: 0x5b72f2 },
+  upper_clothes: { label: "上半身衣着", color: 0xeb4d8c },
+  upper_accessories: { label: "上半身饰品", color: 0xf97316 },
+  upper_skin: { label: "上半身皮肤", color: 0xfca5a5 },
+  lower_clothes: { label: "下半身衣着", color: 0x33c7b8 },
+  lower_accessories: { label: "下半身饰品", color: 0xfacc15 },
+  lower_skin: { label: "下半身皮肤", color: 0xfdba74 },
+  accessories: { label: "独立大件配饰", color: 0xa855f7 },
+  unassigned: { label: "未归类", color: 0x9aa3b2 },
+};
+
 const CANONICAL_TEX = ["head", "hair", "upper_body", "lower_body", "accessories", "unassigned"];
+const CANONICAL_MAT = [
+  "head",
+  "hair",
+  "upper_clothes",
+  "upper_accessories",
+  "upper_skin",
+  "lower_clothes",
+  "lower_accessories",
+  "lower_skin",
+  "accessories",
+  "unassigned",
+];
 const CANONICAL_PHY = ["fixed", "swing_hair", "swing_skirt", "swing_tail", "swing_ribbons"];
+
+function defaultMaterialGroupForTexture(texGroup) {
+  if (texGroup === "upper_body") return "upper_clothes";
+  if (texGroup === "lower_body") return "lower_clothes";
+  return texGroup || "unassigned";
+}
 const FALLBACK_PALETTE = [
   0x5b5fe0, 0xec4899, 0x10b981, 0xf59e0b, 0x06b6d4, 0x8b5cf6,
   0xf97316, 0x84cc16, 0x3b82f6, 0xef4444, 0x14b8a6, 0xa855f7,
@@ -38,7 +69,7 @@ function readFileAsBase64(file) {
 }
 
 function colorForGroup(dim, key, dynamicMap) {
-  const catalog = dim === "texture" ? TEX_CATALOG : PHY_CATALOG;
+  const catalog = dim === "texture" ? TEX_CATALOG : dim === "material" ? MAT_CATALOG : PHY_CATALOG;
   if (catalog[key]) return catalog[key].color;
   if (!key) return 0x9aa3b2;
   if (!dynamicMap.has(key)) {
@@ -92,53 +123,67 @@ function classifyPartHeuristic(rec, hasBodyMeshes) {
 
   if (rec.source === "head") {
     if (/(face|skin|head|eye|iris|lash|brow|mouth|lip|nose|tooth|teeth|tongue)/.test(low)) {
-      return { texGroup: "head", phyGroup: "fixed" };
+      return { texGroup: "head", matGroup: "head", phyGroup: "fixed" };
     }
     if (/(hairpin|ribbon|bow|ornament|star|clip|accessory)/.test(low)) {
       const tg = hasBodyMeshes ? "hair" : "accessories";
       const pg = relY < 0.45 && /ribbon|dangle/.test(low) ? "swing_ribbons" : "fixed";
-      return { texGroup: tg, phyGroup: pg };
+      return { texGroup: tg, matGroup: tg === "hair" ? "upper_accessories" : "accessories", phyGroup: pg };
     }
     if (/(ear|bun|ahoge|bang|fringe)/.test(low)) {
       const pg = relY < 0.42 && relZ < 0.65 ? "swing_hair" : "fixed";
-      return { texGroup: "hair", phyGroup: pg };
+      return { texGroup: "hair", matGroup: "hair", phyGroup: pg };
     }
     if (relY < 0.48) {
-      return { texGroup: "hair", phyGroup: "swing_hair" };
+      return { texGroup: "hair", matGroup: "hair", phyGroup: "swing_hair" };
     }
     if (relY >= 0.58 && relY <= 0.86 && absX < 0.34 && relZ > 0.52) {
-      return { texGroup: "head", phyGroup: "fixed" };
+      return { texGroup: "head", matGroup: "head", phyGroup: "fixed" };
     }
-    return { texGroup: "hair", phyGroup: "fixed" };
+    return { texGroup: "hair", matGroup: "hair", phyGroup: "fixed" };
   }
 
   if (rec.source === "body") {
-    if (/tail/.test(low)) return { texGroup: "accessories", phyGroup: "swing_tail" };
+    if (/tail/.test(low)) return { texGroup: "accessories", matGroup: "accessories", phyGroup: "swing_tail" };
     if (/(ribbon|bow|chain|charm|wing|backpack)/.test(low)) {
       return {
         texGroup: "accessories",
+        matGroup: "accessories",
         phyGroup: /ribbon|chain|charm/.test(low) ? "swing_ribbons" : "fixed",
       };
     }
-    if (/skirt|dress/.test(low)) return { texGroup: "lower_body", phyGroup: "swing_skirt" };
-    if (/(shoe|boot|loafer|sock|stocking|leg|thigh|foot|feet|pant|short)/.test(low)) {
-      return { texGroup: "lower_body", phyGroup: "fixed" };
+    if (/skirt|dress/.test(low)) return { texGroup: "lower_body", matGroup: "lower_clothes", phyGroup: "swing_skirt" };
+    if (/(garter|anklet|buckle|belt)/.test(low)) return { texGroup: "lower_body", matGroup: "lower_accessories", phyGroup: "fixed" };
+    if (/(thigh|calf|shin|knee)/.test(low)) return { texGroup: "lower_body", matGroup: "lower_skin", phyGroup: "fixed" };
+    if (/(shoe|boot|loafer|sock|stocking|leg|foot|feet|pant|short)/.test(low)) {
+      return { texGroup: "lower_body", matGroup: "lower_clothes", phyGroup: "fixed" };
     }
-    if (/(shirt|coat|cardigan|sweater|collar|sleeve|arm|hand|neck|torso|jacket|hoodie)/.test(low)) {
-      return { texGroup: "upper_body", phyGroup: "fixed" };
+    if (/(neck|clavicle|shoulder|hand|palm|finger|wrist|arm)/.test(low) && !/sleeve/.test(low)) {
+      return { texGroup: "upper_body", matGroup: "upper_skin", phyGroup: "fixed" };
     }
-    if (relZ < 0.30 && relY < 0.52) return { texGroup: "accessories", phyGroup: "swing_tail" };
-    if (relY < 0.36) return { texGroup: "lower_body", phyGroup: "fixed" };
+    if (/(brooch|button|badge|pin|tie|collar_ornament)/.test(low)) {
+      return { texGroup: "upper_body", matGroup: "upper_accessories", phyGroup: "fixed" };
+    }
+    if (/(shirt|coat|cardigan|sweater|collar|sleeve|torso|jacket|hoodie)/.test(low)) {
+      return { texGroup: "upper_body", matGroup: "upper_clothes", phyGroup: "fixed" };
+    }
+    if (relZ < 0.30 && relY < 0.52) return { texGroup: "accessories", matGroup: "accessories", phyGroup: "swing_tail" };
+    if (relY < 0.36) return { texGroup: "lower_body", matGroup: "lower_clothes", phyGroup: "fixed" };
     if (relY < 0.58) {
-      return { texGroup: "lower_body", phyGroup: relZ < 0.68 ? "swing_skirt" : "fixed" };
+      return { texGroup: "lower_body", matGroup: "lower_clothes", phyGroup: relZ < 0.68 ? "swing_skirt" : "fixed" };
     }
-    return { texGroup: "upper_body", phyGroup: "fixed" };
+    return { texGroup: "upper_body", matGroup: "upper_clothes", phyGroup: "fixed" };
   }
 
-  return { texGroup: rec.texGroup || "unassigned", phyGroup: rec.phyGroup || "fixed" };
+  const tg = rec.texGroup || "unassigned";
+  return {
+    texGroup: tg,
+    matGroup: rec.matGroup || defaultMaterialGroupForTexture(tg),
+    phyGroup: rec.phyGroup || "fixed",
+  };
 }
 
-export function createGroupsController({ getRevision, onMutated, openSettings, onViewPrefsChanged }) {
+export function createGroupsController({ getRevision, onMutated, openSettings, onViewPrefsChanged, onGroupsUpdated }) {
   const stageContainer = document.getElementById("grpStageContainer");
   const loadingBanner = document.getElementById("grpLoadingBanner");
   const errorBanner = document.getElementById("grpErrorBanner");
@@ -198,6 +243,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   const clearSelBtn = document.getElementById("grpClearSelBtn");
   const partTexSelect = document.getElementById("grpPartTexSelect");
   const partPhySelect = document.getElementById("grpPartPhySelect");
+  const partMatSelect = document.getElementById("grpPartMatSelect");
   const nudgeBadge = document.getElementById("grpNudgeBadge");
   const nudgeX = document.getElementById("grpNudgeX");
   const nudgeY = document.getElementById("grpNudgeY");
@@ -236,11 +282,12 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   let projectId = null;
   let projectData = null;
   let projectFiles = {};
-  let rawGroups = { texture_groups: {}, physics_groups: {} };
+  let rawGroups = { texture_groups: {}, material_groups: {}, physics_groups: {} };
   let partMap = new Map();
   let selectedPartKeys = new Set();
-  let statsDimension = "texture"; // "texture" | "physics"
+  let statsDimension = "texture"; // "texture" | "material" | "physics"
   let hiddenTexGroups = new Set();
+  let hiddenMatGroups = new Set();
   let hiddenPhyGroups = new Set();
   let partNudges = new Map(); // partKey -> [dx, dy, dz] in glTF meters
   let modelYawDeg = -90;
@@ -430,12 +477,17 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   }
 
   function getGroupKeys(dim) {
-    const base = dim === "texture" ? [...CANONICAL_TEX] : [...CANONICAL_PHY];
+    const base = dim === "texture" ? [...CANONICAL_TEX] : dim === "material" ? [...CANONICAL_MAT] : [...CANONICAL_PHY];
     const keys = new Set(base);
-    const src = dim === "texture" ? rawGroups.texture_groups || {} : rawGroups.physics_groups || {};
+    const src =
+      dim === "texture"
+        ? rawGroups.texture_groups || {}
+        : dim === "material"
+        ? rawGroups.material_groups || {}
+        : rawGroups.physics_groups || {};
     Object.keys(src).forEach((k) => keys.add(k));
     partMap.forEach((rec) => {
-      const k = dim === "texture" ? rec.texGroup : rec.phyGroup;
+      const k = dim === "texture" ? rec.texGroup : dim === "material" ? rec.matGroup : rec.phyGroup;
       if (k) keys.add(k);
     });
     return Array.from(keys);
@@ -444,18 +496,23 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   function rebuildPartMapFromGroups() {
     partMap.clear();
     const texByPart = new Map();
+    const matByPart = new Map();
     const phyByPart = new Map();
     Object.entries(rawGroups.texture_groups || {}).forEach(([gname, gmeta]) => {
       (gmeta?.parts || []).forEach((p) => texByPart.set(p, gname));
+    });
+    Object.entries(rawGroups.material_groups || {}).forEach(([gname, gmeta]) => {
+      (gmeta?.parts || []).forEach((p) => matByPart.set(p, gname));
     });
     Object.entries(rawGroups.physics_groups || {}).forEach(([gname, gmeta]) => {
       (gmeta?.parts || []).forEach((p) => phyByPart.set(p, gname));
     });
 
-    const allKeys = new Set([...texByPart.keys(), ...phyByPart.keys()]);
+    const allKeys = new Set([...texByPart.keys(), ...matByPart.keys(), ...phyByPart.keys()]);
     Array.from(allKeys)
       .sort()
       .forEach((key) => {
+        const tg = texByPart.get(key) || "unassigned";
         partMap.set(key, {
           key,
           source: key.startsWith("head__") ? "head" : key.startsWith("body__") ? "body" : "other",
@@ -464,7 +521,8 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
           colorMaterial: null,
           tris: 0,
           bboxNorm: null,
-          texGroup: texByPart.get(key) || "unassigned",
+          texGroup: tg,
+          matGroup: matByPart.get(key) || defaultMaterialGroupForTexture(tg),
           phyGroup: phyByPart.get(key) || "fixed",
         });
       });
@@ -472,6 +530,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
 
   function populateDropdowns() {
     const texKeys = getGroupKeys("texture");
+    const matKeys = getGroupKeys("material");
     const phyKeys = getGroupKeys("physics");
 
     const buildOpts = (selectEl, keys, catalog) => {
@@ -485,6 +544,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       });
     };
     buildOpts(partTexSelect, texKeys, TEX_CATALOG);
+    buildOpts(partMatSelect, matKeys, MAT_CATALOG);
     buildOpts(partPhySelect, phyKeys, PHY_CATALOG);
 
     if (groupFilterSelect) {
@@ -494,6 +554,12 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
         const opt = document.createElement("option");
         opt.value = `tex:${k}`;
         opt.textContent = `纹理: ${k}`;
+        groupFilterSelect.appendChild(opt);
+      });
+      matKeys.forEach((k) => {
+        const opt = document.createElement("option");
+        opt.value = `mat:${k}`;
+        opt.textContent = `材质: ${k}`;
         groupFilterSelect.appendChild(opt);
       });
       phyKeys.forEach((k) => {
@@ -513,8 +579,10 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
     let headTris = 0;
     let bodyTris = 0;
     const texStats = new Map();
+    const matStats = new Map();
     const phyStats = new Map();
     CANONICAL_TEX.forEach((k) => texStats.set(k, { key: k, count: 0, tris: 0, hasHead: false, hasBody: false }));
+    CANONICAL_MAT.forEach((k) => matStats.set(k, { key: k, count: 0, tris: 0, hasHead: false, hasBody: false }));
     CANONICAL_PHY.forEach((k) => phyStats.set(k, { key: k, count: 0, tris: 0, hasHead: false, hasBody: false }));
 
     partMap.forEach((rec) => {
@@ -531,6 +599,16 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       ts.tris += tris;
       if (rec.source === "head") ts.hasHead = true;
       if (rec.source === "body") ts.hasBody = true;
+
+      const mg = rec.matGroup || defaultMaterialGroupForTexture(rec.texGroup);
+      if (!matStats.has(mg)) {
+        matStats.set(mg, { key: mg, count: 0, tris: 0, hasHead: false, hasBody: false });
+      }
+      const ms = matStats.get(mg);
+      ms.count += 1;
+      ms.tris += tris;
+      if (rec.source === "head") ms.hasHead = true;
+      if (rec.source === "body") ms.hasBody = true;
 
       if (!phyStats.has(rec.phyGroup)) {
         phyStats.set(rec.phyGroup, { key: rec.phyGroup, count: 0, tris: 0, hasHead: false, hasBody: false });
@@ -556,11 +634,11 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       warnings.push(`尚有 ${unassignedCount} 个零件处于未归类 (unassigned)，可点右上角「⚡ 自动预分组」快速初始化。`);
     }
 
-    return { totalTris, headTris, bodyTris, texStats, phyStats, warnings };
+    return { totalTris, headTris, bodyTris, texStats, matStats, phyStats, warnings };
   }
 
   function renderStatsPanel() {
-    const { totalTris, headTris, bodyTris, texStats, phyStats, warnings } = computeStatsAndWarnings();
+    const { totalTris, headTris, bodyTris, texStats, matStats, phyStats, warnings } = computeStatsAndWarnings();
     if (countsSummary) {
       countsSummary.innerHTML =
         `<div>零件总数：<strong>${partMap.size}</strong> · 总三角面：<strong>${totalTris.toLocaleString()}</strong></div>` +
@@ -577,16 +655,18 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
     }
     if (!statsList) return;
     statsList.innerHTML = "";
-    const map = statsDimension === "texture" ? texStats : phyStats;
-    const hiddenSet = statsDimension === "texture" ? hiddenTexGroups : hiddenPhyGroups;
-    const catalog = statsDimension === "texture" ? TEX_CATALOG : PHY_CATALOG;
+    const map = statsDimension === "texture" ? texStats : statsDimension === "material" ? matStats : phyStats;
+    const hiddenSet =
+      statsDimension === "texture" ? hiddenTexGroups : statsDimension === "material" ? hiddenMatGroups : hiddenPhyGroups;
+    const catalog = statsDimension === "texture" ? TEX_CATALOG : statsDimension === "material" ? MAT_CATALOG : PHY_CATALOG;
+    const prefix = statsDimension === "texture" ? "tex" : statsDimension === "material" ? "mat" : "phy";
     const dynMap = new Map();
     const curFilter = groupFilterSelect?.value || "all";
 
     Array.from(map.values()).forEach((st) => {
       if (st.count === 0 && !catalog[st.key]) return;
       const isHidden = hiddenSet.has(st.key);
-      const filterVal = `${statsDimension === "texture" ? "tex" : "phy"}:${st.key}`;
+      const filterVal = `${prefix}:${st.key}`;
       const row = document.createElement("div");
       row.className = `grp-stat-row${isHidden ? " is-hidden" : ""}${curFilter === filterVal ? " active-filter" : ""}`;
 
@@ -645,13 +725,17 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
 
     partMap.forEach((rec) => {
       if (!rec.mesh) return;
-      const hidden = hiddenTexGroups.has(rec.texGroup) || hiddenPhyGroups.has(rec.phyGroup);
+      const mg = rec.matGroup || defaultMaterialGroupForTexture(rec.texGroup);
+      const hidden =
+        hiddenTexGroups.has(rec.texGroup) || hiddenMatGroups.has(mg) || hiddenPhyGroups.has(rec.phyGroup);
       rec.mesh.visible = !hidden;
 
       const isSelected = selectedPartKeys.has(rec.key);
       let dimOut = false;
       if (isolate && anchorRec) {
+        const anchorMg = anchorRec.matGroup || defaultMaterialGroupForTexture(anchorRec.texGroup);
         if (mode === "physics") dimOut = rec.phyGroup !== anchorRec.phyGroup;
+        else if (mode === "material") dimOut = mg !== anchorMg;
         else if (mode === "texture") dimOut = rec.texGroup !== anchorRec.texGroup;
         else dimOut = !isSelected;
       }
@@ -661,8 +745,9 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
         setMatSelectionVisual(rec.origMaterial, isSelected, dimOut);
       } else if (rec.colorMaterial) {
         rec.mesh.material = rec.colorMaterial;
-        const gkey = mode === "texture" ? rec.texGroup : mode === "physics" ? rec.phyGroup : rec.key;
-        const hex = colorForGroup(mode === "physics" ? "physics" : "texture", gkey, dynMap);
+        const gkey = mode === "texture" ? rec.texGroup : mode === "material" ? mg : mode === "physics" ? rec.phyGroup : rec.key;
+        const dim = mode === "physics" ? "physics" : mode === "material" ? "material" : "texture";
+        const hex = colorForGroup(dim, gkey, dynMap);
         rec.colorMaterial.color.setHex(hex);
         setMatSelectionVisual(rec.colorMaterial, isSelected, dimOut);
       }
@@ -686,13 +771,18 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
         activePartName.textContent = rec.key;
         activePartMeta.textContent = `${rec.source === "head" ? "头" : "身"} · ${rec.tris.toLocaleString()}面`;
         partTexSelect.value = rec.texGroup;
+        if (partMatSelect) partMatSelect.value = rec.matGroup || defaultMaterialGroupForTexture(rec.texGroup);
         partPhySelect.value = rec.phyGroup;
       } else {
         activePartName.textContent = `已多选 ${recs.length} 个零件`;
         activePartMeta.textContent = `合计 ${sumTris.toLocaleString()} 面`;
         const texSet = new Set(recs.map((r) => r.texGroup));
+        const matSet = new Set(recs.map((r) => r.matGroup || defaultMaterialGroupForTexture(r.texGroup)));
         const phySet = new Set(recs.map((r) => r.phyGroup));
         if (texSet.size === 1) partTexSelect.value = recs[0].texGroup;
+        if (partMatSelect && matSet.size === 1) {
+          partMatSelect.value = recs[0].matGroup || defaultMaterialGroupForTexture(recs[0].texGroup);
+        }
         if (phySet.size === 1) partPhySelect.value = recs[0].phyGroup;
       }
     }
@@ -714,6 +804,9 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
     return Array.from(partMap.values()).filter((rec) => {
       if (q && !rec.key.toLowerCase().includes(q)) return false;
       if (gf.startsWith("tex:") && rec.texGroup !== gf.slice(4)) return false;
+      if (gf.startsWith("mat:") && (rec.matGroup || defaultMaterialGroupForTexture(rec.texGroup)) !== gf.slice(4)) {
+        return false;
+      }
       if (gf.startsWith("phy:") && rec.phyGroup !== gf.slice(4)) return false;
       return true;
     });
@@ -748,9 +841,12 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
 
       const chips = document.createElement("div");
       chips.className = "grp-chips";
+      const mg = rec.matGroup || defaultMaterialGroupForTexture(rec.texGroup);
+      const matChip = mg !== rec.texGroup ? `<span class="grp-chip">材:${mg}</span>` : "";
       chips.innerHTML =
         `<span class="grp-chip">${rec.tris}面</span>` +
         `<span class="grp-chip">${rec.texGroup}</span>` +
+        matChip +
         `<span class="grp-chip">${rec.phyGroup}</span>`;
 
       row.appendChild(cb);
@@ -835,6 +931,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
           tris,
           bboxNorm,
           texGroup: "unassigned",
+          matGroup: "unassigned",
           phyGroup: "fixed",
         });
       } else {
@@ -998,9 +1095,13 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
 
   function buildGroupsPayloadFromPartMap() {
     const nextTex = {};
+    const nextMat = {};
     const nextPhy = {};
     Object.entries(rawGroups.texture_groups || {}).forEach(([k, meta]) => {
       nextTex[k] = { ...(meta || {}), parts: [], part_count: 0 };
+    });
+    Object.entries(rawGroups.material_groups || {}).forEach(([k, meta]) => {
+      nextMat[k] = { ...(meta || {}), parts: [], part_count: 0 };
     });
     Object.entries(rawGroups.physics_groups || {}).forEach(([k, meta]) => {
       nextPhy[k] = { ...(meta || {}), parts: [], part_count: 0 };
@@ -1009,6 +1110,11 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       if (!nextTex[rec.texGroup]) nextTex[rec.texGroup] = { parts: [], part_count: 0 };
       nextTex[rec.texGroup].parts.push(rec.key);
       nextTex[rec.texGroup].part_count = nextTex[rec.texGroup].parts.length;
+
+      const mg = rec.matGroup || defaultMaterialGroupForTexture(rec.texGroup);
+      if (!nextMat[mg]) nextMat[mg] = { parts: [], part_count: 0 };
+      nextMat[mg].parts.push(rec.key);
+      nextMat[mg].part_count = nextMat[mg].parts.length;
 
       if (!nextPhy[rec.phyGroup]) nextPhy[rec.phyGroup] = { parts: [], part_count: 0 };
       nextPhy[rec.phyGroup].parts.push(rec.key);
@@ -1019,7 +1125,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       const clean = sanitizeNudgeVec(vec);
       if (clean) nudgesObj[k] = clean;
     });
-    return { texture_groups: nextTex, physics_groups: nextPhy, part_nudges: nudgesObj };
+    return { texture_groups: nextTex, material_groups: nextMat, physics_groups: nextPhy, part_nudges: nudgesObj };
   }
 
   function buildSegmentPayload(confirmed) {
@@ -1116,6 +1222,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   isolateToggle?.addEventListener("change", applyMeshColors);
   showAllBtn?.addEventListener("click", () => {
     hiddenTexGroups.clear();
+    hiddenMatGroups.clear();
     hiddenPhyGroups.clear();
     applyMeshColors();
     renderStatsPanel();
@@ -1139,7 +1246,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   // Stats & Auto-pregroup / Agent Task Bundle listeners
   dimBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      statsDimension = btn.dataset.dim === "physics" ? "physics" : "texture";
+      statsDimension = ["texture", "material", "physics"].includes(btn.dataset.dim) ? btn.dataset.dim : "texture";
       dimBtns.forEach((b) => b.classList.toggle("active", b.dataset.dim === statsDimension));
       renderStatsPanel();
     });
@@ -1170,6 +1277,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       partMap.forEach((rec) => {
         const next = classifyPartHeuristic(rec, hasBodyMeshes);
         rec.texGroup = next.texGroup;
+        rec.matGroup = next.matGroup || defaultMaterialGroupForTexture(next.texGroup);
         rec.phyGroup = next.phyGroup;
         count += 1;
       });
@@ -1233,24 +1341,31 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       projectData = out;
       projectFiles = out.files || projectFiles;
-      rawGroups = out.groups || { texture_groups: {}, physics_groups: {} };
+      rawGroups = out.groups || { texture_groups: {}, material_groups: {}, physics_groups: {} };
       onMutated(out.project.revision, false);
 
       const texByPart = new Map();
+      const matByPart = new Map();
       const phyByPart = new Map();
       Object.entries(rawGroups.texture_groups || {}).forEach(([gname, gmeta]) => {
         (gmeta?.parts || []).forEach((p) => texByPart.set(p, gname));
+      });
+      Object.entries(rawGroups.material_groups || {}).forEach(([gname, gmeta]) => {
+        (gmeta?.parts || []).forEach((p) => matByPart.set(p, gname));
       });
       Object.entries(rawGroups.physics_groups || {}).forEach(([gname, gmeta]) => {
         (gmeta?.parts || []).forEach((p) => phyByPart.set(p, gname));
       });
 
       partMap.forEach((rec) => {
-        rec.texGroup = texByPart.get(rec.key) || "unassigned";
+        const tg = texByPart.get(rec.key) || "unassigned";
+        rec.texGroup = tg;
+        rec.matGroup = matByPart.get(rec.key) || defaultMaterialGroupForTexture(tg);
         rec.phyGroup = phyByPart.get(rec.key) || "fixed";
       });
-      new Set([...texByPart.keys(), ...phyByPart.keys()]).forEach((key) => {
+      new Set([...texByPart.keys(), ...matByPart.keys(), ...phyByPart.keys()]).forEach((key) => {
         if (!partMap.has(key)) {
+          const tg = texByPart.get(key) || "unassigned";
           partMap.set(key, {
             key,
             source: key.startsWith("head__") ? "head" : key.startsWith("body__") ? "body" : "other",
@@ -1259,7 +1374,8 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
             colorMaterial: null,
             tris: 0,
             bboxNorm: null,
-            texGroup: texByPart.get(key) || "unassigned",
+            texGroup: tg,
+            matGroup: matByPart.get(key) || defaultMaterialGroupForTexture(tg),
             phyGroup: phyByPart.get(key) || "fixed",
           });
         }
@@ -1278,6 +1394,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       }
       saveStatus.textContent = `已从 parts/groups.json 同步最新分组 (rev ${out.project.revision})`;
       saveStatus.className = "save-status ok";
+      onGroupsUpdated?.(rawGroups);
     } catch (err) {
       saveStatus.textContent = `刷新失败：${err.message || err}`;
       saveStatus.className = "save-status err";
@@ -1300,9 +1417,24 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   });
 
   partTexSelect?.addEventListener("change", () => {
+    const nextTex = partTexSelect.value;
     selectedPartKeys.forEach((k) => {
       const rec = partMap.get(k);
-      if (rec) rec.texGroup = partTexSelect.value;
+      if (rec) {
+        const prevDefaultMat = defaultMaterialGroupForTexture(rec.texGroup);
+        rec.texGroup = nextTex;
+        if (!rec.matGroup || rec.matGroup === prevDefaultMat) {
+          rec.matGroup = defaultMaterialGroupForTexture(nextTex);
+        }
+      }
+    });
+    syncSelectionUI(false);
+  });
+
+  partMatSelect?.addEventListener("change", () => {
+    selectedPartKeys.forEach((k) => {
+      const rec = partMap.get(k);
+      if (rec) rec.matGroup = partMatSelect.value;
     });
     applyMeshColors();
     renderStatsPanel();
@@ -1497,6 +1629,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       saveStatus.textContent = `已保存到 parts/groups.json (rev ${out.revision})`;
       saveStatus.className = "save-status ok";
       onMutated(out.revision, false);
+      onGroupsUpdated?.(rawGroups);
     } catch (err) {
       saveStatus.textContent = `保存失败：${err.message || err}`;
       saveStatus.className = "save-status err";
@@ -1531,6 +1664,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       saveStatus.textContent = `已导出 ${(out.exported || []).length} 个纹理组 GLB 并保存 work/parts_classified.blend (rev ${out.revision})${warnSuffix}`;
       saveStatus.className = out.warnings?.length ? "save-status" : "save-status ok";
       onMutated(out.revision, false);
+      onGroupsUpdated?.(rawGroups);
     } catch (err) {
       saveStatus.textContent = `导出失败：${err.message || err}`;
       saveStatus.className = "save-status err";
@@ -1554,6 +1688,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       loadedSig = null;
       selectedPartKeys.clear();
       hiddenTexGroups.clear();
+      hiddenMatGroups.clear();
       hiddenPhyGroups.clear();
       saveStatus.textContent = "";
       acquireStatus.textContent = "";

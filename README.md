@@ -8,7 +8,7 @@
 
 - **七标签页 Web Studio 工作流**：浏览器内贯通 `1. 参考图`、`2. 选模与API`、`3. 分件分组`、`4. 贴图与比例`、`5. 绑骨物理`、`6. 表情制作`、`7. 验收发布`，支持直接新建项目、本地资产上传、分步 Agent 一键复制规范与可视化进度追踪。
 - **统一设置中心与多通道生图 / 建模 API**：顶部右上角「设置」弹窗管理 `Gemini`（生图/修图）、`Tripo 国内站` / `Tripo 国际站`（生图与 3D 多视图建模）与 `TokenHub` 密钥文件路径或环境变量（持久化至已忽略的 `local/config.json`，后端不回传明文密钥）；各阶段支持在官方 API、网页端 4 选 1 省积分模式与本地手动上传间自由混搭，默认沿用 `confirmed=false` Dry-Run 预检与 `revision` 乐观锁。
-- **分件材质混搭与 12 轴比例微调**：第 4 页支持 `hair` / `head` / `upper_body` / `lower_body` / `accessories` 分组配置 `MToon × glTF PBR` 混搭风格（保留高光金属/配饰质感）、12 轴头身比例实时调节与 Agent 头颈接缝检查修复。
+- **三维度解耦分组、材质混搭与无损热更新**：第 3 页支持 **5 纹理组 × 9 材质组 × 5 物理组** 解耦划分（不增加 Smart UV / 4K 重贴图积分，上下半身分别细分为 `衣着` / `饰品` / `皮肤`）；第 4 页支持 `MToon × glTF PBR` 分组混搭与 12 轴头身比例微调；第 4/7 页支持 **`blender/reapply_materials.py` 一键无损材质热更新**，改材质混搭后直接写回已绑骨/已做表情的 VRM 并自动恢复原版 4K PBR 贴图，**免重做第 5~6 步**。
 - **VRM 1.0 绑骨物理、VRMA 动作与表情精修**：第 5~6 页支持独立触发绑骨权重与 SpringBone 配置、上传 `.vrma` 外部动作文件、开启透视级 **「显示物理骨架与碰撞体」** 叠加层、多角度面部特写镜头（`head` / `head_up` / `head_left` / `head_right`）以及 `blender/fix_eye_sclera.py` + `blender/fix_eyelid_curtain.py`（3/4 凹陷眼白平滑、`28×16` 不透明眼皮帘、`28×4` 随动双眼皮褶皱与 `happy` 内眼角收口精修）；第 7 页支持完整 VRM 1.0 Meta 授权（含 `otherLicenseUrl` 与 `thirdPartyLicenses`）正式导出与自检。
 - **七阶段模块化 Agent Skills**：`.agents/skills/` 完整沉淀正交参考图、多视角 3D 候选、分件双分组、Smart UV + 4K MToon×PBR 贴图组装、VRM 1.0 绑骨与 SpringBone、13 表情 Shape Keys + 眼睑精修以及正式打包发布全流程。
 - **洁净室单仓多许可**：主套件采用 `Apache-2.0`，独立 Blender 子进程脚本采用 `GPL-3.0-or-later`，内置标准 VRM 1.0 权重素体采用 `CC0-1.0`，展廊示范角色遵守各自 VRM Meta 授权。
@@ -20,7 +20,7 @@ agent_character_creator/
 ├── server/          # 本地核心服务：项目状态、设置中心、Gemini/Tripo/TokenHub 适配与 Web API (Apache-2.0)
 ├── web/             # 7 标签页本地 Web Studio 前端：参考图/选模/分件/贴图比例/绑骨物理/表情/验收发布 (Apache-2.0)
 ├── .agents/skills/  # Codex 与 Antigravity 共享 7 阶段工作流技能 (Apache-2.0)
-├── blender/         # 独立 Blender Python 子进程处理脚本，含眼白/眼皮帘精修与 VRM 导出 (GPL-3.0-or-later)
+├── blender/         # 独立 Blender Python 子进程处理脚本，含眼白/眼皮帘精修、无损材质热更新与 VRM 导出 (GPL-3.0-or-later)
 ├── assets/donor/    # 基于 MPFB2/MakeHuman 独立制作的 CC0 权重素体 (CC0-1.0)
 ├── gallery/         # 示范角色作品展廊（含 Gemini Chan 与 Gemini Chan Sweater，各自遵循 VRM Meta 许可）
 ├── mcp/             # stdio MCP 接入说明与配置约定 (Apache-2.0)

@@ -193,6 +193,7 @@ class ProjectStore:
         physics_groups: Dict[str, Any],
         expected_revision: Optional[int] = None,
         part_nudges: Optional[Dict[str, Any]] = None,
+        material_groups: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         data = self.get_project(project_id)
         self._assert_revision(data, expected_revision)
@@ -202,10 +203,18 @@ class ProjectStore:
         else:
             cleaned_nudges = self._sanitize_part_nudges(part_nudges)
 
+        if material_groups is None:
+            existing_mat_groups = (data.get("groups") or {}).get("material_groups")
+            resolved_mat_groups = existing_mat_groups if isinstance(existing_mat_groups, dict) else None
+        else:
+            resolved_mat_groups = material_groups if isinstance(material_groups, dict) else {}
+
         groups_payload: Dict[str, Any] = {
             "texture_groups": texture_groups,
             "physics_groups": physics_groups,
         }
+        if resolved_mat_groups:
+            groups_payload["material_groups"] = resolved_mat_groups
         if cleaned_nudges:
             groups_payload["part_nudges"] = cleaned_nudges
 

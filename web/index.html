@@ -312,6 +312,7 @@
         </select>
         <select id="grpColorMode" style="max-width:165px;">
           <option value="texture">按纹理组着色</option>
+          <option value="material">按材质组着色</option>
           <option value="physics">按物理组着色</option>
           <option value="textured">原始贴图对照</option>
           <option value="random">按零件随机着色</option>
@@ -452,6 +453,7 @@
         </div>
         <div class="btn-group" role="group" aria-label="统计分组维度" style="width:100%; margin:8px 0 6px;">
           <button class="grp-dim-btn active" data-dim="texture" type="button" style="flex:1;">纹理组统计</button>
+          <button class="grp-dim-btn" data-dim="material" type="button" style="flex:1;">材质组统计</button>
           <button class="grp-dim-btn" data-dim="physics" type="button" style="flex:1;">物理组统计</button>
         </div>
         <div id="grpStatsList" class="grp-stats-list"></div>
@@ -478,6 +480,10 @@
               <select id="grpPartPhySelect"></select>
             </label>
           </div>
+          <label class="release-field" style="margin-top:6px;">
+            材质组 (Material · 决定 MToon × PBR 混搭，0 额外贴图积分)
+            <select id="grpPartMatSelect"></select>
+          </label>
           <details id="grpNudgeDetails" class="grp-details" style="margin-top:8px; padding-top:6px; border-top:1px dashed var(--border);">
             <summary class="grp-details-summary" style="font-size:12px;">
               <span>📐 零件位置微调 (修复悬空饰品)</span>
@@ -827,14 +833,15 @@
         <div class="card-title">③ 材质风格混搭 (MToon × PBR)</div>
         <div class="preset-chips-row" style="margin-bottom:8px;">
           <button class="mat-preset-btn ghost-btn small-btn" data-preset="all_mtoon" type="button">全员卡通 MToon</button>
-          <button class="mat-preset-btn secondary-btn small-btn" data-preset="hybrid_pbr_clothes" type="button">脸/发卡通 + 衣物/饰品 PBR 亮光</button>
+          <button class="mat-preset-btn secondary-btn small-btn" data-preset="hybrid_pbr_clothes" type="button">脸/发/皮肤卡通 + 衣着/饰品 PBR 亮光</button>
           <button class="mat-preset-btn ghost-btn small-btn" data-preset="all_pbr" type="button">全员 PBR 亮光</button>
         </div>
         <div id="matStyleList" class="mat-style-list"></div>
         <div class="actions-row-tight" style="margin-top:8px;">
           <button id="matSaveStylesBtn" type="button" class="secondary-btn">仅保存材质配置</button>
-          <button id="matApplyMaterialsBtn" type="button" class="primary-btn" style="margin-top:0;">应用材质到 character.blend</button>
+          <button id="matApplyMaterialsBtn" type="button" class="primary-btn" style="margin-top:0;">热更新材质到 character.blend</button>
         </div>
+        <button id="matHotSwapVrmBtn" type="button" class="secondary-btn hidden" style="width:100%; margin-top:6px;">⚡ 无损热更新材质到已绑骨 VRM（免重做 5~6 步）</button>
         <div id="matStyleStatus" class="save-status"></div>
       </div>
     </aside>
@@ -1084,6 +1091,13 @@
 
         <div class="card" id="vrmReleaseCard">
           <div class="card-title">② 正式 VRM 1.0 元信息与打包导出</div>
+          <div class="sub-box" style="margin-bottom:10px;">
+            <div class="sub-box-head" style="margin-bottom:4px;">
+              <strong>材质混搭同步</strong>
+              <button id="vrmSyncMaterialsBtn" type="button" class="secondary-btn small-btn">🎨 同步最新材质混搭到当前 VRM</button>
+            </div>
+            <div id="vrmSyncMaterialsStatus" class="hint-text" style="margin:0;">修改第 3 页材质组或第 4 页混搭后可直接在此热更新，免重做第 5~6 步绑骨与表情；满意后再点下方正式导出。</div>
+          </div>
           <div class="release-form">
             <div class="release-two-col">
               <label class="release-field">
