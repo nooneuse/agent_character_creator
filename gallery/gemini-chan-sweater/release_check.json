@@ -51,9 +51,9 @@
     "surprised"
   ],
   "mesh_count": 193,
-  "material_count": 14,
-  "mtoon_material_count": 12,
+  "material_count": 17,
+  "mtoon_material_count": 15,
   "spring_count": 23,
   "collider_count": 9,
-  "total_length": 50547100
+  "total_length": 52872168
 }
