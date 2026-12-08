@@ -857,6 +857,8 @@ def _setup_colliders_and_springs(
     # --- Create SpringBone chains ---
     spring_records: list[dict] = []
     for pg, chains in chain_specs.items():
+        if not chains:
+            continue
         preset = SPRING_PRESETS[pg]
         bnames_list = created_bones[pg]
         cg = cg_by_name[preset["collider_group"]]
@@ -1178,7 +1180,7 @@ def main() -> None:
 
     weight_stats = {}
     for pg in ("swing_hair", "swing_skirt", "swing_tail", "swing_ribbons"):
-        if pg in groups and pg in chain_specs:
+        if pg in groups and chain_specs.get(pg):
             weight_stats[pg] = _skin_physics_group(
                 arm, pg, groups[pg], chain_specs[pg], created_bones[pg]
             )

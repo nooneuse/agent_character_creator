@@ -345,6 +345,84 @@ def _find_base_color_source(mat: bpy.types.Material) -> Tuple[Optional[bpy.types
     return None, (0.85, 0.85, 0.85, 1.0)
 
 
+def _meshes_have_color_texture(meshes: List[bpy.types.Object]) -> bool:
+    for obj in meshes:
+        for slot in obj.material_slots:
+            mat = slot.material
+            if not mat:
+                continue
+            tex_node, _ = _find_base_color_source(mat)
+            if tex_node is not None and getattr(tex_node, "image", None) is not None:
+                return True
+            if mat.node_tree:
+                for node in mat.node_tree.nodes:
+                    if node.type == "TEX_IMAGE" and getattr(node, "image", None) is not None:
+                        nm = node.image.name.lower()
+                        if any(tok in nm for tok in ("base_color", "albedo", "diffuse")):
+                            return True
+    return False
+
+
+def _apply_clay_guide_material(meshes: List[bpy.types.Object]) -> None:
+    clay_mat = bpy.data.materials.get("ACC_ClayGuideMat") or bpy.data.materials.new("ACC_ClayGuideMat")
+    clay_mat.use_nodes = True
+    clay_mat.use_backface_culling = False
+    nt = clay_mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Base Color"].default_value = (0.48, 0.48, 0.52, 1.0)
+    bsdf.inputs["Roughness"].default_value = 0.78
+    if "Metallic" in bsdf.inputs:
+        bsdf.inputs["Metallic"].default_value = 0.0
+    if "Specular IOR Level" in bsdf.inputs:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.18
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+    for obj in meshes:
+        obj.data.materials.clear()
+        obj.data.materials.append(clay_mat)
+
+
+def _setup_clay_guide_world_and_lights(
+    scene: bpy.types.Scene, center: Vector, span: float
+) -> Tuple[bpy.types.Object, bpy.types.Object, bpy.types.Object]:
+    if not scene.world:
+        scene.world = bpy.data.worlds.new("World")
+    scene.world.use_nodes = True
+    wnt = scene.world.node_tree
+    wnt.nodes.clear()
+    wout = wnt.nodes.new("ShaderNodeOutputWorld")
+    lp = wnt.nodes.new("ShaderNodeLightPath")
+    mix = wnt.nodes.new("ShaderNodeMixShader")
+    bg_amb = wnt.nodes.new("ShaderNodeBackground")
+    bg_amb.inputs["Color"].default_value = (0.36, 0.36, 0.40, 1.0)
+    bg_amb.inputs["Strength"].default_value = 0.65
+    bg_cam = wnt.nodes.new("ShaderNodeBackground")
+    bg_cam.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    bg_cam.inputs["Strength"].default_value = 1.0
+    wnt.links.new(lp.outputs["Is Camera Ray"], mix.inputs["Fac"])
+    wnt.links.new(bg_amb.outputs["Background"], mix.inputs[1])
+    wnt.links.new(bg_cam.outputs["Background"], mix.inputs[2])
+    wnt.links.new(mix.outputs["Shader"], wout.inputs["Surface"])
+
+    def _add_sun(name: str, energy: float, angle_deg: float = 18.0) -> bpy.types.Object:
+        ldata = bpy.data.lights.new(name=name, type="SUN")
+        ldata.energy = energy
+        ldata.color = (1.0, 1.0, 1.0)
+        ldata.angle = math.radians(angle_deg)
+        lobj = bpy.data.objects.new(name=name, object_data=ldata)
+        lobj.location = center + Vector((0.0, 0.0, span * 2.0))
+        scene.collection.objects.link(lobj)
+        return lobj
+
+    return (
+        _add_sun("GuideKeyLight", 2.6, 20.0),
+        _add_sun("GuideFillLight", 1.1, 35.0),
+        _add_sun("GuideRimLight", 0.9, 15.0),
+    )
+
+
 def _convert_materials_to_unlit_emission(meshes: List[bpy.types.Object]) -> None:
     seen_mats = set()
     for obj in meshes:
@@ -377,7 +455,9 @@ def cmd_guides(args: argparse.Namespace) -> None:
     if not meshes:
         raise RuntimeError(f"No mesh objects found in {args.model}")
     _, min_co, max_co = _collect_stats()
-    _convert_materials_to_unlit_emission(meshes)
+    center = 0.5 * (min_co + max_co)
+    dims = max_co - min_co
+    span = max(dims.x, dims.y, dims.z, 0.01)
 
     scene = bpy.context.scene
     for eng in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE", "CYCLES"):
@@ -387,21 +467,24 @@ def cmd_guides(args: argparse.Namespace) -> None:
         except Exception:
             continue
 
-    if not scene.world:
-        scene.world = bpy.data.worlds.new("World")
-    scene.world.use_nodes = True
-    if scene.world.node_tree:
-        bg = next((n for n in scene.world.node_tree.nodes if n.type == "BACKGROUND"), None)
-        if bg:
-            bg.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
-            bg.inputs["Strength"].default_value = 1.0
+    use_clay = (args.mode == "clay") or (args.mode == "auto" and not _meshes_have_color_texture(meshes))
+    clay_lights: Optional[Tuple[bpy.types.Object, bpy.types.Object, bpy.types.Object]] = None
+    if use_clay:
+        _apply_clay_guide_material(meshes)
+        clay_lights = _setup_clay_guide_world_and_lights(scene, center, span)
+    else:
+        _convert_materials_to_unlit_emission(meshes)
+        if not scene.world:
+            scene.world = bpy.data.worlds.new("World")
+        scene.world.use_nodes = True
+        if scene.world.node_tree:
+            bg = next((n for n in scene.world.node_tree.nodes if n.type == "BACKGROUND"), None)
+            if bg:
+                bg.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+                bg.inputs["Strength"].default_value = 1.0
 
     scene.view_settings.view_transform = "Standard"
     scene.render.film_transparent = False
-
-    center = 0.5 * (min_co + max_co)
-    dims = max_co - min_co
-    span = max(dims.x, dims.y, dims.z, 0.01)
 
     front_vecs = {
         "+X": (Vector((1.0, 0.0, 0.0)), max(dims.y, dims.z)),
@@ -427,10 +510,20 @@ def cmd_guides(args: argparse.Namespace) -> None:
     scene.render.image_settings.file_format = "PNG"
 
     dist = span * 4.0
+    up_vec = Vector((0.0, 0.0, 1.0))
     for out_path, dir_vec in ((args.out_front, fdir), (args.out_back, -fdir)):
         out_dir = os.path.dirname(os.path.abspath(out_path))
         if out_dir:
             os.makedirs(out_dir, exist_ok=True)
+        if clay_lights is not None:
+            key_l, fill_l, rim_l = clay_lights
+            side_vec = Vector((-dir_vec.y, dir_vec.x, 0.0)).normalized()
+            key_dir = (-dir_vec + 0.55 * side_vec - 0.65 * up_vec).normalized()
+            fill_dir = (-dir_vec - 0.70 * side_vec - 0.25 * up_vec).normalized()
+            rim_dir = (dir_vec + 0.20 * side_vec - 0.80 * up_vec).normalized()
+            key_l.rotation_euler = key_dir.to_track_quat("-Z", "Y").to_euler()
+            fill_l.rotation_euler = fill_dir.to_track_quat("-Z", "Y").to_euler()
+            rim_l.rotation_euler = rim_dir.to_track_quat("-Z", "Y").to_euler()
         cam.location = center + dir_vec * dist
         direction = (center - cam.location).normalized()
         cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
@@ -473,6 +566,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_g.add_argument("--front-axis", default="+X", choices=("+X", "-X", "+Y", "-Y"))
     p_g.add_argument("--size", type=int, default=1024)
     p_g.add_argument("--padding", type=float, default=1.14)
+    p_g.add_argument("--mode", default="auto", choices=("auto", "clay", "unlit"))
     p_g.set_defaults(func=cmd_guides)
 
     return parser

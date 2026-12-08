@@ -11,7 +11,8 @@
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3/lib/three-vrm.module.min.js"
+        "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3/lib/three-vrm.module.min.js",
+        "@pixiv/three-vrm-animation": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm-animation@3/lib/three-vrm-animation.module.min.js"
       }
     }
   </script>
@@ -22,11 +23,13 @@
       <span class="dot"></span>
       <strong>Agent Character Creator</strong>
       <div class="tab-switcher" role="tablist" aria-label="工作模式切换">
-        <button id="tabRefsBtn" class="tab-btn" data-tab="refs" role="tab">1. 参考图审校</button>
-        <button id="tabCandidatesBtn" class="tab-btn" data-tab="candidates" role="tab">2. 选模与 API</button>
-        <button id="tabGroupsBtn" class="tab-btn" data-tab="groups" role="tab">3. 分件与分组</button>
-        <button id="tabProportionBtn" class="tab-btn active" data-tab="proportion" role="tab">4. 头身比例</button>
-        <button id="tabVrmBtn" class="tab-btn" data-tab="vrm" role="tab">5. VRM 验收发布</button>
+        <button id="tabRefsBtn" class="tab-btn" data-tab="refs" role="tab">1. 参考图</button>
+        <button id="tabCandidatesBtn" class="tab-btn" data-tab="candidates" role="tab">2. 选模与API</button>
+        <button id="tabGroupsBtn" class="tab-btn" data-tab="groups" role="tab">3. 分件分组</button>
+        <button id="tabProportionBtn" class="tab-btn active" data-tab="proportion" role="tab">4. 贴图与比例</button>
+        <button id="tabRigBtn" class="tab-btn" data-tab="rig" role="tab">5. 绑骨物理</button>
+        <button id="tabExprBtn" class="tab-btn" data-tab="expressions" role="tab">6. 表情制作</button>
+        <button id="tabVrmBtn" class="tab-btn" data-tab="vrm" role="tab">7. 验收发布</button>
       </div>
     </div>
     <div class="topbar-right">
@@ -35,6 +38,7 @@
         <select id="projectSelect"></select>
       </label>
       <button id="newProjectBtn" class="ghost-btn small-btn" title="创建新的角色制作项目">+ 新建角色</button>
+      <button id="settingsBtn" class="ghost-btn small-btn" title="全局 API 密钥文件与本地工具设置"><span id="settingsDot" class="status-dot"></span>⚙ 设置</button>
       <span id="revisionBadge" class="badge">rev -</span>
     </div>
   </header>
@@ -56,6 +60,10 @@
     <aside class="control-pane">
       <div class="card">
         <div class="card-title">参考图审校与状态持久化</div>
+        <div class="stage-prov-strip">
+          <span id="refsActiveProviderText">默认生图通道：加载中…</span>
+          <button id="refsOpenSettingsBtn" class="link-mini-btn" type="button">⚙ 设置密钥</button>
+        </div>
         <p id="refProgressSummary" class="hint-text" style="margin-top:0;">点击左侧任意视图卡片即可放大审图、标记通过/待修，或执行水平镜像。</p>
         <div id="refActiveSlotCard" class="sub-box">
           <div class="sub-box-head">
@@ -67,45 +75,85 @@
             </select>
           </div>
           <textarea id="refSlotNoteInput" rows="2" placeholder="记录该角度的具体审图备注（如颈部对齐、发梢对称、手部细节）…" disabled></textarea>
-          <div class="actions-row-tight">
-            <button id="refMirrorBtn" class="ghost-btn" disabled>调用 Blender 水平镜像</button>
-            <label class="ghost-btn file-btn">
-              替换/上传图片
+          <div class="actions-row-three">
+            <button id="refMirrorBtn" class="ghost-btn small-btn" disabled>水平镜像</button>
+            <label class="ghost-btn small-btn file-btn">
+              替换/上传
               <input type="file" id="refUploadInput" accept=".png,.jpg,.jpeg,.webp" hidden />
             </label>
+            <button id="refOpenGenModalBtn" class="secondary-btn small-btn" type="button" disabled>✨ AI 生图</button>
+          </div>
+
+          <div id="refActiveDefectsSection" class="active-defects-section hidden">
+            <div class="sub-box-head">
+              <strong>当前视图待修瑕疵记录</strong>
+              <select id="refDefectSeverity" style="width:auto;">
+                <option value="major">重要问题</option>
+                <option value="minor">细节微调</option>
+                <option value="blocker">阻断重建</option>
+              </select>
+            </div>
+            <div class="defect-input-row">
+              <input type="text" id="refDefectText" placeholder="例如：下巴下方残留头发 / 手指粘连" />
+              <button id="refAddDefectBtn" class="secondary-btn small-btn" type="button" style="width:auto;">+ 记一条</button>
+            </div>
+            <div id="refActiveDefectList" class="defect-list"></div>
           </div>
         </div>
+
         <button id="refSaveReviewBtn" class="primary-btn" style="margin-top:10px;">保存审图状态到 work/ref_review.json</button>
         <div id="refSaveStatus" class="save-status"></div>
-      </div>
 
-      <div class="card">
-        <div class="card-title">视觉瑕疵与 Agent 返修清单</div>
-        <div class="defect-form">
-          <div class="release-two-col">
-            <select id="refDefectSlot">
-              <option value="concept_three_view">concept_three_view</option>
-              <option value="head_front">head_front</option>
-              <option value="head_left">head_left</option>
-              <option value="head_back">head_back</option>
-              <option value="head_right">head_right</option>
-              <option value="body_front">body_front</option>
-              <option value="body_left">body_left</option>
-              <option value="body_back">body_back</option>
-              <option value="body_right">body_right</option>
-            </select>
-            <select id="refDefectSeverity">
-              <option value="major">重要问题</option>
-              <option value="minor">细节微调</option>
-              <option value="blocker">阻断重建</option>
-            </select>
-          </div>
-          <div class="defect-input-row">
-            <input type="text" id="refDefectText" placeholder="例如：背视图领口残留多余碎发 / 手指粘连" />
-            <button id="refAddDefectBtn" class="secondary-btn" style="width:auto; padding:7px 12px;">+ 添加</button>
-          </div>
+        <div id="refOtherDefectsWrap" class="other-defects-wrap hidden">
+          <button id="refOtherDefectsToggle" class="link-mini-btn" type="button"></button>
+          <div id="refOtherDefectsList" class="defect-list hidden" style="margin-top:6px;"></div>
         </div>
-        <div id="refDefectList" class="defect-list"></div>
+
+        <details id="refProfileDetails" class="grp-details" style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border);">
+          <summary class="grp-details-summary">
+            <span>🧬 角色特征提取（可选 · 注入全流程）</span>
+            <span id="refProfileStatusBadge" class="badge">未提取</span>
+          </summary>
+          <div class="grp-details-body">
+            <p class="hint-text" style="margin:0 0 6px;">提取后自动写入第 1~3 页的生成提示词与 Agent 任务包；留空则保持通用模板。</p>
+            <div class="actions-row-three" style="margin-bottom:6px;">
+              <button id="refExtractProfileBtn" type="button" class="secondary-btn small-btn">✨ 生成提取任务包</button>
+              <button id="refReloadProfileBtn" type="button" class="ghost-btn small-btn">↻ 刷新特征</button>
+              <button id="refClearProfileBtn" type="button" class="ghost-btn small-btn">清空</button>
+            </div>
+            <div id="refProfileAgentBox" class="hidden" style="margin-bottom:8px;">
+              <div class="actions-row-tight">
+                <button id="refCopyProfileAgentBtn" type="button" class="secondary-btn small-btn">一键复制任务包</button>
+                <button id="refCloseProfileAgentBtn" type="button" class="ghost-btn small-btn">收起</button>
+              </div>
+              <pre id="refProfileAgentOutput" class="code-preview" style="max-height:170px; overflow-y:auto;"></pre>
+            </div>
+            <div class="profile-form">
+              <label class="release-field">
+                角色概述 (summary)
+                <input type="text" id="refProfileSummaryInput" placeholder="例如：风格化二次元角色概述…" />
+              </label>
+              <label class="release-field">
+                头部与发型特征 (head_features)
+                <textarea id="refProfileHeadInput" rows="2" placeholder="发色、发型、瞳色、头饰等"></textarea>
+              </label>
+              <label class="release-field">
+                身体与服装特征 (body_features)
+                <textarea id="refProfileBodyInput" rows="2" placeholder="上装、下装、鞋袜、尾饰/配饰等"></textarea>
+              </label>
+              <label class="release-field">
+                画风与材质备注 (style_notes)
+                <input type="text" id="refProfileStyleInput" placeholder="例如：赛璐璐平涂 / PBR 材质提示" />
+              </label>
+              <label class="release-field">
+                第 3 页分组提示 (grouping_hints，JSON 或备注)
+                <textarea id="refProfileGroupHintsInput" rows="2" placeholder="可选：各纹理组与物理组对应说明"></textarea>
+              </label>
+              <button id="refSaveProfileBtn" type="button" class="secondary-btn small-btn">保存特征档案到 work/character_profile.json</button>
+              <div id="refProfileStatus" class="save-status"></div>
+            </div>
+          </div>
+        </details>
       </div>
     </aside>
   </main>
@@ -113,87 +161,143 @@
   <main id="candidatesWorkspace" class="workspace hidden">
     <section class="viewport-pane cand-pane">
       <div class="view-toolbar">
-        <div class="btn-group" role="group" aria-label="候选部位筛选">
-          <button class="cand-filter-btn active" data-role="all">全部候选</button>
-          <button class="cand-filter-btn" data-role="head">头部候选</button>
-          <button class="cand-filter-btn" data-role="body">身体候选</button>
+        <div class="btn-group" role="group" aria-label="对比视角模式">
+          <button id="candModeSingleBtn" class="cand-mode-btn active" type="button">单模型精看</button>
+          <button id="candModeQuadBtn" class="cand-mode-btn" type="button">四候选同步 3D 对比 (2×2)</button>
         </div>
-        <label class="toggle-chip">
-          <input type="checkbox" id="candWireframeToggle" />
-          <span>线框拓扑检查</span>
-        </label>
+        <div class="btn-group" role="group" aria-label="候选部位筛选">
+          <button class="cand-filter-btn active" data-role="all">全部</button>
+          <button class="cand-filter-btn" data-role="head">头部</button>
+          <button class="cand-filter-btn" data-role="body">身体</button>
+        </div>
+        <div class="btn-group" role="group" aria-label="线框拓扑检查模式">
+          <button class="cand-wire-btn active" data-wire="off" type="button" title="正常着色显示实体模型">实体</button>
+          <button class="cand-wire-btn" data-wire="solid" type="button" title="保留实体灰模并在表面叠加线框">实体+线框</button>
+          <button class="cand-wire-btn" data-wire="xray" type="button" title="隐藏实体表面，仅显示透视线框检查内部布线">透视线框</button>
+        </div>
+        <select id="candYawSelect" style="width:auto; max-width:210px;" title="非破坏性旋转默认预览朝向（自动同步到第 3 页）">
+          <option value="-90">朝向：-90° (Tripo 正面)</option>
+          <option value="0">朝向：0° (原始)</option>
+          <option value="90">朝向：+90°</option>
+          <option value="180">朝向：180° (背面)</option>
+        </select>
         <button id="candResetCamBtn" class="ghost-btn">重置相机</button>
         <button id="candTogglePreviewBtn" class="ghost-btn">对照原缩略图</button>
       </div>
       <div id="candStageContainer" class="stage-container cand-stage">
-        <div id="candLoadingBanner" class="loading-banner">请选择下方候选卡片加载 3D 网格…</div>
+        <div id="candLoadingBanner" class="loading-banner">请选择下方候选卡片加载 3D 网格，或拖入 Tripo 4 候选模型…</div>
         <div id="candErrorBanner" class="error-banner hidden"></div>
         <div id="candPreviewDrawer" class="cand-preview-drawer hidden">
           <img id="candPreviewDrawerImg" alt="Tripo 预览图" />
         </div>
+        <div id="candQuadOverlay" class="cand-quad-overlay hidden"></div>
       </div>
       <div id="candFilmstrip" class="cand-filmstrip"></div>
     </section>
 
     <aside class="control-pane">
       <div class="card">
-        <div class="card-title">候选 3D 模型选定与上传</div>
+        <div class="card-title">候选 3D 生成、导入与定稿</div>
         <div id="candSelectedSummary" class="vrm-meta-summary">加载中…</div>
         <button id="candAdoptBtn" class="primary-btn" style="margin-top:8px;" disabled>采纳当前预览候选为定稿</button>
+
         <div class="sub-box" style="margin-top:10px;">
-          <div class="sub-box-head"><strong>手动导入本地候选 (.fbx / .glb)</strong></div>
-          <div class="release-two-col">
-            <input type="text" id="candUploadSlotInput" placeholder="如 candidate_head_03" value="candidate_head_03" />
-            <label class="secondary-btn file-btn" style="text-align:center;">
-              选择并上传模型
-              <input type="file" id="candUploadInput" accept=".fbx,.glb,.gltf,.obj" hidden />
-            </label>
-          </div>
-        </div>
-        <div id="candSelectStatus" class="save-status"></div>
-      </div>
-
-      <div class="card">
-        <div class="card-title">API 提供商连接状态与默认源</div>
-        <div id="candProviderStatusList" class="provider-status-list"></div>
-        <div class="defect-input-row" style="margin-top:8px;">
-          <select id="candProviderSelect">
-            <option value="tokenhub">腾讯云 TokenHub (tokenhub)</option>
-            <option value="tripo_cn">Tripo 官方 API 国内站 (tripo_cn)</option>
-            <option value="tripo_global">Tripo 官方 API 国际站 (tripo_global)</option>
-            <option value="manual_web">手动 / Agent 工作流 (manual_web)</option>
-          </select>
-          <button id="candSaveProviderBtn" class="secondary-btn" style="width:auto; padding:7px 12px;">设为默认</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-title">任务参数预检 (Safe Dry-Run) 与台账</div>
-        <div class="release-form">
           <div class="release-two-col">
             <label class="release-field">
-              工程阶段
-              <select id="candJobStage">
-                <option value="candidates">candidates (多视角生成)</option>
-                <option value="retopology">retopology (高面数重拓扑)</option>
-                <option value="texture">texture (4K 重贴图)</option>
-                <option value="segment">segment (组件拆分)</option>
-                <option value="rig">rig (自动绑骨)</option>
+              目标部位
+              <select id="candRoleSelect">
+                <option value="head">头部候选 (head)</option>
+                <option value="body">身体候选 (body)</option>
               </select>
             </label>
             <label class="release-field">
-              模型版本
-              <input type="text" id="candJobModel" value="tripo3d-v3.1-fast" />
+              3D 生成通道
+              <select id="candProviderSelect">
+                <option value="tripo_web_cn">Tripo 网页端 国内站 (4选1)</option>
+                <option value="tripo_web_global">Tripo 网页端 国际站 (4选1)</option>
+                <option value="tripo_cn">Tripo 官方 API 国内站</option>
+                <option value="tripo_global">Tripo 官方 API 国际站</option>
+                <option value="tokenhub">腾讯云 TokenHub API</option>
+                <option value="manual_web">手动 / Agent 浏览器工作流</option>
+              </select>
             </label>
           </div>
-          <label class="release-field">
-            额外参数 JSON
-            <input type="text" id="candJobParams" value='{"quad": true, "face_limit": 30000}' />
-          </label>
-          <button id="candDryRunBtn" class="ghost-btn">生成参数预检与 CLI 命令 (不扣费)</button>
-          <pre id="candDryRunOutput" class="code-preview hidden"></pre>
+          <div class="stage-prov-strip" style="margin-bottom:0;">
+            <span id="candActiveProviderInfo" style="overflow:hidden; text-overflow:ellipsis;">正在读取配置…</span>
+            <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
+              <button id="candSaveProviderBtn" class="link-mini-btn" type="button">设为默认</button>
+              <button id="candOpenSettingsBtn" class="link-mini-btn" type="button">⚙ 设置密钥</button>
+            </div>
+          </div>
         </div>
-        <div id="candJobsTable" class="jobs-ledger"></div>
+
+        <div id="candWebPanel" class="sub-box" style="margin-top:10px;">
+          <div class="sub-box-head">
+            <strong>网页端 4 选 1 省积分 & 批量导入</strong>
+          </div>
+          <div class="preset-chips-row">
+            <button id="candExportViewsBtn" type="button" class="ghost-btn small-btn">下载四视图 ZIP</button>
+            <a id="candTripoWebLink" class="ghost-btn small-btn" href="https://studio.tripo3d.com" target="_blank" rel="noopener" style="text-decoration:none;">打开 Tripo 网页端 ↗</a>
+          </div>
+          <div class="actions-row-tight">
+            <button id="candAgentBundleBtn" type="button" class="secondary-btn small-btn">✨ 生成 Agent 浏览器任务包</button>
+            <button id="candCopyAgentBtn" type="button" class="ghost-btn small-btn hidden">一键复制指令</button>
+          </div>
+          <pre id="candAgentOutput" class="code-preview hidden"></pre>
+          <div id="candDropzone" class="cand-dropzone" tabindex="0">
+            <div>拖拽网页导出的 1~4 个 <code>.fbx / .glb</code> 与预览图到这里</div>
+            <label class="secondary-btn small-btn file-btn" style="margin-top:6px;">
+              或点击一次多选批量上传
+              <input type="file" id="candBatchInput" accept=".fbx,.glb,.gltf,.obj,.png,.jpg,.jpeg,.webp" multiple hidden />
+            </label>
+          </div>
+        </div>
+
+        <div id="candApiPanel" class="sub-box hidden" style="margin-top:10px;">
+          <div class="sub-box-head">
+            <strong>云端 API 生成 3D 候选</strong>
+            <label class="link-mini-btn" style="cursor:pointer;">
+              + 手动上传本地模型
+              <input type="file" id="candApiLocalInput" accept=".fbx,.glb,.gltf,.obj,.png,.jpg,.jpeg,.webp" multiple hidden />
+            </label>
+          </div>
+          <div class="release-two-col">
+            <label class="release-field">
+              模型系列 / 版本
+              <select id="candApiModelSelect"></select>
+            </label>
+            <label class="release-field">
+              面数上限 (face_limit)
+              <input type="number" id="candFaceLimitInput" value="25000" min="1000" max="500000" step="1000" />
+            </label>
+          </div>
+          <div class="release-two-col">
+            <label class="release-field">
+              随机种子 (留空=随机)
+              <input type="number" id="candSeedInput" placeholder="例如 42" />
+            </label>
+            <div style="display:flex; flex-direction:column; gap:5px; justify-content:center; font-size:12px;">
+              <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+                <input type="checkbox" id="candQuadCheck" checked /> 四边面 (quad FBX)
+              </label>
+              <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+                <input type="checkbox" id="candTextureCheck" checked /> 生成贴图 + PBR
+              </label>
+            </div>
+          </div>
+          <label id="candTokenhubUrlsField" class="release-field hidden">
+            TokenHub 公开参考图 URL（每行 1 个，依次 front/left/back/right）
+            <textarea id="candTokenhubUrlsInput" rows="2" placeholder="https://example.com/front.png"></textarea>
+          </label>
+          <div class="actions-row-tight">
+            <button id="candDryRunBtn" type="button" class="ghost-btn">参数预检 (不扣费)</button>
+            <button id="candGenerateBtn" type="button" class="primary-btn">确认并生成 3D 候选</button>
+          </div>
+          <pre id="candDryRunOutput" class="code-preview hidden"></pre>
+          <div id="candJobsTable" class="jobs-ledger"></div>
+        </div>
+
+        <div id="candSelectStatus" class="save-status"></div>
       </div>
     </aside>
   </main>
@@ -201,45 +305,168 @@
   <main id="groupsWorkspace" class="workspace hidden">
     <section class="viewport-pane">
       <div class="view-toolbar">
-        <select id="grpModelSelect" style="max-width:210px;">
-          <option value="both">显示全部拆件 (头+身)</option>
-          <option value="head">仅头部 segmented GLB</option>
-          <option value="body">仅身体 segmented GLB</option>
+        <select id="grpModelSelect" style="max-width:170px;">
+          <option value="both">全部拆件 (头+身)</option>
+          <option value="head">仅头部 GLB</option>
+          <option value="body">仅身体 GLB</option>
         </select>
-        <select id="grpColorMode" style="max-width:170px;">
+        <select id="grpColorMode" style="max-width:165px;">
           <option value="texture">按纹理组着色</option>
           <option value="physics">按物理组着色</option>
+          <option value="textured">原始贴图对照</option>
           <option value="random">按零件随机着色</option>
         </select>
         <label class="toggle-chip">
           <input type="checkbox" id="grpIsolateToggle" />
-          <span>仅突出显示当前组</span>
+          <span>仅突出当前组</span>
         </label>
+        <label class="toggle-chip" title="开启后左键点击可多选零件，也可按住 Shift 点击 3D 视口">
+          <input type="checkbox" id="grpMultiSelectToggle" />
+          <span>多选模式</span>
+        </label>
+        <button id="grpShowAllBtn" type="button" class="ghost-btn">显示全部组</button>
+        <select id="grpYawSelect" style="width:auto; max-width:210px;" title="非破坏性旋转默认预览朝向（与第 2 页同步）">
+          <option value="-90">朝向：-90° (Tripo 正面)</option>
+          <option value="0">朝向：0° (原始)</option>
+          <option value="90">朝向：+90°</option>
+          <option value="180">朝向：180° (背面)</option>
+        </select>
+        <button id="grpResetCamBtn" type="button" class="ghost-btn">重置相机</button>
       </div>
       <div id="grpStageContainer" class="stage-container">
-        <div id="grpLoadingBanner" class="loading-banner">正在加载 Tripo Segmented GLB 分件模型…</div>
+        <div id="grpLoadingBanner" class="loading-banner">等待拆件模型加载… 可在右侧一键发起智能拆件或上传 .glb</div>
         <div id="grpErrorBanner" class="error-banner hidden"></div>
       </div>
       <div class="viewport-hint">
-        左键点击任意 3D 分件即可高亮选中并同步右侧属性栏 · 右键平移 · 滚轮缩放
+        左键单选零件 · Shift+点击或开启「多选模式」批量选中 · 隐藏整组后可直接穿透点选内部零件 · 右键平移 · 滚轮缩放
       </div>
     </section>
 
     <aside class="control-pane">
       <div class="card">
-        <div class="card-title">双维度分组配置 (parts/groups.json)</div>
-        <div id="grpCountsSummary" class="vrm-meta-summary">加载中…</div>
-        <button id="grpSaveBtn" class="primary-btn" style="margin-top:8px;">保存分组修改到 parts/groups.json</button>
-        <div id="grpSaveStatus" class="save-status"></div>
+        <details id="grpAcquireDetails" class="grp-details" open>
+          <summary class="grp-details-summary">
+            <span>① 分件获取与导入</span>
+            <span id="grpAcquireSummaryPill" class="badge">待拆件</span>
+          </summary>
+          <div class="grp-details-body">
+            <div id="grpSourceStatus" class="vrm-meta-summary" style="margin-bottom:8px;">正在读取候选与分件状态…</div>
+            <div class="release-two-col">
+              <label class="release-field">
+                目标部位
+                <select id="grpRoleSelect">
+                  <option value="head">头部 (head)</option>
+                  <option value="body">身体 (body)</option>
+                </select>
+              </label>
+              <label class="release-field">
+                拆件通道
+                <select id="grpProviderSelect">
+                  <option value="tripo_cn">Tripo 官方 API 国内站</option>
+                  <option value="tripo_global">Tripo 官方 API 国际站</option>
+                  <option value="tripo_web_cn">Tripo 网页端 国内站 (Agent)</option>
+                  <option value="tripo_web_global">Tripo 网页端 国际站 (Agent)</option>
+                  <option value="manual_web">手动 / Agent 任务包</option>
+                </select>
+              </label>
+            </div>
+            <div class="stage-prov-strip">
+              <span id="grpActiveProviderInfo" style="overflow:hidden; text-overflow:ellipsis;">正在读取配置…</span>
+              <button id="grpOpenSettingsBtn" class="link-mini-btn" type="button">⚙ 设置密钥</button>
+            </div>
+
+            <div id="grpApiPanel" class="sub-box">
+              <div class="release-two-col">
+                <label class="release-field">
+                  拆件粒度
+                  <select id="grpGranularitySelect">
+                    <option value="balanced">balanced（推荐均衡）</option>
+                    <option value="detailed">detailed（精细零件）</option>
+                    <option value="simple">simple（粗略大块）</option>
+                  </select>
+                </label>
+                <label class="release-field">
+                  输入来源
+                  <select id="grpInputModeSelect">
+                    <option value="auto">自动（同源传 TaskID，跨通道传文件）</option>
+                    <option value="upload_file">上传本地定稿模型文件</option>
+                    <option value="task_id">仅复用原 Task ID</option>
+                  </select>
+                </label>
+              </div>
+              <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer; margin:4px 0 6px;">
+                <input type="checkbox" id="grpSplitConnCheck" checked /> 按连通性分离独立漂浮配饰 (split_by_connectivity)
+              </label>
+              <div class="actions-row-tight">
+                <button id="grpDryRunBtn" type="button" class="ghost-btn small-btn">参数预检 (不扣费)</button>
+                <button id="grpSegmentBtn" type="button" class="primary-btn small-btn">确认发起云端拆件</button>
+              </div>
+              <pre id="grpDryRunOutput" class="code-preview hidden"></pre>
+              <div id="grpJobsTable" class="jobs-ledger"></div>
+            </div>
+
+            <div id="grpWebPanel" class="sub-box hidden">
+              <div class="preset-chips-row">
+                <a id="grpTripoWebLink" class="ghost-btn small-btn" href="https://studio.tripo3d.com" target="_blank" rel="noopener" style="text-decoration:none;">打开 Tripo 网页端 ↗</a>
+                <button id="grpAgentBundleBtn" type="button" class="secondary-btn small-btn">✨ 生成 Agent 拆件任务包</button>
+                <button id="grpCopyAgentBtn" type="button" class="ghost-btn small-btn hidden">一键复制指令</button>
+              </div>
+              <pre id="grpAgentOutput" class="code-preview hidden"></pre>
+            </div>
+
+            <div id="grpUploadDropzone" class="cand-dropzone" style="margin-top:8px;" tabindex="0">
+              <div>拖拽本地已拆件的 <code>.glb / .gltf</code> 到这里覆盖当前部位</div>
+              <label class="secondary-btn small-btn file-btn" style="margin-top:6px;">
+                选择分件 GLB 上传 (head / body)
+                <input type="file" id="grpUploadInput" accept=".glb,.gltf" hidden />
+              </label>
+            </div>
+            <div id="grpAcquireStatus" class="save-status"></div>
+          </div>
+        </details>
       </div>
 
       <div class="card">
-        <div class="card-title">当前选中部件与分组归属</div>
-        <div id="grpActivePartEmpty" class="hint-text" style="margin:0;">请在左侧 3D 视口点击零件，或在下方列表选择。</div>
-        <div id="grpActivePartBox" class="hidden">
+        <div class="sub-box-head" style="margin-bottom:6px;">
+          <div class="card-title" style="margin:0;">② 分组面数统计与显隐控制</div>
+          <button id="grpReloadGroupsBtn" type="button" class="ghost-btn small-btn" title="从后端重新读取 Agent 或外部写入的 parts/groups.json 并刷新 3D 着色">↻ 刷新分组</button>
+        </div>
+        <div id="grpCountsSummary" class="vrm-meta-summary">加载中…</div>
+        <div id="grpValidationWarn" class="grp-warn-box hidden"></div>
+        <div class="sub-box" style="margin-top:8px;">
+          <div class="release-two-col">
+            <select id="grpAutoModeSelect">
+              <option value="agent">✨ Agent 视觉分组任务包（推荐）</option>
+              <option value="heuristic">⚡ 快速几何规则预分组</option>
+            </select>
+            <button id="grpAutoGroupBtn" type="button" class="secondary-btn small-btn">✨ 生成分组任务包</button>
+          </div>
+          <input type="text" id="grpGroupNotesInput" placeholder="可选补充说明：如独立大件配饰归 accessories、下装与打底裤归 lower_body…" />
+          <div id="grpGroupAgentBox" class="hidden">
+            <div class="actions-row-tight">
+              <button id="grpCopyGroupAgentBtn" type="button" class="secondary-btn small-btn">一键复制任务包</button>
+              <button id="grpCloseGroupAgentBtn" type="button" class="ghost-btn small-btn">收起</button>
+            </div>
+            <pre id="grpGroupAgentOutput" class="code-preview" style="max-height:190px; overflow-y:auto;"></pre>
+          </div>
+        </div>
+        <div class="btn-group" role="group" aria-label="统计分组维度" style="width:100%; margin:8px 0 6px;">
+          <button class="grp-dim-btn active" data-dim="texture" type="button" style="flex:1;">纹理组统计</button>
+          <button class="grp-dim-btn" data-dim="physics" type="button" style="flex:1;">物理组统计</button>
+        </div>
+        <div id="grpStatsList" class="grp-stats-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">③ 选件批量改组、保存与导出</div>
+        <div id="grpActivePartEmpty" class="hint-text" style="margin:0 0 8px;">在左侧 3D 视口或下方列表勾选零件后可批量改组。</div>
+        <div id="grpActivePartBox" class="hidden" style="margin-bottom:8px;">
           <div class="sub-box-head" style="margin-bottom:6px;">
             <code id="grpActivePartName" class="part-code-title">-</code>
-            <span id="grpActivePartMeta" class="badge">-</span>
+            <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+              <span id="grpActivePartMeta" class="badge">-</span>
+              <button id="grpClearSelBtn" type="button" class="link-mini-btn">清空</button>
+            </div>
           </div>
           <div class="release-two-col">
             <label class="release-field">
@@ -251,18 +478,54 @@
               <select id="grpPartPhySelect"></select>
             </label>
           </div>
+          <details id="grpNudgeDetails" class="grp-details" style="margin-top:8px; padding-top:6px; border-top:1px dashed var(--border);">
+            <summary class="grp-details-summary" style="font-size:12px;">
+              <span>📐 零件位置微调 (修复悬空饰品)</span>
+              <span id="grpNudgeBadge" class="badge">0</span>
+            </summary>
+            <div class="grp-nudge-body">
+              <label class="grp-nudge-row">
+                <span>左右</span>
+                <input type="range" id="grpNudgeX" min="-0.15" max="0.15" step="0.002" value="0" />
+                <span id="grpNudgeXVal" class="grp-nudge-val">0 mm</span>
+              </label>
+              <label class="grp-nudge-row">
+                <span>上下</span>
+                <input type="range" id="grpNudgeY" min="-0.15" max="0.15" step="0.002" value="0" />
+                <span id="grpNudgeYVal" class="grp-nudge-val">0 mm</span>
+              </label>
+              <label class="grp-nudge-row">
+                <span>前后</span>
+                <input type="range" id="grpNudgeZ" min="-0.15" max="0.15" step="0.002" value="0" />
+                <span id="grpNudgeZVal" class="grp-nudge-val">0 mm</span>
+              </label>
+              <div class="actions-row-tight" style="margin-top:4px;">
+                <button id="grpNudgeResetBtn" type="button" class="ghost-btn small-btn">归零选中零件</button>
+                <button id="grpNudgeClearAllBtn" type="button" class="ghost-btn small-btn">清空全部微调</button>
+              </div>
+              <div class="hint-text" style="margin:4px 0 0;">相对当前预览正面朝向实时位移，保存/导出时自动精准烘焙进 GLB，不改动原始分件文件。</div>
+            </div>
+          </details>
         </div>
-      </div>
 
-      <div class="card">
-        <div class="card-title">分件检索与列表</div>
-        <div class="release-two-col" style="margin-bottom:8px;">
-          <input type="text" id="grpSearchInput" placeholder="搜索部件名，如 head__tripo_part_12" />
+        <div class="release-two-col" style="margin-bottom:6px;">
+          <input type="text" id="grpSearchInput" placeholder="搜索部件名…" />
           <select id="grpGroupFilterSelect">
             <option value="all">全部分组</option>
           </select>
         </div>
-        <div id="grpPartList" class="grp-part-list"></div>
+        <div class="actions-row-tight" style="margin-bottom:6px;">
+          <button id="grpSelectFilteredBtn" type="button" class="ghost-btn small-btn">全选当前筛选</button>
+          <button id="grpClearSelListBtn" type="button" class="ghost-btn small-btn">取消全选</button>
+        </div>
+        <div id="grpPartList" class="grp-part-list" style="margin-bottom:8px;"></div>
+
+        <div class="actions-row-tight">
+          <button id="grpSaveBtn" type="button" class="secondary-btn">保存 groups.json</button>
+          <button id="grpExportBtn" type="button" class="primary-btn">导出 5 组纹理 GLB</button>
+        </div>
+        <div id="grpSaveStatus" class="save-status"></div>
+        <div id="grpExportedList" class="grp-exported-chips"></div>
       </div>
     </aside>
   </main>
@@ -283,14 +546,13 @@
         </label>
       </div>
 
-      <div id="overlayBar" class="overlay-bar hidden">
-        <label>透明度 <input type="range" id="overlayOpacity" min="0.05" max="0.85" step="0.01" value="0.38" /><span id="overlayOpacityVal">38%</span></label>
-        <label>参考缩放 <input type="range" id="overlayScale" min="0.50" max="1.80" step="0.01" value="1.00" /><span id="overlayScaleVal">1.00×</span></label>
-        <label>水平偏移 <input type="range" id="overlayOffsetX" min="-600" max="600" step="1" value="0" /></label>
-        <label>垂直偏移 <input type="range" id="overlayOffsetY" min="-300" max="300" step="1" value="0" /></label>
-      </div>
-
       <div id="stageContainer" class="stage-container">
+        <div id="overlayBar" class="overlay-bar hidden">
+          <label>透明度 <input type="range" id="overlayOpacity" min="0.05" max="0.85" step="0.01" value="0.38" /><span id="overlayOpacityVal">38%</span></label>
+          <label>参考缩放 <input type="range" id="overlayScale" min="0.50" max="1.80" step="0.01" value="1.00" /><span id="overlayScaleVal">1.00×</span></label>
+          <label>水平偏移 <input type="range" id="overlayOffsetX" min="-600" max="600" step="1" value="0" /></label>
+          <label>垂直偏移 <input type="range" id="overlayOffsetY" min="-300" max="300" step="1" value="0" /></label>
+        </div>
         <img id="overlayImg" class="overlay-img hidden" alt="三视图叠图参考" />
         <div id="loadingBanner" class="loading-banner">正在加载 3D 身体与头部模型…</div>
         <div id="errorBanner" class="error-banner hidden"></div>
@@ -302,40 +564,180 @@
     </section>
 
     <aside class="control-pane">
-      <div class="card metrics-card">
-        <div class="metrics-row">
+      <div class="card">
+        <details id="matTexDetails" class="grp-details" open>
+          <summary class="grp-details-summary">
+            <span>① 5 组 UV / 4K 贴图与组装</span>
+            <span id="matTexSummaryPill" class="badge">0/5 已贴图</span>
+          </summary>
+          <div class="grp-details-body">
+            <div class="actions-row-tight" style="margin-bottom:6px;">
+              <button id="matGenGuidesBtn" type="button" class="ghost-btn small-btn">导出 5 组灰模白底引导图</button>
+              <button id="matReloadBtn" type="button" class="ghost-btn small-btn">↻ 刷新状态</button>
+            </div>
+            <div id="matGroupMatrix" class="mat-matrix"></div>
+
+            <div class="sub-box" style="margin-top:8px;">
+              <label class="release-field" style="margin-bottom:6px;">
+                贴图生成通道
+                <select id="matChannelSelect">
+                  <option value="agent_bundle">Agent 贴图任务包（零串色推荐）</option>
+                  <option value="tripo_api">Tripo 官方 API（国内站 / 国际站）</option>
+                  <option value="manual_upload">手动上传本地贴图 (.glb / 参考图)</option>
+                </select>
+              </label>
+
+              <div id="matAgentPanel">
+                <input id="matAgentNotesInput" type="text" placeholder="补充贴图要求（如材质细节、配色强调，可选）" style="margin-bottom:6px;" />
+                <button id="matAgentBundleBtn" type="button" class="secondary-btn small-btn" style="width:100%;">✨ 生成 Agent 贴图任务包</button>
+                <div id="matAgentBox" class="hidden" style="margin-top:6px;">
+                  <div class="actions-row-tight">
+                    <button id="matCopyAgentBtn" type="button" class="secondary-btn small-btn">一键复制任务包</button>
+                    <button id="matCloseAgentBtn" type="button" class="ghost-btn small-btn">收起</button>
+                  </div>
+                  <pre id="matAgentOutput" class="code-preview" style="max-height:170px; overflow-y:auto;"></pre>
+                </div>
+              </div>
+
+              <div id="matApiPanel" class="hidden">
+                <div class="release-two-col">
+                  <label class="release-field">
+                    目标纹理组
+                    <select id="matGroupSelect">
+                      <option value="head">head (头部/脸)</option>
+                      <option value="hair">hair (头发)</option>
+                      <option value="upper_body">upper_body (上装)</option>
+                      <option value="lower_body">lower_body (下装/腿鞋)</option>
+                      <option value="accessories">accessories (配饰)</option>
+                    </select>
+                  </label>
+                  <label class="release-field">
+                    API 工序
+                    <select id="matStageSelect">
+                      <option value="uv">1) Smart UV 展平 (mesh/uv)</option>
+                      <option value="texture">2) 4K 零串色重绘 (models/texture)</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="release-two-col">
+                  <label class="release-field">
+                    云端站点
+                    <select id="matProviderSelect">
+                      <option value="tripo_cn">Tripo 官方 API 国内站</option>
+                      <option value="tripo_global">Tripo 官方 API 国际站</option>
+                    </select>
+                  </label>
+                  <div style="display:flex; align-items:flex-end; padding-bottom:4px;">
+                    <label style="display:flex; align-items:center; gap:5px; font-size:11.5px; cursor:pointer;">
+                      <input type="checkbox" id="matReuseUvCheck" checked /> 复用已有 UV 省积分
+                    </label>
+                  </div>
+                </div>
+                <div class="stage-prov-strip">
+                  <span id="matActiveProviderInfo" style="overflow:hidden; text-overflow:ellipsis;">正在读取配置…</span>
+                  <button id="matOpenSettingsBtn" type="button" class="ghost-btn small-btn">⚙ 设置密钥</button>
+                </div>
+                <div class="actions-row-tight">
+                  <button id="matDryRunBtn" type="button" class="ghost-btn small-btn">参数预检 (不扣费)</button>
+                  <button id="matRunApiBtn" type="button" class="primary-btn small-btn">提交当前组云端任务</button>
+                </div>
+                <pre id="matDryRunOutput" class="code-preview hidden"></pre>
+                <div id="matJobsTable" class="jobs-ledger"></div>
+              </div>
+
+              <div id="matUploadPanel" class="hidden">
+                <label class="release-field" style="margin-bottom:6px;">
+                  目标纹理组
+                  <select id="matUploadGroupSelect">
+                    <option value="head">head (头部/脸)</option>
+                    <option value="hair">hair (头发)</option>
+                    <option value="upper_body">upper_body (上装)</option>
+                    <option value="lower_body">lower_body (下装/腿鞋)</option>
+                    <option value="accessories">accessories (配饰)</option>
+                  </select>
+                </label>
+                <div class="release-two-col">
+                  <select id="matUploadKindSelect">
+                    <option value="texture_glb">上传贴图结果 (.glb)</option>
+                    <option value="uv_glb">上传 UV 结果 (.glb)</option>
+                    <option value="ref_front">上传正面参考图 (.png/.jpg)</option>
+                    <option value="ref_back">上传背面参考图 (.png/.jpg)</option>
+                  </select>
+                  <label class="secondary-btn small-btn file-btn">
+                    选择本地文件上传
+                    <input type="file" id="matUploadInput" accept=".glb,.gltf,.png,.jpg,.jpeg,.webp" hidden />
+                  </label>
+                </div>
+              </div>
+            </div>
+            <div id="matTexStatus" class="save-status"></div>
+          </div>
+        </details>
+        <div id="matPreviewStaleBanner" class="stale-preview-banner hidden">
+          检测到已有新的贴图产物尚未装配进左侧 3D 预览，请点击下方按钮刷新全彩模型。
+        </div>
+        <button id="matAssembleBtn" type="button" class="primary-btn" style="margin-top:8px;">一键组装并刷新 3D 预览</button>
+        <div id="matAssembleStatus" class="save-status"></div>
+      </div>
+
+      <div class="card sliders-card">
+        <div class="card-title">② 头部与身体比例微调</div>
+        <div class="metrics-row" style="margin-bottom:6px;">
           <div>
             <div class="metric-label">当前头身比（含头顶）</div>
             <div class="metric-value" id="headsTallVal">-- 头身</div>
           </div>
           <div>
-            <div class="metric-label">头顶身高（不含猫耳）</div>
+            <div class="metric-label">头顶身高（不含头饰/兽耳）</div>
             <div class="metric-value" id="skullHeightVal">-- m</div>
           </div>
         </div>
-        <div class="metric-note" id="baseNote">加载中…</div>
-      </div>
+        <div class="metric-note" id="baseNote" style="margin-bottom:8px;">加载中…</div>
 
-      <div class="card ref-card" id="refCard">
-        <div class="card-title">原画全身三视图对照</div>
-        <img id="refPreviewImg" alt="概念三视图" />
-      </div>
-
-      <div class="card sliders-card">
-        <div class="card-title">头部比例与接缝微调</div>
-
-        <div class="slider-row">
-          <div class="slider-head">
-            <label for="scaleSlider">头部大小（倍率）</label>
-            <input type="number" id="scaleNum" min="0.55" max="1.30" step="0.01" value="1.00" />
-          </div>
-          <input type="range" id="scaleSlider" min="0.55" max="1.30" step="0.01" value="1.00" />
-          <div class="slider-tip">觉得显幼偏大可调小至 <code>0.85 ~ 0.92</code>（少女约 6～6.5 头身）</div>
+        <div id="refCard" class="sub-box hidden" style="margin-bottom:8px;">
+          <details class="grp-details">
+            <summary class="grp-details-summary" style="font-size:12px;">
+              <span>原画全身三视图对照（点击展开）</span>
+            </summary>
+            <img id="refPreviewImg" alt="概念三视图" style="width:100%; margin-top:6px; border-radius:8px; border:1px solid var(--border);" />
+          </details>
         </div>
 
         <div class="slider-row">
           <div class="slider-head">
-            <label for="frontSlider">前后位置（cm）</label>
+            <label for="scaleSlider">头部整体大小（倍率）</label>
+            <input type="number" id="scaleNum" min="0.55" max="1.30" step="0.01" value="1.00" />
+          </div>
+          <input type="range" id="scaleSlider" min="0.55" max="1.30" step="0.01" value="1.00" />
+        </div>
+
+        <div class="axis-grid-3">
+          <div class="axis-mini-cell">
+            <div class="axis-mini-head">
+              <label for="headScaleWSlider">头宽(左右)</label>
+              <input type="number" id="headScaleWNum" min="0.70" max="1.30" step="0.01" value="1.00" />
+            </div>
+            <input type="range" id="headScaleWSlider" min="0.70" max="1.30" step="0.01" value="1.00" />
+          </div>
+          <div class="axis-mini-cell">
+            <div class="axis-mini-head">
+              <label for="headScaleDSlider">头厚(前后)</label>
+              <input type="number" id="headScaleDNum" min="0.70" max="1.30" step="0.01" value="1.00" />
+            </div>
+            <input type="range" id="headScaleDSlider" min="0.70" max="1.30" step="0.01" value="1.00" />
+          </div>
+          <div class="axis-mini-cell">
+            <div class="axis-mini-head">
+              <label for="headScaleHSlider">头高(上下)</label>
+              <input type="number" id="headScaleHNum" min="0.70" max="1.30" step="0.01" value="1.00" />
+            </div>
+            <input type="range" id="headScaleHSlider" min="0.70" max="1.30" step="0.01" value="1.00" />
+          </div>
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-head">
+            <label for="frontSlider">颈部前后位置（cm）</label>
             <input type="number" id="frontNum" min="-10" max="10" step="0.1" value="0.0" />
           </div>
           <input type="range" id="frontSlider" min="-10" max="10" step="0.1" value="0.0" />
@@ -344,11 +746,10 @@
 
         <div class="slider-row">
           <div class="slider-head">
-            <label for="upSlider">上下位置（cm）</label>
+            <label for="upSlider">颈部上下位置（cm）</label>
             <input type="number" id="upNum" min="-10" max="10" step="0.1" value="0.0" />
           </div>
           <input type="range" id="upSlider" min="-10" max="10" step="0.1" value="0.0" />
-          <div class="slider-tip">调小头部后如脖子偏长，可适当负值下压进衣领</div>
         </div>
 
         <div class="slider-row">
@@ -365,16 +766,76 @@
             <input type="number" id="pitchNum" min="-15" max="15" step="0.5" value="0.0" />
           </div>
           <input type="range" id="pitchSlider" min="-15" max="15" step="0.5" value="0.0" />
-          <div class="slider-tip">负值 = 微微抬头；正值 = 微微低头</div>
+        </div>
+
+        <div class="sub-box" style="margin-bottom:10px;">
+          <div class="sub-box-title">身体整体与三轴缩放</div>
+          <div class="slider-row" style="margin-bottom:8px;">
+            <div class="slider-head">
+              <label for="bodyScaleSlider">身体整体缩放（身高倍率）</label>
+              <input type="number" id="bodyScaleNum" min="0.60" max="1.40" step="0.01" value="1.00" />
+            </div>
+            <input type="range" id="bodyScaleSlider" min="0.60" max="1.40" step="0.01" value="1.00" />
+          </div>
+          <div class="axis-grid-3" style="margin-bottom:0;">
+            <div class="axis-mini-cell">
+              <div class="axis-mini-head">
+                <label for="bodyScaleWSlider">身宽(左右)</label>
+                <input type="number" id="bodyScaleWNum" min="0.70" max="1.30" step="0.01" value="1.00" />
+              </div>
+              <input type="range" id="bodyScaleWSlider" min="0.70" max="1.30" step="0.01" value="1.00" />
+            </div>
+            <div class="axis-mini-cell">
+              <div class="axis-mini-head">
+                <label for="bodyScaleDSlider">身厚(前后)</label>
+                <input type="number" id="bodyScaleDNum" min="0.70" max="1.30" step="0.01" value="1.00" />
+              </div>
+              <input type="range" id="bodyScaleDSlider" min="0.70" max="1.30" step="0.01" value="1.00" />
+            </div>
+            <div class="axis-mini-cell">
+              <div class="axis-mini-head">
+                <label for="bodyScaleHSlider">身高(纵向)</label>
+                <input type="number" id="bodyScaleHNum" min="0.70" max="1.30" step="0.01" value="1.00" />
+              </div>
+              <input type="range" id="bodyScaleHSlider" min="0.70" max="1.30" step="0.01" value="1.00" />
+            </div>
+          </div>
         </div>
 
         <div class="preset-actions">
-          <button id="presetTeenBtn" class="secondary-btn">推荐试看：少女比例 + 后收颈</button>
-          <button id="resetBtn" class="ghost-btn">重置回 1.00</button>
+          <button id="propAgentBundleBtn" type="button" class="secondary-btn">✨ Agent 视觉调比例任务包</button>
+          <button id="resetBtn" type="button" class="ghost-btn">重置全部为 1.00</button>
         </div>
 
-        <button id="saveBtn" class="primary-btn">保存并应用到 character.blend</button>
+        <button id="neckFixBundleBtn" type="button" class="secondary-btn" style="width:100%; margin-bottom:8px;">🩹 Agent 修复头颈缺口任务包（可选）</button>
+
+        <div id="propAgentBox" class="sub-box hidden" style="margin-bottom:8px;">
+          <div id="propAgentTitle" class="sub-box-title" style="margin-bottom:4px;"></div>
+          <input id="propAgentNotesInput" type="text" placeholder="可选补充调节意向（如：头偏宽收窄、头部和颈部之间有缝隙）" style="margin-bottom:6px;" />
+          <div class="actions-row-tight">
+            <button id="propCopyAgentBtn" type="button" class="secondary-btn small-btn">一键复制任务包</button>
+            <button id="propCloseAgentBtn" type="button" class="ghost-btn small-btn">收起</button>
+          </div>
+          <pre id="propAgentOutput" class="code-preview" style="max-height:170px; overflow-y:auto;"></pre>
+        </div>
+
+        <button id="saveBtn" class="primary-btn">保存比例到 character.blend</button>
         <div id="saveStatus" class="save-status"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">③ 材质风格混搭 (MToon × PBR)</div>
+        <div class="preset-chips-row" style="margin-bottom:8px;">
+          <button class="mat-preset-btn ghost-btn small-btn" data-preset="all_mtoon" type="button">全员卡通 MToon</button>
+          <button class="mat-preset-btn secondary-btn small-btn" data-preset="hybrid_pbr_clothes" type="button">脸/发卡通 + 衣物/饰品 PBR 亮光</button>
+          <button class="mat-preset-btn ghost-btn small-btn" data-preset="all_pbr" type="button">全员 PBR 亮光</button>
+        </div>
+        <div id="matStyleList" class="mat-style-list"></div>
+        <div class="actions-row-tight" style="margin-top:8px;">
+          <button id="matSaveStylesBtn" type="button" class="secondary-btn">仅保存材质配置</button>
+          <button id="matApplyMaterialsBtn" type="button" class="primary-btn" style="margin-top:0;">应用材质到 character.blend</button>
+        </div>
+        <div id="matStyleStatus" class="save-status"></div>
       </div>
     </aside>
   </main>
@@ -382,7 +843,7 @@
   <main id="vrmWorkspace" class="workspace hidden">
     <section class="viewport-pane">
       <div class="view-toolbar">
-        <div class="btn-group" role="group" aria-label="相机聚焦">
+        <div id="vrmBodyCamGroup" class="btn-group" role="group" aria-label="相机聚焦">
           <button class="vrm-cam-btn active" data-focus="front">全身正面</button>
           <button class="vrm-cam-btn" data-focus="back">背面</button>
           <button class="vrm-cam-btn" data-focus="side">侧面</button>
@@ -390,9 +851,16 @@
           <button class="vrm-cam-btn" data-focus="left_hand">左手特写</button>
           <button class="vrm-cam-btn" data-focus="right_hand">右手特写</button>
         </div>
+        <div id="vrmFaceCamGroup" class="btn-group hidden" role="group" aria-label="面部检视相机">
+          <button class="vrm-cam-btn active" data-focus="head">正面特写</button>
+          <button class="vrm-cam-btn" data-focus="head_up">微仰角检视</button>
+          <button class="vrm-cam-btn" data-focus="head_left">左 45°</button>
+          <button class="vrm-cam-btn" data-focus="head_right">右 45°</button>
+          <button class="vrm-cam-btn" data-focus="front">全身正面</button>
+        </div>
         <label class="toggle-chip" title="开启后可直接用鼠标左键在地面水平拖动角色甩动头发和裙摆">
           <input type="checkbox" id="vrmDragToggle" />
-          <span>拖拽甩动模型（或按住 Shift）</span>
+          <span>拖拽甩动（或按住 Shift）</span>
         </label>
         <label class="toggle-chip">
           <input type="checkbox" id="vrmHelpersToggle" />
@@ -406,198 +874,318 @@
       </div>
 
       <div class="viewport-hint">
-        左键旋转视角 · 右键平移 · 滚轮缩放 · 勾选「拖拽甩动模型」或按住 <code>Shift + 左键</code> 可水平拖曳测试头发/裙摆/尾巴/丝带动态
+        左键旋转视角 · 右键平移 · 滚轮缩放 · 勾选「拖拽甩动」或按住 <code>Shift + 左键</code> 可水平拖曳测试头发/裙摆/尾巴动态
       </div>
     </section>
 
     <aside class="control-pane">
-      <div class="card">
-        <div class="card-title">VRM 1.0 资产状态</div>
-        <div id="vrmMetaSummary" class="vrm-meta-summary">加载中…</div>
-        <a id="vrmDownloadLink" class="secondary-btn link-btn hidden" href="#" download>下载当前预览 VRM</a>
-      </div>
-
-      <div class="card">
-        <div class="card-title">动作与手部姿态检验</div>
-        <div class="motion-grid">
-          <button class="motion-btn active" data-motion="walk">自然行走</button>
-          <button class="motion-btn" data-motion="idle">站立待机</button>
-          <button class="motion-btn" data-motion="tpose">原始 T-Pose</button>
-          <button class="motion-btn" data-motion="head_shake">左右摇头</button>
-          <button class="motion-btn" data-motion="hand_check">抬手看手指</button>
-          <button class="motion-btn" data-motion="jump">轻跳重力</button>
-        </div>
-
-        <div class="inline-controls-row">
-          <button id="vrmPauseBtn" class="ghost-btn">暂停动作（方便静态拖拽）</button>
-        </div>
-
-        <div class="slider-row" style="margin-top: 10px; margin-bottom: 0;">
-          <div class="slider-head">
-            <label for="vrmSpeedSlider">动作倍速</label>
-            <span id="vrmSpeedVal">1.00×</span>
+      <div id="vrmRigPanel" class="vrm-stage-panel">
+        <div class="card">
+          <div class="sub-box-head" style="margin-bottom:8px;">
+            <span class="card-title" style="margin-bottom:0;">① 绑骨、权重与 SpringBone 装配</span>
+            <button id="rigReloadBtn" type="button" class="ghost-btn small-btn">↻ 刷新预览</button>
           </div>
-          <input type="range" id="vrmSpeedSlider" min="0.20" max="2.00" step="0.05" value="1.00" />
-        </div>
-      </div>
+          <div id="rigStatusPills" class="mat-pills" style="margin-bottom:8px;"></div>
 
-      <div class="card">
-        <div class="card-title">VRM 表情与口型测试</div>
-        <div class="expr-toggles">
-          <label class="toggle-chip" style="width: 100%; justify-content: space-between;">
-            <span>自动自然眨眼</span>
-            <input type="checkbox" id="vrmAutoBlinkToggle" checked />
-          </label>
-          <label class="toggle-chip" style="width: 100%; justify-content: space-between;">
-            <span>循环口型朗读 (A/I/U/E/O)</span>
-            <input type="checkbox" id="vrmAutoTalkToggle" />
-          </label>
-        </div>
-
-        <div class="expr-grid">
-          <button class="expr-btn active" data-expr="neutral">默认 neutral</button>
-          <button class="expr-btn" data-expr="happy">开心 happy</button>
-          <button class="expr-btn" data-expr="relaxed">放松 relaxed</button>
-          <button class="expr-btn" data-expr="surprised">惊讶 surprised</button>
-          <button class="expr-btn" data-expr="angry">生气 angry</button>
-          <button class="expr-btn" data-expr="sad">难过 sad</button>
-          <button class="expr-btn" data-expr="blinkLeft">左眨眼 winkL</button>
-          <button class="expr-btn" data-expr="blinkRight">右眨眼 winkR</button>
-        </div>
-
-        <div class="expr-slider-list">
-          <div class="expr-slider-item">
-            <div class="expr-slider-head"><span>开心 happy</span><span data-expr-val="happy">0.00</span></div>
-            <input type="range" class="expr-slider" data-expr="happy" min="0" max="1" step="0.02" value="0" />
-          </div>
-          <div class="expr-slider-item">
-            <div class="expr-slider-head"><span>眨眼 blink</span><span data-expr-val="blink">0.00</span></div>
-            <input type="range" class="expr-slider" data-expr="blink" min="0" max="1" step="0.02" value="0" />
-          </div>
-          <div class="expr-slider-item">
-            <div class="expr-slider-head"><span>口型 A (aa)</span><span data-expr-val="aa">0.00</span></div>
-            <input type="range" class="expr-slider" data-expr="aa" min="0" max="1" step="0.02" value="0" />
-          </div>
-          <div class="expr-slider-item">
-            <div class="expr-slider-head"><span>口型 O (oh)</span><span data-expr-val="oh">0.00</span></div>
-            <input type="range" class="expr-slider" data-expr="oh" min="0" max="1" step="0.02" value="0" />
-          </div>
-          <div class="expr-slider-item">
-            <div class="expr-slider-head"><span>生气 angry</span><span data-expr-val="angry">0.00</span></div>
-            <input type="range" class="expr-slider" data-expr="angry" min="0" max="1" step="0.02" value="0" />
-          </div>
-          <div class="expr-slider-item">
-            <div class="expr-slider-head"><span>难过 sad</span><span data-expr-val="sad">0.00</span></div>
-            <input type="range" class="expr-slider" data-expr="sad" min="0" max="1" step="0.02" value="0" />
-          </div>
-          <div class="expr-slider-item">
-            <div class="expr-slider-head"><span>惊讶 surprised</span><span data-expr-val="surprised">0.00</span></div>
-            <input type="range" class="expr-slider" data-expr="surprised" min="0" max="1" step="0.02" value="0" />
-          </div>
-        </div>
-
-        <button id="vrmResetExprBtn" class="ghost-btn" style="width: 100%; margin-top: 8px;">重置全部表情</button>
-      </div>
-
-      <div class="card">
-        <div class="card-title">SpringBone 物理控制</div>
-        <label class="toggle-chip" style="width: 100%; justify-content: space-between; margin-bottom: 8px;">
-          <span>开启 SpringBone 实时物理模拟</span>
-          <input type="checkbox" id="vrmPhysicsToggle" checked />
-        </label>
-        <button id="vrmResetPhysicsBtn" class="primary-btn" style="margin-top: 2px;">重置物理并归位</button>
-        <div class="slider-tip" style="margin-top: 8px;">
-          小提示：可先点「站立待机」或「暂停动作」，再用鼠标水平快速左右拖曳角色，观察长发、后腰丝带、猫尾与裙摆的惯性与回弹是否自然。
-        </div>
-      </div>
-
-      <div class="card" id="vrmReleaseCard">
-        <div class="card-title">正式 VRM 1.0 发布与打包导出</div>
-        <div class="release-form">
-          <div class="release-two-col">
-            <label class="release-field">
-              <span>模型名称 *</span>
-              <input type="text" id="vrmMetaName" placeholder="例如 Gemini Chan" />
-            </label>
-            <label class="release-field">
-              <span>版本号</span>
-              <input type="text" id="vrmMetaVersion" value="1.0.0" placeholder="1.0.0" />
-            </label>
-          </div>
-
-          <label class="release-field">
-            <span>作者名 *（多位请用逗号分隔）</span>
-            <input type="text" id="vrmMetaAuthors" placeholder="请填写作者名（必填）" />
-          </label>
-
-          <label class="release-field">
-            <span>参考 / 致谢 references（可选，逗号分隔）</span>
-            <input type="text" id="vrmMetaReferences" placeholder="可选，例如参考作品或素材来源" />
-          </label>
-
-          <div class="release-two-col">
-            <label class="release-field">
-              <span>版权声明</span>
-              <input type="text" id="vrmMetaCopyright" placeholder="可选，例如 © 2026 Author" />
-            </label>
-            <label class="release-field">
-              <span>联系方式 / 主页</span>
-              <input type="text" id="vrmMetaContact" placeholder="可选 URL 或邮箱" />
-            </label>
-          </div>
-
-          <div class="release-two-col">
-            <label class="release-field">
-              <span>化身使用范围</span>
-              <select id="vrmMetaAvatarPerm">
-                <option value="onlyAuthor">仅限作者本人 (onlyAuthor)</option>
-                <option value="onlySeparatelyLicensedPerson">仅获单独授权者</option>
-                <option value="everyone">所有人可使用 (everyone)</option>
+          <div class="sub-box">
+            <label class="release-field" style="margin-bottom:6px;">
+              绑骨与物理装配方式
+              <select id="rigChannelSelect">
+                <option value="agent_bundle">Agent 绑骨与物理任务包（推荐）</option>
+                <option value="tripo_api">Tripo 官方 API 绑骨 + 本地装配</option>
+                <option value="manual_upload">手动上传绑骨 FBX + 本地装配</option>
               </select>
             </label>
-            <label class="release-field">
-              <span>商业用途许可</span>
-              <select id="vrmMetaCommercial">
-                <option value="personalNonProfit">仅个人非盈利</option>
-                <option value="personalProfit">个人可盈利</option>
-                <option value="corporation">企业可商用</option>
-              </select>
-            </label>
+
+            <div id="rigAgentPanel">
+              <input id="rigAgentNotesInput" type="text" placeholder="补充绑骨或物理要求（如长发/百褶裙摆动强度，可选）" style="margin-bottom:6px;" />
+              <button id="rigAgentBundleBtn" type="button" class="secondary-btn small-btn" style="width:100%;">✨ 生成 Agent 绑骨与物理任务包</button>
+              <div id="rigAgentBox" class="hidden" style="margin-top:6px;">
+                <div class="actions-row-tight">
+                  <button id="rigCopyAgentBtn" type="button" class="secondary-btn small-btn">一键复制任务包</button>
+                  <button id="rigCloseAgentBtn" type="button" class="ghost-btn small-btn">收起</button>
+                </div>
+                <pre id="rigAgentOutput" class="code-preview" style="max-height:170px; overflow-y:auto;"></pre>
+              </div>
+            </div>
+
+            <div id="rigApiPanel" class="hidden">
+              <button id="rigExportInputBtn" type="button" class="secondary-btn small-btn" style="width:100%; margin-bottom:6px;">1) 导出无发/无饰绑骨体 (rig_input_hairless.glb)</button>
+              <label class="release-field" style="margin-bottom:6px;">
+                云端站点
+                <select id="rigProviderSelect">
+                  <option value="tripo_cn">Tripo 官方 API 国内站</option>
+                  <option value="tripo_global">Tripo 官方 API 国际站</option>
+                </select>
+              </label>
+              <div class="stage-prov-strip">
+                <span id="rigActiveProviderInfo" style="overflow:hidden; text-overflow:ellipsis;">正在读取密钥…</span>
+                <button id="rigOpenSettingsBtn" type="button" class="ghost-btn small-btn">⚙ 设置密钥</button>
+              </div>
+              <div class="actions-row-tight" style="margin-bottom:6px;">
+                <button id="rigDryRunBtn" type="button" class="ghost-btn small-btn">参数预检 (不扣费)</button>
+                <button id="rigRunApiBtn" type="button" class="primary-btn small-btn">2) 提交 Tripo VRM 绑骨</button>
+              </div>
+              <pre id="rigDryRunOutput" class="code-preview hidden"></pre>
+              <div id="rigJobsTable" class="jobs-ledger" style="margin-bottom:6px;"></div>
+              <button id="rigBuildVrmBtn" type="button" class="primary-btn small-btn" style="width:100%;">3) 本地权重传递 + SpringBone 生成预览 VRM</button>
+            </div>
+
+            <div id="rigUploadPanel" class="hidden">
+              <button id="rigExportInputBtn2" type="button" class="secondary-btn small-btn" style="width:100%; margin-bottom:6px;">1) 导出无发/无饰绑骨体 (rig_input_hairless.glb)</button>
+              <label class="secondary-btn small-btn file-btn" style="width:100%; text-align:center; margin-bottom:6px;">
+                2) 选择本地绑骨 FBX 上传 (.fbx)
+                <input type="file" id="rigUploadFbxInput" accept=".fbx" hidden />
+              </label>
+              <button id="rigBuildVrmBtn2" type="button" class="primary-btn small-btn" style="width:100%;">3) 本地权重传递 + SpringBone 生成预览 VRM</button>
+            </div>
+          </div>
+          <div id="rigStatus" class="save-status"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">② 动作与权重检验</div>
+          <div class="motion-grid">
+            <button class="motion-btn active" data-motion="walk">自然行走</button>
+            <button class="motion-btn" data-motion="idle">站立待机</button>
+            <button class="motion-btn" data-motion="tpose">原始 T-Pose</button>
+            <button class="motion-btn" data-motion="head_shake">左右摇头</button>
+            <button class="motion-btn" data-motion="hand_check">抬手看手指</button>
+            <button class="motion-btn" data-motion="jump">轻跳重力</button>
           </div>
 
-          <div class="release-two-col">
-            <label class="release-field">
-              <span>署名要求</span>
-              <select id="vrmMetaCredit">
-                <option value="required">需要署名 (required)</option>
-                <option value="unnecessary">无需署名 (unnecessary)</option>
-              </select>
-            </label>
-            <label class="release-field">
-              <span>二次修改许可</span>
-              <select id="vrmMetaMod">
-                <option value="prohibited">禁止修改 (prohibited)</option>
-                <option value="allowModification">允许修改 (不可再分发)</option>
-                <option value="allowModificationRedistribution">允许修改并再分发</option>
-              </select>
-            </label>
+          <div class="inline-controls-row">
+            <button id="vrmPauseBtn" class="ghost-btn">暂停动作（方便静态拖拽）</button>
           </div>
 
-          <label class="toggle-chip" style="width: 100%; justify-content: space-between;">
-            <span>允许再分发原模型 (allowRedistribution)</span>
-            <input type="checkbox" id="vrmMetaRedist" />
+          <div class="slider-row" style="margin-top: 10px; margin-bottom: 10px;">
+            <div class="slider-head">
+              <label for="vrmSpeedSlider">动作倍速</label>
+              <span id="vrmSpeedVal">1.00×</span>
+            </div>
+            <input type="range" id="vrmSpeedSlider" min="0.20" max="2.00" step="0.05" value="1.00" />
+          </div>
+
+          <div class="sub-box">
+            <div class="actions-row-tight">
+              <label class="secondary-btn small-btn file-btn">
+                导入外部动作 (.vrma)
+                <input type="file" id="vrmVrmaInput" accept=".vrma,.glb" hidden />
+              </label>
+              <button id="vrmClearVrmaBtn" type="button" class="ghost-btn small-btn hidden">切回内置动作</button>
+            </div>
+            <div id="vrmVrmaStatus" class="slider-tip" style="margin-top:4px;">可导入 VRM Animation (.vrma) 文件检验复杂舞蹈与极值动作</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">③ SpringBone 物理控制</div>
+          <label class="toggle-chip" style="width: 100%; justify-content: space-between; margin-bottom: 8px;">
+            <span>开启 SpringBone 实时物理模拟</span>
+            <input type="checkbox" id="vrmPhysicsToggle" checked />
           </label>
+          <button id="vrmResetPhysicsBtn" class="primary-btn" style="margin-top: 2px;">重置物理并归位</button>
+          <div class="slider-tip" style="margin-top: 8px;">
+            小提示：可先点「站立待机」或「暂停动作」，再用鼠标水平快速左右拖曳角色，观察长发、飘带、尾饰与裙摆等柔性部件的惯性与回弹是否自然。
+          </div>
+        </div>
+      </div>
 
-          <button id="vrmExportReleaseBtn" class="primary-btn">写入元信息并导出正式版 (VRM + Blend + ZIP)</button>
-          <div id="vrmExportStatus" class="save-status"></div>
+      <div id="vrmExprPanel" class="vrm-stage-panel hidden">
+        <div class="card">
+          <div class="sub-box-head" style="margin-bottom:8px;">
+            <span class="card-title" style="margin-bottom:0;">① 13 套 VRM 1.0 表情制作</span>
+            <button id="exprReloadBtn" type="button" class="ghost-btn small-btn">↻ 刷新预览</button>
+          </div>
+          <div id="exprStatusPills" class="mat-pills" style="margin-bottom:8px;"></div>
+          <input id="exprAgentNotesInput" type="text" placeholder="可选补充表情要求（如大笑弯眼弧度、唇形大小、瞳孔亮光）" style="margin-bottom:6px;" />
+          <div class="actions-row-tight">
+            <button id="exprAgentBundleBtn" type="button" class="secondary-btn small-btn">✨ 生成 Agent 表情任务包</button>
+            <button id="exprBuildLocalBtn" type="button" class="primary-btn small-btn">本地一键生成 13 套表情</button>
+          </div>
+          <div id="exprAgentBox" class="hidden" style="margin-top:6px;">
+            <div class="actions-row-tight">
+              <button id="exprCopyAgentBtn" type="button" class="secondary-btn small-btn">一键复制任务包</button>
+              <button id="exprCloseAgentBtn" type="button" class="ghost-btn small-btn">收起</button>
+            </div>
+            <pre id="exprAgentOutput" class="code-preview" style="max-height:170px; overflow-y:auto;"></pre>
+          </div>
+          <div id="exprStatus" class="save-status"></div>
+        </div>
 
-          <div id="vrmReleaseDownloads" class="release-downloads hidden">
-            <div class="release-thumb-row">
-              <img id="vrmRelThumbPreview" class="release-thumb hidden" alt="512x512 角色缩略图" />
-              <div class="release-dl-links">
-                <a id="vrmRelDownloadVrm" class="secondary-btn link-btn hidden" href="#" download="avatar.vrm">下载正式 avatar.vrm</a>
-                <a id="vrmRelDownloadBlend" class="secondary-btn link-btn hidden" href="#" download="avatar.blend">下载同版本 avatar.blend</a>
-                <a id="vrmRelDownloadBundle" class="secondary-btn link-btn hidden" href="#" download="bundle.zip">下载完整发布包 bundle.zip</a>
+        <div class="card">
+          <div class="card-title">② 表情与口型试演</div>
+          <div class="expr-toggles">
+            <label class="toggle-chip" style="width: 100%; justify-content: space-between;">
+              <span>自动自然眨眼</span>
+              <input type="checkbox" id="vrmAutoBlinkToggle" checked />
+            </label>
+            <label class="toggle-chip" style="width: 100%; justify-content: space-between;">
+              <span>循环口型朗读 (A/I/U/E/O)</span>
+              <input type="checkbox" id="vrmAutoTalkToggle" />
+            </label>
+          </div>
+
+          <div class="expr-grid">
+            <button class="expr-btn active" data-expr="neutral">默认 neutral</button>
+            <button class="expr-btn" data-expr="happy">开心 happy</button>
+            <button class="expr-btn" data-expr="relaxed">放松 relaxed</button>
+            <button class="expr-btn" data-expr="surprised">惊讶 surprised</button>
+            <button class="expr-btn" data-expr="angry">生气 angry</button>
+            <button class="expr-btn" data-expr="sad">难过 sad</button>
+            <button class="expr-btn" data-expr="blinkLeft">左眨眼 winkL</button>
+            <button class="expr-btn" data-expr="blinkRight">右眨眼 winkR</button>
+          </div>
+
+          <div class="expr-slider-list">
+            <div class="expr-slider-item">
+              <div class="expr-slider-head"><span>开心 happy</span><span data-expr-val="happy">0.00</span></div>
+              <input type="range" class="expr-slider" data-expr="happy" min="0" max="1" step="0.02" value="0" />
+            </div>
+            <div class="expr-slider-item">
+              <div class="expr-slider-head"><span>眨眼 blink</span><span data-expr-val="blink">0.00</span></div>
+              <input type="range" class="expr-slider" data-expr="blink" min="0" max="1" step="0.02" value="0" />
+            </div>
+            <div class="expr-slider-item">
+              <div class="expr-slider-head"><span>口型 A (aa)</span><span data-expr-val="aa">0.00</span></div>
+              <input type="range" class="expr-slider" data-expr="aa" min="0" max="1" step="0.02" value="0" />
+            </div>
+            <div class="expr-slider-item">
+              <div class="expr-slider-head"><span>口型 O (oh)</span><span data-expr-val="oh">0.00</span></div>
+              <input type="range" class="expr-slider" data-expr="oh" min="0" max="1" step="0.02" value="0" />
+            </div>
+            <div class="expr-slider-item">
+              <div class="expr-slider-head"><span>生气 angry</span><span data-expr-val="angry">0.00</span></div>
+              <input type="range" class="expr-slider" data-expr="angry" min="0" max="1" step="0.02" value="0" />
+            </div>
+            <div class="expr-slider-item">
+              <div class="expr-slider-head"><span>难过 sad</span><span data-expr-val="sad">0.00</span></div>
+              <input type="range" class="expr-slider" data-expr="sad" min="0" max="1" step="0.02" value="0" />
+            </div>
+            <div class="expr-slider-item">
+              <div class="expr-slider-head"><span>惊讶 surprised</span><span data-expr-val="surprised">0.00</span></div>
+              <input type="range" class="expr-slider" data-expr="surprised" min="0" max="1" step="0.02" value="0" />
+            </div>
+          </div>
+
+          <button id="vrmResetExprBtn" class="ghost-btn" style="width: 100%; margin-top: 8px;">重置全部表情</button>
+        </div>
+      </div>
+
+      <div id="vrmReleasePanel" class="vrm-stage-panel hidden">
+        <div class="card">
+          <div class="sub-box-head" style="margin-bottom:8px;">
+            <span class="card-title" style="margin-bottom:0;">① VRM 1.0 交付体检状态</span>
+            <button id="releaseReloadBtn" type="button" class="ghost-btn small-btn">↻ 刷新状态</button>
+          </div>
+          <div id="vrmMetaSummary" class="vrm-meta-summary">加载中…</div>
+          <a id="vrmDownloadLink" class="secondary-btn link-btn hidden" href="#" download>下载当前预览 VRM</a>
+        </div>
+
+        <div class="card" id="vrmReleaseCard">
+          <div class="card-title">② 正式 VRM 1.0 元信息与打包导出</div>
+          <div class="release-form">
+            <div class="release-two-col">
+              <label class="release-field">
+                <span>模型名称 *</span>
+                <input type="text" id="vrmMetaName" placeholder="例如 Anime Character v1" />
+              </label>
+              <label class="release-field">
+                <span>版本号</span>
+                <input type="text" id="vrmMetaVersion" value="1.0.0" placeholder="1.0.0" />
+              </label>
+            </div>
+
+            <label class="release-field">
+              <span>作者名 *（多位请用逗号分隔）</span>
+              <input type="text" id="vrmMetaAuthors" placeholder="请填写作者名（必填）" />
+            </label>
+
+            <label class="release-field">
+              <span>参考 / 致谢 references（可选，逗号分隔）</span>
+              <input type="text" id="vrmMetaReferences" placeholder="可选，例如参考作品或素材来源" />
+            </label>
+
+            <div class="release-two-col">
+              <label class="release-field">
+                <span>版权声明</span>
+                <input type="text" id="vrmMetaCopyright" placeholder="可选，例如 © 2026 Author" />
+              </label>
+              <label class="release-field">
+                <span>联系方式 / 主页</span>
+                <input type="text" id="vrmMetaContact" placeholder="可选 URL 或邮箱" />
+              </label>
+            </div>
+
+            <div class="release-field">
+              <span>其他许可证链接 (otherLicenseUrl)</span>
+              <input type="url" id="vrmMetaOtherLicenseUrl" placeholder="可选，例如 https://creativecommons.org/licenses/by-nc-sa/4.0/" />
+              <div class="license-preset-row">
+                <button type="button" class="ghost-btn small-btn license-preset-btn" data-license-url="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</button>
+                <button type="button" class="ghost-btn small-btn license-preset-btn" data-license-url="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</button>
+                <button type="button" class="ghost-btn small-btn license-preset-btn" data-license-url="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</button>
+                <button type="button" class="ghost-btn small-btn license-preset-btn" data-license-url="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</button>
+              </div>
+            </div>
+
+            <label class="release-field">
+              <span>第三方 / 补充许可说明 (thirdPartyLicenses)</span>
+              <textarea id="vrmMetaThirdPartyLicenses" rows="2" placeholder="可选，填写额外授权条款、CC 协议说明或第三方素材许可声明"></textarea>
+            </label>
+
+            <div class="release-two-col">
+              <label class="release-field">
+                <span>化身使用范围</span>
+                <select id="vrmMetaAvatarPerm">
+                  <option value="onlyAuthor">仅限作者本人 (onlyAuthor)</option>
+                  <option value="onlySeparatelyLicensedPerson">仅获单独授权者</option>
+                  <option value="everyone">所有人可使用 (everyone)</option>
+                </select>
+              </label>
+              <label class="release-field">
+                <span>商业用途许可</span>
+                <select id="vrmMetaCommercial">
+                  <option value="personalNonProfit">仅个人非盈利</option>
+                  <option value="personalProfit">个人可盈利</option>
+                  <option value="corporation">企业可商用</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="release-two-col">
+              <label class="release-field">
+                <span>署名要求</span>
+                <select id="vrmMetaCredit">
+                  <option value="required">需要署名 (required)</option>
+                  <option value="unnecessary">无需署名 (unnecessary)</option>
+                </select>
+              </label>
+              <label class="release-field">
+                <span>二次修改许可</span>
+                <select id="vrmMetaMod">
+                  <option value="prohibited">禁止修改 (prohibited)</option>
+                  <option value="allowModification">允许修改 (不可再分发)</option>
+                  <option value="allowModificationRedistribution">允许修改并再分发</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="toggle-chip" style="width: 100%; justify-content: space-between;">
+              <span>允许再分发原模型 (allowRedistribution)</span>
+              <input type="checkbox" id="vrmMetaRedist" />
+            </label>
+
+            <button id="vrmExportReleaseBtn" class="primary-btn">写入元信息并导出正式版 (VRM + Blend + ZIP)</button>
+            <div id="vrmExportStatus" class="save-status"></div>
+
+            <div id="vrmReleaseDownloads" class="release-downloads hidden">
+              <div class="release-thumb-row">
+                <img id="vrmRelThumbPreview" class="release-thumb hidden" alt="512x512 角色缩略图" />
+                <div class="release-dl-links">
+                  <a id="vrmRelDownloadVrm" class="secondary-btn link-btn hidden" href="#" download="avatar.vrm">下载正式 avatar.vrm</a>
+                  <a id="vrmRelDownloadBlend" class="secondary-btn link-btn hidden" href="#" download="avatar.blend">下载同版本 avatar.blend</a>
+                  <a id="vrmRelDownloadBundle" class="secondary-btn link-btn hidden" href="#" download="bundle.zip">下载完整发布包 bundle.zip</a>
+                </div>
               </div>
             </div>
           </div>
@@ -626,6 +1214,8 @@
           <option value="tokenhub">腾讯云 TokenHub (tokenhub)</option>
           <option value="tripo_cn">Tripo 官方 API 国内站 (tripo_cn)</option>
           <option value="tripo_global">Tripo 官方 API 国际站 (tripo_global)</option>
+          <option value="tripo_web_cn">Tripo 网页端 国内站 4选1 (tripo_web_cn)</option>
+          <option value="tripo_web_global">Tripo 网页端 国际站 4选1 (tripo_web_global)</option>
           <option value="manual_web">手动 / Agent 浏览器工作流 (manual_web)</option>
         </select>
       </label>
@@ -644,6 +1234,133 @@
         <button id="refLightboxCloseBtn" class="defect-del-btn" aria-label="关闭">✕</button>
       </div>
       <img id="refLightboxImg" class="lightbox-img" alt="参考图放大" />
+    </div>
+  </div>
+
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card settings-modal-card">
+      <div class="sub-box-head">
+        <strong>全局设置中心（API 密钥文件 & 默认通道）</strong>
+        <button id="settingsCloseBtn" class="defect-del-btn" aria-label="关闭">✕</button>
+      </div>
+      <p class="hint-text" style="margin:0;">
+        所有路径与密钥仅保存在本地 <code>local/config.json</code>（已加入 <code>.gitignore</code>，永不入库）。网页端只显示文件路径、来源与字符数预览，不回显明文密钥。
+      </p>
+
+      <div class="settings-scroll-body">
+        <div class="sub-box">
+          <div class="sub-box-head"><strong>默认生成通道与本地工具</strong></div>
+          <div class="release-two-col">
+            <label class="release-field">
+              默认生图 / 审图通道
+              <select id="setDefaultImgProv">
+                <option value="tripo_cn">Tripo 官方 v3 国内站 (tripo_cn)</option>
+                <option value="tripo_global">Tripo 官方 v3 国际站 (tripo_global)</option>
+                <option value="gemini">Gemini 生图模型 (gemini)</option>
+                <option value="manual_web">手动 / Agent 工作流 (manual_web)</option>
+              </select>
+            </label>
+            <label class="release-field">
+              默认 3D 生成通道
+              <select id="setDefaultModelProv">
+                <option value="tokenhub">腾讯云 TokenHub (tokenhub)</option>
+                <option value="tripo_cn">Tripo 官方 v3 国内站 (tripo_cn)</option>
+                <option value="tripo_global">Tripo 官方 v3 国际站 (tripo_global)</option>
+                <option value="tripo_web_cn">Tripo 网页端 国内站 4选1 (tripo_web_cn)</option>
+                <option value="tripo_web_global">Tripo 网页端 国际站 4选1 (tripo_web_global)</option>
+                <option value="manual_web">手动 / Agent 工作流 (manual_web)</option>
+              </select>
+            </label>
+          </div>
+          <label class="release-field">
+            Blender 可执行文件路径（留空则自动查找 BLENDER 环境变量或系统安装）
+            <input type="text" id="setBlenderBinInput" placeholder="/Applications/Blender.app/Contents/MacOS/Blender" />
+          </label>
+          <div id="setBlenderStatus" class="settings-path-preview">正在检测 Blender…</div>
+        </div>
+
+        <div id="setProvidersContainer" class="settings-providers-grid"></div>
+      </div>
+
+      <div id="setConfigPathNote" class="settings-path-preview">配置文件：local/config.json</div>
+      <div id="setSaveStatus" class="save-status" style="margin-top:0;"></div>
+      <div class="actions-row-tight">
+        <button id="settingsCancelBtn" class="ghost-btn">关闭</button>
+        <button id="settingsSaveBtn" class="primary-btn">保存全部路径与默认设置</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="refGenModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card settings-modal-card">
+      <div class="sub-box-head">
+        <strong id="refGenModalTitle">✨ AI 生图 / 四视图衍生</strong>
+        <button id="refGenModalCloseBtn" class="defect-del-btn" aria-label="关闭">✕</button>
+      </div>
+
+      <div id="refGenShortcutBanner" class="shortcut-banner hidden">
+        <span id="refGenShortcutText"></span>
+        <button id="refGenShortcutBtn" class="link-mini-btn" type="button">一键切换</button>
+      </div>
+
+      <div class="settings-scroll-body">
+        <div class="release-two-col">
+          <label class="release-field">
+            生图渠道
+            <select id="refGenProviderSelect">
+              <option value="tripo_cn">Tripo 国内站 (tripo_cn)</option>
+              <option value="tripo_global">Tripo 国际站 (tripo_global)</option>
+              <option value="gemini">Gemini 生图 API (gemini)</option>
+              <option value="manual_web">Agent / 手动指令工作流 (manual_web)</option>
+            </select>
+          </label>
+          <label class="release-field">
+            生图模式
+            <select id="refGenModeSelect">
+              <option value="image_to_image">图生图 / 拆视图</option>
+              <option value="image_to_multiview">单图一键衍生四视图 (Tripo)</option>
+              <option value="text_to_image">纯文本从零生成</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="release-two-col">
+          <label id="refGenModelField" class="release-field">
+            生成模型
+            <select id="refGenModelSelect"></select>
+          </label>
+          <label class="release-field">
+            输出目标槽位
+            <select id="refGenTargetSelect"></select>
+          </label>
+        </div>
+
+        <label id="refGenSourceField" class="release-field">
+          参考底图槽位
+          <select id="refGenSourceSelect"></select>
+        </label>
+
+        <div id="refGenPromptField" class="release-field">
+          <div class="sub-box-head">
+            <span>生图 / 返修提示词（按槽位自动记忆）</span>
+            <div style="display:flex; gap:10px; align-items:center;">
+              <button id="refGenInjectDefectsBtn" class="link-mini-btn hidden" type="button">+ 带入待修瑕疵</button>
+              <button id="refGenResetPromptBtn" class="link-mini-btn" type="button">恢复默认提示词</button>
+            </div>
+          </div>
+          <textarea id="refGenPromptInput" rows="4" placeholder="输入生图或返修指令…"></textarea>
+        </div>
+
+        <div id="refGenStatus" class="save-status" style="margin-top:0;"></div>
+        <pre id="refGenPreviewOutput" class="code-preview hidden"></pre>
+      </div>
+
+      <div class="modal-footer-actions">
+        <button id="refGenCancelBtn" class="ghost-btn" type="button">关闭</button>
+        <button id="refGenDryRunBtn" class="ghost-btn" type="button">参数预检 (不扣费)</button>
+        <button id="refGenCopyBtn" class="secondary-btn hidden" type="button">一键复制 Agent 指令</button>
+        <button id="refGenSubmitBtn" class="primary-btn" type="button">确认调用 Tripo 生图</button>
+      </div>
     </div>
   </div>
 

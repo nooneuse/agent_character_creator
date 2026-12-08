@@ -1,22 +1,22 @@
 ---
 name: vrm-facial-expressions
-description: Run Stage 6 VRM 1.0 facial expression authoring: back up work/character_vrm_ready.blend, classify head sub-meshes (separating eyelid_crease from upper_lash), generate 13 VRM 1.0 Shape Keys and binds using smooth parabolic iris-centered eye curves (flush lash clearance + watertight lid overlap) and welded-graph Laplacian lip/eyelid fields (cosine-arch vowel roundness, zero stretched face strips), replace dark inner-mouth textures with clean luminous anime MToon materials, verify via 4x4 QA grid + binary GLB inspection, and test interactively in the Web Studio VRM expression & lip-sync panel across front and upward-tilted angles.
+description: Run Stage 6 VRM 1.0 facial expression authoring: manage the non-destructive backup chain (pre_eye_fix -> pre_expressions -> pre_eyelid_fix), optionally level recessed eye sclera behind curved irises (fix_eye_sclera.py), measure actual Tex_head bounds (respecting Stage 4 12-axis height/head scaling), generate 13 VRM 1.0 Shape Keys and binds using parabolic iris-centered curves and welded-graph Laplacian lip/eyelid fields with clean anime inner mouths, install smooth quad curtain eyelids + continuous moving double-eyelid creases (fix_eyelid_curtain.py, protecting cheek blush and open-eye arch curvature), verify via 4x4 + 6-view QA renders and binary GLB audit, and test interactively in Web Studio Tab 6 (?tab=expressions).
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Stage 6: 13 VRM 1.0 Facial Expressions, Clean Oral Cavity & Live Studio Test (`vrm-facial-expressions`)
+# Stage 6: 13 VRM 1.0 Facial Expressions, Eyelid Polish & Live Studio Test (`vrm-facial-expressions`)
 
-Use this skill after Stage 5 (`projects/<id>/work/character_vrm_ready.blend` has passed bone alignment, weight isolation, SpringBone physics setup, and Web Studio motion/drag verification).
+Use this skill in Stage 6 (`6. 表情制作`, after `projects/<id>/work/character_vrm_ready.blend` has passed Stage 5 rigging, weight isolation, SpringBone physics setup, and Web Studio drag/motion verification).
 
-## 1. Mandatory Pre-Edit Backup & Existing Rig/Physics Preservation
+## 1. Mandatory Pre-Edit Backup Chain & Dynamic Scale Awareness
 
-Never author or iterate Shape Keys directly onto an unbacked `work/character_vrm_ready.blend`—repeated edits without resetting to Basis can compound displacements or contaminate vertex data:
+Never iterate Shape Keys or eye fixes directly onto an unbacked `work/character_vrm_ready.blend`—repeated edits without restoring cleanly can compound displacements or corrupt geometry:
 
-1. **Create clean pre-expression backup first** (if not already present):
-   ```bash
-   cp projects/<id>/work/character_vrm_ready.blend projects/<id>/work/character_vrm_pre_expressions.blend
-   ```
-2. **Every iteration restores cleanly from `character_vrm_pre_expressions.blend`** before invoking `blender/expressions_vrm.py` (never disturb bones, `SpringBone`, colliders, or body/hair MToon materials).
+1. **Preserve strict non-destructive backups** across Stage 6 sub-steps:
+   - Before pre-expression eye sclera leveling: `work/character_vrm_pre_eye_fix.blend` (`--backup-blend` on `blender/fix_eye_sclera.py`).
+   - Before generating 13 expressions: `work/character_vrm_pre_expressions.blend` (refresh this if `fix_eye_sclera.py` modified `character_vrm_ready.blend`).
+   - Before eyelid curtain & crease polish: `work/character_vrm_pre_eyelid_fix.blend` (`--backup-blend` / `--restore-backup` on `blender/fix_eyelid_curtain.py`).
+2. **Never hardcode Stage 6 world Z thresholds**: Stage 4 (`4. 贴图与比例`) supports free body scaling and 3-axis head scaling (`scale_x`, `scale_y`, `scale_z`). Always measure current `Tex_head` head height, iris bounding boxes, and blink displacement bounds before tuning `blender/expressions_vrm.py`, never disturbing bones, `SpringBone`, colliders, or body/hair MToon materials.
 
 ## 2. Head Sub-Mesh Semantic Classification (`_classify_head_meshes`)
 
@@ -64,9 +64,39 @@ Closed-mouth baked textures often bake dark shadows into oral pockets and leave 
 1. **Strip dark baked textures on inner oral cavity & tongue**: Set `base_color_texture.index.source = None` and `shade_multiply_texture.index.source = None`, using luminous anime MToon colors (`gi_equalization_factor = 0.95`, `shading_shift_factor = -0.35`, `mouth_upper/lower` rose-coral `(0.70, 0.26, 0.31)`, `tongue` strawberry-pink `(0.96, 0.54, 0.60)`).
 2. **Dedicated `mouth_cavity_mtoon` slot on `skin`**: Copy the head MToon material onto a new `mouth_cavity_mtoon` slot and assign it strictly to interior oral polygons (using tight bounds `|cx| < 0.0155`, `1.3075 < cz < 1.3345`, `-0.1315 < cy < -0.090` and normal guard `nw.y > -0.30` / `nw.y > 0.35` near front lips) so **outer chin/jaw triangles stay 100% untouched** while upward-tilted views show zero white palate patches.
 
-## 6. Authoring, Binary Audit & Live Web Studio QA (`web/vrm_preview.js`)
+## 6. Eye Sclera Leveling, Smooth Curtain Eyelids & Moving Double-Eyelid Creases
 
-Run `blender/expressions_vrm.py` to generate all 13 VRM 1.0 preset binds (`aa`, `ih`, `ou`, `ee`, `oh`, `blink`, `blinkLeft`, `blinkRight`, `happy`, `relaxed`, `surprised`, `angry`, `sad`), export `exports/avatar_preview.vrm`, write `vrm_preview_check.json`, and render the 4×4 close-up sheet (`stage6_qa/expressions_13_grid.png`):
+For full implementation details, geometry/MToon invariants, and edge-case rules, see [references/eye-eyelid-polish.md](references/eye-eyelid-polish.md).
+
+1. **Pre-expression eye sclera leveling (`blender/fix_eye_sclera.py`)**:
+   - Inspect left/right 3/4 oblique views before authoring blink keys. If eye sclera sits recessed behind the curved iris (`head__tripo_part_9`/`37` vs `97`/`96`), level it forward (`0.6 mm` clearance behind the fitted iris plane with `+1.2 mm` local backface protection against iris center poke-through) and refresh `character_vrm_pre_expressions.blend`:
+     ```bash
+     /Applications/Blender.app/Contents/MacOS/Blender --background \
+       --python blender/fix_eye_sclera.py -- \
+       --blend projects/<id>/work/character_vrm_ready.blend \
+       --backup-blend projects/<id>/work/character_vrm_pre_eye_fix.blend \
+       --out-qa-before projects/<id>/work/qa_eye_before.png \
+       --out-qa-after projects/<id>/work/qa_eye_after.png
+     ```
+2. **Smooth quad curtain eyelids & moving creases (`blender/fix_eyelid_curtain.py`)**:
+   - Coarse Tripo upper-lid triangles warp painted double-eyelid creases into waves and smear baked open-eye rim shadow when closed, while static creases/3D crease fragments linger high near the eye socket at `blink = 0.50`.
+   - Run `blender/fix_eyelid_curtain.py` (default `--crease-style moving_crease`; use `--crease-style clean` for minimal pure-skin closed lids) to sync `Mtoon1ShadeMultiplyTexture`, install `28×16` opaque smooth curtain eyelids (`head__eyelid_curtain_{l,r}`), softly erase static face creases (strictly gated above lower-eyelid/cheek blush and below eyebrows), park coarse 3D crease fragments, and build `28×4` smooth moving crease ribbons (`head__eyelid_crease_{l,r}`) with a gentle anti-"catfish-whisker" open-eye arch:
+     ```bash
+     /Applications/Blender.app/Contents/MacOS/Blender --background \
+       --python blender/fix_eyelid_curtain.py -- \
+       --blend projects/<id>/work/character_vrm_ready.blend \
+       --backup-blend projects/<id>/work/character_vrm_pre_eyelid_fix.blend \
+       --restore-backup \
+       --crease-style moving_crease \
+       --out-vrm projects/<id>/exports/avatar_preview.vrm \
+       --out-vrm-check-json projects/<id>/work/vrm_preview_check.json \
+       --out-qa-before projects/<id>/work/qa_eyelid_before.png \
+       --out-qa-after projects/<id>/work/qa_eyelid_after.png
+     ```
+
+## 7. Authoring, Binary Audit & Live Web Studio QA (`web/stage_vrm_pipeline.js`, `web/vrm_preview.js`)
+
+Run `blender/expressions_vrm.py` to generate the 13 VRM 1.0 preset binds (`aa`, `ih`, `ou`, `ee`, `oh`, `blink`, `blinkLeft`, `blinkRight`, `happy`, `relaxed`, `surprised`, `angry`, `sad`), export `exports/avatar_preview.vrm`, write `work/vrm_preview_check.json`, and render the 4×4 close-up sheet (`work/expressions_13_grid.png`):
 
 ```bash
 cp projects/<id>/work/character_vrm_pre_expressions.blend projects/<id>/work/character_vrm_ready.blend && \
@@ -74,9 +104,13 @@ cp projects/<id>/work/character_vrm_pre_expressions.blend projects/<id>/work/cha
   --python blender/expressions_vrm.py -- \
   --blend projects/<id>/work/character_vrm_ready.blend \
   --out-vrm projects/<id>/exports/avatar_preview.vrm \
-  --out-vrm-check-json <qa_dir>/vrm_preview_check.json \
-  --out-qa-image <qa_dir>/expressions_13_grid.png
+  --out-vrm-check-json projects/<id>/work/vrm_preview_check.json \
+  --out-qa-image projects/<id>/work/expressions_13_grid.png
 ```
 
-Register updated `work_character_vrm_ready` and `export_avatar_preview`, then verify live in Web Studio (`http://127.0.0.1:8788/?project=<id>&tab=vrm`):
-- Inspect **both front and upward-tilted camera angles** across `blink = 0.50` / `1.00`, `happy = 1.00`, `aa = 1.00`, `oh = 1.00`, auto-blink, and the vowel lip-sync loop (`A/I/U/E/O`), checking `#vrmMetaSummary` reports `表情：13` with zero console/page errors.
+After running `blender/fix_eyelid_curtain.py`, inspect `work/qa_eyelid_after.png` (6 panels), register `work_character_vrm_ready` and `export_avatar_preview`, and verify live in Web Studio Tab 6 (`http://127.0.0.1:8790/?project=<id>&tab=expressions`):
+- **`Basis` (`正面特写`)**: Gentle, broad, symmetric open-eye crease arch over iris (zero steep outer bend or drooping corner tail), zero faint remnant line above it, and **smooth cheek blush directly under both eyes** (zero sawtooth boundary).
+- **`blink = 0.50` (`正面特写`)**: Zero high-socket ghost crease; moving crease glides smoothly right above descending upper lashes.
+- **`blink = 1.00` (`正面特写` & `左 45°`)** and **`relaxed = 1.00`**: Flush closed lash lines, zero texture stretching, zero gray rim smear, zero eyeball/sclera poke-through.
+- **`happy = 1.00` (`正面特写`)**: Unbroken smiling `^ ^` lash arcs, matching upward moving creases, zero inner-corner dots.
+- **Vowels & Mouth (`微仰角检视` & `正面特写`)**: `aa = 1.00`, `oh = 1.00`, `ou = 1.00`, auto-blink, and vowel lip-sync loop (`A/I/U/E/O`) with luminous red-rose oral interior, zero white palate spots, intact expressions/springs/colliders, and zero console/HTTP errors.

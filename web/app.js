@@ -2,18 +2,25 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { createVrmPreviewController } from "/vrm_preview.js";
 import { createRefsController } from "/stage_refs.js";
 import { createCandidatesController } from "/stage_candidates.js";
 import { createGroupsController } from "/stage_groups.js";
+import { createMaterialsController } from "/stage_materials.js";
+import { createVrmPipelineController } from "/stage_vrm_pipeline.js";
+import { createSettingsController } from "/settings_modal.js";
 
-const VALID_TABS = new Set(["refs", "candidates", "groups", "proportion", "vrm"]);
+const VALID_TABS = new Set(["refs", "candidates", "groups", "proportion", "rig", "expressions", "vrm"]);
+const VRM_TABS = new Set(["rig", "expressions", "vrm"]);
 
 const workspaces = {
   refs: document.getElementById("refsWorkspace"),
   candidates: document.getElementById("candidatesWorkspace"),
   groups: document.getElementById("groupsWorkspace"),
   proportion: document.getElementById("proportionWorkspace"),
+  rig: document.getElementById("vrmWorkspace"),
+  expressions: document.getElementById("vrmWorkspace"),
   vrm: document.getElementById("vrmWorkspace"),
 };
 
@@ -22,10 +29,13 @@ const tabButtons = {
   candidates: document.getElementById("tabCandidatesBtn"),
   groups: document.getElementById("tabGroupsBtn"),
   proportion: document.getElementById("tabProportionBtn"),
+  rig: document.getElementById("tabRigBtn"),
+  expressions: document.getElementById("tabExprBtn"),
   vrm: document.getElementById("tabVrmBtn"),
 };
 
 const newProjectBtn = document.getElementById("newProjectBtn");
+const settingsBtn = document.getElementById("settingsBtn");
 const newProjectModal = document.getElementById("newProjectModal");
 const newProjCloseBtn = document.getElementById("newProjCloseBtn");
 const newProjCancelBtn = document.getElementById("newProjCancelBtn");
@@ -60,11 +70,26 @@ const saveStatus = document.getElementById("saveStatus");
 
 const controlsMap = {
   scale: { slider: document.getElementById("scaleSlider"), num: document.getElementById("scaleNum") },
+  headW: { slider: document.getElementById("headScaleWSlider"), num: document.getElementById("headScaleWNum") },
+  headD: { slider: document.getElementById("headScaleDSlider"), num: document.getElementById("headScaleDNum") },
+  headH: { slider: document.getElementById("headScaleHSlider"), num: document.getElementById("headScaleHNum") },
   front: { slider: document.getElementById("frontSlider"), num: document.getElementById("frontNum") },
   up: { slider: document.getElementById("upSlider"), num: document.getElementById("upNum") },
   right: { slider: document.getElementById("rightSlider"), num: document.getElementById("rightNum") },
   pitch: { slider: document.getElementById("pitchSlider"), num: document.getElementById("pitchNum") },
+  bodyScale: { slider: document.getElementById("bodyScaleSlider"), num: document.getElementById("bodyScaleNum") },
+  bodyW: { slider: document.getElementById("bodyScaleWSlider"), num: document.getElementById("bodyScaleWNum") },
+  bodyD: { slider: document.getElementById("bodyScaleDSlider"), num: document.getElementById("bodyScaleDNum") },
+  bodyH: { slider: document.getElementById("bodyScaleHSlider"), num: document.getElementById("bodyScaleHNum") },
 };
+const propAgentBundleBtn = document.getElementById("propAgentBundleBtn");
+const neckFixBundleBtn = document.getElementById("neckFixBundleBtn");
+const propAgentBox = document.getElementById("propAgentBox");
+const propAgentTitle = document.getElementById("propAgentTitle");
+const propAgentNotesInput = document.getElementById("propAgentNotesInput");
+const propCopyAgentBtn = document.getElementById("propCopyAgentBtn");
+const propCloseAgentBtn = document.getElementById("propCloseAgentBtn");
+const propAgentOutput = document.getElementById("propAgentOutput");
 
 let currentProjectId = null;
 let currentRevision = null;
@@ -103,6 +128,8 @@ const vrmController = createVrmPreviewController({
   metaReferencesInput: document.getElementById("vrmMetaReferences"),
   metaCopyrightInput: document.getElementById("vrmMetaCopyright"),
   metaContactInput: document.getElementById("vrmMetaContact"),
+  metaOtherLicenseUrlInput: document.getElementById("vrmMetaOtherLicenseUrl"),
+  metaThirdPartyLicensesInput: document.getElementById("vrmMetaThirdPartyLicenses"),
   metaAvatarPermSelect: document.getElementById("vrmMetaAvatarPerm"),
   metaCommercialSelect: document.getElementById("vrmMetaCommercial"),
   metaCreditSelect: document.getElementById("vrmMetaCredit"),
@@ -115,6 +142,14 @@ const vrmController = createVrmPreviewController({
   relDownloadVrm: document.getElementById("vrmRelDownloadVrm"),
   relDownloadBlend: document.getElementById("vrmRelDownloadBlend"),
   relDownloadBundle: document.getElementById("vrmRelDownloadBundle"),
+  rigPanel: document.getElementById("vrmRigPanel"),
+  exprPanel: document.getElementById("vrmExprPanel"),
+  releasePanel: document.getElementById("vrmReleasePanel"),
+  bodyCamGroup: document.getElementById("vrmBodyCamGroup"),
+  faceCamGroup: document.getElementById("vrmFaceCamGroup"),
+  vrmaInput: document.getElementById("vrmVrmaInput"),
+  clearVrmaBtn: document.getElementById("vrmClearVrmaBtn"),
+  vrmaStatus: document.getElementById("vrmVrmaStatus"),
   onRevisionUpdated: (nextRev) => {
     currentRevision = nextRev;
     revisionBadge.textContent = `rev ${currentRevision}`;
@@ -124,6 +159,15 @@ const vrmController = createVrmPreviewController({
   },
 });
 
+const otherLicenseUrlEl = document.getElementById("vrmMetaOtherLicenseUrl");
+document.querySelectorAll(".license-preset-btn[data-license-url]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (!otherLicenseUrlEl) return;
+    otherLicenseUrlEl.value = btn.dataset.licenseUrl || "";
+    otherLicenseUrlEl.focus();
+  });
+});
+
 // Three.js scene setup
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xe5e7ef);
@@ -131,8 +175,18 @@ scene.background = new THREE.Color(0xe5e7ef);
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.NoToneMapping;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
 container.appendChild(renderer.domElement);
+
+try {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.85;
+  pmrem.dispose();
+} catch {
+  // Fallback safely to directional + hemisphere lighting only
+}
 
 const perspCam = new THREE.PerspectiveCamera(32, 1, 0.05, 50);
 const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.05, 50);
@@ -172,8 +226,9 @@ function showError(msg) {
 }
 
 function resizeRenderer() {
-  const w = Math.max(container.clientWidth, 1);
-  const h = Math.max(container.clientHeight, 1);
+  const w = container.clientWidth;
+  const h = container.clientHeight;
+  if (!w || !h) return;
   renderer.setSize(w, h, false);
   const aspect = w / h;
   perspCam.aspect = aspect;
@@ -188,6 +243,9 @@ function resizeRenderer() {
 }
 
 window.addEventListener("resize", resizeRenderer);
+if (typeof ResizeObserver !== "undefined") {
+  new ResizeObserver(() => resizeRenderer()).observe(container);
+}
 resizeRenderer();
 
 function setCameraView(view) {
@@ -235,6 +293,7 @@ function updateOverlayStyle() {
   const show = overlayToggle.checked && Boolean(overlayImg.src);
   overlayBar.classList.toggle("hidden", !overlayToggle.checked);
   overlayImg.classList.toggle("hidden", !show);
+  resizeRenderer();
   if (!show) return;
   const op = Number(overlayOpacity.value);
   const sc = Number(overlayScale.value);
@@ -253,6 +312,13 @@ function updateOverlayStyle() {
 function readParams() {
   return {
     scale_mul: Number(controlsMap.scale.slider.value),
+    head_scale_width: Number(controlsMap.headW.slider.value),
+    head_scale_depth: Number(controlsMap.headD.slider.value),
+    head_scale_height: Number(controlsMap.headH.slider.value),
+    body_scale_mul: Number(controlsMap.bodyScale.slider.value),
+    body_scale_width: Number(controlsMap.bodyW.slider.value),
+    body_scale_depth: Number(controlsMap.bodyD.slider.value),
+    body_scale_height: Number(controlsMap.bodyH.slider.value),
     offset_front_m: Number(controlsMap.front.slider.value) / 100.0,
     offset_up_m: Number(controlsMap.up.slider.value) / 100.0,
     offset_right_m: Number(controlsMap.right.slider.value) / 100.0,
@@ -262,6 +328,13 @@ function readParams() {
 
 function writeParamsToUi(p) {
   controlsMap.scale.slider.value = controlsMap.scale.num.value = Number(p.scale_mul ?? 1.0).toFixed(2);
+  controlsMap.headW.slider.value = controlsMap.headW.num.value = Number(p.head_scale_width ?? 1.0).toFixed(2);
+  controlsMap.headD.slider.value = controlsMap.headD.num.value = Number(p.head_scale_depth ?? 1.0).toFixed(2);
+  controlsMap.headH.slider.value = controlsMap.headH.num.value = Number(p.head_scale_height ?? 1.0).toFixed(2);
+  controlsMap.bodyScale.slider.value = controlsMap.bodyScale.num.value = Number(p.body_scale_mul ?? 1.0).toFixed(2);
+  controlsMap.bodyW.slider.value = controlsMap.bodyW.num.value = Number(p.body_scale_width ?? 1.0).toFixed(2);
+  controlsMap.bodyD.slider.value = controlsMap.bodyD.num.value = Number(p.body_scale_depth ?? 1.0).toFixed(2);
+  controlsMap.bodyH.slider.value = controlsMap.bodyH.num.value = Number(p.body_scale_height ?? 1.0).toFixed(2);
   controlsMap.front.slider.value = controlsMap.front.num.value = ((p.offset_front_m ?? 0) * 100).toFixed(1);
   controlsMap.up.slider.value = controlsMap.up.num.value = ((p.offset_up_m ?? 0) * 100).toFixed(1);
   controlsMap.right.slider.value = controlsMap.right.num.value = ((p.offset_right_m ?? 0) * 100).toFixed(1);
@@ -273,19 +346,32 @@ function applyTransformLive() {
   if (!propState) return;
   const [px, py, pz] = propState.pivot_three;
   const p = readParams();
-  headGroup.position.set(px + p.offset_right_m, py + p.offset_up_m, pz + p.offset_front_m);
-  headGroup.scale.setScalar(p.scale_mul);
+  const bW = p.body_scale_mul * p.body_scale_width;
+  const bD = p.body_scale_mul * p.body_scale_depth;
+  const bH = p.body_scale_mul * p.body_scale_height;
+  const hW = p.scale_mul * p.head_scale_width;
+  const hD = p.scale_mul * p.head_scale_depth;
+  const hH = p.scale_mul * p.head_scale_height;
+
+  bodyGroup.scale.set(bW, bH, bD);
+  headGroup.position.set(
+    px * bW + p.offset_right_m,
+    py * bH + p.offset_up_m,
+    pz * bD + p.offset_front_m
+  );
+  headGroup.scale.set(hW, hH, hD);
   headGroup.rotation.set(THREE.MathUtils.degToRad(p.pitch_deg), 0, 0);
 
-  // Update real-time head-to-body ratio estimate
+  // Update real-time head-to-body ratio & scaled total height estimate
   const m = propState.metrics;
   if (m) {
-    const newHeadH = m.head_height_m * p.scale_mul;
-    const newSkullTop = py + (m.skull_z_max - py) * p.scale_mul + p.offset_up_m;
-    const totalH = Math.max(0.1, newSkullTop - m.body_z_min);
+    const newBodyMin = m.body_z_min * bH;
+    const newHeadH = m.head_height_m * hH;
+    const newSkullTop = py * bH + (m.skull_z_max - py) * hH + p.offset_up_m;
+    const totalH = Math.max(0.1, newSkullTop - newBodyMin);
     const heads = totalH / Math.max(0.02, newHeadH);
     headsTallVal.textContent = `${heads.toFixed(2)} 头身`;
-    skullHeightVal.textContent = `${newSkullTop.toFixed(3)} m`;
+    skullHeightVal.textContent = `${totalH.toFixed(3)} m`;
   }
 }
 
@@ -302,27 +388,82 @@ Object.values(controlsMap).forEach(({ slider, num }) => {
   });
 });
 
-document.getElementById("presetTeenBtn").addEventListener("click", () => {
-  writeParamsToUi({
-    scale_mul: 0.87,
-    offset_front_m: -0.022,
-    offset_up_m: 0.006,
-    offset_right_m: 0.0,
-    pitch_deg: 0.0,
-  });
-  saveStatus.textContent = "已预览「17岁少女比例 + 头部后收」，可继续细调后点击保存";
-  saveStatus.className = "save-status";
+async function generatePropAgentBundle(endpoint, title, loadingMsg, doneMsg) {
+  if (!currentProjectId) return;
+  if (propAgentBundleBtn) propAgentBundleBtn.disabled = true;
+  if (neckFixBundleBtn) neckFixBundleBtn.disabled = true;
+  if (propAgentTitle) propAgentTitle.textContent = title;
+  if (propAgentOutput) propAgentOutput.textContent = loadingMsg;
+  propAgentBox?.classList.remove("hidden");
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(currentProjectId)}/${endpoint}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ notes: propAgentNotesInput?.value || "" }),
+    });
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+    if (propAgentOutput) propAgentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
+    saveStatus.textContent = doneMsg;
+    saveStatus.className = "save-status ok";
+  } catch (err) {
+    if (propAgentOutput) propAgentOutput.textContent = `生成失败：${err.message || err}`;
+    saveStatus.textContent = `生成失败：${err.message || err}`;
+    saveStatus.className = "save-status err";
+  } finally {
+    if (propAgentBundleBtn) propAgentBundleBtn.disabled = false;
+    if (neckFixBundleBtn) neckFixBundleBtn.disabled = false;
+  }
+}
+
+propAgentBundleBtn?.addEventListener("click", () =>
+  generatePropAgentBundle(
+    "proportion/agent-bundle",
+    "✨ 视觉调比例任务包",
+    "正在生成 Agent 视觉调比例任务包…",
+    "已生成 Agent 视觉调比例任务包！完成后点 ① 中「↻ 刷新状态」查看效果。"
+  )
+);
+
+neckFixBundleBtn?.addEventListener("click", () =>
+  generatePropAgentBundle(
+    "proportion/neck-fix-bundle",
+    "🩹 头颈衔接修复任务包",
+    "正在生成 Agent 修复头颈缺口任务包…",
+    "已生成 Agent 修复头颈缺口任务包！完成后刷新页面或点「↻ 刷新状态」查收（注意：再次点击「一键组装并刷新 3D 预览」会重置本次修复）。"
+  )
+);
+
+propCopyAgentBtn?.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(propAgentOutput?.textContent || "");
+    propCopyAgentBtn.textContent = "已复制 ✓";
+    setTimeout(() => {
+      propCopyAgentBtn.textContent = "一键复制任务包";
+    }, 1500);
+  } catch {
+    // Ignore clipboard failure
+  }
 });
+
+propCloseAgentBtn?.addEventListener("click", () => propAgentBox?.classList.add("hidden"));
 
 document.getElementById("resetBtn").addEventListener("click", () => {
   writeParamsToUi({
     scale_mul: 1.0,
+    head_scale_width: 1.0,
+    head_scale_depth: 1.0,
+    head_scale_height: 1.0,
+    body_scale_mul: 1.0,
+    body_scale_width: 1.0,
+    body_scale_depth: 1.0,
+    body_scale_height: 1.0,
     offset_front_m: 0.0,
     offset_up_m: 0.0,
     offset_right_m: 0.0,
     pitch_deg: 0.0,
   });
-  saveStatus.textContent = "已重置到初始拼装基准 (1.00)";
+  saveStatus.textContent = "已重置头身与三轴缩放到初始基准 (1.00)";
   saveStatus.className = "save-status";
 });
 
@@ -333,24 +474,77 @@ function clearGroup(group) {
   }
 }
 
-function brightenMaterials(root) {
+function applyMaterialStylesLive(root, styles) {
+  const grpStyles = styles?.groups || {};
   root.traverse((obj) => {
     if (!obj.isMesh || !obj.material) return;
+    const grp = obj.userData?.acc_texture_group || "";
+    const cfg = grp && grpStyles[grp] ? grpStyles[grp] : null;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     mats.forEach((mat) => {
       mat.side = THREE.DoubleSide;
-      if (mat.map) {
-        mat.map.colorSpace = THREE.SRGBColorSpace;
-        // Slightly boost flat anime emissive feel so recesses stay clear like MToon
-        mat.emissiveMap = mat.map;
-        mat.emissive = new THREE.Color(0xffffff);
-        mat.emissiveIntensity = 0.28;
+      if (mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
+      const mode = cfg?.mode || "mtoon_matte";
+      if (mode === "pbr_gloss") {
+        mat.emissiveMap = null;
+        mat.emissive = new THREE.Color(0x000000);
+        mat.emissiveIntensity = 0.0;
+        mat.roughness = Number(cfg?.roughness ?? 0.30);
+        mat.metalness = Number(cfg?.metallic ?? 0.08);
+        mat.envMapIntensity = 1.25;
+      } else {
+        if (mat.map) {
+          mat.emissiveMap = mat.map;
+          mat.emissive = new THREE.Color(0xffffff);
+          mat.emissiveIntensity = mode === "mtoon_gloss" ? 0.22 : 0.28;
+        }
+        mat.roughness = mode === "mtoon_gloss" ? 0.62 : 0.92;
+        mat.metalness = 0.0;
+        mat.envMapIntensity = mode === "mtoon_gloss" ? 0.45 : 0.15;
       }
-      mat.roughness = 0.92;
-      mat.metalness = 0.0;
       mat.needsUpdate = true;
     });
   });
+}
+
+async function loadProportionMeshesFromData(data) {
+  if (!data.files?.body_glb || !data.files?.head_glb || !propState?.pivot_three) {
+    clearGroup(bodyGroup);
+    clearGroup(headGroup);
+    refCard.classList.add("hidden");
+    baseNote.textContent = "可先在右侧完成「① 5 组 UV / 4K 贴图」或直接点击「一键组装并刷新 3D 预览」。";
+    loadingBanner.textContent = "尚未生成第 4 页预览模型：可在右侧 ① 点击「一键组装并刷新 3D 预览」直接试看！";
+    loadingBanner.classList.remove("hidden");
+    return;
+  }
+
+  if (data.files.three_view) {
+    refPreviewImg.src = data.files.three_view;
+    overlayImg.src = data.files.three_view;
+    refCard.classList.remove("hidden");
+  } else {
+    refCard.classList.add("hidden");
+  }
+
+  const baseHeadScale = data.assembly_params?.head_scale ?? 0.7;
+  baseNote.textContent = `当前底包基准 head_scale=${baseHeadScale} · 初始约 ${propState.metrics?.heads_tall ?? "--"} 头身`;
+
+  clearGroup(bodyGroup);
+  clearGroup(headGroup);
+
+  const [bodyScene, headScene] = await Promise.all([
+    loadGlb(`${data.files.body_glb}?t=${Date.now()}`),
+    loadGlb(`${data.files.head_glb}?t=${Date.now()}`),
+  ]);
+  const curStyles = materialsController.getMaterialStyles();
+  applyMaterialStylesLive(bodyScene, curStyles);
+  applyMaterialStylesLive(headScene, curStyles);
+  bodyGroup.add(bodyScene);
+  headGroup.add(headScene);
+
+  writeParamsToUi(propState.params || {});
+  updateOverlayStyle();
+  loadingBanner.classList.add("hidden");
 }
 
 const loader = new GLTFLoader();
@@ -381,45 +575,14 @@ async function loadProject(projectId) {
     refsController.loadProjectData(data);
     candidatesController.loadProjectData(data);
     groupsController.loadProjectData(data);
+    materialsController.loadProjectData(data);
+    vrmPipelineController.loadProjectData(data);
     vrmController.loadProjectData(data);
+    settingsController.syncFromPayload(data.provider_status, data.settings_defaults);
 
-    if (!data.files?.body_glb || !data.files?.head_glb || !propState?.pivot_three) {
-      clearGroup(bodyGroup);
-      clearGroup(headGroup);
-      refCard.classList.add("hidden");
-      baseNote.textContent = "该角色尚未完成第 4 步组装预览（可先在 1~3 标签完成审图、选模与分组）。";
-      showError("当前项目还没有生成头身比例预览 GLB，请先完成前序分件与组装。");
-      return;
-    }
-
-    if (data.files.three_view) {
-      refPreviewImg.src = data.files.three_view;
-      overlayImg.src = data.files.three_view;
-      refCard.classList.remove("hidden");
-    } else {
-      refCard.classList.add("hidden");
-    }
-
-    const baseHeadScale = data.assembly_params?.head_scale ?? 0.7;
-    baseNote.textContent = `当前底包基准 head_scale=${baseHeadScale} · 初始约 ${propState.metrics?.heads_tall ?? "--"} 头身`;
-
-    clearGroup(bodyGroup);
-    clearGroup(headGroup);
-
-    const [bodyScene, headScene] = await Promise.all([
-      loadGlb(`${data.files.body_glb}?t=${Date.now()}`),
-      loadGlb(`${data.files.head_glb}?t=${Date.now()}`),
-    ]);
-    brightenMaterials(bodyScene);
-    brightenMaterials(headScene);
-    bodyGroup.add(bodyScene);
-    headGroup.add(headScene);
-
-    writeParamsToUi(propState.params || {});
-    updateOverlayStyle();
+    await loadProportionMeshesFromData(data);
   } catch (err) {
     showError(`加载失败：${err.message || err}`);
-  } finally {
     loadingBanner.classList.add("hidden");
   }
 }
@@ -467,24 +630,96 @@ function handleRevisionUpdate(nextRev, reloadFull = false) {
   }
 }
 
+const settingsController = createSettingsController({
+  onUpdated(payload) {
+    refsController.updateProviderStatus(payload.providers, payload.settings?.defaults);
+    candidatesController.updateProviderStatus(payload.providers, payload.settings?.defaults);
+    groupsController.updateProviderStatus(payload.providers, payload.settings?.defaults);
+    materialsController.updateProviderStatus(payload.providers);
+    vrmPipelineController.updateProviderStatus(payload.providers);
+  },
+});
+
 const refsController = createRefsController({
   getRevision: () => currentRevision,
   onMutated: handleRevisionUpdate,
+  openSettings: () => settingsController.open(),
 });
 
 const candidatesController = createCandidatesController({
   getRevision: () => currentRevision,
   onMutated: handleRevisionUpdate,
+  openSettings: () => settingsController.open(),
+  onViewPrefsChanged(prefs) {
+    groupsController.applyViewPrefs?.(prefs);
+  },
 });
 
 const groupsController = createGroupsController({
   getRevision: () => currentRevision,
   onMutated: handleRevisionUpdate,
+  openSettings: () => settingsController.open(),
+  onViewPrefsChanged(prefs) {
+    candidatesController.applyViewPrefs?.(prefs);
+  },
 });
+
+const materialsController = createMaterialsController({
+  getRevision: () => currentRevision,
+  onMutated: handleRevisionUpdate,
+  openSettings: () => settingsController.open(),
+  onMaterialsChanged(styles) {
+    applyMaterialStylesLive(bodyGroup, styles);
+    applyMaterialStylesLive(headGroup, styles);
+  },
+  async onAssembled(out) {
+    propState = out.proportion_state || propState;
+    if (currentProjectData) {
+      currentProjectData.files = out.files || currentProjectData.files;
+      currentProjectData.assembly_params = out.assembly_params || currentProjectData.assembly_params;
+      currentProjectData.proportion_state = propState;
+    }
+    showError("");
+    await loadProportionMeshesFromData({
+      files: out.files || currentProjectData?.files || {},
+      assembly_params: out.assembly_params || currentProjectData?.assembly_params || {},
+    });
+  },
+  async onReloaded(out) {
+    propState = out.proportion_state || propState;
+    if (currentProjectData) {
+      currentProjectData = out;
+    }
+    showError("");
+    await loadProportionMeshesFromData(out);
+  },
+});
+
+const vrmPipelineController = createVrmPipelineController({
+  getRevision: () => currentRevision,
+  onMutated: handleRevisionUpdate,
+  openSettings: () => settingsController.open(),
+  async onVrmUpdated(out, forceReload = true) {
+    if (currentProjectData) {
+      if (out.files) currentProjectData.files = out.files;
+      if (out.stage56_vrm) currentProjectData.stage56_vrm = out.stage56_vrm;
+      if (out.project) currentProjectData.project = out.project;
+    }
+    await vrmController.loadProjectData(out, forceReload);
+  },
+});
+
+settingsBtn?.addEventListener("click", () => settingsController.open());
 
 async function refreshProjectList(selectedId = null) {
   const res = await fetch("/api/projects");
   const listData = await res.json();
+  refsController.updateProviderStatus(listData.provider_status, listData.settings_defaults);
+  candidatesController.updateProviderStatus(listData.provider_status, listData.settings_defaults);
+  groupsController.updateProviderStatus(listData.provider_status, listData.settings_defaults);
+  materialsController.updateProviderStatus(listData.provider_status);
+  vrmPipelineController.updateProviderStatus(listData.provider_status);
+  settingsController.syncFromPayload(listData.provider_status, listData.settings_defaults);
   const projects = listData.projects || [];
   projectSelect.innerHTML = "";
   projects.forEach((p) => {
@@ -518,8 +753,9 @@ async function bootstrap() {
 
 function setActiveTab(tab, pushUrl = true) {
   activeTab = VALID_TABS.has(tab) ? tab : "proportion";
-  Object.entries(workspaces).forEach(([key, el]) => {
-    if (el) el.classList.toggle("hidden", key !== activeTab);
+  const activeWsEl = workspaces[activeTab];
+  new Set(Object.values(workspaces)).forEach((el) => {
+    if (el) el.classList.toggle("hidden", el !== activeWsEl);
   });
   Object.entries(tabButtons).forEach(([key, btn]) => {
     if (btn) btn.classList.toggle("active", key === activeTab);
@@ -534,7 +770,11 @@ function setActiveTab(tab, pushUrl = true) {
   refsController.setActive(activeTab === "refs");
   candidatesController.setActive(activeTab === "candidates");
   groupsController.setActive(activeTab === "groups");
-  vrmController.setActive(activeTab === "vrm");
+  const isVrmTab = VRM_TABS.has(activeTab);
+  if (isVrmTab) {
+    vrmController.setMode(activeTab);
+  }
+  vrmController.setActive(isVrmTab);
 
   if (activeTab === "proportion") {
     resizeRenderer();

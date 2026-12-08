@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from server.project_store import ProjectStore, RevisionConflictError
+from server.settings_store import SettingsStore
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -23,10 +24,12 @@ VALID_MODIFICATIONS = {"prohibited", "allowModification", "allowModificationRedi
 
 
 def find_blender_bin(explicit: Optional[str] = None) -> str:
-    """Locate Blender executable from explicit arg, BLENDER env, macOS app, or PATH."""
+    """Locate Blender executable from explicit arg, BLENDER env, local settings, macOS app, or PATH."""
+    cfg_blender = SettingsStore().load().get("blender_bin", "")
     candidates = [
         explicit,
         os.environ.get("BLENDER"),
+        cfg_blender,
         "/Applications/Blender.app/Contents/MacOS/Blender",
         shutil.which("blender"),
     ]

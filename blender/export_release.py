@@ -319,6 +319,8 @@ def _write_bundle(
         f"  creditNotation: {meta['credit_notation']}",
         f"  allowRedistribution: {meta['allow_redistribution']}",
         f"  modification: {meta['modification']}",
+        f"  otherLicenseUrl: {meta['other_license_url'] or '(none)'}",
+        f"  thirdPartyLicenses: {meta['third_party_licenses'] or '(none)'}",
         "",
         "Model Spec Summary:",
         f"  VRM Spec: {check_data['vrm_spec_version']} | SpringBone Spec: {check_data['spring_spec_version']}",

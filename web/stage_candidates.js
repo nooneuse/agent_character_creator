@@ -4,6 +4,25 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
 
+const API_PROVIDERS = new Set(["tripo_cn", "tripo_global", "tokenhub"]);
+
+const MODELS_BY_3D_PROVIDER = {
+  tripo_cn: [
+    ["P2-20260801", "P2-20260801 (推荐四边面拓扑)"],
+    ["v3.1-20260211", "v3.1-20260211 (H3.1 高精)"],
+    ["v3.5-20261108", "v3.5-20261108 (H3.5 细节)"],
+  ],
+  tripo_global: [
+    ["P2-20260801", "P2-20260801 (推荐四边面拓扑)"],
+    ["v3.1-20260211", "v3.1-20260211 (H3.1 高精)"],
+    ["v3.5-20261108", "v3.5-20261108 (H3.5 细节)"],
+  ],
+  tokenhub: [
+    ["tripo3d-v3.1-fast", "tripo3d-v3.1-fast (快速)"],
+    ["tripo3d-v3.1", "tripo3d-v3.1 (标准)"],
+  ],
+};
+
 function readFileAsBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -18,9 +37,7 @@ function fitObjectNormalized(root) {
   const box = new THREE.Box3().setFromObject(root);
   if (box.isEmpty()) return;
   const size = new THREE.Vector3();
-  const center = new THREE.Vector3();
   box.getSize(size);
-  box.getCenter(center);
   const maxDim = Math.max(size.x, size.y, size.z, 0.001);
   const scale = 1.6 / maxDim;
   root.scale.multiplyScalar(scale);
@@ -33,13 +50,38 @@ function fitObjectNormalized(root) {
   root.position.y -= scaledBox.min.y;
 }
 
-export function createCandidatesController({ getRevision, onMutated }) {
+function makeSubScene() {
+  const s = new THREE.Scene();
+  s.background = new THREE.Color(0xf1f3f9);
+  s.add(new THREE.AmbientLight(0xffffff, 1.55));
+  const dir = new THREE.DirectionalLight(0xffffff, 1.1);
+  dir.position.set(2.2, 3.2, 3.0);
+  s.add(dir);
+  s.add(new THREE.GridHelper(2.6, 10, 0xcfd5e6, 0xe4e8f2));
+  const root = new THREE.Group();
+  s.add(root);
+  s.userData.root = root;
+  return s;
+}
+
+function clearGroup(group) {
+  if (!group) return;
+  while (group.children.length > 0) {
+    group.remove(group.children[0]);
+  }
+}
+
+export function createCandidatesController({ getRevision, onMutated, openSettings, onViewPrefsChanged }) {
   const stageContainer = document.getElementById("candStageContainer");
   const loadingBanner = document.getElementById("candLoadingBanner");
   const errorBanner = document.getElementById("candErrorBanner");
+  const quadOverlay = document.getElementById("candQuadOverlay");
   const filmstrip = document.getElementById("candFilmstrip");
   const filterBtns = Array.from(document.querySelectorAll(".cand-filter-btn"));
-  const wireframeToggle = document.getElementById("candWireframeToggle");
+  const modeSingleBtn = document.getElementById("candModeSingleBtn");
+  const modeQuadBtn = document.getElementById("candModeQuadBtn");
+  const wireBtns = Array.from(document.querySelectorAll(".cand-wire-btn"));
+  const yawSelect = document.getElementById("candYawSelect");
   const resetCamBtn = document.getElementById("candResetCamBtn");
   const togglePreviewBtn = document.getElementById("candTogglePreviewBtn");
   const previewDrawer = document.getElementById("candPreviewDrawer");
@@ -47,39 +89,76 @@ export function createCandidatesController({ getRevision, onMutated }) {
 
   const selectedSummary = document.getElementById("candSelectedSummary");
   const adoptBtn = document.getElementById("candAdoptBtn");
-  const uploadSlotInput = document.getElementById("candUploadSlotInput");
-  const uploadInput = document.getElementById("candUploadInput");
-  const selectStatus = document.getElementById("candSelectStatus");
-
-  const providerStatusList = document.getElementById("candProviderStatusList");
+  const roleSelect = document.getElementById("candRoleSelect");
   const providerSelect = document.getElementById("candProviderSelect");
   const saveProviderBtn = document.getElementById("candSaveProviderBtn");
+  const activeProviderInfo = document.getElementById("candActiveProviderInfo");
+  const openSettingsBtn = document.getElementById("candOpenSettingsBtn");
 
-  const jobStageSelect = document.getElementById("candJobStage");
-  const jobModelInput = document.getElementById("candJobModel");
-  const jobParamsInput = document.getElementById("candJobParams");
+  // Conditional Panel A: Web 4-for-1 + Agent + Dropzone
+  const webPanel = document.getElementById("candWebPanel");
+  const exportViewsBtn = document.getElementById("candExportViewsBtn");
+  const tripoWebLink = document.getElementById("candTripoWebLink");
+  const agentBundleBtn = document.getElementById("candAgentBundleBtn");
+  const copyAgentBtn = document.getElementById("candCopyAgentBtn");
+  const agentOutput = document.getElementById("candAgentOutput");
+  const dropzone = document.getElementById("candDropzone");
+  const batchInput = document.getElementById("candBatchInput");
+
+  // Conditional Panel B: API 3D candidate generation + ledger
+  const apiPanel = document.getElementById("candApiPanel");
+  const apiLocalInput = document.getElementById("candApiLocalInput");
+  const apiModelSelect = document.getElementById("candApiModelSelect");
+  const faceLimitInput = document.getElementById("candFaceLimitInput");
+  const seedInput = document.getElementById("candSeedInput");
+  const quadCheck = document.getElementById("candQuadCheck");
+  const textureCheck = document.getElementById("candTextureCheck");
+  const tokenhubUrlsField = document.getElementById("candTokenhubUrlsField");
+  const tokenhubUrlsInput = document.getElementById("candTokenhubUrlsInput");
   const dryRunBtn = document.getElementById("candDryRunBtn");
+  const generateBtn = document.getElementById("candGenerateBtn");
   const dryRunOutput = document.getElementById("candDryRunOutput");
   const jobsTable = document.getElementById("candJobsTable");
 
+  const selectStatus = document.getElementById("candSelectStatus");
+
   let renderer = null;
-  let scene = null;
+  let singleScene = null;
+  let quadScenes = [];
   let camera = null;
   let controls = null;
-  let modelRoot = null;
   let rafId = null;
   let active = false;
 
   const gltfLoader = new GLTFLoader();
   const fbxLoader = new FBXLoader();
+  const meshCache = new Map();
 
   let projectId = null;
   let projectData = null;
   let candidates = [];
   let roleFilter = "all";
+  let viewMode = "single";
+  let modelYawDeg = -90;
+  let wireframeMode = "off"; // "off" | "solid" | "xray"
+  const wireOverlayMat = new THREE.MeshBasicMaterial({
+    color: 0x1e2438,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.45,
+    depthTest: true,
+    depthWrite: false,
+  });
   let currentSlot = null;
-  let loadedSlot = null;
   let loadSeq = 0;
+  let pollTimer = null;
+
+  function stopPolling() {
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  }
 
   function initThree() {
     if (renderer) return;
@@ -88,8 +167,8 @@ export function createCandidatesController({ getRevision, onMutated }) {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     stageContainer.appendChild(renderer.domElement);
 
-    scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xf1f3f9);
+    singleScene = makeSubScene();
+    quadScenes = [makeSubScene(), makeSubScene(), makeSubScene(), makeSubScene()];
 
     camera = new THREE.PerspectiveCamera(34, 1, 0.05, 40);
     camera.position.set(0, 1.05, 2.9);
@@ -97,17 +176,6 @@ export function createCandidatesController({ getRevision, onMutated }) {
     controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.target.set(0, 0.8, 0);
-
-    scene.add(new THREE.AmbientLight(0xffffff, 1.55));
-    const dir = new THREE.DirectionalLight(0xffffff, 1.1);
-    dir.position.set(2.2, 3.2, 3.0);
-    scene.add(dir);
-
-    const grid = new THREE.GridHelper(3.0, 12, 0xcfd5e6, 0xe4e8f2);
-    scene.add(grid);
-
-    modelRoot = new THREE.Group();
-    scene.add(modelRoot);
 
     window.addEventListener("resize", resizeRenderer);
     resizeRenderer();
@@ -126,36 +194,248 @@ export function createCandidatesController({ getRevision, onMutated }) {
     if (!active) return;
     rafId = requestAnimationFrame(animate);
     controls?.update();
-    renderer?.render(scene, camera);
-  }
+    if (!renderer || !camera) return;
 
-  function clearModel() {
-    if (!modelRoot) return;
-    while (modelRoot.children.length > 0) {
-      modelRoot.remove(modelRoot.children[0]);
+    const w = Math.max(200, stageContainer.clientWidth);
+    const h = Math.max(200, stageContainer.clientHeight);
+
+    if (viewMode === "quad") {
+      const cw = Math.max(100, Math.floor(w / 2));
+      const ch = Math.max(100, Math.floor(h / 2));
+      renderer.setScissorTest(true);
+      for (let i = 0; i < 4; i++) {
+        const col = i % 2;
+        const row = Math.floor(i / 2);
+        const vx = col * cw;
+        const vw = col === 1 ? w - cw : cw;
+        const vh = row === 1 ? h - ch : ch;
+        const vy = row === 0 ? h - vh : 0;
+        camera.aspect = vw / vh;
+        camera.updateProjectionMatrix();
+        renderer.setViewport(vx, vy, vw, vh);
+        renderer.setScissor(vx, vy, vw, vh);
+        renderer.render(quadScenes[i], camera);
+      }
+    } else {
+      renderer.setScissorTest(false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setViewport(0, 0, w, h);
+      renderer.render(singleScene, camera);
     }
   }
 
-  function applyWireframe() {
-    if (!modelRoot) return;
-    const wf = wireframeToggle.checked;
-    modelRoot.traverse((obj) => {
-      if (!obj.isMesh) return;
+  function applyWireframeToRoot(root, mode) {
+    if (!root) return;
+    const meshes = [];
+    root.traverse((obj) => {
+      if (obj.isMesh && !obj.userData?.__wireOverlay) {
+        meshes.push(obj);
+      }
+    });
+    meshes.forEach((obj) => {
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       mats.forEach((m) => {
-        if (m) m.wireframe = wf;
+        if (!m) return;
+        const nextWf = mode === "xray";
+        const nextOffset = mode === "solid";
+        if (m.wireframe !== nextWf) {
+          m.wireframe = nextWf;
+          m.needsUpdate = true;
+        }
+        if (m.polygonOffset !== nextOffset) {
+          m.polygonOffset = nextOffset;
+          m.polygonOffsetFactor = nextOffset ? 1 : 0;
+          m.polygonOffsetUnits = nextOffset ? 1 : 0;
+          m.needsUpdate = true;
+        }
       });
+
+      let overlay = obj.children.find((c) => c.userData?.__wireOverlay);
+      if (mode === "solid") {
+        if (!overlay) {
+          if (obj.isSkinnedMesh && obj.skeleton) {
+            overlay = new THREE.SkinnedMesh(obj.geometry, wireOverlayMat);
+            overlay.bind(obj.skeleton, obj.bindMatrix);
+          } else {
+            overlay = new THREE.Mesh(obj.geometry, wireOverlayMat);
+          }
+          overlay.name = "__wireOverlay";
+          overlay.userData.__wireOverlay = true;
+          overlay.renderOrder = 2;
+          overlay.raycast = () => {};
+          obj.add(overlay);
+        }
+        overlay.visible = true;
+      } else if (overlay) {
+        overlay.visible = false;
+      }
     });
   }
 
-  async function loadCandidateMesh(cand) {
+  function applyWireframe() {
+    applyWireframeToRoot(singleScene?.userData?.root, wireframeMode);
+    quadScenes.forEach((qs) => applyWireframeToRoot(qs.userData.root, wireframeMode));
+  }
+
+  function applyYawRotation() {
+    const rad = THREE.MathUtils.degToRad(modelYawDeg);
+    if (singleScene?.userData?.root) singleScene.userData.root.rotation.y = rad;
+    quadScenes.forEach((qs) => {
+      if (qs?.userData?.root) qs.userData.root.rotation.y = rad;
+    });
+  }
+
+  function setWireframeMode(nextMode) {
+    wireframeMode = nextMode === "solid" || nextMode === "xray" ? nextMode : "off";
+    wireBtns.forEach((btn) => btn.classList.toggle("active", btn.dataset.wire === wireframeMode));
+    applyWireframe();
+  }
+
+  function getFilteredCandidates() {
+    return candidates.filter((c) => roleFilter === "all" || c.role === roleFilter);
+  }
+
+  async function fetchNormalizedObject(cand) {
+    if (meshCache.has(cand.slot)) {
+      return meshCache.get(cand.slot).clone();
+    }
+    const url = `${cand.url}?t=${Date.now()}`;
+    let obj;
+    if (cand.ext === ".fbx") {
+      obj = await new Promise((resolve, reject) => fbxLoader.load(url, resolve, undefined, reject));
+    } else {
+      const gltf = await new Promise((resolve, reject) => gltfLoader.load(url, resolve, undefined, reject));
+      obj = gltf.scene;
+    }
+    fitObjectNormalized(obj);
+    meshCache.set(cand.slot, obj);
+    return obj.clone();
+  }
+
+  async function adoptCandidateSlot(slot, role) {
+    if (!projectId || !slot) return;
+    const normRole = role === "other" ? "head" : role;
+    adoptBtn.disabled = true;
+    selectStatus.textContent = `正在保存选定结果 ${normRole} = ${slot}…`;
+    selectStatus.className = "save-status";
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/candidates/select`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expected_revision: getRevision(),
+          selections: { [normRole]: slot },
+        }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      candidates = out.candidates || candidates;
+      projectData.project.selected = out.selected;
+      renderSelectedSummary();
+      renderFilmstrip();
+      if (viewMode === "quad") renderQuadOverlay();
+      updateAdoptBtn();
+      selectStatus.textContent = `已将 ${slot} 设为 ${normRole} 定稿 (rev ${out.revision})`;
+      selectStatus.className = "save-status ok";
+      onMutated(out.revision, false);
+    } catch (err) {
+      selectStatus.textContent = `选定失败：${err.message || err}`;
+      selectStatus.className = "save-status err";
+    } finally {
+      updateAdoptBtn();
+    }
+  }
+
+  async function deleteCandidateSlot(slot) {
+    if (!projectId || !slot) return;
+    if (!window.confirm(`确定删除候选模型 ${slot}？（将从磁盘与列表移除，不可恢复）`)) return;
+    selectStatus.textContent = `正在删除候选 ${slot}…`;
+    selectStatus.className = "save-status";
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/candidates/delete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expected_revision: getRevision(),
+          slot,
+        }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      meshCache.delete(slot);
+      candidates = out.candidates || [];
+      projectData.project.selected = out.selected;
+      if (currentSlot === slot) {
+        currentSlot = candidates[0]?.slot || null;
+      }
+      renderSelectedSummary();
+      renderFilmstrip();
+      updateAdoptBtn();
+      await refreshActiveViewport();
+      selectStatus.textContent = `已移除 ${slot} (rev ${out.revision})`;
+      selectStatus.className = "save-status ok";
+      onMutated(out.revision, false);
+    } catch (err) {
+      selectStatus.textContent = `删除失败：${err.message || err}`;
+      selectStatus.className = "save-status err";
+    }
+  }
+
+  function renderQuadOverlay() {
+    if (!quadOverlay) return;
+    quadOverlay.innerHTML = "";
+    const top4 = getFilteredCandidates().slice(0, 4);
+    for (let i = 0; i < 4; i++) {
+      const cand = top4[i];
+      const cell = document.createElement("div");
+      cell.className = "cand-quad-cell";
+      if (!cand) {
+        const empty = document.createElement("div");
+        empty.className = "cand-quad-empty";
+        empty.textContent = `空槽位 #${i + 1}`;
+        cell.appendChild(empty);
+        quadOverlay.appendChild(cell);
+        continue;
+      }
+
+      const badge = document.createElement("div");
+      badge.className = "cand-quad-badge";
+      badge.innerHTML = `<span>#${i + 1} ${cand.slot}</span>${
+        cand.selected ? `<span class="status-pill approved">定稿</span>` : ""
+      }`;
+
+      const acts = document.createElement("div");
+      acts.className = "cand-quad-actions";
+      const focusBtn = document.createElement("button");
+      focusBtn.type = "button";
+      focusBtn.className = "ghost-btn small-btn";
+      focusBtn.textContent = "精看";
+      focusBtn.addEventListener("click", () => setViewMode("single", cand));
+      const pickBtn = document.createElement("button");
+      pickBtn.type = "button";
+      pickBtn.className = "secondary-btn small-btn";
+      pickBtn.textContent = cand.selected ? "已采纳" : "采纳";
+      pickBtn.disabled = cand.selected;
+      pickBtn.addEventListener("click", () => adoptCandidateSlot(cand.slot, cand.role));
+
+      acts.appendChild(focusBtn);
+      acts.appendChild(pickBtn);
+      cell.appendChild(badge);
+      cell.appendChild(acts);
+      quadOverlay.appendChild(cell);
+    }
+  }
+
+  async function loadSingleMesh(cand) {
     currentSlot = cand?.slot || null;
     renderFilmstrip();
     updateAdoptBtn();
     errorBanner.classList.add("hidden");
 
     if (!cand) {
-      loadingBanner.textContent = "当前角色暂无候选 3D 文件，请先生成或上传 .fbx / .glb";
+      clearGroup(singleScene?.userData?.root);
+      loadingBanner.textContent = "当前暂无候选 3D 文件，请在右侧选择网页端 4 选 1 拖入，或直接调用 API 生成";
       loadingBanner.classList.remove("hidden");
       previewDrawerImg.src = "";
       previewDrawer.classList.add("hidden");
@@ -170,24 +450,16 @@ export function createCandidatesController({ getRevision, onMutated }) {
 
     if (!active) return;
     initThree();
-    clearModel();
+    clearGroup(singleScene.userData.root);
     loadingBanner.textContent = `正在加载 ${cand.filename} (${(cand.bytes / (1024 * 1024)).toFixed(2)} MB)…`;
     loadingBanner.classList.remove("hidden");
     const mySeq = ++loadSeq;
 
     try {
-      const url = `${cand.url}?t=${Date.now()}`;
-      let obj;
-      if (cand.ext === ".fbx") {
-        obj = await new Promise((resolve, reject) => fbxLoader.load(url, resolve, undefined, reject));
-      } else {
-        const gltf = await new Promise((resolve, reject) => gltfLoader.load(url, resolve, undefined, reject));
-        obj = gltf.scene;
-      }
+      const obj = await fetchNormalizedObject(cand);
       if (mySeq !== loadSeq) return;
-      fitObjectNormalized(obj);
-      modelRoot.add(obj);
-      loadedSlot = cand.slot;
+      singleScene.userData.root.add(obj);
+      applyYawRotation();
       applyWireframe();
       loadingBanner.classList.add("hidden");
     } catch (err) {
@@ -196,6 +468,61 @@ export function createCandidatesController({ getRevision, onMutated }) {
       errorBanner.textContent = `加载 3D 候选失败：${err.message || err}`;
       errorBanner.classList.remove("hidden");
     }
+  }
+
+  async function loadQuadMeshes() {
+    errorBanner.classList.add("hidden");
+    renderQuadOverlay();
+    const top4 = getFilteredCandidates().slice(0, 4);
+    if (!top4.length) {
+      quadScenes.forEach((qs) => clearGroup(qs.userData.root));
+      loadingBanner.textContent = "当前筛选下暂无候选 3D 模型（可拖入 1~4 个 .fbx / .glb 并排对比）";
+      loadingBanner.classList.remove("hidden");
+      return;
+    }
+    if (!active) return;
+    initThree();
+    quadScenes.forEach((qs) => clearGroup(qs.userData.root));
+    loadingBanner.textContent = `正在同步加载 ${top4.length} 个候选 3D 网格进行 2×2 对比…`;
+    loadingBanner.classList.remove("hidden");
+    const mySeq = ++loadSeq;
+
+    try {
+      const objs = await Promise.all(top4.map((c) => fetchNormalizedObject(c)));
+      if (mySeq !== loadSeq) return;
+      objs.forEach((obj, idx) => {
+        quadScenes[idx].userData.root.add(obj);
+      });
+      applyYawRotation();
+      applyWireframe();
+      loadingBanner.classList.add("hidden");
+    } catch (err) {
+      if (mySeq !== loadSeq) return;
+      loadingBanner.classList.add("hidden");
+      errorBanner.textContent = `四宫格加载出错：${err.message || err}`;
+      errorBanner.classList.remove("hidden");
+    }
+  }
+
+  async function refreshActiveViewport() {
+    if (!active) return;
+    if (viewMode === "quad") {
+      quadOverlay.classList.remove("hidden");
+      previewDrawer.classList.add("hidden");
+      await loadQuadMeshes();
+    } else {
+      quadOverlay.classList.add("hidden");
+      const target = getFilteredCandidates().find((c) => c.slot === currentSlot) || getFilteredCandidates()[0] || null;
+      await loadSingleMesh(target);
+    }
+  }
+
+  function setViewMode(nextMode, focusCand = null) {
+    viewMode = nextMode === "quad" ? "quad" : "single";
+    modeSingleBtn?.classList.toggle("active", viewMode === "single");
+    modeQuadBtn?.classList.toggle("active", viewMode === "quad");
+    if (focusCand) currentSlot = focusCand.slot;
+    refreshActiveViewport();
   }
 
   function updateAdoptBtn() {
@@ -221,12 +548,12 @@ export function createCandidatesController({ getRevision, onMutated }) {
 
   function renderFilmstrip() {
     filmstrip.innerHTML = "";
-    const filtered = candidates.filter((c) => roleFilter === "all" || c.role === roleFilter);
+    const filtered = getFilteredCandidates();
     if (!filtered.length) {
       const empty = document.createElement("div");
       empty.className = "hint-text";
       empty.style.margin = "auto 8px";
-      empty.textContent = "该分类下暂无候选模型。";
+      empty.textContent = "该分类下暂无候选模型，可在右栏拖入或点击生成。";
       filmstrip.appendChild(empty);
       return;
     }
@@ -266,65 +593,161 @@ export function createCandidatesController({ getRevision, onMutated }) {
         pill.textContent = "当前采用";
         meta.appendChild(pill);
       }
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "cand-card-del";
+      delBtn.textContent = "✕";
+      delBtn.title = `删除 ${cand.slot}`;
+      delBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        deleteCandidateSlot(cand.slot);
+      });
+
       card.appendChild(meta);
-      card.addEventListener("click", () => loadCandidateMesh(cand));
+      card.appendChild(delBtn);
+      card.addEventListener("click", () => {
+        if (viewMode === "quad") {
+          setViewMode("single", cand);
+        } else {
+          loadSingleMesh(cand);
+        }
+      });
       filmstrip.appendChild(card);
     });
   }
 
-  function renderProviders() {
+  function renderActiveProviderBanner() {
+    if (!activeProviderInfo) return;
     const pstatus = projectData?.provider_status || {};
-    providerStatusList.innerHTML = "";
-    Object.entries(pstatus).forEach(([key, info]) => {
-      const row = document.createElement("div");
-      row.className = "provider-row";
-      const left = document.createElement("span");
-      left.textContent = info.label || key;
-      const badge = document.createElement("span");
-      badge.className = `status-pill ${info.configured ? "approved" : "pending"}`;
-      badge.textContent = info.configured ? "已配置" : "未配置";
-      row.appendChild(left);
-      row.appendChild(badge);
-      providerStatusList.appendChild(row);
+    const selectedKey = providerSelect.value;
+    const info = pstatus[selectedKey];
+    if (!info) {
+      activeProviderInfo.textContent = "请在设置中心配置对应通道的密钥文件。";
+      return;
+    }
+    if (info.builtin) {
+      activeProviderInfo.innerHTML = `<span class="status-pill approved">免密钥</span> 无需 API Key`;
+      return;
+    }
+    if (info.configured) {
+      const src = info.resolved_path ? `${info.source_detail}` : `ENV ${info.source_detail}`;
+      activeProviderInfo.innerHTML = `<span class="status-pill approved">已就绪</span> <code>${src}</code>`;
+      return;
+    }
+    activeProviderInfo.innerHTML = `<span class="status-pill ${info.file_exists === false ? "needs_fix" : "pending"}">未就绪</span> 请先设置密钥`;
+  }
+
+  function populateApiModels(provider) {
+    if (!apiModelSelect) return;
+    const items = MODELS_BY_3D_PROVIDER[provider] || MODELS_BY_3D_PROVIDER.tripo_cn;
+    apiModelSelect.innerHTML = "";
+    items.forEach(([val, label]) => {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = label;
+      apiModelSelect.appendChild(opt);
     });
-    const defProv = projectData?.project?.default_provider || "tokenhub";
+  }
+
+  function syncProviderModeUi() {
+    const prov = providerSelect.value;
+    const isApi = API_PROVIDERS.has(prov);
+    webPanel?.classList.toggle("hidden", isApi);
+    apiPanel?.classList.toggle("hidden", !isApi);
+    tokenhubUrlsField?.classList.toggle("hidden", prov !== "tokenhub");
+
+    if (tripoWebLink) {
+      const isGlobal = prov === "tripo_web_global";
+      tripoWebLink.href = isGlobal ? "https://studio.tripo3d.ai" : "https://studio.tripo3d.com";
+      tripoWebLink.textContent = isGlobal ? "打开 Tripo 国际站 ↗" : "打开 Tripo 国内站 ↗";
+    }
+    if (isApi) {
+      populateApiModels(prov);
+    }
+    renderActiveProviderBanner();
+  }
+
+  function renderProviders() {
+    const defProv =
+      projectData?.project?.default_provider || projectData?.settings_defaults?.model_provider || "tripo_web_cn";
     if (Array.from(providerSelect.options).some((o) => o.value === defProv)) {
       providerSelect.value = defProv;
     }
+    syncProviderModeUi();
   }
+
+  providerSelect.addEventListener("change", () => {
+    syncProviderModeUi();
+    dryRunOutput?.classList.add("hidden");
+    agentOutput?.classList.add("hidden");
+    copyAgentBtn?.classList.add("hidden");
+  });
+  openSettingsBtn?.addEventListener("click", () => openSettings?.());
 
   function renderJobs() {
     const jobs = projectData?.project?.jobs || {};
-    const entries = Object.values(jobs);
+    const stage2Jobs = Object.values(jobs).filter((j) =>
+      j.stage === "candidates" || j.stage === "generation"
+    );
     jobsTable.innerHTML = "";
-    if (!entries.length) {
+    if (!stage2Jobs.length) {
       const empty = document.createElement("div");
       empty.className = "hint-text";
       empty.style.margin = "4px 0 0";
-      empty.textContent = "当前项目暂无云端任务提交记录。";
+      empty.textContent = "暂无第 2 步 3D 候选 API 任务记录。";
       jobsTable.appendChild(empty);
       return;
     }
-    entries
-      .slice(-8)
+    stage2Jobs
+      .slice(-6)
       .reverse()
       .forEach((j) => {
         const row = document.createElement("div");
         row.className = "job-row";
-        row.innerHTML = `<span><strong>${j.stage || "-"}</strong> · ${j.provider || "-"}</span><span class="badge">${j.status || "submitted"}</span>`;
+        const target = j.params?.target_slot || j.params?.role || "-";
+        row.innerHTML = `<span><strong>${target}</strong> · ${j.provider} (${j.model})</span><span class="badge">${j.status || "submitted"}</span>`;
+        if (j.status !== "success" && j.status !== "failed") {
+          const syncBtn = document.createElement("button");
+          syncBtn.type = "button";
+          syncBtn.className = "link-mini-btn";
+          syncBtn.textContent = "同步";
+          syncBtn.addEventListener("click", () => pollCandidateJob(j.job_id));
+          row.appendChild(syncBtn);
+        }
         jobsTable.appendChild(row);
       });
   }
 
+  function setRoleFilter(nextRole) {
+    roleFilter = nextRole || "all";
+    filterBtns.forEach((b) => b.classList.toggle("active", b.dataset.role === roleFilter));
+    renderFilmstrip();
+    refreshActiveViewport();
+  }
+
   filterBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      roleFilter = btn.dataset.role || "all";
-      filterBtns.forEach((b) => b.classList.toggle("active", b === btn));
-      renderFilmstrip();
-    });
+    btn.addEventListener("click", () => setRoleFilter(btn.dataset.role || "all"));
   });
 
-  wireframeToggle.addEventListener("change", applyWireframe);
+  modeSingleBtn?.addEventListener("click", () => setViewMode("single"));
+  modeQuadBtn?.addEventListener("click", () => setViewMode("quad"));
+
+  wireBtns.forEach((btn) => {
+    btn.addEventListener("click", () => setWireframeMode(btn.dataset.wire || "off"));
+  });
+  yawSelect?.addEventListener("change", () => {
+    const val = Number(yawSelect.value);
+    modelYawDeg = [-90, 0, 90, 180].includes(val) ? val : -90;
+    applyYawRotation();
+    onViewPrefsChanged?.({ model_yaw_deg: modelYawDeg });
+    if (projectId) {
+      fetch(`/api/projects/${encodeURIComponent(projectId)}/view-prefs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model_yaw_deg: modelYawDeg }),
+      }).catch(() => {});
+    }
+  });
   resetCamBtn.addEventListener("click", () => {
     if (!camera || !controls) return;
     camera.position.set(0, 1.05, 2.9);
@@ -336,78 +759,284 @@ export function createCandidatesController({ getRevision, onMutated }) {
     previewDrawer.classList.toggle("hidden");
   });
 
-  adoptBtn.addEventListener("click", async () => {
+  adoptBtn.addEventListener("click", () => {
     const cand = candidates.find((c) => c.slot === currentSlot);
-    if (!cand || !projectId) return;
-    const role = cand.role === "other" ? "head" : cand.role;
-    adoptBtn.disabled = true;
-    selectStatus.textContent = `正在保存选定结果 ${role} = ${cand.slot}…`;
-    selectStatus.className = "save-status";
+    if (cand) adoptCandidateSlot(cand.slot, cand.role);
+  });
+
+  exportViewsBtn?.addEventListener("click", () => {
+    if (!projectId) return;
+    const role = roleSelect?.value || "head";
+    const link = document.createElement("a");
+    link.href = `/api/projects/${encodeURIComponent(projectId)}/candidates/export-views?role=${encodeURIComponent(role)}`;
+    link.download = `${projectId}_${role}_4views.zip`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  });
+
+  function buildGeneratePayload(confirmed) {
+    const prov = providerSelect.value;
+    const urlsRaw = (tokenhubUrlsInput?.value || "")
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const seedRaw = seedInput?.value?.trim();
+    return {
+      expected_revision: getRevision(),
+      provider: prov,
+      role: roleSelect?.value || "head",
+      model: apiModelSelect?.value || undefined,
+      quad: Boolean(quadCheck?.checked ?? true),
+      face_limit: Number(faceLimitInput?.value || 25000),
+      texture: Boolean(textureCheck?.checked ?? true),
+      pbr: Boolean(textureCheck?.checked ?? true),
+      model_seed: seedRaw ? Number(seedRaw) : null,
+      public_urls: prov === "tokenhub" ? urlsRaw : [],
+      confirmed,
+    };
+  }
+
+  async function pollCandidateJob(jobId) {
+    if (!projectId || !jobId) return;
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/candidates/select`, {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/jobs/sync`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          expected_revision: getRevision(),
-          selections: { [role]: cand.slot },
-        }),
+        body: JSON.stringify({ job_id: jobId, auto_download: true }),
       });
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
-      candidates = out.candidates || candidates;
-      projectData.project.selected = out.selected;
-      renderSelectedSummary();
-      renderFilmstrip();
-      updateAdoptBtn();
-      selectStatus.textContent = `已将 ${cand.slot} 设为 ${role} 定稿 (rev ${out.revision})`;
-      selectStatus.className = "save-status ok";
-      onMutated(out.revision, false);
+
+      if (out.job && projectData?.project?.jobs) {
+        projectData.project.jobs[jobId] = out.job;
+        renderJobs();
+      }
+
+      const st = out.status || "running";
+      if (st === "success") {
+        stopPolling();
+        candidates = out.candidates || candidates;
+        const dlKeys = Object.keys(out.downloaded_slots || {});
+        if (dlKeys.length) currentSlot = dlKeys[0];
+        renderSelectedSummary();
+        renderFilmstrip();
+        updateAdoptBtn();
+        await refreshActiveViewport();
+        selectStatus.textContent = `3D 候选生成并自动入库：${dlKeys.join(", ") || "已同步"} (rev ${out.revision})`;
+        selectStatus.className = "save-status ok";
+        if (generateBtn) generateBtn.disabled = false;
+        onMutated(out.revision, false);
+        return;
+      }
+      if (st === "failed" || st === "cancelled" || st === "unknown") {
+        stopPolling();
+        selectStatus.textContent = `云端 3D 生成未成功 (${st})`;
+        selectStatus.className = "save-status err";
+        if (generateBtn) generateBtn.disabled = false;
+        return;
+      }
+      selectStatus.textContent = `Tripo 3D 云端建模中：${st} (${out.progress ?? 0}%)…`;
+      selectStatus.className = "save-status";
+      pollTimer = setTimeout(() => pollCandidateJob(jobId), 3000);
     } catch (err) {
-      selectStatus.textContent = `选定失败：${err.message || err}`;
+      stopPolling();
+      selectStatus.textContent = `同步状态出错：${err.message || err}`;
       selectStatus.className = "save-status err";
+      if (generateBtn) generateBtn.disabled = false;
+    }
+  }
+
+  agentBundleBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    agentBundleBtn.disabled = true;
+    agentOutput.classList.remove("hidden");
+    agentOutput.textContent = "正在组装 Agent / Tripo 网页端 4 选 1 任务包…";
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/candidates/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildGeneratePayload(true)),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      agentOutput.textContent = out.agent_instruction || "";
+      copyAgentBtn?.classList.remove("hidden");
+      selectStatus.textContent = "已生成网页端 4 选 1 任务包，可点击「一键复制指令」交给 Agent 或对照操作。";
+      selectStatus.className = "save-status ok";
+    } catch (err) {
+      agentOutput.textContent = `生成任务包失败：${err.message || err}`;
+      copyAgentBtn?.classList.add("hidden");
     } finally {
-      updateAdoptBtn();
+      agentBundleBtn.disabled = false;
     }
   });
 
-  uploadInput.addEventListener("change", async () => {
-    const file = uploadInput.files?.[0];
-    uploadInput.value = "";
-    if (!file || !projectId) return;
-    const slot = uploadSlotInput.value.trim() || `candidate_${Date.now()}`;
-    selectStatus.textContent = `正在上传模型 ${file.name}…`;
-    selectStatus.className = "save-status";
+  copyAgentBtn?.addEventListener("click", async () => {
     try {
-      const b64 = await readFileAsBase64(file);
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets/upload`, {
+      await navigator.clipboard.writeText(agentOutput?.textContent || "");
+      selectStatus.textContent = "已复制 Agent 浏览器任务包到剪贴板！";
+      selectStatus.className = "save-status ok";
+    } catch {
+      selectStatus.textContent = "请直接选中文本框内容手动复制。";
+    }
+  });
+
+  dryRunBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    dryRunBtn.disabled = true;
+    dryRunOutput.classList.remove("hidden");
+    dryRunOutput.textContent = "正在校验 3D 候选生成参数 (Safe Dry-Run)…";
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/candidates/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          expected_revision: getRevision(),
-          slot,
-          filename: file.name,
-          content_base64: b64,
-        }),
+        body: JSON.stringify(buildGeneratePayload(false)),
       });
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
-      candidates = out.candidates || candidates;
-      renderSelectedSummary();
-      const inserted = candidates.find((c) => c.slot === slot);
-      await loadCandidateMesh(inserted || candidates[0]);
-      selectStatus.textContent = `已上传 ${file.name} -> ${slot} (rev ${out.revision})`;
-      selectStatus.className = "save-status ok";
-      onMutated(out.revision, false);
+      dryRunOutput.textContent = `# 预检通过（未发起计费请求）\n# 目标槽位: ${out.target_slot} | 凭据就绪: ${out.provider_configured ? "YES" : "NO"}\n# 输入视图: ${(out.source_slots || []).join(", ")}\n${out.cli_command}\n\n${JSON.stringify(out.params, null, 2)}`;
     } catch (err) {
-      selectStatus.textContent = `上传失败：${err.message || err}`;
-      selectStatus.className = "save-status err";
+      dryRunOutput.textContent = `参数预检出错：${err.message || err}`;
+    } finally {
+      dryRunBtn.disabled = false;
     }
   });
+
+  generateBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    stopPolling();
+    generateBtn.disabled = true;
+    selectStatus.textContent = "正在上传四视图并提交云端 3D 候选生成任务…";
+    selectStatus.className = "save-status";
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/candidates/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildGeneratePayload(true)),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (out.job && projectData?.project?.jobs) {
+        projectData.project.jobs[out.job.job_id] = out.job;
+        renderJobs();
+      }
+      onMutated(out.revision, false);
+      const jobId = out.job?.job_id;
+      selectStatus.textContent = `任务已提交 (${out.target_slot} · ${jobId})，正在等待出模并自动下载…`;
+      pollTimer = setTimeout(() => pollCandidateJob(jobId), 3000);
+    } catch (err) {
+      selectStatus.textContent = `提交失败：${err.message || err}`;
+      selectStatus.className = "save-status err";
+      generateBtn.disabled = false;
+    }
+  });
+
+  async function handleBatchFiles(fileList) {
+    if (!projectId || !fileList?.length) return;
+    const role = roleSelect?.value || "head";
+    const modelExts = new Set([".fbx", ".glb", ".gltf", ".obj"]);
+    const imageExts = new Set([".png", ".jpg", ".jpeg", ".webp"]);
+
+    const allFiles = Array.from(fileList);
+    const models = allFiles.filter((f) => modelExts.has("." + f.name.split(".").pop().toLowerCase()));
+    const imgs = allFiles.filter((f) => imageExts.has("." + f.name.split(".").pop().toLowerCase()));
+
+    if (!models.length) {
+      selectStatus.textContent = "请至少选择 1 个 .fbx / .glb / .gltf / .obj 3D 模型文件。";
+      selectStatus.className = "save-status err";
+      return;
+    }
+
+    const imgByStem = new Map();
+    imgs.forEach((img) => {
+      const stem = img.name.replace(/\.[^.]+$/, "").toLowerCase();
+      imgByStem.set(stem, img);
+    });
+
+    const importedSlots = [];
+    for (let i = 0; i < models.length; i++) {
+      const m = models[i];
+      const stem = m.name.replace(/\.[^.]+$/, "").toLowerCase();
+      selectStatus.textContent = `正在批量导入 ${i + 1}/${models.length} (${m.name})…`;
+      selectStatus.className = "save-status";
+
+      const batchPayload = [
+        { filename: m.name, content_base64: await readFileAsBase64(m) },
+      ];
+      const paired =
+        imgByStem.get(stem) ||
+        imgByStem.get(`${stem}_tripo_preview`) ||
+        imgByStem.get(`${stem}_preview`) ||
+        (imgs.length === models.length ? imgs[i] : null);
+      if (paired) {
+        batchPayload.push({ filename: paired.name, content_base64: await readFileAsBase64(paired) });
+      }
+
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/candidates/batch-upload`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            expected_revision: getRevision(),
+            role,
+            files: batchPayload,
+          }),
+        });
+        const out = await res.json();
+        if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+        candidates = out.candidates || candidates;
+        if (out.imported?.[0]?.slot) importedSlots.push(out.imported[0].slot);
+        onMutated(out.revision, false);
+      } catch (err) {
+        selectStatus.textContent = `导入 ${m.name} 失败：${err.message || err}`;
+        selectStatus.className = "save-status err";
+        return;
+      }
+    }
+
+    renderSelectedSummary();
+    selectStatus.textContent = `已批量导入 ${importedSlots.length} 个${role === "head" ? "头部" : "身体"}候选：${importedSlots.join(", ")}`;
+    selectStatus.className = "save-status ok";
+
+    currentSlot = importedSlots[0] || currentSlot;
+    roleFilter = role;
+    filterBtns.forEach((b) => b.classList.toggle("active", b.dataset.role === roleFilter));
+    renderFilmstrip();
+
+    const roleCount = candidates.filter((c) => c.role === role).length;
+    setViewMode(roleCount >= 2 ? "quad" : "single");
+  }
+
+  batchInput?.addEventListener("change", async () => {
+    await handleBatchFiles(batchInput.files);
+    batchInput.value = "";
+  });
+
+  apiLocalInput?.addEventListener("change", async () => {
+    await handleBatchFiles(apiLocalInput.files);
+    apiLocalInput.value = "";
+  });
+
+  if (dropzone) {
+    dropzone.addEventListener("dragover", (ev) => {
+      ev.preventDefault();
+      dropzone.classList.add("dragover");
+    });
+    dropzone.addEventListener("dragleave", () => {
+      dropzone.classList.remove("dragover");
+    });
+    dropzone.addEventListener("drop", (ev) => {
+      ev.preventDefault();
+      dropzone.classList.remove("dragover");
+      handleBatchFiles(ev.dataTransfer?.files);
+    });
+  }
 
   saveProviderBtn.addEventListener("click", async () => {
     if (!projectId) return;
     saveProviderBtn.disabled = true;
-    selectStatus.textContent = "正在更新默认 API 提供商…";
+    selectStatus.textContent = "正在更新默认 3D 通道…";
     selectStatus.className = "save-status";
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/provider`, {
@@ -432,52 +1061,45 @@ export function createCandidatesController({ getRevision, onMutated }) {
     }
   });
 
-  dryRunBtn.addEventListener("click", async () => {
-    if (!projectId) return;
-    dryRunBtn.disabled = true;
-    dryRunOutput.classList.remove("hidden");
-    dryRunOutput.textContent = "正在校验参数 (Safe Dry-Run)…";
-    try {
-      const parsedParams = JSON.parse(jobParamsInput.value || "{}");
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/jobs/submit`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          stage: jobStageSelect.value,
-          provider: providerSelect.value,
-          model: jobModelInput.value.trim(),
-          params: parsedParams,
-          confirmed: false,
-        }),
-      });
-      const out = await res.json();
-      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
-      dryRunOutput.textContent = `# 安全预检成功（未调用远端 API / 未扣费）\n# 凭据就绪: ${out.provider_configured ? "YES" : "NO"}\n${out.cli_command}\n\n${JSON.stringify(out.params, null, 2)}`;
-    } catch (err) {
-      dryRunOutput.textContent = `参数预检出错：${err.message || err}`;
-    } finally {
-      dryRunBtn.disabled = false;
-    }
-  });
-
   return {
     loadProjectData(data) {
+      stopPolling();
       projectData = data;
       projectId = data.project.id;
       candidates = data.candidates || [];
+      const vpYaw = Number(data.view_prefs?.model_yaw_deg ?? -90);
+      modelYawDeg = [-90, 0, 90, 180].includes(vpYaw) ? vpYaw : -90;
+      if (yawSelect) yawSelect.value = String(modelYawDeg);
+      applyYawRotation();
+      meshCache.clear();
       selectStatus.textContent = "";
-      dryRunOutput.classList.add("hidden");
+      dryRunOutput?.classList.add("hidden");
+      agentOutput?.classList.add("hidden");
+      copyAgentBtn?.classList.add("hidden");
+      if (generateBtn) generateBtn.disabled = false;
       renderSelectedSummary();
       renderProviders();
       renderJobs();
       const initial = candidates.find((c) => c.selected) || candidates[0] || null;
       currentSlot = initial?.slot || null;
-      loadedSlot = null;
       renderFilmstrip();
       updateAdoptBtn();
       if (active) {
-        loadCandidateMesh(initial);
+        refreshActiveViewport();
       }
+    },
+    updateProviderStatus(providers, defaults) {
+      if (!projectData) projectData = {};
+      if (providers) projectData.provider_status = providers;
+      if (defaults) projectData.settings_defaults = defaults;
+      renderActiveProviderBanner();
+    },
+    applyViewPrefs(prefs) {
+      const val = Number(prefs?.model_yaw_deg);
+      if (![-90, 0, 90, 180].includes(val)) return;
+      modelYawDeg = val;
+      if (yawSelect) yawSelect.value = String(modelYawDeg);
+      applyYawRotation();
     },
     setActive(nextActive) {
       active = Boolean(nextActive);
@@ -485,10 +1107,7 @@ export function createCandidatesController({ getRevision, onMutated }) {
         initThree();
         resizeRenderer();
         if (!rafId) animate();
-        const cand = candidates.find((c) => c.slot === currentSlot) || candidates[0] || null;
-        if (cand && cand.slot !== loadedSlot) {
-          loadCandidateMesh(cand);
-        }
+        refreshActiveViewport();
       } else if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = null;

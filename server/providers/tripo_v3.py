@@ -13,26 +13,16 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 
+from server.settings_store import SettingsStore
+
+
 DEFAULT_BASE_URL_CN = "https://openapi.tripo3d.com/v3"
 DEFAULT_BASE_URL_GLOBAL = "https://openapi.tripo3d.ai/v3"
 
 
-def load_api_key(key_file: Optional[str] = None) -> str:
-    env_key = os.environ.get("TRIPO_API_KEY", "").strip()
-    if env_key:
-        return env_key
-    raw_path = (key_file or os.environ.get("TRIPO_KEY_FILE", "")).strip()
-    if not raw_path:
-        raise FileNotFoundError(
-            "Tripo API key not configured: set TRIPO_API_KEY or TRIPO_KEY_FILE"
-        )
-    path = Path(raw_path).expanduser()
-    if not path.exists():
-        raise FileNotFoundError(f"Tripo API key file not found: {path}")
-    key = path.read_text(encoding="utf-8").strip()
-    if not key:
-        raise ValueError(f"Tripo API key file is empty: {path}")
-    return key
+def load_api_key(key_file: Optional[str] = None, region: str = "cn") -> str:
+    provider = "tripo_global" if region == "global" else "tripo_cn"
+    return SettingsStore().resolve_provider_key(provider, explicit_key_file=key_file)
 
 
 class TripoV3Client:
@@ -45,13 +35,13 @@ class TripoV3Client:
         base_url: Optional[str] = None,
         timeout: int = 60,
     ) -> None:
-        self._api_key = api_key or load_api_key()
+        provider = "tripo_global" if region == "global" else "tripo_cn"
+        settings = SettingsStore()
+        self._api_key = api_key or load_api_key(region=region)
         if base_url:
             self.base_url = base_url.rstrip("/")
-        elif region == "global":
-            self.base_url = DEFAULT_BASE_URL_GLOBAL
         else:
-            self.base_url = DEFAULT_BASE_URL_CN
+            self.base_url = settings.resolve_provider_base_url(provider).rstrip("/")
         self.timeout = timeout
 
     def _request_json(
@@ -240,6 +230,86 @@ class TripoV3Client:
         if extra:
             payload.update(extra)
         return self._request_json("POST", "/animations/rig", payload)
+
+    def submit_text_to_image(
+        self,
+        prompt: str,
+        model: str = "seedream_v5",
+        negative_prompt: Optional[str] = None,
+        aspect_ratio: Optional[str] = None,
+        output_format: str = "png",
+        extra: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        if not prompt or not prompt.strip():
+            raise ValueError("submit_text_to_image requires non-empty 'prompt'")
+        payload: Dict[str, Any] = {
+            "prompt": prompt.strip(),
+            "model": model or "seedream_v5",
+            "output_format": output_format or "png",
+        }
+        if negative_prompt:
+            payload["negative_prompt"] = negative_prompt.strip()
+        if aspect_ratio:
+            payload["aspect_ratio"] = aspect_ratio.strip()
+        if extra:
+            payload.update(extra)
+        return self._request_json("POST", "/generation/text-to-image", payload)
+
+    def submit_image_to_image(
+        self,
+        prompt: str,
+        input: Optional[str] = None,
+        inputs: Optional[List[str]] = None,
+        model: str = "seedream_v5",
+        extra: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {"model": model or "seedream_v5"}
+        if prompt and prompt.strip():
+            payload["prompt"] = prompt.strip()
+        if inputs and len(inputs) > 1:
+            payload["inputs"] = list(inputs)
+        elif input:
+            payload["input"] = input
+        elif inputs and len(inputs) == 1:
+            payload["input"] = inputs[0]
+        else:
+            raise ValueError("submit_image_to_image requires 'input' or 'inputs'")
+        if extra:
+            payload.update(extra)
+        return self._request_json("POST", "/generation/image-to-image", payload)
+
+    def submit_image_to_multiview(
+        self,
+        input: str,
+        model: Optional[str] = None,
+        extra: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        if not input:
+            raise ValueError("submit_image_to_multiview requires 'input'")
+        payload: Dict[str, Any] = {"input": input}
+        if model and model.strip():
+            payload["model"] = model.strip()
+        if extra:
+            payload.update(extra)
+        return self._request_json("POST", "/generation/image-to-multiview", payload)
+
+    def submit_edit_multiview(
+        self,
+        input: Any,
+        prompt: Optional[str] = None,
+        model: Optional[str] = None,
+        extra: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        if not input:
+            raise ValueError("submit_edit_multiview requires 'input'")
+        payload: Dict[str, Any] = {"input": input}
+        if prompt and prompt.strip():
+            payload["prompt"] = prompt.strip()
+        if model and model.strip():
+            payload["model"] = model.strip()
+        if extra:
+            payload.update(extra)
+        return self._request_json("POST", "/generation/edit-multiview", payload)
 
     def query_task(self, task_id: str) -> Dict[str, Any]:
         return self._request_json("GET", f"/tasks/{task_id}")

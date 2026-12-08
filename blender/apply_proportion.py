@@ -105,7 +105,7 @@ def _find_material_base_image(mat: bpy.types.Material) -> Optional[bpy.types.Ima
 
 
 def _convert_scene_to_preview_pbr() -> None:
-    """In-memory conversion from MToon1 to clean matte Principled BSDF for standard Three.js GLB preview."""
+    """In-memory conversion from MToon1 to clean matte Principled BSDF for Three.js GLB preview, leaving PBR gloss intact."""
     seen = set()
     for obj in bpy.context.scene.objects:
         if obj.type != "MESH":
@@ -115,8 +115,12 @@ def _convert_scene_to_preview_pbr() -> None:
             if not mat or mat.name in seen:
                 continue
             seen.add(mat.name)
-            base_img = _find_material_base_image(mat)
             ext = getattr(mat, "vrm_addon_extension", None)
+            mtoon_enabled = bool(ext and getattr(ext, "mtoon1", None) and ext.mtoon1.enabled)
+            has_bsdf = bool(mat.node_tree and any(n.type == "BSDF_PRINCIPLED" for n in mat.node_tree.nodes))
+            if str(mat.get("acc_material_mode") or "") == "pbr_gloss" and not mtoon_enabled and has_bsdf:
+                continue
+            base_img = _find_material_base_image(mat)
             if ext and getattr(ext, "mtoon1", None):
                 ext.mtoon1.enabled = False
             mat.use_nodes = True
@@ -133,6 +137,8 @@ def _convert_scene_to_preview_pbr() -> None:
                 tex = nt.nodes.new("ShaderNodeTexImage")
                 tex.image = base_img
                 nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+            else:
+                bsdf.inputs["Base Color"].default_value = (0.76, 0.78, 0.84, 1.0)
             nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
 
 
@@ -147,15 +153,16 @@ def _export_selected_glb(objs: List[bpy.types.Object], out_path: str) -> None:
         export_format="GLB",
         export_yup=True,
         export_texcoords=True,
+        export_extras=True,
         export_materials="EXPORT",
     )
 
 
 def cmd_export_preview(args: argparse.Namespace) -> None:
-    if not os.path.exists(args.base_blend):
+    if args.overwrite_base or not os.path.exists(args.base_blend):
         os.makedirs(os.path.dirname(os.path.abspath(args.base_blend)), exist_ok=True)
         shutil.copy2(args.character_blend, args.base_blend)
-        print(f"Created immutable baseline blend -> {args.base_blend}")
+        print(f"Created/updated baseline blend -> {args.base_blend}")
 
     bpy.ops.wm.open_mainfile(filepath=args.base_blend)
 
@@ -186,12 +193,19 @@ def cmd_export_preview(args: argparse.Namespace) -> None:
 
     existing_params = {
         "scale_mul": 1.0,
+        "head_scale_width": 1.0,
+        "head_scale_depth": 1.0,
+        "head_scale_height": 1.0,
+        "body_scale_mul": 1.0,
+        "body_scale_width": 1.0,
+        "body_scale_depth": 1.0,
+        "body_scale_height": 1.0,
         "offset_front_m": 0.0,
         "offset_up_m": 0.0,
         "offset_right_m": 0.0,
         "pitch_deg": 0.0,
     }
-    if os.path.exists(args.out_state_json):
+    if not args.reset_params and os.path.exists(args.out_state_json):
         try:
             old = json.loads(open(args.out_state_json, "r", encoding="utf-8").read())
             if isinstance(old.get("params"), dict):
@@ -222,13 +236,30 @@ def cmd_apply(args: argparse.Namespace) -> None:
     head_objs = _collection_meshes(HEAD_COLLECTIONS)
     body_objs = _collection_meshes(BODY_COLLECTIONS)
 
+    b_w = float(args.body_scale_mul) * float(args.body_scale_width)
+    b_d = float(args.body_scale_mul) * float(args.body_scale_depth)
+    b_h = float(args.body_scale_mul) * float(args.body_scale_height)
+    for obj in body_objs:
+        mw = obj.matrix_world
+        for v in obj.data.vertices:
+            w = mw @ v.co
+            v.co = Vector((w.x * b_w, w.y * b_d, w.z * b_h))
+        obj.matrix_world.identity()
+        obj.data.update()
+
+    scaled_pivot = Vector((pivot.x * b_w, pivot.y * b_d, pivot.z * b_h))
+    h_w = float(args.scale_mul) * float(args.head_scale_width)
+    h_d = float(args.scale_mul) * float(args.head_scale_depth)
+    h_h = float(args.scale_mul) * float(args.head_scale_height)
     rot_x = Matrix.Rotation(math.radians(args.pitch_deg), 4, "X")
     delta = Vector((args.offset_right_m, -args.offset_front_m, args.offset_up_m))
     for obj in head_objs:
         mw = obj.matrix_world
         for v in obj.data.vertices:
             w = mw @ v.co
-            v.co = pivot + delta + (rot_x @ ((w - pivot) * args.scale_mul))
+            rel = w - pivot
+            scaled_rel = Vector((rel.x * h_w, rel.y * h_d, rel.z * h_h))
+            v.co = scaled_pivot + delta + (rot_x @ scaled_rel)
         obj.matrix_world.identity()
         obj.data.update()
 
@@ -240,6 +271,13 @@ def cmd_apply(args: argparse.Namespace) -> None:
 
     state["params"] = {
         "scale_mul": round(float(args.scale_mul), 4),
+        "head_scale_width": round(float(args.head_scale_width), 4),
+        "head_scale_depth": round(float(args.head_scale_depth), 4),
+        "head_scale_height": round(float(args.head_scale_height), 4),
+        "body_scale_mul": round(float(args.body_scale_mul), 4),
+        "body_scale_width": round(float(args.body_scale_width), 4),
+        "body_scale_depth": round(float(args.body_scale_depth), 4),
+        "body_scale_height": round(float(args.body_scale_height), 4),
         "offset_front_m": round(float(args.offset_front_m), 5),
         "offset_up_m": round(float(args.offset_up_m), 5),
         "offset_right_m": round(float(args.offset_right_m), 5),
@@ -276,6 +314,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--out-body-glb", required=True)
     p_exp.add_argument("--out-head-glb", required=True)
     p_exp.add_argument("--out-state-json", required=True)
+    p_exp.add_argument("--overwrite-base", action="store_true")
+    p_exp.add_argument(
+        "--reset-params",
+        action="store_true",
+        help="Reset proportion_state params to identity (1.0 / 0.0) when rebasing from an already-proportioned blend",
+    )
     p_exp.set_defaults(func=cmd_export_preview)
 
     p_app = sub.add_parser("apply")
@@ -284,6 +328,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_app.add_argument("--out-blend", required=True)
     p_app.add_argument("--out-params-json", default="")
     p_app.add_argument("--scale-mul", type=float, default=1.0)
+    p_app.add_argument("--head-scale-width", type=float, default=1.0)
+    p_app.add_argument("--head-scale-depth", type=float, default=1.0)
+    p_app.add_argument("--head-scale-height", type=float, default=1.0)
+    p_app.add_argument("--body-scale-mul", type=float, default=1.0)
+    p_app.add_argument("--body-scale-width", type=float, default=1.0)
+    p_app.add_argument("--body-scale-depth", type=float, default=1.0)
+    p_app.add_argument("--body-scale-height", type=float, default=1.0)
     p_app.add_argument("--offset-front-m", type=float, default=0.0)
     p_app.add_argument("--offset-up-m", type=float, default=0.0)
     p_app.add_argument("--offset-right-m", type=float, default=0.0)

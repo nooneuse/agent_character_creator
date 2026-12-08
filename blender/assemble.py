@@ -179,13 +179,73 @@ def _find_base_color_image(mat: bpy.types.Material) -> Optional[bpy.types.Image]
     return None
 
 
-def _convert_to_mtoon1(mat: bpy.types.Material, is_head: bool) -> None:
-    if not mat:
+def _ensure_vrm_addon_enabled() -> bool:
+    """Best-effort enable an installed VRM Add-on for Blender; return True when mtoon1 is ready."""
+    if hasattr(bpy.types.Material, "vrm_addon_extension"):
+        return True
+    try:
+        import addon_utils  # type: ignore
+
+        for mod in addon_utils.modules(refresh=False):
+            name = getattr(mod, "__name__", "")
+            if "vrm" in name.lower():
+                try:
+                    bpy.ops.preferences.addon_enable(module=name)
+                except Exception:
+                    pass
+                if hasattr(bpy.types.Material, "vrm_addon_extension"):
+                    return True
+    except Exception:
+        pass
+    return hasattr(bpy.types.Material, "vrm_addon_extension")
+
+
+def _ensure_principled_bsdf(
+    mat: bpy.types.Material, base_img: Optional[bpy.types.Image]
+) -> Tuple[bpy.types.NodeTree, bpy.types.Node]:
+    mat.use_nodes = True
+    mat.use_backface_culling = False
+    nt = mat.node_tree
+    bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    if bsdf is None:
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        if base_img is not None:
+            base_img.colorspace_settings.name = "sRGB"
+            tex = nt.nodes.new("ShaderNodeTexImage")
+            tex.image = base_img
+            nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+        else:
+            bsdf.inputs["Base Color"].default_value = (0.76, 0.78, 0.84, 1.0)
+        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    return nt, bsdf
+
+
+def _clear_and_set_bsdf_scalar(nt: bpy.types.NodeTree, bsdf: bpy.types.Node, sock_name: str, value: float) -> None:
+    if sock_name not in bsdf.inputs:
         return
+    sock = bsdf.inputs[sock_name]
+    for link in list(sock.links):
+        nt.links.remove(link)
+    sock.default_value = value
+
+
+def _convert_to_mtoon1(mat: bpy.types.Material, is_head: bool, gloss: bool = False) -> bool:
+    """Convert material to VRM 1.0 MToon1 if add-on is available, else matte Principled BSDF fallback."""
+    if not mat:
+        return False
     base_img = _find_base_color_image(mat)
     ext = getattr(mat, "vrm_addon_extension", None)
     if not ext or not getattr(ext, "mtoon1", None):
-        raise RuntimeError("VRM Add-on for Blender mtoon1 extension not available on material")
+        nt, bsdf = _ensure_principled_bsdf(mat, base_img)
+        _clear_and_set_bsdf_scalar(nt, bsdf, "Roughness", 0.62 if gloss else 0.90)
+        _clear_and_set_bsdf_scalar(nt, bsdf, "Metallic", 0.0)
+        spec_val = 0.25 if gloss else 0.06
+        _clear_and_set_bsdf_scalar(nt, bsdf, "Specular IOR Level", spec_val)
+        _clear_and_set_bsdf_scalar(nt, bsdf, "Specular", spec_val)
+        mat["acc_material_mode"] = "mtoon_gloss" if gloss else "mtoon_matte"
+        return False
 
     m1 = ext.mtoon1
     m1.enabled = True
@@ -206,15 +266,74 @@ def _convert_to_mtoon1(mat: bpy.types.Material, is_head: bool) -> None:
         v.shading_toony_factor = 0.82
         v.shading_shift_factor = -0.18
         v.gi_equalization_factor = 0.85
-        v.parametric_rim_color_factor = (0.0, 0.0, 0.0)
+        if gloss:
+            v.parametric_rim_color_factor = (0.28, 0.28, 0.34)
+            v.parametric_rim_fresnel_power_factor = 3.2
+            v.parametric_rim_lift_factor = 0.14
+        else:
+            v.parametric_rim_color_factor = (0.0, 0.0, 0.0)
     else:
         v.shade_color_factor = (0.84, 0.82, 0.89)
         v.shading_toony_factor = 0.85
         v.shading_shift_factor = -0.10
         v.gi_equalization_factor = 0.78
-        v.parametric_rim_color_factor = (0.10, 0.09, 0.16)
-        v.parametric_rim_fresnel_power_factor = 4.0
-        v.parametric_rim_lift_factor = 0.05
+        if gloss:
+            v.parametric_rim_color_factor = (0.28, 0.28, 0.34)
+            v.parametric_rim_fresnel_power_factor = 3.2
+            v.parametric_rim_lift_factor = 0.14
+        else:
+            v.parametric_rim_color_factor = (0.10, 0.09, 0.16)
+            v.parametric_rim_fresnel_power_factor = 4.0
+            v.parametric_rim_lift_factor = 0.05
+
+    mat["acc_material_mode"] = "mtoon_gloss" if gloss else "mtoon_matte"
+    return True
+
+
+def _apply_pbr_gloss_material(mat: bpy.types.Material, roughness: float, metallic: float) -> None:
+    """Keep standard glTF PBR Principled BSDF (disabling MToon1) with roughness/metallic overrides."""
+    if not mat:
+        return
+    ext = getattr(mat, "vrm_addon_extension", None)
+    if ext and getattr(ext, "mtoon1", None):
+        ext.mtoon1.enabled = False
+
+    nt, bsdf = _ensure_principled_bsdf(mat, _find_base_color_image(mat))
+
+    roughness = max(0.04, min(1.0, float(roughness)))
+    metallic = max(0.0, min(1.0, float(metallic)))
+
+    if "Roughness" in bsdf.inputs:
+        r_in = bsdf.inputs["Roughness"]
+        if r_in.is_linked:
+            src_sock = r_in.links[0].from_socket
+            nt.links.remove(r_in.links[0])
+            mul = nt.nodes.new("ShaderNodeMath")
+            mul.operation = "MULTIPLY"
+            mul.use_clamp = True
+            mul.inputs[1].default_value = max(0.15, min(2.0, roughness / 0.5))
+            nt.links.new(src_sock, mul.inputs[0])
+            nt.links.new(mul.outputs["Value"], r_in)
+        else:
+            r_in.default_value = roughness
+
+    if "Metallic" in bsdf.inputs:
+        m_in = bsdf.inputs["Metallic"]
+        if m_in.is_linked and metallic > 1e-4:
+            src_sock = m_in.links[0].from_socket
+            nt.links.remove(m_in.links[0])
+            mx = nt.nodes.new("ShaderNodeMath")
+            mx.operation = "MAXIMUM"
+            mx.use_clamp = True
+            mx.inputs[1].default_value = metallic
+            nt.links.new(src_sock, mx.inputs[0])
+            nt.links.new(mx.outputs["Value"], m_in)
+        elif not m_in.is_linked:
+            m_in.default_value = metallic
+
+    mat["acc_material_mode"] = "pbr_gloss"
+    mat["acc_material_roughness"] = roughness
+    mat["acc_material_metallic"] = metallic
 
 
 def _render_three_view_comparison(
@@ -318,6 +437,7 @@ def main() -> None:
     parser.add_argument("--head-shift-z", type=float, default=0.0)
     parser.add_argument("--target-skull-height", type=float, default=1.56)
     parser.add_argument("--rotate-z-deg", type=float, default=-90.0)
+    parser.add_argument("--material-styles-json", default="", help="Optional per-group material styles JSON")
     parser.add_argument("--out-blend", required=True)
     parser.add_argument("--out-params-json", required=True)
     parser.add_argument("--qa-4view", default="")
@@ -334,6 +454,10 @@ def main() -> None:
         group_paths[k.strip()] = v.strip()
 
     exclude_set = {s.strip() for s in args.exclude_submeshes.split(",") if s.strip()}
+    styles_cfg: Dict[str, Any] = {}
+    if args.material_styles_json and os.path.isfile(args.material_styles_json):
+        with open(args.material_styles_json, "r", encoding="utf-8") as f:
+            styles_cfg = json.load(f) or {}
 
     ref_meta = _extract_classified_metadata(args.classified_blend)
 
@@ -366,6 +490,17 @@ def main() -> None:
         orig_max = ref_meta[grp]["bbox_max"]
         _fit_objects_bbox(kept, t_min, t_max, orig_min, orig_max)
         _assign_physics_metadata(kept, grp, ref_meta[grp]["parts"])
+
+        fallback_mat = None
+        for o in kept:
+            if len(o.material_slots) == 0:
+                if fallback_mat is None:
+                    fallback_mat = bpy.data.materials.new(name=f"Mat_{grp}")
+                    fallback_mat.use_nodes = True
+                    bsdf = fallback_mat.node_tree.nodes.get("Principled BSDF")
+                    if bsdf and "Base Color" in bsdf.inputs:
+                        bsdf.inputs["Base Color"].default_value = (0.76, 0.78, 0.84, 1.0)
+                o.data.materials.append(fallback_mat)
 
         col = bpy.data.collections.new(f"Tex_{grp}")
         bpy.context.scene.collection.children.link(col)
@@ -446,16 +581,52 @@ def main() -> None:
             )
         o.data.update()
 
-    # Convert all materials to VRM 1.0 MToon
-    converted_mats = set()
-    head_mat_names = {s.material.name for o in head_objs for s in o.material_slots if s.material}
-    for o in all_meshes:
-        for s in o.material_slots:
-            mat = s.material
-            if not mat or mat.name in converted_mats:
-                continue
-            converted_mats.add(mat.name)
-            _convert_to_mtoon1(mat, is_head=(mat.name in head_mat_names))
+    # Apply per-group material styles (VRM 1.0 MToon matte/gloss OR standard glTF PBR)
+    vrm_addon_available = _ensure_vrm_addon_enabled()
+    if not vrm_addon_available:
+        print(
+            "WARNING: VRM Add-on for Blender is not installed/enabled; "
+            "using matte Principled BSDF preview fallback for MToon groups."
+        )
+
+    style_groups = styles_cfg.get("groups") if isinstance(styles_cfg.get("groups"), dict) else {}
+    converted_mtoon = 0
+    mtoon_fallback_used = 0
+    kept_pbr = 0
+    mat_style_owner: Dict[str, Tuple[str, bool, float, float]] = {}
+
+    for grp, objs in group_objs.items():
+        g_cfg = style_groups.get(grp) if isinstance(style_groups.get(grp), dict) else {}
+        g_mode = str(g_cfg.get("mode") or "mtoon_matte")
+        if g_mode not in ("mtoon_matte", "mtoon_gloss", "pbr_gloss"):
+            g_mode = "mtoon_matte"
+        g_rough = float(g_cfg.get("roughness", 0.30))
+        g_metal = float(g_cfg.get("metallic", 0.05))
+        is_head = grp == "head"
+        sig = (g_mode, is_head, round(g_rough, 3), round(g_metal, 3))
+
+        for o in objs:
+            for s in o.material_slots:
+                mat = s.material
+                if not mat:
+                    continue
+                if mat.name in mat_style_owner:
+                    if mat_style_owner[mat.name] == sig:
+                        continue
+                    # Clone material so groups with distinct styles never share/overwrite each other
+                    cloned = mat.copy()
+                    cloned.name = f"{mat.name}_{grp}"
+                    s.material = cloned
+                    mat = cloned
+                mat_style_owner[mat.name] = sig
+                if g_mode == "pbr_gloss":
+                    _apply_pbr_gloss_material(mat, roughness=g_rough, metallic=g_metal)
+                    kept_pbr += 1
+                else:
+                    if _convert_to_mtoon1(mat, is_head=is_head, gloss=(g_mode == "mtoon_gloss")):
+                        converted_mtoon += 1
+                    else:
+                        mtoon_fallback_used += 1
 
     # Pack images & save character.blend
     bpy.ops.file.pack_all()
@@ -490,9 +661,18 @@ def main() -> None:
         "bbox_min_m": [round(fmin.x, 4), round(fmin.y, 4), round(fmin.z, 4)],
         "bbox_max_m": [round(fmax.x, 4), round(fmax.y, 4), round(fmax.z, 4)],
         "excluded_submeshes": excluded_log,
-        "mtoon_materials_converted": len(converted_mats),
+        "vrm_addon_available": bool(vrm_addon_available),
+        "mtoon_materials_converted": converted_mtoon,
+        "mtoon_fallback_materials": mtoon_fallback_used,
+        "pbr_materials_kept": kept_pbr,
+        "material_styles": styles_cfg,
         "texture_groups": tex_stats,
         "physics_groups": phys_stats,
+        "warnings": (
+            []
+            if vrm_addon_available
+            else ["VRM Add-on for Blender 未安装，MToon 分组当前使用哑光 Principled BSDF 预览占位；导出正式 VRM 前需安装 VRM Add-on。"]
+        ),
     }
     os.makedirs(os.path.dirname(os.path.abspath(args.out_params_json)), exist_ok=True)
     with open(args.out_params_json, "w", encoding="utf-8") as f:

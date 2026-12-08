@@ -1,0 +1,477 @@
+// SPDX-License-Identifier: Apache-2.0
+
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("读取文件失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function createVrmPipelineController({
+  getRevision,
+  onMutated,
+  openSettings,
+  onVrmUpdated,
+}) {
+  const rigStatusPills = document.getElementById("rigStatusPills");
+  const rigReloadBtn = document.getElementById("rigReloadBtn");
+  const rigChannelSelect = document.getElementById("rigChannelSelect");
+  const rigAgentPanel = document.getElementById("rigAgentPanel");
+  const rigApiPanel = document.getElementById("rigApiPanel");
+  const rigUploadPanel = document.getElementById("rigUploadPanel");
+
+  const rigAgentNotesInput = document.getElementById("rigAgentNotesInput");
+  const rigAgentBundleBtn = document.getElementById("rigAgentBundleBtn");
+  const rigAgentBox = document.getElementById("rigAgentBox");
+  const rigCopyAgentBtn = document.getElementById("rigCopyAgentBtn");
+  const rigCloseAgentBtn = document.getElementById("rigCloseAgentBtn");
+  const rigAgentOutput = document.getElementById("rigAgentOutput");
+
+  const rigExportInputBtn = document.getElementById("rigExportInputBtn");
+  const rigExportInputBtn2 = document.getElementById("rigExportInputBtn2");
+  const rigProviderSelect = document.getElementById("rigProviderSelect");
+  const rigActiveProviderInfo = document.getElementById("rigActiveProviderInfo");
+  const rigOpenSettingsBtn = document.getElementById("rigOpenSettingsBtn");
+  const rigDryRunBtn = document.getElementById("rigDryRunBtn");
+  const rigRunApiBtn = document.getElementById("rigRunApiBtn");
+  const rigDryRunOutput = document.getElementById("rigDryRunOutput");
+  const rigJobsTable = document.getElementById("rigJobsTable");
+  const rigUploadFbxInput = document.getElementById("rigUploadFbxInput");
+  const rigBuildVrmBtn = document.getElementById("rigBuildVrmBtn");
+  const rigBuildVrmBtn2 = document.getElementById("rigBuildVrmBtn2");
+  const rigStatus = document.getElementById("rigStatus");
+
+  const exprStatusPills = document.getElementById("exprStatusPills");
+  const exprReloadBtn = document.getElementById("exprReloadBtn");
+  const exprAgentNotesInput = document.getElementById("exprAgentNotesInput");
+  const exprAgentBundleBtn = document.getElementById("exprAgentBundleBtn");
+  const exprBuildLocalBtn = document.getElementById("exprBuildLocalBtn");
+  const exprAgentBox = document.getElementById("exprAgentBox");
+  const exprCopyAgentBtn = document.getElementById("exprCopyAgentBtn");
+  const exprCloseAgentBtn = document.getElementById("exprCloseAgentBtn");
+  const exprAgentOutput = document.getElementById("exprAgentOutput");
+  const exprStatus = document.getElementById("exprStatus");
+
+  const releaseReloadBtn = document.getElementById("releaseReloadBtn");
+
+  let projectId = null;
+  let projectData = null;
+  let stage56 = {};
+  let pollTimer = null;
+
+  function stopPolling() {
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function syncRigChannelVisibility() {
+    const ch = rigChannelSelect?.value || "agent_bundle";
+    rigAgentPanel?.classList.toggle("hidden", ch !== "agent_bundle");
+    rigApiPanel?.classList.toggle("hidden", ch !== "tripo_api");
+    rigUploadPanel?.classList.toggle("hidden", ch !== "manual_upload");
+  }
+
+  function renderProviderBanner() {
+    if (!rigActiveProviderInfo) return;
+    const prov = rigProviderSelect?.value || "tripo_cn";
+    const st = projectData?.provider_status?.[prov];
+    if (!st) {
+      rigActiveProviderInfo.textContent = "正在读取密钥配置…";
+      return;
+    }
+    if (st.configured) {
+      rigActiveProviderInfo.innerHTML = `<span class="status-dot ok"></span><strong>已配置密钥</strong>（来源：${st.source}）`;
+    } else {
+      rigActiveProviderInfo.innerHTML = `<span class="status-dot err"></span>未配置 <code>${st.env_var}</code>，请先点「⚙ 设置密钥」`;
+    }
+  }
+
+  function renderStatusPills() {
+    const s = stage56 || {};
+    if (rigStatusPills) {
+      rigStatusPills.innerHTML = [
+        `<span class="mat-pill${s.character_blend_exists ? " ok" : ""}">character.blend</span>`,
+        `<span class="mat-pill${s.rig_input_glb_exists ? " ok" : ""}">无发体</span>`,
+        `<span class="mat-pill${s.rig_fbx_exists ? " ok" : ""}">骨骼FBX</span>`,
+        `<span class="mat-pill${s.preview_vrm_exists ? " ok" : ""}">预览VRM</span>`,
+      ].join("");
+    }
+    if (exprStatusPills) {
+      const exprCnt = s.vrm_check?.bound_expression_count ?? 0;
+      exprStatusPills.innerHTML = [
+        `<span class="mat-pill${s.vrm_ready_blend_exists ? " ok" : ""}">已绑骨VRM</span>`,
+        `<span class="mat-pill${s.pre_expressions_backup_exists ? " ok" : ""}">表情前备份</span>`,
+        `<span class="mat-pill${exprCnt >= 13 ? " ok" : ""}">表情 ${exprCnt}/13</span>`,
+      ].join("");
+    }
+  }
+
+  function renderRigJobs() {
+    if (!rigJobsTable) return;
+    const jobs = Object.values(projectData?.project?.jobs || {}).filter((j) => j.stage === "rig");
+    jobs.sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+    rigJobsTable.innerHTML = "";
+    jobs.slice(0, 5).forEach((j) => {
+      const row = document.createElement("div");
+      row.className = "job-row";
+      const st = j.status || "running";
+      const act =
+        st === "success"
+          ? "<span style='color:var(--ok);font-weight:700'>完成</span>"
+          : "<button type='button' class='link-mini-btn'>同步</button>";
+      row.innerHTML = `<span>[rig] <code>${j.job_id}</code> · ${st}</span><span>${act}</span>`;
+      const btn = row.querySelector("button");
+      if (btn) btn.addEventListener("click", () => pollRigJob(j.job_id));
+      rigJobsTable.appendChild(row);
+    });
+  }
+
+  async function reloadState(triggerBtn, statusEl) {
+    if (!projectId) return;
+    if (triggerBtn) triggerBtn.disabled = true;
+    if (statusEl) {
+      statusEl.textContent = "正在刷新最新状态与 VRM 3D 预览…";
+      statusEl.className = "save-status";
+    }
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`);
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      projectData = out;
+      if (out.stage56_vrm) stage56 = out.stage56_vrm;
+      renderStatusPills();
+      renderRigJobs();
+      onMutated(out.project.revision, false);
+      await onVrmUpdated?.(out, true);
+      if (statusEl) {
+        statusEl.textContent = `已刷新最新状态 (rev ${out.project.revision})`;
+        statusEl.className = "save-status ok";
+      }
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = `刷新失败：${err.message || err}`;
+        statusEl.className = "save-status err";
+      }
+    } finally {
+      if (triggerBtn) triggerBtn.disabled = false;
+    }
+  }
+
+  async function pollRigJob(jobId) {
+    if (!projectId || !jobId) return;
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/jobs/sync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ job_id: jobId, auto_download: true }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (out.job && projectData?.project?.jobs) {
+        projectData.project.jobs[jobId] = out.job;
+        renderRigJobs();
+      }
+      if (out.stage56_vrm) stage56 = out.stage56_vrm;
+      renderStatusPills();
+      if (typeof out.revision === "number") onMutated(out.revision, false);
+
+      const st = out.status || "running";
+      if (st === "success") {
+        stopPolling();
+        rigStatus.textContent = "Tripo VRM 骨骼下载完成！请点击「3) 本地权重传递 + SpringBone 生成预览 VRM」。";
+        rigStatus.className = "save-status ok";
+      } else if (st === "failed" || st === "cancelled" || st === "error") {
+        stopPolling();
+        rigStatus.textContent = `绑骨任务 ${jobId} 失败 (${st})`;
+        rigStatus.className = "save-status err";
+      } else {
+        rigStatus.textContent = `正在执行云端绑骨 ${jobId} (${out.progress || 0}%)…`;
+        rigStatus.className = "save-status";
+        pollTimer = setTimeout(() => pollRigJob(jobId), 3500);
+      }
+    } catch (err) {
+      stopPolling();
+      rigStatus.textContent = `同步失败：${err.message || err}`;
+      rigStatus.className = "save-status err";
+    }
+  }
+
+  async function exportRigInput(btn) {
+    if (!projectId) return;
+    if (btn) btn.disabled = true;
+    rigStatus.textContent = "正在调用 Blender 导出无发/无饰绑骨体 rig_input_hairless.glb…";
+    rigStatus.className = "save-status";
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rig/export-input`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (out.stage56_vrm) stage56 = out.stage56_vrm;
+      renderStatusPills();
+      rigStatus.textContent = `已导出 ${out.path}，可提交 Tripo 绑骨或直接上传 FBX。`;
+      rigStatus.className = "save-status ok";
+    } catch (err) {
+      rigStatus.textContent = `导出失败：${err.message || err}`;
+      rigStatus.className = "save-status err";
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function buildRigAndSprings(btn) {
+    if (!projectId) return;
+    if (btn) btn.disabled = true;
+    rigStatus.textContent = "正在执行权重传递、SpringBone 物理装配与预览 VRM 导出（约 10~25 秒）…";
+    rigStatus.className = "save-status";
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rig/build-vrm`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expected_revision: getRevision() }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (out.stage56_vrm) stage56 = out.stage56_vrm;
+      renderStatusPills();
+      onMutated(out.revision, false);
+      await onVrmUpdated?.(out, true);
+      rigStatus.textContent = `绑骨、物理与预览 VRM 装配完成！(rev ${out.revision})`;
+      rigStatus.className = "save-status ok";
+    } catch (err) {
+      rigStatus.textContent = `本地装配失败：${err.message || err}`;
+      rigStatus.className = "save-status err";
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  rigChannelSelect?.addEventListener("change", syncRigChannelVisibility);
+  rigProviderSelect?.addEventListener("change", renderProviderBanner);
+  rigOpenSettingsBtn?.addEventListener("click", () => openSettings?.());
+
+  rigReloadBtn?.addEventListener("click", () => reloadState(rigReloadBtn, rigStatus));
+  exprReloadBtn?.addEventListener("click", () => reloadState(exprReloadBtn, exprStatus));
+  releaseReloadBtn?.addEventListener("click", () => reloadState(releaseReloadBtn, null));
+
+  rigExportInputBtn?.addEventListener("click", () => exportRigInput(rigExportInputBtn));
+  rigExportInputBtn2?.addEventListener("click", () => exportRigInput(rigExportInputBtn2));
+  rigBuildVrmBtn?.addEventListener("click", () => buildRigAndSprings(rigBuildVrmBtn));
+  rigBuildVrmBtn2?.addEventListener("click", () => buildRigAndSprings(rigBuildVrmBtn2));
+
+  rigAgentBundleBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    rigAgentBundleBtn.disabled = true;
+    if (rigAgentOutput) rigAgentOutput.textContent = "正在生成 Agent 绑骨与物理装配任务包…";
+    rigAgentBox?.classList.remove("hidden");
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rig/agent-bundle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ notes: rigAgentNotesInput?.value || "" }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (rigAgentOutput) rigAgentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
+      rigStatus.textContent = "已生成 Agent 绑骨与物理任务包！完成后点「↻ 刷新预览」即可检验。";
+      rigStatus.className = "save-status ok";
+    } catch (err) {
+      if (rigAgentOutput) rigAgentOutput.textContent = `生成失败：${err.message || err}`;
+      rigStatus.textContent = `生成失败：${err.message || err}`;
+      rigStatus.className = "save-status err";
+    } finally {
+      rigAgentBundleBtn.disabled = false;
+    }
+  });
+
+  rigCopyAgentBtn?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(rigAgentOutput?.textContent || "");
+      rigCopyAgentBtn.textContent = "已复制 ✓";
+      setTimeout(() => {
+        rigCopyAgentBtn.textContent = "一键复制任务包";
+      }, 1500);
+    } catch {
+      // Ignore
+    }
+  });
+  rigCloseAgentBtn?.addEventListener("click", () => rigAgentBox?.classList.add("hidden"));
+
+  rigDryRunBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    rigDryRunOutput.textContent = "正在参数预检…";
+    rigDryRunOutput.classList.remove("hidden");
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rig/run-api`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expected_revision: getRevision(),
+          provider: rigProviderSelect?.value || "tripo_cn",
+          confirmed: false,
+        }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      rigDryRunOutput.textContent = JSON.stringify(out, null, 2);
+    } catch (err) {
+      rigDryRunOutput.textContent = `预检失败：${err.message || err}`;
+    }
+  });
+
+  rigRunApiBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    rigRunApiBtn.disabled = true;
+    rigStatus.textContent = "正在提交 Tripo VRM 绑骨任务…";
+    rigStatus.className = "save-status";
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rig/run-api`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expected_revision: getRevision(),
+          provider: rigProviderSelect?.value || "tripo_cn",
+          confirmed: true,
+        }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      onMutated(out.revision, false);
+      if (out.job && projectData?.project?.jobs) {
+        projectData.project.jobs[out.job.job_id] = out.job;
+        renderRigJobs();
+        pollRigJob(out.job.job_id);
+      }
+    } catch (err) {
+      rigStatus.textContent = `提交失败：${err.message || err}`;
+      rigStatus.className = "save-status err";
+    } finally {
+      rigRunApiBtn.disabled = false;
+    }
+  });
+
+  rigUploadFbxInput?.addEventListener("change", async () => {
+    const file = rigUploadFbxInput.files?.[0];
+    rigUploadFbxInput.value = "";
+    if (!file || !projectId) return;
+    rigStatus.textContent = `正在上传 ${file.name}…`;
+    rigStatus.className = "save-status";
+    try {
+      const b64 = await readFileAsBase64(file);
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rig/upload-fbx`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expected_revision: getRevision(),
+          filename: file.name,
+          content_base64: b64,
+        }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (out.stage56_vrm) stage56 = out.stage56_vrm;
+      renderStatusPills();
+      onMutated(out.revision, false);
+      rigStatus.textContent = `已导入 ${out.path}，请点击「3) 本地权重传递 + SpringBone 生成预览 VRM」。`;
+      rigStatus.className = "save-status ok";
+    } catch (err) {
+      rigStatus.textContent = `上传失败：${err.message || err}`;
+      rigStatus.className = "save-status err";
+    }
+  });
+
+  exprAgentBundleBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    exprAgentBundleBtn.disabled = true;
+    if (exprAgentOutput) exprAgentOutput.textContent = "正在生成 Agent 表情制作任务包…";
+    exprAgentBox?.classList.remove("hidden");
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/expressions/agent-bundle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ notes: exprAgentNotesInput?.value || "" }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (exprAgentOutput) exprAgentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
+      exprStatus.textContent = "已生成 Agent 表情制作任务包！完成后点「↻ 刷新预览」检视。";
+      exprStatus.className = "save-status ok";
+    } catch (err) {
+      if (exprAgentOutput) exprAgentOutput.textContent = `生成失败：${err.message || err}`;
+      exprStatus.textContent = `生成失败：${err.message || err}`;
+      exprStatus.className = "save-status err";
+    } finally {
+      exprAgentBundleBtn.disabled = false;
+    }
+  });
+
+  exprCopyAgentBtn?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(exprAgentOutput?.textContent || "");
+      exprCopyAgentBtn.textContent = "已复制 ✓";
+      setTimeout(() => {
+        exprCopyAgentBtn.textContent = "一键复制任务包";
+      }, 1500);
+    } catch {
+      // Ignore
+    }
+  });
+  exprCloseAgentBtn?.addEventListener("click", () => exprAgentBox?.classList.add("hidden"));
+
+  exprBuildLocalBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    exprBuildLocalBtn.disabled = true;
+    exprStatus.textContent = "正在备份并调用 Blender 生成 13 套 VRM 1.0 面部表情（约 10~20 秒）…";
+    exprStatus.className = "save-status";
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/expressions/build`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expected_revision: getRevision() }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (out.stage56_vrm) stage56 = out.stage56_vrm;
+      renderStatusPills();
+      onMutated(out.revision, false);
+      await onVrmUpdated?.(out, true);
+      const cnt = out.stage56_vrm?.vrm_check?.bound_expression_count ?? 13;
+      exprStatus.textContent = `13 套表情绑定生成完成（已绑定 ${cnt} 项 · rev ${out.revision}），请在左侧切换「微仰角检视」试试看！`;
+      exprStatus.className = "save-status ok";
+    } catch (err) {
+      exprStatus.textContent = `生成失败：${err.message || err}`;
+      exprStatus.className = "save-status err";
+    } finally {
+      exprBuildLocalBtn.disabled = false;
+    }
+  });
+
+  return {
+    loadProjectData(data) {
+      stopPolling();
+      projectData = data;
+      projectId = data.project.id;
+      stage56 = data.stage56_vrm || {};
+      if (rigStatus) rigStatus.textContent = "";
+      if (exprStatus) exprStatus.textContent = "";
+      rigDryRunOutput?.classList.add("hidden");
+      rigAgentBox?.classList.add("hidden");
+      exprAgentBox?.classList.add("hidden");
+      syncRigChannelVisibility();
+      renderProviderBanner();
+      renderStatusPills();
+      renderRigJobs();
+    },
+    updateProviderStatus(providers) {
+      if (!projectData) projectData = {};
+      if (providers) projectData.provider_status = providers;
+      renderProviderBanner();
+    },
+  };
+}

@@ -1,0 +1,705 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const GROUP_LABELS = {
+  head: "head 头部/脸",
+  hair: "hair 头发",
+  upper_body: "upper_body 上装",
+  lower_body: "lower_body 下装/腿鞋",
+  accessories: "accessories 配饰",
+};
+
+const MATERIAL_PRESETS = {
+  all_mtoon: {
+    label: "全员卡通 MToon",
+    groups: {
+      head: { mode: "mtoon_matte", roughness: 0.90, metallic: 0.0 },
+      hair: { mode: "mtoon_matte", roughness: 0.80, metallic: 0.0 },
+      upper_body: { mode: "mtoon_matte", roughness: 0.85, metallic: 0.0 },
+      lower_body: { mode: "mtoon_matte", roughness: 0.85, metallic: 0.0 },
+      accessories: { mode: "mtoon_matte", roughness: 0.78, metallic: 0.0 },
+    },
+  },
+  hybrid_pbr_clothes: {
+    label: "脸/发卡通 + 衣物/饰品 PBR 亮光",
+    groups: {
+      head: { mode: "mtoon_matte", roughness: 0.90, metallic: 0.0 },
+      hair: { mode: "mtoon_gloss", roughness: 0.65, metallic: 0.0 },
+      upper_body: { mode: "pbr_gloss", roughness: 0.34, metallic: 0.06 },
+      lower_body: { mode: "pbr_gloss", roughness: 0.30, metallic: 0.08 },
+      accessories: { mode: "pbr_gloss", roughness: 0.20, metallic: 0.28 },
+    },
+  },
+  all_pbr: {
+    label: "全员 PBR 亮光",
+    groups: {
+      head: { mode: "pbr_gloss", roughness: 0.58, metallic: 0.0 },
+      hair: { mode: "pbr_gloss", roughness: 0.40, metallic: 0.02 },
+      upper_body: { mode: "pbr_gloss", roughness: 0.32, metallic: 0.06 },
+      lower_body: { mode: "pbr_gloss", roughness: 0.28, metallic: 0.08 },
+      accessories: { mode: "pbr_gloss", roughness: 0.18, metallic: 0.35 },
+    },
+  },
+};
+
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("读取文件失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function createMaterialsController({
+  getRevision,
+  onMutated,
+  openSettings,
+  onMaterialsChanged,
+  onAssembled,
+  onReloaded,
+}) {
+  const texDetails = document.getElementById("matTexDetails");
+  const texSummaryPill = document.getElementById("matTexSummaryPill");
+  const genGuidesBtn = document.getElementById("matGenGuidesBtn");
+  const reloadBtn = document.getElementById("matReloadBtn");
+  const openSettingsBtn = document.getElementById("matOpenSettingsBtn");
+  const groupMatrix = document.getElementById("matGroupMatrix");
+  const channelSelect = document.getElementById("matChannelSelect");
+  const agentPanel = document.getElementById("matAgentPanel");
+  const apiPanel = document.getElementById("matApiPanel");
+  const uploadPanel = document.getElementById("matUploadPanel");
+
+  const agentNotesInput = document.getElementById("matAgentNotesInput");
+  const agentBundleBtn = document.getElementById("matAgentBundleBtn");
+  const agentBox = document.getElementById("matAgentBox");
+  const copyAgentBtn = document.getElementById("matCopyAgentBtn");
+  const closeAgentBtn = document.getElementById("matCloseAgentBtn");
+  const agentOutput = document.getElementById("matAgentOutput");
+
+  const groupSelect = document.getElementById("matGroupSelect");
+  const stageSelect = document.getElementById("matStageSelect");
+  const providerSelect = document.getElementById("matProviderSelect");
+  const reuseUvCheck = document.getElementById("matReuseUvCheck");
+  const activeProviderInfo = document.getElementById("matActiveProviderInfo");
+  const dryRunBtn = document.getElementById("matDryRunBtn");
+  const runApiBtn = document.getElementById("matRunApiBtn");
+  const dryRunOutput = document.getElementById("matDryRunOutput");
+  const jobsTable = document.getElementById("matJobsTable");
+  const uploadGroupSelect = document.getElementById("matUploadGroupSelect");
+  const uploadKindSelect = document.getElementById("matUploadKindSelect");
+  const uploadInput = document.getElementById("matUploadInput");
+  const texStatus = document.getElementById("matTexStatus");
+  const staleBanner = document.getElementById("matPreviewStaleBanner");
+
+  const presetBtns = Array.from(document.querySelectorAll(".mat-preset-btn"));
+  const styleList = document.getElementById("matStyleList");
+  const saveStylesBtn = document.getElementById("matSaveStylesBtn");
+  const assembleBtn = document.getElementById("matAssembleBtn");
+  const applyMaterialsBtn = document.getElementById("matApplyMaterialsBtn");
+  const assembleStatus = document.getElementById("matAssembleStatus");
+  const styleStatus = document.getElementById("matStyleStatus");
+
+  let projectId = null;
+  let projectData = null;
+  let stage4Textures = { groups: {}, classified_blend_exists: false, character_blend_exists: false };
+  let materialStyles = structuredClone({
+    preset: "all_mtoon",
+    groups: MATERIAL_PRESETS.all_mtoon.groups,
+    part_overrides: {},
+  });
+  let pollTimer = null;
+
+  function stopPolling() {
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function renderProviderBanner() {
+    if (!activeProviderInfo) return;
+    const prov = providerSelect?.value || "tripo_cn";
+    const st = projectData?.provider_status?.[prov];
+    if (!st) {
+      activeProviderInfo.textContent = "正在读取密钥配置…";
+      return;
+    }
+    if (st.configured) {
+      activeProviderInfo.innerHTML = `<span class="status-dot ok"></span><strong>已配置密钥</strong>（来源：${st.source}）`;
+    } else {
+      activeProviderInfo.innerHTML = `<span class="status-dot err"></span>未配置 <code>${st.env_var}</code>，请先点击「⚙ 设置密钥」`;
+    }
+  }
+
+  function syncChannelVisibility() {
+    const ch = channelSelect?.value || "agent_bundle";
+    agentPanel?.classList.toggle("hidden", ch !== "agent_bundle");
+    apiPanel?.classList.toggle("hidden", ch !== "tripo_api");
+    uploadPanel?.classList.toggle("hidden", ch !== "manual_upload");
+  }
+
+  function renderStaleBanner() {
+    if (!staleBanner) return;
+    staleBanner.classList.toggle("hidden", !stage4Textures?.preview_stale);
+  }
+
+  function syncGroupSelectOptions() {
+    const keys = Object.keys(stage4Textures.groups || {});
+    if (!keys.length) return;
+    [groupSelect, uploadGroupSelect].forEach((sel) => {
+      if (!sel) return;
+      const prev = sel.value;
+      sel.innerHTML = "";
+      keys.forEach((k) => {
+        const opt = document.createElement("option");
+        opt.value = k;
+        opt.textContent = GROUP_LABELS[k] || k;
+        sel.appendChild(opt);
+      });
+      if (keys.includes(prev)) sel.value = prev;
+    });
+  }
+
+  function renderGroupMatrix() {
+    renderStaleBanner();
+    if (!groupMatrix) return;
+    const groupsObj = stage4Textures.groups || {};
+    const rows = Object.values(groupsObj);
+    const activeGroup = groupSelect?.value || "head";
+    const exportedCount = rows.filter((r) => r.group_glb?.exists).length;
+    const texturedCount = rows.filter((r) => r.texture_glb?.exists).length;
+
+    if (texSummaryPill) {
+      texSummaryPill.textContent = `${texturedCount}/${Math.max(exportedCount, rows.length)} 已贴图`;
+      texSummaryPill.className = texturedCount > 0 && texturedCount >= exportedCount ? "badge" : "status-pill";
+    }
+    if (
+      texDetails
+      && stage4Textures.character_blend_exists
+      && !stage4Textures.preview_stale
+      && texturedCount >= exportedCount
+      && exportedCount > 0
+    ) {
+      texDetails.open = false;
+    }
+
+    groupMatrix.innerHTML = "";
+    rows.forEach((r) => {
+      const row = document.createElement("div");
+      row.className = `mat-matrix-row${r.group === activeGroup ? " active" : ""}`;
+      const left = document.createElement("div");
+      left.style.fontWeight = "600";
+      left.textContent = r.group;
+      const pills = document.createElement("div");
+      pills.className = "mat-pills";
+      const pillHtml = [
+        `<span class="mat-pill${r.group_glb?.exists ? " ok" : ""}">GLB</span>`,
+        `<span class="mat-pill${r.guide_front ? " ok" : ""}">引导</span>`,
+        `<span class="mat-pill${r.ref_front ? " ok" : ""}">参考</span>`,
+        `<span class="mat-pill${r.uv_glb?.exists ? " ok" : ""}">UV</span>`,
+        `<span class="mat-pill${r.texture_glb?.exists ? " ok" : ""}">4K贴图</span>`,
+      ];
+      pills.innerHTML = pillHtml.join("");
+      row.appendChild(left);
+      row.appendChild(pills);
+      row.addEventListener("click", () => {
+        if (groupSelect) groupSelect.value = r.group;
+        if (uploadGroupSelect) uploadGroupSelect.value = r.group;
+        renderGroupMatrix();
+      });
+      groupMatrix.appendChild(row);
+    });
+  }
+
+  function renderJobs() {
+    if (!jobsTable) return;
+    const jobs = Object.values(projectData?.project?.jobs || {}).filter(
+      (j) => j.stage === "uv" || j.stage === "texture"
+    );
+    jobs.sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+    jobsTable.innerHTML = "";
+    jobs.slice(0, 6).forEach((j) => {
+      const row = document.createElement("div");
+      row.className = "job-row";
+      const grp = j.params?.group || "?";
+      const st = j.status || "running";
+      const act =
+        st === "success"
+          ? "<span style='color:var(--ok);font-weight:700'>完成</span>"
+          : "<button type='button' class='link-mini-btn'>同步</button>";
+      row.innerHTML = `<span>[${j.stage}:${grp}] <code>${j.job_id}</code> · ${st}</span><span>${act}</span>`;
+      const btn = row.querySelector("button");
+      if (btn) btn.addEventListener("click", () => pollStage4Job(j.job_id));
+      jobsTable.appendChild(row);
+    });
+  }
+
+  function renderStyleControls() {
+    if (!styleList) return;
+    presetBtns.forEach((btn) => {
+      const isMatch = btn.dataset.preset === materialStyles.preset;
+      btn.className = `mat-preset-btn small-btn ${isMatch ? "secondary-btn" : "ghost-btn"}`;
+    });
+
+    const grpKeys = Object.keys(stage4Textures.groups || {});
+    const keys = grpKeys.length ? grpKeys : Object.keys(MATERIAL_PRESETS.all_mtoon.groups);
+    styleList.innerHTML = "";
+
+    keys.forEach((grp) => {
+      const cur = materialStyles.groups[grp] || { mode: "mtoon_matte", roughness: 0.85, metallic: 0.0 };
+      materialStyles.groups[grp] = { ...cur };
+
+      const item = document.createElement("div");
+      item.className = "mat-style-item";
+
+      const head = document.createElement("div");
+      head.className = "mat-style-head";
+      const lbl = document.createElement("span");
+      lbl.textContent = GROUP_LABELS[grp] || grp;
+      const sel = document.createElement("select");
+      [
+        ["mtoon_matte", "卡通柔光 (MToon)"],
+        ["mtoon_gloss", "卡通微高光 (MToon Rim)"],
+        ["pbr_gloss", "PBR 亮光 / 金属高光"],
+      ].forEach(([val, txt]) => {
+        const opt = document.createElement("option");
+        opt.value = val;
+        opt.textContent = txt;
+        sel.appendChild(opt);
+      });
+      sel.value = cur.mode;
+      head.appendChild(lbl);
+      head.appendChild(sel);
+      item.appendChild(head);
+
+      const pbrWrap = document.createElement("div");
+      pbrWrap.className = `mat-pbr-sliders${cur.mode === "pbr_gloss" ? "" : " hidden"}`;
+
+      const rLbl = document.createElement("label");
+      rLbl.className = "mat-mini-slider";
+      const rSpan = document.createElement("span");
+      rSpan.textContent = `粗糙度 Roughness: ${Number(cur.roughness).toFixed(2)}`;
+      const rInput = document.createElement("input");
+      rInput.type = "range";
+      rInput.min = "0.06";
+      rInput.max = "0.95";
+      rInput.step = "0.02";
+      rInput.value = String(cur.roughness);
+      rLbl.appendChild(rSpan);
+      rLbl.appendChild(rInput);
+
+      const mLbl = document.createElement("label");
+      mLbl.className = "mat-mini-slider";
+      const mSpan = document.createElement("span");
+      mSpan.textContent = `金属度 Metallic: ${Number(cur.metallic).toFixed(2)}`;
+      const mInput = document.createElement("input");
+      mInput.type = "range";
+      mInput.min = "0.00";
+      mInput.max = "1.00";
+      mInput.step = "0.02";
+      mInput.value = String(cur.metallic);
+      mLbl.appendChild(mSpan);
+      mLbl.appendChild(mInput);
+
+      pbrWrap.appendChild(rLbl);
+      pbrWrap.appendChild(mLbl);
+      item.appendChild(pbrWrap);
+
+      sel.addEventListener("change", () => {
+        materialStyles.preset = "custom";
+        materialStyles.groups[grp].mode = sel.value;
+        if (sel.value === "pbr_gloss" && materialStyles.groups[grp].roughness > 0.7) {
+          materialStyles.groups[grp].roughness = 0.30;
+          rInput.value = "0.30";
+          rSpan.textContent = "粗糙度 Roughness: 0.30";
+        }
+        pbrWrap.classList.toggle("hidden", sel.value !== "pbr_gloss");
+        presetBtns.forEach((b) => (b.className = "mat-preset-btn small-btn ghost-btn"));
+        onMaterialsChanged?.(materialStyles);
+      });
+
+      rInput.addEventListener("input", () => {
+        const v = Number(rInput.value);
+        materialStyles.preset = "custom";
+        materialStyles.groups[grp].roughness = v;
+        rSpan.textContent = `粗糙度 Roughness: ${v.toFixed(2)}`;
+        onMaterialsChanged?.(materialStyles);
+      });
+
+      mInput.addEventListener("input", () => {
+        const v = Number(mInput.value);
+        materialStyles.preset = "custom";
+        materialStyles.groups[grp].metallic = v;
+        mSpan.textContent = `金属度 Metallic: ${v.toFixed(2)}`;
+        onMaterialsChanged?.(materialStyles);
+      });
+
+      styleList.appendChild(item);
+    });
+  }
+
+  async function pollStage4Job(jobId) {
+    if (!projectId || !jobId) return;
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/jobs/sync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ job_id: jobId, auto_download: true }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (out.job && projectData?.project?.jobs) {
+        projectData.project.jobs[jobId] = out.job;
+        renderJobs();
+      }
+      const st = out.status || "running";
+      if (st === "success") {
+        stopPolling();
+        if (out.stage4_textures) stage4Textures = out.stage4_textures;
+        if (typeof out.revision === "number") onMutated(out.revision, false);
+        renderGroupMatrix();
+        texStatus.textContent = `任务 ${jobId} 完成：${Object.values(out.downloaded_slots || {}).join(", ")}`;
+        texStatus.className = "save-status ok";
+      } else if (st === "failed" || st === "cancelled" || st === "error") {
+        stopPolling();
+        texStatus.textContent = `任务 ${jobId} 失败 (${st})`;
+        texStatus.className = "save-status err";
+      } else {
+        texStatus.textContent = `正在执行云端任务 ${jobId} (${out.progress || 0}%)…`;
+        texStatus.className = "save-status";
+        pollTimer = setTimeout(() => pollStage4Job(jobId), 3500);
+      }
+    } catch (err) {
+      stopPolling();
+      texStatus.textContent = `同步失败：${err.message || err}`;
+      texStatus.className = "save-status err";
+    }
+  }
+
+  channelSelect?.addEventListener("change", syncChannelVisibility);
+  groupSelect?.addEventListener("change", () => {
+    if (uploadGroupSelect) uploadGroupSelect.value = groupSelect.value;
+    renderGroupMatrix();
+  });
+  uploadGroupSelect?.addEventListener("change", () => {
+    if (groupSelect) groupSelect.value = uploadGroupSelect.value;
+    renderGroupMatrix();
+  });
+  providerSelect?.addEventListener("change", renderProviderBanner);
+  openSettingsBtn?.addEventListener("click", () => openSettings?.());
+
+  reloadBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    reloadBtn.disabled = true;
+    texStatus.textContent = "正在刷新第 4 步贴图、比例与 3D 预览状态…";
+    texStatus.className = "save-status";
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`);
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      projectData = out;
+      if (out.stage4_textures) stage4Textures = out.stage4_textures;
+      if (out.material_styles) materialStyles = out.material_styles;
+      syncGroupSelectOptions();
+      renderGroupMatrix();
+      renderJobs();
+      renderStyleControls();
+      onMutated(out.project.revision, false);
+      await onReloaded?.(out);
+      texStatus.textContent = `已刷新最新状态 (rev ${out.project.revision})`;
+      texStatus.className = "save-status ok";
+    } catch (err) {
+      texStatus.textContent = `刷新失败：${err.message || err}`;
+      texStatus.className = "save-status err";
+    } finally {
+      reloadBtn.disabled = false;
+    }
+  });
+
+  genGuidesBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    genGuidesBtn.disabled = true;
+    texStatus.textContent = "正在调用 Blender 渲染 5 组灰模白底正交引导图…";
+    texStatus.className = "save-status";
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/textures/guides`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (out.stage4_textures) stage4Textures = out.stage4_textures;
+      renderGroupMatrix();
+      texStatus.textContent = `已导出 ${(out.generated || []).length} 组灰模白底引导图到 textures/guides/`;
+      texStatus.className = "save-status ok";
+    } catch (err) {
+      texStatus.textContent = `引导图导出失败：${err.message || err}`;
+      texStatus.className = "save-status err";
+    } finally {
+      genGuidesBtn.disabled = false;
+    }
+  });
+
+  agentBundleBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    agentBundleBtn.disabled = true;
+    if (agentOutput) agentOutput.textContent = "正在生成 Agent 贴图重绘任务包…";
+    agentBox?.classList.remove("hidden");
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/textures/agent-bundle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ notes: agentNotesInput?.value || "" }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (agentOutput) agentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
+      texStatus.textContent = "已生成 Agent 贴图任务包！完成后点「↻ 刷新状态」即可预览。";
+      texStatus.className = "save-status ok";
+    } catch (err) {
+      if (agentOutput) agentOutput.textContent = `生成失败：${err.message || err}`;
+      texStatus.textContent = `生成失败：${err.message || err}`;
+      texStatus.className = "save-status err";
+    } finally {
+      agentBundleBtn.disabled = false;
+    }
+  });
+
+  copyAgentBtn?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(agentOutput?.textContent || "");
+      copyAgentBtn.textContent = "已复制 ✓";
+      setTimeout(() => {
+        copyAgentBtn.textContent = "一键复制任务包";
+      }, 1500);
+    } catch {
+      // Ignore clipboard failure
+    }
+  });
+
+  closeAgentBtn?.addEventListener("click", () => agentBox?.classList.add("hidden"));
+
+  function buildTextureApiPayload(confirmed) {
+    return {
+      expected_revision: getRevision(),
+      provider: providerSelect?.value || "tripo_cn",
+      group: groupSelect?.value || "head",
+      stage: stageSelect?.value || "uv",
+      reuse_uv: Boolean(reuseUvCheck?.checked ?? true),
+      confirmed,
+    };
+  }
+
+  dryRunBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    dryRunOutput.textContent = "正在参数预检…";
+    dryRunOutput.classList.remove("hidden");
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/textures/run-api`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildTextureApiPayload(false)),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      dryRunOutput.textContent = JSON.stringify(out, null, 2);
+    } catch (err) {
+      dryRunOutput.textContent = `预检提示：${err.message || err}`;
+    }
+  });
+
+  runApiBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    runApiBtn.disabled = true;
+    texStatus.textContent = "正在提交云端 UV / 贴图任务…";
+    texStatus.className = "save-status";
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/textures/run-api`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildTextureApiPayload(true)),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      onMutated(out.revision, false);
+      if (out.job && projectData?.project?.jobs) {
+        projectData.project.jobs[out.job.job_id] = out.job;
+        renderJobs();
+        texStatus.textContent = `已提交 ${out.job.stage}:${out.job.params?.group}，轮询下载中…`;
+        pollStage4Job(out.job.job_id);
+      }
+    } catch (err) {
+      texStatus.textContent = `提交失败：${err.message || err}`;
+      texStatus.className = "save-status err";
+    } finally {
+      runApiBtn.disabled = false;
+    }
+  });
+
+  uploadInput?.addEventListener("change", async () => {
+    const file = uploadInput.files?.[0];
+    uploadInput.value = "";
+    if (!file || !projectId) return;
+    const grp = uploadGroupSelect?.value || groupSelect?.value || "head";
+    const kind = uploadKindSelect?.value || "texture_glb";
+    texStatus.textContent = `正在上传 ${file.name} 到 ${grp} (${kind})…`;
+    texStatus.className = "save-status";
+    try {
+      const b64 = await readFileAsBase64(file);
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/textures/upload`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expected_revision: getRevision(),
+          group: grp,
+          kind,
+          filename: file.name,
+          content_base64: b64,
+        }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (out.stage4_textures) stage4Textures = out.stage4_textures;
+      renderGroupMatrix();
+      if (typeof out.revision === "number") onMutated(out.revision, false);
+      texStatus.textContent = `已导入 ${out.path}`;
+      texStatus.className = "save-status ok";
+    } catch (err) {
+      texStatus.textContent = `上传失败：${err.message || err}`;
+      texStatus.className = "save-status err";
+    }
+  });
+
+  presetBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const pkey = btn.dataset.preset;
+      const preset = MATERIAL_PRESETS[pkey];
+      if (!preset) return;
+      materialStyles.preset = pkey;
+      Object.entries(preset.groups).forEach(([grp, cfg]) => {
+        materialStyles.groups[grp] = { ...cfg };
+      });
+      renderStyleControls();
+      onMaterialsChanged?.(materialStyles);
+      if (styleStatus) {
+        styleStatus.textContent = `已切换预设「${preset.label}」（预览已实时响应，点击应用即可写入 Blend）。`;
+        styleStatus.className = "save-status";
+      }
+    });
+  });
+
+  saveStylesBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    saveStylesBtn.disabled = true;
+    if (styleStatus) {
+      styleStatus.textContent = "正在保存材质配置到 work/material_styles.json…";
+      styleStatus.className = "save-status";
+    }
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/material-styles`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(materialStyles),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      materialStyles = out.material_styles || materialStyles;
+      renderStyleControls();
+      if (styleStatus) {
+        styleStatus.textContent = "材质风格配置已保存（点击「应用材质到 character.blend」即可烘焙写入）。";
+        styleStatus.className = "save-status ok";
+      }
+    } catch (err) {
+      if (styleStatus) {
+        styleStatus.textContent = `保存失败：${err.message || err}`;
+        styleStatus.className = "save-status err";
+      }
+    } finally {
+      saveStylesBtn.disabled = false;
+    }
+  });
+
+  async function runAssemble(triggerBtn, statusEl) {
+    if (!projectId) return;
+    if (triggerBtn) triggerBtn.disabled = true;
+    if (assembleBtn && assembleBtn !== triggerBtn) assembleBtn.disabled = true;
+    if (applyMaterialsBtn && applyMaterialsBtn !== triggerBtn) applyMaterialsBtn.disabled = true;
+    if (statusEl) {
+      statusEl.textContent = "正在调用 Blender 组装模型、应用材质并刷新 3D 预览（约 3~12 秒）…";
+      statusEl.className = "save-status";
+    }
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/assemble`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expected_revision: getRevision(),
+          material_styles: materialStyles,
+        }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (out.material_styles) materialStyles = out.material_styles;
+      if (out.stage4_textures) stage4Textures = out.stage4_textures;
+      renderGroupMatrix();
+      renderStyleControls();
+      onMutated(out.revision, false);
+      const texCnt = (out.textured_groups || []).length;
+      const clayCnt = (out.clay_fallback_groups || []).length;
+      const vrmMissing = out.assembly_params && out.assembly_params.vrm_addon_available === false;
+      const warnSuffix = vrmMissing
+        ? " · ⚠️ 未检测到 Blender VRM Add-on，卡通组已暂用哑光预览占位（导出 VRM 前需先安装插件）"
+        : "";
+      if (statusEl) {
+        statusEl.textContent = `组装并刷新完成！(${texCnt} 组已贴图 / ${clayCnt} 组灰模占位 · rev ${out.revision})${warnSuffix}`;
+        statusEl.className = vrmMissing ? "save-status" : "save-status ok";
+      }
+      await onAssembled?.(out);
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = `组装失败：${err.message || err}`;
+        statusEl.className = "save-status err";
+      }
+    } finally {
+      if (assembleBtn) assembleBtn.disabled = false;
+      if (applyMaterialsBtn) applyMaterialsBtn.disabled = false;
+    }
+  }
+
+  assembleBtn?.addEventListener("click", () => runAssemble(assembleBtn, assembleStatus));
+  applyMaterialsBtn?.addEventListener("click", () => runAssemble(applyMaterialsBtn, styleStatus));
+
+  return {
+    loadProjectData(data) {
+      stopPolling();
+      projectData = data;
+      projectId = data.project.id;
+      stage4Textures = data.stage4_textures || { groups: {}, classified_blend_exists: false, character_blend_exists: false };
+      materialStyles = data.material_styles ? structuredClone(data.material_styles) : structuredClone({
+        preset: "all_mtoon",
+        groups: MATERIAL_PRESETS.all_mtoon.groups,
+        part_overrides: {},
+      });
+      if (texStatus) texStatus.textContent = "";
+      if (assembleStatus) assembleStatus.textContent = "";
+      if (styleStatus) styleStatus.textContent = "";
+      dryRunOutput?.classList.add("hidden");
+      agentBox?.classList.add("hidden");
+      syncChannelVisibility();
+      syncGroupSelectOptions();
+      renderProviderBanner();
+      renderGroupMatrix();
+      renderJobs();
+      renderStyleControls();
+    },
+    updateProviderStatus(providers) {
+      if (!projectData) projectData = {};
+      if (providers) projectData.provider_status = providers;
+      renderProviderBanner();
+    },
+    getMaterialStyles() {
+      return materialStyles;
+    },
+  };
+}

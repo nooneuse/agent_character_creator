@@ -14,11 +14,6 @@ import bpy
 import numpy as np
 from mathutils import Euler, Matrix, Quaternion, Vector
 
-from bl_ext.blender_org.mpfb.services.humanservice import HumanService
-from bl_ext.blender_org.mpfb.services.locationservice import LocationService
-from bl_ext.blender_org.mpfb.services.targetservice import TargetService
-
-
 # Standard VRM 1.0 camelCase bone names (52 bones: 22 body + 30 fingers; eyes/jaw merged into head).
 MIXAMO_TO_VRM1: Dict[str, str] = {
     "mixamorig:Hips": "hips",
@@ -201,6 +196,8 @@ def set_active(obj: bpy.types.Object) -> None:
 
 
 def find_target_file(relative_fragment: str) -> Optional[str]:
+    from bl_ext.blender_org.mpfb.services.locationservice import LocationService
+
     targets_root = LocationService.get_mpfb_data("targets")
     candidate = os.path.join(targets_root, relative_fragment)
     if os.path.exists(candidate):
@@ -210,6 +207,8 @@ def find_target_file(relative_fragment: str) -> Optional[str]:
 
 def apply_anime_targets(basemesh: bpy.types.Object) -> None:
     """Apply anime pear-shaped girl proportions (narrow shoulders, slim waist, wide hips, long legs)."""
+    from bl_ext.blender_org.mpfb.services.targetservice import TargetService
+
     desired_targets: List[Tuple[str, float]] = [
         # Narrow shoulders & petite upper torso (balanced, not overly narrow)
         ("torso/measure-shoulder-dist-decr.target.gz", 0.28),
@@ -275,6 +274,8 @@ def bake_all_shape_keys(basemesh: bpy.types.Object) -> None:
     if not basemesh.data.shape_keys or not basemesh.data.shape_keys.key_blocks:
         return
     try:
+        from bl_ext.blender_org.mpfb.services.targetservice import TargetService
+
         TargetService.bake_targets(basemesh)
     except Exception as exc:
         print(f"[WARN] TargetService.bake_targets fallback ({exc}); baking manually")
@@ -1067,6 +1068,8 @@ def _find_editable_basemesh() -> bpy.types.Object:
 
 def main() -> None:
     args = parse_args()
+    from bl_ext.blender_org.mpfb.services.humanservice import HumanService
+
     output_path = os.path.abspath(args.output)
 
     macro = {

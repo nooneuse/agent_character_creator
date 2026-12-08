@@ -316,6 +316,7 @@ def cmd_groups_set(store: ProjectStore, args: argparse.Namespace) -> None:
         texture_groups=data.get("texture_groups") or {},
         physics_groups=data.get("physics_groups") or {},
         expected_revision=args.expected_revision,
+        part_nudges=data.get("part_nudges"),
     )
     _print_json({"id": res["id"], "revision": res["revision"], "groups": res["groups"]})
 

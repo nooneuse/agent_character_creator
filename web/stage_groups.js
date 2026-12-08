@@ -3,27 +3,142 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
-const PALETTE = [
+const TEX_CATALOG = {
+  head: { label: "头部 / 脸部", color: 0xf2b88f },
+  hair: { label: "头发 / 头饰", color: 0x5b72f2 },
+  upper_body: { label: "上半身", color: 0xeb4d8c },
+  lower_body: { label: "下半身 (含腿鞋)", color: 0x33c7b8 },
+  accessories: { label: "大件配饰", color: 0xf5c72e },
+  unassigned: { label: "未归类", color: 0x9aa3b2 },
+};
+
+const PHY_CATALOG = {
+  fixed: { label: "固定 (无物理)", color: 0x9aa3b2 },
+  swing_hair: { label: "头发物理", color: 0x4780fa },
+  swing_skirt: { label: "裙摆物理", color: 0xf25273 },
+  swing_tail: { label: "尾巴物理", color: 0x40d96b },
+  swing_ribbons: { label: "丝带 / 配饰物理", color: 0xfab829 },
+};
+
+const CANONICAL_TEX = ["head", "hair", "upper_body", "lower_body", "accessories", "unassigned"];
+const CANONICAL_PHY = ["fixed", "swing_hair", "swing_skirt", "swing_tail", "swing_ribbons"];
+const FALLBACK_PALETTE = [
   0x5b5fe0, 0xec4899, 0x10b981, 0xf59e0b, 0x06b6d4, 0x8b5cf6,
   0xf97316, 0x84cc16, 0x3b82f6, 0xef4444, 0x14b8a6, 0xa855f7,
 ];
+const API_PROVIDERS = new Set(["tripo_cn", "tripo_global"]);
 
-function colorForKey(key, indexMap) {
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("读取模型文件失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function colorForGroup(dim, key, dynamicMap) {
+  const catalog = dim === "texture" ? TEX_CATALOG : PHY_CATALOG;
+  if (catalog[key]) return catalog[key].color;
   if (!key) return 0x9aa3b2;
-  if (!indexMap.has(key)) {
-    indexMap.set(key, PALETTE[indexMap.size % PALETTE.length]);
+  if (!dynamicMap.has(key)) {
+    dynamicMap.set(key, FALLBACK_PALETTE[dynamicMap.size % FALLBACK_PALETTE.length]);
   }
-  return indexMap.get(key);
+  return dynamicMap.get(key);
 }
 
 function normalizePartKey(prefix, rawName) {
-  if (rawName.startsWith("head__") || rawName.startsWith("body__")) {
-    return rawName;
-  }
+  if (rawName.startsWith("head__") || rawName.startsWith("body__")) return rawName;
   return `${prefix}__${rawName}`;
 }
 
-export function createGroupsController({ getRevision, onMutated }) {
+function countMeshTriangles(mesh) {
+  const geo = mesh?.geometry;
+  if (!geo) return 0;
+  if (geo.index) return Math.floor(geo.index.count / 3);
+  const pos = geo.attributes?.position;
+  return pos ? Math.floor(pos.count / 3) : 0;
+}
+
+function cloneMaterialPreservingMaps(srcMat) {
+  if (Array.isArray(srcMat)) {
+    return srcMat.map((m) => (m && typeof m.clone === "function" ? m.clone() : m));
+  }
+  if (srcMat && typeof srcMat.clone === "function") {
+    return srcMat.clone();
+  }
+  return new THREE.MeshStandardMaterial({ color: 0xcfd4e3, roughness: 0.72, metalness: 0.05 });
+}
+
+function setMatSelectionVisual(matOrArr, selected, dimOut) {
+  const list = Array.isArray(matOrArr) ? matOrArr : [matOrArr];
+  list.forEach((m) => {
+    if (!m || !m.isMaterial) return;
+    if (m.emissive) {
+      m.emissive.setHex(selected ? 0xffffff : 0x000000);
+      m.emissiveIntensity = selected ? 0.32 : 0.0;
+    }
+    m.transparent = dimOut;
+    m.opacity = dimOut ? 0.14 : 1.0;
+    m.needsUpdate = true;
+  });
+}
+
+function classifyPartHeuristic(rec, hasBodyMeshes) {
+  const low = rec.key.toLowerCase();
+  const relY = rec.bboxNorm?.relY ?? 0.5;
+  const relZ = rec.bboxNorm?.relZ ?? 0.5;
+  const absX = rec.bboxNorm?.absX ?? 0.0;
+
+  if (rec.source === "head") {
+    if (/(face|skin|head|eye|iris|lash|brow|mouth|lip|nose|tooth|teeth|tongue)/.test(low)) {
+      return { texGroup: "head", phyGroup: "fixed" };
+    }
+    if (/(hairpin|ribbon|bow|ornament|star|clip|accessory)/.test(low)) {
+      const tg = hasBodyMeshes ? "hair" : "accessories";
+      const pg = relY < 0.45 && /ribbon|dangle/.test(low) ? "swing_ribbons" : "fixed";
+      return { texGroup: tg, phyGroup: pg };
+    }
+    if (/(ear|bun|ahoge|bang|fringe)/.test(low)) {
+      const pg = relY < 0.42 && relZ < 0.65 ? "swing_hair" : "fixed";
+      return { texGroup: "hair", phyGroup: pg };
+    }
+    if (relY < 0.48) {
+      return { texGroup: "hair", phyGroup: "swing_hair" };
+    }
+    if (relY >= 0.58 && relY <= 0.86 && absX < 0.34 && relZ > 0.52) {
+      return { texGroup: "head", phyGroup: "fixed" };
+    }
+    return { texGroup: "hair", phyGroup: "fixed" };
+  }
+
+  if (rec.source === "body") {
+    if (/tail/.test(low)) return { texGroup: "accessories", phyGroup: "swing_tail" };
+    if (/(ribbon|bow|chain|charm|wing|backpack)/.test(low)) {
+      return {
+        texGroup: "accessories",
+        phyGroup: /ribbon|chain|charm/.test(low) ? "swing_ribbons" : "fixed",
+      };
+    }
+    if (/skirt|dress/.test(low)) return { texGroup: "lower_body", phyGroup: "swing_skirt" };
+    if (/(shoe|boot|loafer|sock|stocking|leg|thigh|foot|feet|pant|short)/.test(low)) {
+      return { texGroup: "lower_body", phyGroup: "fixed" };
+    }
+    if (/(shirt|coat|cardigan|sweater|collar|sleeve|arm|hand|neck|torso|jacket|hoodie)/.test(low)) {
+      return { texGroup: "upper_body", phyGroup: "fixed" };
+    }
+    if (relZ < 0.30 && relY < 0.52) return { texGroup: "accessories", phyGroup: "swing_tail" };
+    if (relY < 0.36) return { texGroup: "lower_body", phyGroup: "fixed" };
+    if (relY < 0.58) {
+      return { texGroup: "lower_body", phyGroup: relZ < 0.68 ? "swing_skirt" : "fixed" };
+    }
+    return { texGroup: "upper_body", phyGroup: "fixed" };
+  }
+
+  return { texGroup: rec.texGroup || "unassigned", phyGroup: rec.phyGroup || "fixed" };
+}
+
+export function createGroupsController({ getRevision, onMutated, openSettings, onViewPrefsChanged }) {
   const stageContainer = document.getElementById("grpStageContainer");
   const loadingBanner = document.getElementById("grpLoadingBanner");
   const errorBanner = document.getElementById("grpErrorBanner");
@@ -31,21 +146,76 @@ export function createGroupsController({ getRevision, onMutated }) {
   const modelSelect = document.getElementById("grpModelSelect");
   const colorModeSelect = document.getElementById("grpColorMode");
   const isolateToggle = document.getElementById("grpIsolateToggle");
+  const multiSelectToggle = document.getElementById("grpMultiSelectToggle");
+  const showAllBtn = document.getElementById("grpShowAllBtn");
+  const yawSelect = document.getElementById("grpYawSelect");
+  const resetCamBtn = document.getElementById("grpResetCamBtn");
 
+  // Section 1: Acquisition & Import
+  const acquireDetails = document.getElementById("grpAcquireDetails");
+  const acquireSummaryPill = document.getElementById("grpAcquireSummaryPill");
+  const sourceStatus = document.getElementById("grpSourceStatus");
+  const roleSelect = document.getElementById("grpRoleSelect");
+  const providerSelect = document.getElementById("grpProviderSelect");
+  const activeProviderInfo = document.getElementById("grpActiveProviderInfo");
+  const openSettingsBtn = document.getElementById("grpOpenSettingsBtn");
+  const apiPanel = document.getElementById("grpApiPanel");
+  const granularitySelect = document.getElementById("grpGranularitySelect");
+  const inputModeSelect = document.getElementById("grpInputModeSelect");
+  const splitConnCheck = document.getElementById("grpSplitConnCheck");
+  const dryRunBtn = document.getElementById("grpDryRunBtn");
+  const segmentBtn = document.getElementById("grpSegmentBtn");
+  const dryRunOutput = document.getElementById("grpDryRunOutput");
+  const jobsTable = document.getElementById("grpJobsTable");
+  const webPanel = document.getElementById("grpWebPanel");
+  const tripoWebLink = document.getElementById("grpTripoWebLink");
+  const agentBundleBtn = document.getElementById("grpAgentBundleBtn");
+  const copyAgentBtn = document.getElementById("grpCopyAgentBtn");
+  const agentOutput = document.getElementById("grpAgentOutput");
+  const uploadDropzone = document.getElementById("grpUploadDropzone");
+  const uploadInput = document.getElementById("grpUploadInput");
+  const acquireStatus = document.getElementById("grpAcquireStatus");
+
+  // Section 2: Group Stats, Polycount & Visibility
+  const reloadGroupsBtn = document.getElementById("grpReloadGroupsBtn");
+  const autoModeSelect = document.getElementById("grpAutoModeSelect");
+  const autoGroupBtn = document.getElementById("grpAutoGroupBtn");
+  const groupNotesInput = document.getElementById("grpGroupNotesInput");
+  const groupAgentBox = document.getElementById("grpGroupAgentBox");
+  const copyGroupAgentBtn = document.getElementById("grpCopyGroupAgentBtn");
+  const closeGroupAgentBtn = document.getElementById("grpCloseGroupAgentBtn");
+  const groupAgentOutput = document.getElementById("grpGroupAgentOutput");
   const countsSummary = document.getElementById("grpCountsSummary");
-  const saveBtn = document.getElementById("grpSaveBtn");
-  const saveStatus = document.getElementById("grpSaveStatus");
+  const validationWarn = document.getElementById("grpValidationWarn");
+  const dimBtns = Array.from(document.querySelectorAll(".grp-dim-btn"));
+  const statsList = document.getElementById("grpStatsList");
 
+  // Section 3: Selection, Batch Edit, Save & Export
   const activePartEmpty = document.getElementById("grpActivePartEmpty");
   const activePartBox = document.getElementById("grpActivePartBox");
   const activePartName = document.getElementById("grpActivePartName");
   const activePartMeta = document.getElementById("grpActivePartMeta");
+  const clearSelBtn = document.getElementById("grpClearSelBtn");
   const partTexSelect = document.getElementById("grpPartTexSelect");
   const partPhySelect = document.getElementById("grpPartPhySelect");
-
+  const nudgeBadge = document.getElementById("grpNudgeBadge");
+  const nudgeX = document.getElementById("grpNudgeX");
+  const nudgeY = document.getElementById("grpNudgeY");
+  const nudgeZ = document.getElementById("grpNudgeZ");
+  const nudgeXVal = document.getElementById("grpNudgeXVal");
+  const nudgeYVal = document.getElementById("grpNudgeYVal");
+  const nudgeZVal = document.getElementById("grpNudgeZVal");
+  const nudgeResetBtn = document.getElementById("grpNudgeResetBtn");
+  const nudgeClearAllBtn = document.getElementById("grpNudgeClearAllBtn");
   const searchInput = document.getElementById("grpSearchInput");
   const groupFilterSelect = document.getElementById("grpGroupFilterSelect");
+  const selectFilteredBtn = document.getElementById("grpSelectFilteredBtn");
+  const clearSelListBtn = document.getElementById("grpClearSelListBtn");
   const partList = document.getElementById("grpPartList");
+  const saveBtn = document.getElementById("grpSaveBtn");
+  const exportBtn = document.getElementById("grpExportBtn");
+  const saveStatus = document.getElementById("grpSaveStatus");
+  const exportedList = document.getElementById("grpExportedList");
 
   let renderer = null;
   let scene = null;
@@ -55,18 +225,34 @@ export function createGroupsController({ getRevision, onMutated }) {
   let bodyRoot = null;
   let rafId = null;
   let active = false;
-  let glbLoadedForProject = null;
+  let loadedSig = null;
   let loadSeq = 0;
+  let pollTimer = null;
 
   const gltfLoader = new GLTFLoader();
   const raycaster = new THREE.Raycaster();
   const pointerDownPos = new THREE.Vector2();
 
   let projectId = null;
+  let projectData = null;
   let projectFiles = {};
   let rawGroups = { texture_groups: {}, physics_groups: {} };
-  let partMap = new Map(); // partKey -> { key, source, mesh, texGroup, phyGroup }
-  let selectedPartKey = null;
+  let partMap = new Map();
+  let selectedPartKeys = new Set();
+  let statsDimension = "texture"; // "texture" | "physics"
+  let hiddenTexGroups = new Set();
+  let hiddenPhyGroups = new Set();
+  let partNudges = new Map(); // partKey -> [dx, dy, dz] in glTF meters
+  let modelYawDeg = -90;
+  let lastSliderScreen = [0, 0, 0];
+  const Y_AXIS = new THREE.Vector3(0, 1, 0);
+
+  function stopPolling() {
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  }
 
   function initThree() {
     if (renderer) return;
@@ -85,7 +271,7 @@ export function createGroupsController({ getRevision, onMutated }) {
     controls.enableDamping = true;
     controls.target.set(0, 0.78, 0);
 
-    scene.add(new THREE.AmbientLight(0xffffff, 1.5));
+    scene.add(new THREE.AmbientLight(0xffffff, 1.55));
     const dir = new THREE.DirectionalLight(0xffffff, 1.0);
     dir.position.set(2.0, 3.5, 3.0);
     scene.add(dir);
@@ -101,8 +287,7 @@ export function createGroupsController({ getRevision, onMutated }) {
     renderer.domElement.addEventListener("pointerup", (ev) => {
       if (ev.button !== 0 || !active) return;
       const dist = Math.hypot(ev.clientX - pointerDownPos.x, ev.clientY - pointerDownPos.y);
-      if (dist > 5) return;
-      pickMeshAtEvent(ev);
+      if (dist <= 5) pickMeshAtEvent(ev);
     });
 
     window.addEventListener("resize", resizeRenderer);
@@ -125,6 +310,100 @@ export function createGroupsController({ getRevision, onMutated }) {
     renderer?.render(scene, camera);
   }
 
+  function resetCamera() {
+    if (!camera || !controls) return;
+    camera.position.set(0, 0.88, 2.9);
+    controls.target.set(0, 0.78, 0);
+    controls.update();
+  }
+
+  function applyYawRotation() {
+    const rad = THREE.MathUtils.degToRad(modelYawDeg);
+    if (headRoot) headRoot.rotation.y = rad;
+    if (bodyRoot) bodyRoot.rotation.y = rad;
+  }
+
+  function gltfToScreenVec(vec3) {
+    const rad = THREE.MathUtils.degToRad(modelYawDeg);
+    return new THREE.Vector3(vec3[0] || 0, vec3[1] || 0, vec3[2] || 0).applyAxisAngle(Y_AXIS, rad);
+  }
+
+  function screenToGltfVec(vScreen) {
+    const rad = THREE.MathUtils.degToRad(modelYawDeg);
+    return new THREE.Vector3(vScreen[0] || 0, vScreen[1] || 0, vScreen[2] || 0).applyAxisAngle(Y_AXIS, -rad);
+  }
+
+  function sanitizeNudgeVec(vec) {
+    if (!Array.isArray(vec) || vec.length !== 3) return null;
+    const arr = vec.map((v) => Math.round(Number(v || 0) * 1e5) / 1e5);
+    return arr.some((v) => Math.abs(v) > 1e-6) ? arr : null;
+  }
+
+  function loadPartNudgesFromGroups(groupsObj) {
+    partNudges.clear();
+    const raw = groupsObj?.part_nudges;
+    if (raw && typeof raw === "object") {
+      Object.entries(raw).forEach(([k, vec]) => {
+        const clean = sanitizeNudgeVec(vec);
+        if (clean) partNudges.set(k, clean);
+      });
+    }
+  }
+
+  function applyPartNudgeToMesh(rec) {
+    if (!rec?.mesh || !rec.basePosition) return;
+    const nudge = partNudges.get(rec.key);
+    if (!nudge) {
+      rec.mesh.position.copy(rec.basePosition);
+      return;
+    }
+    const gVec = new THREE.Vector3(nudge[0], nudge[1], nudge[2]);
+    if (rec.parentInvLinear) gVec.applyMatrix3(rec.parentInvLinear);
+    rec.mesh.position.copy(rec.basePosition).add(gVec);
+  }
+
+  function applyAllPartNudges() {
+    partMap.forEach((rec) => applyPartNudgeToMesh(rec));
+  }
+
+  function updateNudgeBadge() {
+    if (!nudgeBadge) return;
+    nudgeBadge.textContent = String(partNudges.size);
+  }
+
+  function syncNudgeSlidersFromSelection() {
+    updateNudgeBadge();
+    const keys = Array.from(selectedPartKeys).filter((k) => partMap.has(k));
+    if (!keys.length) {
+      lastSliderScreen = [0, 0, 0];
+      if (nudgeX) nudgeX.value = "0";
+      if (nudgeY) nudgeY.value = "0";
+      if (nudgeZ) nudgeZ.value = "0";
+      if (nudgeXVal) nudgeXVal.textContent = "0 mm";
+      if (nudgeYVal) nudgeYVal.textContent = "0 mm";
+      if (nudgeZVal) nudgeZVal.textContent = "0 mm";
+      return;
+    }
+    const avg = [0, 0, 0];
+    keys.forEach((k) => {
+      const sv = gltfToScreenVec(partNudges.get(k) || [0, 0, 0]);
+      avg[0] += sv.x;
+      avg[1] += sv.y;
+      avg[2] += sv.z;
+    });
+    avg[0] /= keys.length;
+    avg[1] /= keys.length;
+    avg[2] /= keys.length;
+    lastSliderScreen = avg;
+    const fmt = (v) => `${Math.round(v * 1000)} mm`;
+    if (nudgeX) nudgeX.value = String(Math.max(-0.15, Math.min(0.15, avg[0])));
+    if (nudgeY) nudgeY.value = String(Math.max(-0.15, Math.min(0.15, avg[1])));
+    if (nudgeZ) nudgeZ.value = String(Math.max(-0.15, Math.min(0.15, avg[2])));
+    if (nudgeXVal) nudgeXVal.textContent = fmt(avg[0]);
+    if (nudgeYVal) nudgeYVal.textContent = fmt(avg[1]);
+    if (nudgeZVal) nudgeZVal.textContent = fmt(avg[2]);
+  }
+
   function pickMeshAtEvent(ev) {
     if (!renderer || !camera) return;
     const rect = renderer.domElement.getBoundingClientRect();
@@ -137,15 +416,24 @@ export function createGroupsController({ getRevision, onMutated }) {
     if (bodyRoot?.visible) targets.push(bodyRoot);
     if (headRoot?.visible) targets.push(headRoot);
     const hits = raycaster.intersectObjects(targets, true);
-    const first = hits.find((h) => h.object?.isMesh && h.object.userData?.partKey);
-    if (first) {
-      selectPart(first.object.userData.partKey, true);
+    const first = hits.find((h) => h.object?.isMesh && h.object.visible && h.object.userData?.partKey);
+    if (!first) return;
+    const key = first.object.userData.partKey;
+    const isMulti = ev.shiftKey || Boolean(multiSelectToggle?.checked);
+    if (isMulti) {
+      if (selectedPartKeys.has(key)) selectedPartKeys.delete(key);
+      else selectedPartKeys.add(key);
+      syncSelectionUI(true);
+    } else {
+      selectSinglePart(key, true);
     }
   }
 
   function getGroupKeys(dim) {
+    const base = dim === "texture" ? [...CANONICAL_TEX] : [...CANONICAL_PHY];
+    const keys = new Set(base);
     const src = dim === "texture" ? rawGroups.texture_groups || {} : rawGroups.physics_groups || {};
-    const keys = new Set(Object.keys(src));
+    Object.keys(src).forEach((k) => keys.add(k));
     partMap.forEach((rec) => {
       const k = dim === "texture" ? rec.texGroup : rec.phyGroup;
       if (k) keys.add(k);
@@ -157,7 +445,6 @@ export function createGroupsController({ getRevision, onMutated }) {
     partMap.clear();
     const texByPart = new Map();
     const phyByPart = new Map();
-
     Object.entries(rawGroups.texture_groups || {}).forEach(([gname, gmeta]) => {
       (gmeta?.parts || []).forEach((p) => texByPart.set(p, gname));
     });
@@ -173,8 +460,12 @@ export function createGroupsController({ getRevision, onMutated }) {
           key,
           source: key.startsWith("head__") ? "head" : key.startsWith("body__") ? "body" : "other",
           mesh: null,
+          origMaterial: null,
+          colorMaterial: null,
+          tris: 0,
+          bboxNorm: null,
           texGroup: texByPart.get(key) || "unassigned",
-          phyGroup: phyByPart.get(key) || "rigid",
+          phyGroup: phyByPart.get(key) || "fixed",
         });
       });
   }
@@ -182,127 +473,300 @@ export function createGroupsController({ getRevision, onMutated }) {
   function populateDropdowns() {
     const texKeys = getGroupKeys("texture");
     const phyKeys = getGroupKeys("physics");
-    if (!texKeys.length) texKeys.push("hair", "head", "upper_body", "lower_body", "accessories");
-    if (!phyKeys.length) phyKeys.push("rigid", "hair_front", "hair_side", "hair_back", "skirt", "ribbon");
 
-    partTexSelect.innerHTML = "";
-    texKeys.forEach((k) => {
-      const opt = document.createElement("option");
-      opt.value = k;
-      opt.textContent = k;
-      partTexSelect.appendChild(opt);
-    });
+    const buildOpts = (selectEl, keys, catalog) => {
+      if (!selectEl) return;
+      selectEl.innerHTML = "";
+      keys.forEach((k) => {
+        const opt = document.createElement("option");
+        opt.value = k;
+        opt.textContent = catalog[k] ? `${k} (${catalog[k].label})` : k;
+        selectEl.appendChild(opt);
+      });
+    };
+    buildOpts(partTexSelect, texKeys, TEX_CATALOG);
+    buildOpts(partPhySelect, phyKeys, PHY_CATALOG);
 
-    partPhySelect.innerHTML = "";
-    phyKeys.forEach((k) => {
-      const opt = document.createElement("option");
-      opt.value = k;
-      opt.textContent = k;
-      partPhySelect.appendChild(opt);
-    });
-
-    const prevFilter = groupFilterSelect.value;
-    groupFilterSelect.innerHTML = `<option value="all">全部分组</option>`;
-    texKeys.forEach((k) => {
-      const opt = document.createElement("option");
-      opt.value = `tex:${k}`;
-      opt.textContent = `纹理组: ${k}`;
-      groupFilterSelect.appendChild(opt);
-    });
-    phyKeys.forEach((k) => {
-      const opt = document.createElement("option");
-      opt.value = `phy:${k}`;
-      opt.textContent = `物理组: ${k}`;
-      groupFilterSelect.appendChild(opt);
-    });
-    if (Array.from(groupFilterSelect.options).some((o) => o.value === prevFilter)) {
-      groupFilterSelect.value = prevFilter;
+    if (groupFilterSelect) {
+      const prev = groupFilterSelect.value;
+      groupFilterSelect.innerHTML = `<option value="all">全部分组</option>`;
+      texKeys.forEach((k) => {
+        const opt = document.createElement("option");
+        opt.value = `tex:${k}`;
+        opt.textContent = `纹理: ${k}`;
+        groupFilterSelect.appendChild(opt);
+      });
+      phyKeys.forEach((k) => {
+        const opt = document.createElement("option");
+        opt.value = `phy:${k}`;
+        opt.textContent = `物理: ${k}`;
+        groupFilterSelect.appendChild(opt);
+      });
+      if (Array.from(groupFilterSelect.options).some((o) => o.value === prev)) {
+        groupFilterSelect.value = prev;
+      }
     }
   }
 
-  function updateSummary() {
-    const texCnt = Object.keys(rawGroups.texture_groups || {}).length;
-    const phyCnt = Object.keys(rawGroups.physics_groups || {}).length;
-    countsSummary.innerHTML = `<div>已载入零件总数：<strong>${partMap.size}</strong></div><div>纹理组 (texture_groups)：<strong>${texCnt}</strong> 组 · 物理组 (physics_groups)：<strong>${phyCnt}</strong> 组</div>`;
+  function computeStatsAndWarnings() {
+    let totalTris = 0;
+    let headTris = 0;
+    let bodyTris = 0;
+    const texStats = new Map();
+    const phyStats = new Map();
+    CANONICAL_TEX.forEach((k) => texStats.set(k, { key: k, count: 0, tris: 0, hasHead: false, hasBody: false }));
+    CANONICAL_PHY.forEach((k) => phyStats.set(k, { key: k, count: 0, tris: 0, hasHead: false, hasBody: false }));
+
+    partMap.forEach((rec) => {
+      const tris = rec.tris || 0;
+      totalTris += tris;
+      if (rec.source === "head") headTris += tris;
+      else if (rec.source === "body") bodyTris += tris;
+
+      if (!texStats.has(rec.texGroup)) {
+        texStats.set(rec.texGroup, { key: rec.texGroup, count: 0, tris: 0, hasHead: false, hasBody: false });
+      }
+      const ts = texStats.get(rec.texGroup);
+      ts.count += 1;
+      ts.tris += tris;
+      if (rec.source === "head") ts.hasHead = true;
+      if (rec.source === "body") ts.hasBody = true;
+
+      if (!phyStats.has(rec.phyGroup)) {
+        phyStats.set(rec.phyGroup, { key: rec.phyGroup, count: 0, tris: 0, hasHead: false, hasBody: false });
+      }
+      const ps = phyStats.get(rec.phyGroup);
+      ps.count += 1;
+      ps.tris += tris;
+      if (rec.source === "head") ps.hasHead = true;
+      if (rec.source === "body") ps.hasBody = true;
+    });
+
+    const warnings = [];
+    texStats.forEach((st) => {
+      if (st.key !== "unassigned" && st.hasHead && st.hasBody) {
+        warnings.push(`⚠ 纹理组「${st.key}」混用了头部 (head__) 与身体 (body__) 零件，导出 GLB 会发生坐标系重叠。`);
+      }
+      if (st.key !== "unassigned" && st.tris > 80000) {
+        warnings.push(`⚠ 纹理组「${st.key}」三角面数 ${st.tris.toLocaleString()} 超过 Tripo UV 推荐上限 (80,000)。`);
+      }
+    });
+    const unassignedCount = texStats.get("unassigned")?.count || 0;
+    if (partMap.size > 0 && unassignedCount > 0) {
+      warnings.push(`尚有 ${unassignedCount} 个零件处于未归类 (unassigned)，可点右上角「⚡ 自动预分组」快速初始化。`);
+    }
+
+    return { totalTris, headTris, bodyTris, texStats, phyStats, warnings };
+  }
+
+  function renderStatsPanel() {
+    const { totalTris, headTris, bodyTris, texStats, phyStats, warnings } = computeStatsAndWarnings();
+    if (countsSummary) {
+      countsSummary.innerHTML =
+        `<div>零件总数：<strong>${partMap.size}</strong> · 总三角面：<strong>${totalTris.toLocaleString()}</strong></div>` +
+        `<div>头部面数：<strong>${headTris.toLocaleString()}</strong> · 身体面数：<strong>${bodyTris.toLocaleString()}</strong></div>`;
+    }
+    if (validationWarn) {
+      if (warnings.length) {
+        validationWarn.innerHTML = warnings.join("<br />");
+        validationWarn.classList.remove("hidden");
+      } else {
+        validationWarn.textContent = "";
+        validationWarn.classList.add("hidden");
+      }
+    }
+    if (!statsList) return;
+    statsList.innerHTML = "";
+    const map = statsDimension === "texture" ? texStats : phyStats;
+    const hiddenSet = statsDimension === "texture" ? hiddenTexGroups : hiddenPhyGroups;
+    const catalog = statsDimension === "texture" ? TEX_CATALOG : PHY_CATALOG;
+    const dynMap = new Map();
+    const curFilter = groupFilterSelect?.value || "all";
+
+    Array.from(map.values()).forEach((st) => {
+      if (st.count === 0 && !catalog[st.key]) return;
+      const isHidden = hiddenSet.has(st.key);
+      const filterVal = `${statsDimension === "texture" ? "tex" : "phy"}:${st.key}`;
+      const row = document.createElement("div");
+      row.className = `grp-stat-row${isHidden ? " is-hidden" : ""}${curFilter === filterVal ? " active-filter" : ""}`;
+
+      const main = document.createElement("div");
+      main.className = "grp-stat-main";
+      const swatch = document.createElement("span");
+      swatch.className = "grp-swatch";
+      swatch.style.background = `#${colorForGroup(statsDimension, st.key, dynMap).toString(16).padStart(6, "0")}`;
+      const title = document.createElement("span");
+      title.style.overflow = "hidden";
+      title.style.textOverflow = "ellipsis";
+      title.style.whiteSpace = "nowrap";
+      title.innerHTML = `<strong>${st.key}</strong> <span style="color:var(--muted)">${catalog[st.key]?.label || ""}</span>`;
+      main.appendChild(swatch);
+      main.appendChild(title);
+
+      const badge = document.createElement("span");
+      const isErr = statsDimension === "texture" && st.key !== "unassigned" && st.hasHead && st.hasBody;
+      const isWarn = statsDimension === "texture" && st.key !== "unassigned" && st.tris > 80000;
+      badge.className = `grp-tri-badge${isErr ? " err" : isWarn ? " warn" : ""}`;
+      badge.textContent = `${st.count}件 · ${st.tris.toLocaleString()}面`;
+
+      const eyeBtn = document.createElement("button");
+      eyeBtn.type = "button";
+      eyeBtn.className = "grp-eye-btn";
+      eyeBtn.title = isHidden ? `显示 ${st.key} 组` : `临时隐藏 ${st.key} 组`;
+      eyeBtn.textContent = isHidden ? "🙈" : "👁";
+      eyeBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (hiddenSet.has(st.key)) hiddenSet.delete(st.key);
+        else hiddenSet.add(st.key);
+        applyMeshColors();
+        renderStatsPanel();
+      });
+
+      row.addEventListener("click", () => {
+        if (!groupFilterSelect) return;
+        groupFilterSelect.value = groupFilterSelect.value === filterVal ? "all" : filterVal;
+        renderPartList(false);
+        renderStatsPanel();
+      });
+
+      row.appendChild(main);
+      row.appendChild(badge);
+      row.appendChild(eyeBtn);
+      statsList.appendChild(row);
+    });
   }
 
   function applyMeshColors() {
-    const mode = colorModeSelect.value;
-    const isolate = isolateToggle.checked;
-    const activeRec = selectedPartKey ? partMap.get(selectedPartKey) : null;
-    const idxMap = new Map();
+    const mode = colorModeSelect?.value || "texture";
+    const isolate = Boolean(isolateToggle?.checked);
+    const firstKey = selectedPartKeys.size ? selectedPartKeys.values().next().value : null;
+    const anchorRec = firstKey ? partMap.get(firstKey) : null;
+    const dynMap = new Map();
 
     partMap.forEach((rec) => {
       if (!rec.mesh) return;
-      const isSelected = rec.key === selectedPartKey;
-      const groupKey = mode === "texture" ? rec.texGroup : mode === "physics" ? rec.phyGroup : rec.key;
-      const hex = colorForKey(groupKey, idxMap);
+      const hidden = hiddenTexGroups.has(rec.texGroup) || hiddenPhyGroups.has(rec.phyGroup);
+      rec.mesh.visible = !hidden;
 
+      const isSelected = selectedPartKeys.has(rec.key);
       let dimOut = false;
-      if (isolate && activeRec) {
-        if (mode === "physics") dimOut = rec.phyGroup !== activeRec.phyGroup;
-        else if (mode === "texture") dimOut = rec.texGroup !== activeRec.texGroup;
+      if (isolate && anchorRec) {
+        if (mode === "physics") dimOut = rec.phyGroup !== anchorRec.phyGroup;
+        else if (mode === "texture") dimOut = rec.texGroup !== anchorRec.texGroup;
         else dimOut = !isSelected;
       }
 
-      const mat = rec.mesh.material;
-      if (mat && mat.isMaterial) {
-        mat.color.setHex(hex);
-        mat.emissive.setHex(isSelected ? 0xffffff : 0x000000);
-        mat.emissiveIntensity = isSelected ? 0.35 : 0.0;
-        mat.transparent = dimOut;
-        mat.opacity = dimOut ? 0.14 : 1.0;
-        mat.needsUpdate = true;
+      if (mode === "textured" && rec.origMaterial) {
+        rec.mesh.material = rec.origMaterial;
+        setMatSelectionVisual(rec.origMaterial, isSelected, dimOut);
+      } else if (rec.colorMaterial) {
+        rec.mesh.material = rec.colorMaterial;
+        const gkey = mode === "texture" ? rec.texGroup : mode === "physics" ? rec.phyGroup : rec.key;
+        const hex = colorForGroup(mode === "physics" ? "physics" : "texture", gkey, dynMap);
+        rec.colorMaterial.color.setHex(hex);
+        setMatSelectionVisual(rec.colorMaterial, isSelected, dimOut);
       }
     });
   }
 
-  function selectPart(partKey, scrollList = false) {
-    selectedPartKey = partKey;
-    const rec = partMap.get(partKey);
-    if (!rec) {
-      activePartEmpty.classList.remove("hidden");
-      activePartBox.classList.add("hidden");
+  function syncSelectionUI(scrollList = false) {
+    const valid = Array.from(selectedPartKeys).filter((k) => partMap.has(k));
+    selectedPartKeys = new Set(valid);
+
+    if (!valid.length) {
+      activePartEmpty?.classList.remove("hidden");
+      activePartBox?.classList.add("hidden");
     } else {
-      activePartEmpty.classList.add("hidden");
-      activePartBox.classList.remove("hidden");
-      activePartName.textContent = rec.key;
-      activePartMeta.textContent = rec.source === "head" ? "头部组件" : rec.source === "body" ? "身体组件" : "其他";
-      partTexSelect.value = rec.texGroup;
-      partPhySelect.value = rec.phyGroup;
+      activePartEmpty?.classList.add("hidden");
+      activePartBox?.classList.remove("hidden");
+      const recs = valid.map((k) => partMap.get(k));
+      const sumTris = recs.reduce((acc, r) => acc + (r.tris || 0), 0);
+      if (recs.length === 1) {
+        const rec = recs[0];
+        activePartName.textContent = rec.key;
+        activePartMeta.textContent = `${rec.source === "head" ? "头" : "身"} · ${rec.tris.toLocaleString()}面`;
+        partTexSelect.value = rec.texGroup;
+        partPhySelect.value = rec.phyGroup;
+      } else {
+        activePartName.textContent = `已多选 ${recs.length} 个零件`;
+        activePartMeta.textContent = `合计 ${sumTris.toLocaleString()} 面`;
+        const texSet = new Set(recs.map((r) => r.texGroup));
+        const phySet = new Set(recs.map((r) => r.phyGroup));
+        if (texSet.size === 1) partTexSelect.value = recs[0].texGroup;
+        if (phySet.size === 1) partPhySelect.value = recs[0].phyGroup;
+      }
     }
     applyMeshColors();
+    syncNudgeSlidersFromSelection();
+    renderStatsPanel();
     renderPartList(scrollList);
   }
 
-  function renderPartList(scrollActive = false) {
-    const q = searchInput.value.trim().toLowerCase();
-    const gf = groupFilterSelect.value;
-    partList.innerHTML = "";
-    const recs = Array.from(partMap.values()).filter((rec) => {
+  function selectSinglePart(partKey, scrollList = false) {
+    selectedPartKeys.clear();
+    if (partKey && partMap.has(partKey)) selectedPartKeys.add(partKey);
+    syncSelectionUI(scrollList);
+  }
+
+  function getFilteredPartRecords() {
+    const q = (searchInput?.value || "").trim().toLowerCase();
+    const gf = groupFilterSelect?.value || "all";
+    return Array.from(partMap.values()).filter((rec) => {
       if (q && !rec.key.toLowerCase().includes(q)) return false;
       if (gf.startsWith("tex:") && rec.texGroup !== gf.slice(4)) return false;
       if (gf.startsWith("phy:") && rec.phyGroup !== gf.slice(4)) return false;
       return true;
     });
+  }
 
+  function renderPartList(scrollActive = false) {
+    if (!partList) return;
+    partList.innerHTML = "";
+    const recs = getFilteredPartRecords();
     recs.forEach((rec) => {
+      const checked = selectedPartKeys.has(rec.key);
       const row = document.createElement("div");
-      row.className = `grp-part-row ${rec.key === selectedPartKey ? "active" : ""}`;
+      row.className = `grp-part-row ${checked ? "active" : ""}`;
+
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.className = "grp-part-check";
+      cb.checked = checked;
+      cb.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (cb.checked) selectedPartKeys.add(rec.key);
+        else selectedPartKeys.delete(rec.key);
+        syncSelectionUI(false);
+      });
+
       const nameEl = document.createElement("span");
       nameEl.textContent = rec.key;
+      nameEl.style.flex = "1";
       nameEl.style.overflow = "hidden";
       nameEl.style.textOverflow = "ellipsis";
+      nameEl.style.whiteSpace = "nowrap";
+
       const chips = document.createElement("div");
       chips.className = "grp-chips";
-      chips.innerHTML = `<span class="grp-chip">${rec.texGroup}</span><span class="grp-chip">${rec.phyGroup}</span>`;
+      chips.innerHTML =
+        `<span class="grp-chip">${rec.tris}面</span>` +
+        `<span class="grp-chip">${rec.texGroup}</span>` +
+        `<span class="grp-chip">${rec.phyGroup}</span>`;
+
+      row.appendChild(cb);
       row.appendChild(nameEl);
       row.appendChild(chips);
-      row.addEventListener("click", () => selectPart(rec.key, false));
+      row.addEventListener("click", (ev) => {
+        if (ev.shiftKey || multiSelectToggle?.checked) {
+          if (selectedPartKeys.has(rec.key)) selectedPartKeys.delete(rec.key);
+          else selectedPartKeys.add(rec.key);
+          syncSelectionUI(false);
+        } else {
+          selectSinglePart(rec.key, false);
+        }
+      });
       partList.appendChild(row);
-      if (scrollActive && rec.key === selectedPartKey) {
-        row.scrollIntoView({ block: "nearest" });
-      }
+      if (scrollActive && checked) row.scrollIntoView({ block: "nearest" });
     });
   }
 
@@ -325,33 +789,81 @@ export function createGroupsController({ getRevision, onMutated }) {
   }
 
   function attachGlbMeshes(sceneObj, prefix) {
+    sceneObj.updateMatrixWorld(true);
+    const rootBox = new THREE.Box3().setFromObject(sceneObj);
+    const rootSize = new THREE.Vector3();
+    rootBox.getSize(rootSize);
+    const maxW = Math.max(rootSize.x * 0.5, 0.001);
+    const maxH = Math.max(rootSize.y, 0.001);
+    const maxD = Math.max(rootSize.z, 0.001);
+    const centerX = (rootBox.min.x + rootBox.max.x) * 0.5;
+
     sceneObj.traverse((obj) => {
       if (!obj.isMesh) return;
       const key = normalizePartKey(prefix, obj.name || `part_${obj.id}`);
       obj.userData.partKey = key;
-      obj.material = new THREE.MeshStandardMaterial({ color: 0x9aa3b2, roughness: 0.65, metalness: 0.05 });
+      const origMaterial = cloneMaterialPreservingMaps(obj.material);
+      const colorMaterial = new THREE.MeshStandardMaterial({ color: 0x9aa3b2, roughness: 0.65, metalness: 0.05 });
+      const tris = countMeshTriangles(obj);
+
+      const mbox = new THREE.Box3().setFromObject(obj);
+      const mc = new THREE.Vector3();
+      mbox.getCenter(mc);
+      const bboxNorm = {
+        relY: (mc.y - rootBox.min.y) / maxH,
+        relZ: (mc.z - rootBox.min.z) / maxD,
+        absX: Math.abs(mc.x - centerX) / maxW,
+      };
+      const basePosition = obj.position.clone();
+      const parentInvLinear = new THREE.Matrix3();
+      if (obj.parent) {
+        const m3 = new THREE.Matrix3().setFromMatrix4(obj.parent.matrixWorld);
+        if (Math.abs(m3.determinant()) > 1e-8) {
+          parentInvLinear.copy(m3).invert();
+        }
+      }
+
       if (!partMap.has(key)) {
         partMap.set(key, {
           key,
           source: prefix,
           mesh: obj,
+          basePosition,
+          parentInvLinear,
+          origMaterial,
+          colorMaterial,
+          tris,
+          bboxNorm,
           texGroup: "unassigned",
-          phyGroup: "rigid",
+          phyGroup: "fixed",
         });
       } else {
-        partMap.get(key).mesh = obj;
+        const rec = partMap.get(key);
+        rec.mesh = obj;
+        rec.basePosition = basePosition;
+        rec.parentInvLinear = parentInvLinear;
+        rec.origMaterial = origMaterial;
+        rec.colorMaterial = colorMaterial;
+        rec.tris = tris;
+        rec.bboxNorm = bboxNorm;
       }
     });
   }
 
-  async function ensureGlbsLoaded() {
-    if (!active || !projectId || glbLoadedForProject === projectId) return;
-    const headUrl = projectFiles.parts_head_glb;
-    const bodyUrl = projectFiles.parts_body_glb;
+  async function ensureGlbsLoaded(forceReload = false) {
+    if (!active || !projectId) return;
+    const headUrl = projectFiles.parts_head_glb || "";
+    const bodyUrl = projectFiles.parts_body_glb || "";
+    const sig = `${projectId}|${headUrl}|${bodyUrl}`;
+    if (!forceReload && loadedSig === sig) return;
+
     if (!headUrl && !bodyUrl) {
-      loadingBanner.textContent = "未找到 parts_head_segmented.glb 或 parts_body_segmented.glb（仅展示 groups.json 列表）";
+      loadedSig = sig;
+      if (headRoot) while (headRoot.children.length) headRoot.remove(headRoot.children[0]);
+      if (bodyRoot) while (bodyRoot.children.length) bodyRoot.remove(bodyRoot.children[0]);
+      loadingBanner.textContent = "尚未生成或上传分件 GLB：请在右侧「① 分件获取与导入」发起拆件或拖入 .glb";
       loadingBanner.classList.remove("hidden");
-      glbLoadedForProject = projectId;
+      renderStatsPanel();
       return;
     }
 
@@ -364,11 +876,10 @@ export function createGroupsController({ getRevision, onMutated }) {
     const mySeq = ++loadSeq;
 
     try {
-      const tasks = [
+      const [hGltf, bGltf] = await Promise.all([
         headUrl ? new Promise((res, rej) => gltfLoader.load(`${headUrl}?t=${Date.now()}`, res, undefined, rej)) : Promise.resolve(null),
         bodyUrl ? new Promise((res, rej) => gltfLoader.load(`${bodyUrl}?t=${Date.now()}`, res, undefined, rej)) : Promise.resolve(null),
-      ];
-      const [hGltf, bGltf] = await Promise.all(tasks);
+      ]);
       if (mySeq !== loadSeq) return;
 
       if (bGltf?.scene) {
@@ -382,15 +893,15 @@ export function createGroupsController({ getRevision, onMutated }) {
         headRoot.add(hGltf.scene);
       }
 
-      glbLoadedForProject = projectId;
+      loadedSig = sig;
       loadingBanner.classList.add("hidden");
+      applyYawRotation();
+      applyAllPartNudges();
       populateDropdowns();
-      updateSummary();
-      applyMeshColors();
-      renderPartList();
-      if (!selectedPartKey && partMap.size) {
-        selectPart(partMap.keys().next().value, false);
+      if (!selectedPartKeys.size && partMap.size) {
+        selectedPartKeys.add(partMap.keys().next().value);
       }
+      syncSelectionUI(false);
     } catch (err) {
       if (mySeq !== loadSeq) return;
       loadingBanner.classList.add("hidden");
@@ -399,47 +910,101 @@ export function createGroupsController({ getRevision, onMutated }) {
     }
   }
 
-  modelSelect.addEventListener("change", () => {
-    const v = modelSelect.value;
-    if (headRoot) headRoot.visible = v === "both" || v === "head";
-    if (bodyRoot) bodyRoot.visible = v === "both" || v === "body";
-  });
-  colorModeSelect.addEventListener("change", applyMeshColors);
-  isolateToggle.addEventListener("change", applyMeshColors);
-  searchInput.addEventListener("input", () => renderPartList(false));
-  groupFilterSelect.addEventListener("change", () => renderPartList(false));
+  function renderSourceStatus() {
+    if (!sourceStatus) return;
+    const sel = projectData?.project?.selected || {};
+    const hasHeadSeg = Boolean(projectFiles.parts_head_glb);
+    const hasBodySeg = Boolean(projectFiles.parts_body_glb);
+    const badgeH = hasHeadSeg ? "<span class='status-pill approved'>已拆件</span>" : "<span class='status-pill'>未拆件</span>";
+    const badgeB = hasBodySeg ? "<span class='status-pill approved'>已拆件</span>" : "<span class='status-pill'>未拆件</span>";
 
-  partTexSelect.addEventListener("change", () => {
-    const rec = partMap.get(selectedPartKey);
-    if (!rec) return;
-    rec.texGroup = partTexSelect.value;
-    applyMeshColors();
-    renderPartList(false);
-  });
+    sourceStatus.innerHTML =
+      `<div>头部定稿：<code>${sel.head || "未定稿"}</code> ${badgeH}</div>` +
+      `<div>身体定稿：<code>${sel.body || "未定稿"}</code> ${badgeB}</div>`;
 
-  partPhySelect.addEventListener("change", () => {
-    const rec = partMap.get(selectedPartKey);
-    if (!rec) return;
-    rec.phyGroup = partPhySelect.value;
-    applyMeshColors();
-    renderPartList(false);
-  });
+    if (acquireSummaryPill) {
+      if (hasHeadSeg && hasBodySeg) {
+        acquireSummaryPill.textContent = "双部位已就绪";
+      } else if (hasHeadSeg || hasBodySeg) {
+        acquireSummaryPill.textContent = "已就绪 1/2";
+      } else {
+        acquireSummaryPill.textContent = "待拆件";
+      }
+    }
+    if (acquireDetails && projectData) {
+      if (hasHeadSeg && hasBodySeg) acquireDetails.open = false;
+      else if (!hasHeadSeg && !hasBodySeg) acquireDetails.open = true;
+    }
+  }
 
-  saveBtn.addEventListener("click", async () => {
-    if (!projectId) return;
-    saveBtn.disabled = true;
-    saveStatus.textContent = "正在保存分组配置到 parts/groups.json…";
-    saveStatus.className = "save-status";
+  function renderActiveProviderBanner() {
+    if (!activeProviderInfo) return;
+    const prov = providerSelect?.value || "tripo_cn";
+    const isApi = API_PROVIDERS.has(prov);
+    apiPanel?.classList.toggle("hidden", !isApi);
+    webPanel?.classList.toggle("hidden", isApi);
+    if (tripoWebLink) {
+      tripoWebLink.href = prov === "tripo_web_global" ? "https://studio.tripo3d.ai" : "https://studio.tripo3d.com";
+      tripoWebLink.textContent = prov === "tripo_web_global" ? "打开 Tripo 国际站 ↗" : "打开 Tripo 国内站 ↗";
+    }
+    const st = projectData?.provider_status?.[prov];
+    if (!isApi) {
+      activeProviderInfo.innerHTML = `<span class="status-dot ok"></span>网页端 / Agent 任务包 · 导出 .glb 后拖入下方`;
+      return;
+    }
+    if (!st) {
+      activeProviderInfo.textContent = "等待读取密钥状态…";
+      return;
+    }
+    if (st.configured) {
+      activeProviderInfo.innerHTML = `<span class="status-dot ok"></span><strong>已配置密钥</strong>（来源：${st.source}）`;
+    } else {
+      activeProviderInfo.innerHTML = `<span class="status-dot err"></span>未配置 <code>${st.env_var}</code>，请点右侧配置`;
+    }
+  }
 
+  function renderSegmentJobs() {
+    if (!jobsTable) return;
+    const jobs = Object.values(projectData?.project?.jobs || {}).filter((j) => j.stage === "segment");
+    jobs.sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+    jobsTable.innerHTML = "";
+    jobs.slice(0, 6).forEach((j) => {
+      const row = document.createElement("div");
+      row.className = "job-row";
+      const role = j.params?.role || "?";
+      const st = j.status || "running";
+      const act = st === "success" ? "<span style='color:var(--ok);font-weight:700'>已完成</span>" : "<button type='button' class='link-mini-btn'>同步</button>";
+      row.innerHTML = `<span>[${role}] <code>${j.job_id}</code> · ${st}</span><span>${act}</span>`;
+      const btn = row.querySelector("button");
+      if (btn) btn.addEventListener("click", () => pollSegmentJob(j.job_id));
+      jobsTable.appendChild(row);
+    });
+  }
+
+  function renderExportedList(items) {
+    if (!exportedList) return;
+    const list = items || projectData?.part_groups_exported || [];
+    exportedList.innerHTML = "";
+    list.forEach((it) => {
+      const a = document.createElement("a");
+      a.className = "grp-chip";
+      a.style.textDecoration = "none";
+      a.href = it.url;
+      a.download = it.filename;
+      a.textContent = `⬇ ${it.filename} (${(it.bytes / 1024).toFixed(0)} KB)`;
+      exportedList.appendChild(a);
+    });
+  }
+
+  function buildGroupsPayloadFromPartMap() {
     const nextTex = {};
+    const nextPhy = {};
     Object.entries(rawGroups.texture_groups || {}).forEach(([k, meta]) => {
       nextTex[k] = { ...(meta || {}), parts: [], part_count: 0 };
     });
-    const nextPhy = {};
     Object.entries(rawGroups.physics_groups || {}).forEach(([k, meta]) => {
       nextPhy[k] = { ...(meta || {}), parts: [], part_count: 0 };
     });
-
     partMap.forEach((rec) => {
       if (!nextTex[rec.texGroup]) nextTex[rec.texGroup] = { parts: [], part_count: 0 };
       nextTex[rec.texGroup].parts.push(rec.key);
@@ -449,22 +1014,487 @@ export function createGroupsController({ getRevision, onMutated }) {
       nextPhy[rec.phyGroup].parts.push(rec.key);
       nextPhy[rec.phyGroup].part_count = nextPhy[rec.phyGroup].parts.length;
     });
+    const nudgesObj = {};
+    partNudges.forEach((vec, k) => {
+      const clean = sanitizeNudgeVec(vec);
+      if (clean) nudgesObj[k] = clean;
+    });
+    return { texture_groups: nextTex, physics_groups: nextPhy, part_nudges: nudgesObj };
+  }
 
+  function buildSegmentPayload(confirmed) {
+    return {
+      expected_revision: getRevision(),
+      provider: providerSelect?.value || "tripo_cn",
+      role: roleSelect?.value || "head",
+      model: "v2.0-20260430",
+      segmentation_granularity: granularitySelect?.value || "balanced",
+      input_mode: inputModeSelect?.value || "auto",
+      split_by_connectivity: Boolean(splitConnCheck?.checked ?? true),
+      confirmed,
+    };
+  }
+
+  async function pollSegmentJob(jobId) {
+    if (!projectId || !jobId) return;
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/groups`, {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/jobs/sync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ job_id: jobId, auto_download: true }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (out.job && projectData?.project?.jobs) {
+        projectData.project.jobs[jobId] = out.job;
+        renderSegmentJobs();
+      }
+      const st = out.status || "running";
+      if (st === "success") {
+        stopPolling();
+        if (out.files) projectFiles = out.files;
+        if (typeof out.revision === "number") onMutated(out.revision, false);
+        renderSourceStatus();
+        acquireStatus.textContent = `分件任务 ${jobId} 完成并已加载：${Object.values(out.downloaded_slots || {}).join(", ")}`;
+        acquireStatus.className = "save-status ok";
+        await ensureGlbsLoaded(true);
+      } else if (st === "failed" || st === "cancelled" || st === "error") {
+        stopPolling();
+        acquireStatus.textContent = `分件任务 ${jobId} 失败 (${st})`;
+        acquireStatus.className = "save-status err";
+      } else {
+        acquireStatus.textContent = `正在云端拆件 (${out.progress || 0}%)…`;
+        acquireStatus.className = "save-status";
+        pollTimer = setTimeout(() => pollSegmentJob(jobId), 3000);
+      }
+    } catch (err) {
+      stopPolling();
+      acquireStatus.textContent = `同步拆件状态失败：${err.message || err}`;
+      acquireStatus.className = "save-status err";
+    }
+  }
+
+  async function handleSegmentGlbUpload(fileList) {
+    if (!projectId || !fileList?.length) return;
+    const file = fileList[0];
+    const role = roleSelect?.value || "head";
+    acquireStatus.textContent = `正在上传 ${file.name} 为 ${role} 分件 GLB…`;
+    acquireStatus.className = "save-status";
+    try {
+      const b64 = await readFileAsBase64(file);
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/parts/upload`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           expected_revision: getRevision(),
-          texture_groups: nextTex,
-          physics_groups: nextPhy,
+          role,
+          filename: file.name,
+          content_base64: b64,
         }),
       });
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (out.files) projectFiles = out.files;
+      onMutated(out.revision, false);
+      renderSourceStatus();
+      acquireStatus.textContent = `已导入 ${out.path} (rev ${out.revision})`;
+      acquireStatus.className = "save-status ok";
+      await ensureGlbsLoaded(true);
+    } catch (err) {
+      acquireStatus.textContent = `上传失败：${err.message || err}`;
+      acquireStatus.className = "save-status err";
+    }
+  }
+
+  // Toolbar listeners
+  modelSelect?.addEventListener("change", () => {
+    const v = modelSelect.value;
+    if (headRoot) headRoot.visible = v === "both" || v === "head";
+    if (bodyRoot) bodyRoot.visible = v === "both" || v === "body";
+  });
+  colorModeSelect?.addEventListener("change", applyMeshColors);
+  isolateToggle?.addEventListener("change", applyMeshColors);
+  showAllBtn?.addEventListener("click", () => {
+    hiddenTexGroups.clear();
+    hiddenPhyGroups.clear();
+    applyMeshColors();
+    renderStatsPanel();
+  });
+  yawSelect?.addEventListener("change", () => {
+    const val = Number(yawSelect.value);
+    modelYawDeg = [-90, 0, 90, 180].includes(val) ? val : -90;
+    applyYawRotation();
+    syncNudgeSlidersFromSelection();
+    onViewPrefsChanged?.({ model_yaw_deg: modelYawDeg });
+    if (projectId) {
+      fetch(`/api/projects/${encodeURIComponent(projectId)}/view-prefs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model_yaw_deg: modelYawDeg }),
+      }).catch(() => {});
+    }
+  });
+  resetCamBtn?.addEventListener("click", resetCamera);
+
+  // Stats & Auto-pregroup / Agent Task Bundle listeners
+  dimBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      statsDimension = btn.dataset.dim === "physics" ? "physics" : "texture";
+      dimBtns.forEach((b) => b.classList.toggle("active", b.dataset.dim === statsDimension));
+      renderStatsPanel();
+    });
+  });
+
+  function syncAutoModeUI() {
+    const mode = autoModeSelect?.value || "agent";
+    const isAgent = mode === "agent";
+    if (autoGroupBtn) {
+      autoGroupBtn.textContent = isAgent ? "✨ 生成分组任务包" : "⚡ 执行规则预分组";
+    }
+    groupNotesInput?.classList.toggle("hidden", !isAgent);
+    if (!isAgent) groupAgentBox?.classList.add("hidden");
+  }
+
+  autoModeSelect?.addEventListener("change", syncAutoModeUI);
+
+  autoGroupBtn?.addEventListener("click", async () => {
+    const mode = autoModeSelect?.value || "agent";
+    if (mode === "heuristic") {
+      if (!partMap.size) {
+        saveStatus.textContent = "暂无已加载的分件模型，请先获取或上传分件 GLB。";
+        saveStatus.className = "save-status err";
+        return;
+      }
+      const hasBodyMeshes = Array.from(partMap.values()).some((r) => r.source === "body");
+      let count = 0;
+      partMap.forEach((rec) => {
+        const next = classifyPartHeuristic(rec, hasBodyMeshes);
+        rec.texGroup = next.texGroup;
+        rec.phyGroup = next.phyGroup;
+        count += 1;
+      });
+      populateDropdowns();
+      syncSelectionUI(false);
+      saveStatus.textContent = `已完成 ${count} 个零件的本地几何规则草稿分组（高精度建议改用「Agent 视觉分组任务包」），请微调后保存。`;
+      saveStatus.className = "save-status ok";
+      return;
+    }
+
+    if (!projectId) return;
+    autoGroupBtn.disabled = true;
+    if (groupAgentOutput) groupAgentOutput.textContent = "正在生成 Agent 视觉分组任务包…";
+    groupAgentBox?.classList.remove("hidden");
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/parts/group-bundle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ notes: groupNotesInput?.value?.trim() || "" }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (groupAgentOutput) {
+        groupAgentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
+      }
+      saveStatus.textContent = "已生成 Agent 视觉分组任务包！复制给 Agent 完成后点击「↻ 刷新分组」即可同步 3D 视图。";
+      saveStatus.className = "save-status ok";
+    } catch (err) {
+      if (groupAgentOutput) groupAgentOutput.textContent = `生成失败：${err.message || err}`;
+      saveStatus.textContent = `生成任务包失败：${err.message || err}`;
+      saveStatus.className = "save-status err";
+    } finally {
+      autoGroupBtn.disabled = false;
+    }
+  });
+
+  copyGroupAgentBtn?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(groupAgentOutput?.textContent || "");
+      copyGroupAgentBtn.textContent = "已复制 ✓";
+      setTimeout(() => {
+        copyGroupAgentBtn.textContent = "一键复制任务包";
+      }, 1500);
+    } catch {
+      // Ignore clipboard failure in non-HTTPS contexts
+    }
+  });
+
+  closeGroupAgentBtn?.addEventListener("click", () => {
+    groupAgentBox?.classList.add("hidden");
+  });
+
+  reloadGroupsBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    reloadGroupsBtn.disabled = true;
+    saveStatus.textContent = "正在从 parts/groups.json 读取最新分组…";
+    saveStatus.className = "save-status";
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`);
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      projectData = out;
+      projectFiles = out.files || projectFiles;
+      rawGroups = out.groups || { texture_groups: {}, physics_groups: {} };
+      onMutated(out.project.revision, false);
+
+      const texByPart = new Map();
+      const phyByPart = new Map();
+      Object.entries(rawGroups.texture_groups || {}).forEach(([gname, gmeta]) => {
+        (gmeta?.parts || []).forEach((p) => texByPart.set(p, gname));
+      });
+      Object.entries(rawGroups.physics_groups || {}).forEach(([gname, gmeta]) => {
+        (gmeta?.parts || []).forEach((p) => phyByPart.set(p, gname));
+      });
+
+      partMap.forEach((rec) => {
+        rec.texGroup = texByPart.get(rec.key) || "unassigned";
+        rec.phyGroup = phyByPart.get(rec.key) || "fixed";
+      });
+      new Set([...texByPart.keys(), ...phyByPart.keys()]).forEach((key) => {
+        if (!partMap.has(key)) {
+          partMap.set(key, {
+            key,
+            source: key.startsWith("head__") ? "head" : key.startsWith("body__") ? "body" : "other",
+            mesh: null,
+            origMaterial: null,
+            colorMaterial: null,
+            tris: 0,
+            bboxNorm: null,
+            texGroup: texByPart.get(key) || "unassigned",
+            phyGroup: phyByPart.get(key) || "fixed",
+          });
+        }
+      });
+
+      renderSourceStatus();
+      loadPartNudgesFromGroups(rawGroups);
+      applyAllPartNudges();
+      renderExportedList(out.part_groups_exported || []);
+      populateDropdowns();
+      const nextSig = `${projectId}|${projectFiles.parts_head_glb || ""}|${projectFiles.parts_body_glb || ""}`;
+      if (nextSig !== loadedSig) {
+        await ensureGlbsLoaded(true);
+      } else {
+        syncSelectionUI(false);
+      }
+      saveStatus.textContent = `已从 parts/groups.json 同步最新分组 (rev ${out.project.revision})`;
+      saveStatus.className = "save-status ok";
+    } catch (err) {
+      saveStatus.textContent = `刷新失败：${err.message || err}`;
+      saveStatus.className = "save-status err";
+    } finally {
+      reloadGroupsBtn.disabled = false;
+    }
+  });
+
+  // Batch assignment & search listeners
+  searchInput?.addEventListener("input", () => renderPartList(false));
+  groupFilterSelect?.addEventListener("change", () => {
+    renderPartList(false);
+    renderStatsPanel();
+  });
+  clearSelBtn?.addEventListener("click", () => selectSinglePart(null, false));
+  clearSelListBtn?.addEventListener("click", () => selectSinglePart(null, false));
+  selectFilteredBtn?.addEventListener("click", () => {
+    getFilteredPartRecords().forEach((r) => selectedPartKeys.add(r.key));
+    syncSelectionUI(false);
+  });
+
+  partTexSelect?.addEventListener("change", () => {
+    selectedPartKeys.forEach((k) => {
+      const rec = partMap.get(k);
+      if (rec) rec.texGroup = partTexSelect.value;
+    });
+    applyMeshColors();
+    renderStatsPanel();
+    renderPartList(false);
+  });
+
+  partPhySelect?.addEventListener("change", () => {
+    selectedPartKeys.forEach((k) => {
+      const rec = partMap.get(k);
+      if (rec) rec.phyGroup = partPhySelect.value;
+    });
+    applyMeshColors();
+    renderStatsPanel();
+    renderPartList(false);
+  });
+
+  function onNudgeSliderInput() {
+    const keys = Array.from(selectedPartKeys).filter((k) => partMap.has(k));
+    if (!keys.length) return;
+    const nextScreen = [
+      Number(nudgeX?.value || 0),
+      Number(nudgeY?.value || 0),
+      Number(nudgeZ?.value || 0),
+    ];
+    const deltaScreen = [
+      nextScreen[0] - lastSliderScreen[0],
+      nextScreen[1] - lastSliderScreen[1],
+      nextScreen[2] - lastSliderScreen[2],
+    ];
+    lastSliderScreen = nextScreen;
+    const deltaGltf = screenToGltfVec(deltaScreen);
+
+    keys.forEach((k) => {
+      const cur = partNudges.get(k) || [0, 0, 0];
+      const next = sanitizeNudgeVec([
+        cur[0] + deltaGltf.x,
+        cur[1] + deltaGltf.y,
+        cur[2] + deltaGltf.z,
+      ]);
+      if (next) partNudges.set(k, next);
+      else partNudges.delete(k);
+      applyPartNudgeToMesh(partMap.get(k));
+    });
+    const fmt = (v) => `${Math.round(v * 1000)} mm`;
+    if (nudgeXVal) nudgeXVal.textContent = fmt(nextScreen[0]);
+    if (nudgeYVal) nudgeYVal.textContent = fmt(nextScreen[1]);
+    if (nudgeZVal) nudgeZVal.textContent = fmt(nextScreen[2]);
+    updateNudgeBadge();
+  }
+
+  [nudgeX, nudgeY, nudgeZ].forEach((el) => {
+    el?.addEventListener("input", onNudgeSliderInput);
+  });
+
+  nudgeResetBtn?.addEventListener("click", () => {
+    selectedPartKeys.forEach((k) => {
+      partNudges.delete(k);
+      applyPartNudgeToMesh(partMap.get(k));
+    });
+    syncNudgeSlidersFromSelection();
+  });
+
+  nudgeClearAllBtn?.addEventListener("click", () => {
+    partNudges.clear();
+    applyAllPartNudges();
+    syncNudgeSlidersFromSelection();
+  });
+
+  // Acquisition listeners
+  providerSelect?.addEventListener("change", () => {
+    renderActiveProviderBanner();
+    dryRunOutput?.classList.add("hidden");
+    agentOutput?.classList.add("hidden");
+    copyAgentBtn?.classList.add("hidden");
+  });
+  openSettingsBtn?.addEventListener("click", () => openSettings?.());
+
+  dryRunBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    dryRunOutput.textContent = "正在参数预检…";
+    dryRunOutput.classList.remove("hidden");
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/parts/segment`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildSegmentPayload(false)),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      dryRunOutput.textContent = JSON.stringify(out, null, 2);
+    } catch (err) {
+      dryRunOutput.textContent = `预检提示：${err.message || err}`;
+    }
+  });
+
+  segmentBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    segmentBtn.disabled = true;
+    acquireStatus.textContent = "正在向 Tripo v3 提交智能拆件任务…";
+    acquireStatus.className = "save-status";
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/parts/segment`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildSegmentPayload(true)),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      onMutated(out.revision, false);
+      if (out.job && projectData?.project?.jobs) {
+        projectData.project.jobs[out.job.job_id] = out.job;
+        renderSegmentJobs();
+        acquireStatus.textContent = `已提交拆件任务 ${out.job.job_id}，自动轮询下载中…`;
+        pollSegmentJob(out.job.job_id);
+      }
+    } catch (err) {
+      acquireStatus.textContent = `提交失败：${err.message || err}`;
+      acquireStatus.className = "save-status err";
+    } finally {
+      segmentBtn.disabled = false;
+    }
+  });
+
+  agentBundleBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    agentOutput.textContent = "正在生成 Agent 拆件任务包…";
+    agentOutput.classList.remove("hidden");
+    copyAgentBtn?.classList.add("hidden");
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/parts/segment`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildSegmentPayload(true)),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      agentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
+      copyAgentBtn?.classList.remove("hidden");
+      acquireStatus.textContent = "已生成拆件任务包，完成导出后直接把 .glb 拖入下方上传区即可。";
+      acquireStatus.className = "save-status ok";
+    } catch (err) {
+      agentOutput.textContent = `生成失败：${err.message || err}`;
+    }
+  });
+
+  copyAgentBtn?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(agentOutput.textContent || "");
+      copyAgentBtn.textContent = "已复制 ✓";
+      setTimeout(() => {
+        copyAgentBtn.textContent = "一键复制指令";
+      }, 1500);
+    } catch {
+      // Ignore clipboard failure in non-HTTPS contexts
+    }
+  });
+
+  uploadInput?.addEventListener("change", async () => {
+    await handleSegmentGlbUpload(uploadInput.files);
+    uploadInput.value = "";
+  });
+  if (uploadDropzone) {
+    uploadDropzone.addEventListener("dragover", (ev) => {
+      ev.preventDefault();
+      uploadDropzone.classList.add("dragover");
+    });
+    uploadDropzone.addEventListener("dragleave", () => uploadDropzone.classList.remove("dragover"));
+    uploadDropzone.addEventListener("drop", (ev) => {
+      ev.preventDefault();
+      uploadDropzone.classList.remove("dragover");
+      handleSegmentGlbUpload(ev.dataTransfer?.files);
+    });
+  }
+
+  // Save & Export listeners
+  saveBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    saveBtn.disabled = true;
+    saveStatus.textContent = "正在保存分组配置到 parts/groups.json…";
+    saveStatus.className = "save-status";
+    const payload = buildGroupsPayloadFromPartMap();
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/groups`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expected_revision: getRevision(), ...payload }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       rawGroups = out.groups;
-      updateSummary();
-      saveStatus.textContent = `已成功保存到 parts/groups.json (rev ${out.revision})`;
+      renderStatsPanel();
+      saveStatus.textContent = `已保存到 parts/groups.json (rev ${out.revision})`;
       saveStatus.className = "save-status ok";
       onMutated(out.revision, false);
     } catch (err) {
@@ -475,27 +1505,93 @@ export function createGroupsController({ getRevision, onMutated }) {
     }
   });
 
+  exportBtn?.addEventListener("click", async () => {
+    if (!projectId) return;
+    exportBtn.disabled = true;
+    saveStatus.textContent = "正在调用 Blender 合并导出分组 GLB（可能需要数秒）…";
+    saveStatus.className = "save-status";
+    const payload = buildGroupsPayloadFromPartMap();
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/parts/export-groups`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expected_revision: getRevision(),
+          strict_coords: true,
+          ...payload,
+        }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      rawGroups = out.groups;
+      if (out.files) projectFiles = out.files;
+      renderStatsPanel();
+      renderExportedList(out.part_groups_exported);
+      const warnSuffix = out.warnings?.length ? `（提示：${out.warnings.join(" ")}）` : "";
+      saveStatus.textContent = `已导出 ${(out.exported || []).length} 个纹理组 GLB 并保存 work/parts_classified.blend (rev ${out.revision})${warnSuffix}`;
+      saveStatus.className = out.warnings?.length ? "save-status" : "save-status ok";
+      onMutated(out.revision, false);
+    } catch (err) {
+      saveStatus.textContent = `导出失败：${err.message || err}`;
+      saveStatus.className = "save-status err";
+    } finally {
+      exportBtn.disabled = false;
+    }
+  });
+
   return {
     loadProjectData(data) {
+      stopPolling();
+      projectData = data;
       projectId = data.project.id;
       projectFiles = data.files || {};
       rawGroups = data.groups || { texture_groups: {}, physics_groups: {} };
-      glbLoadedForProject = null;
-      selectedPartKey = null;
+      loadPartNudgesFromGroups(rawGroups);
+      const vpYaw = Number(data.view_prefs?.model_yaw_deg ?? -90);
+      modelYawDeg = [-90, 0, 90, 180].includes(vpYaw) ? vpYaw : -90;
+      if (yawSelect) yawSelect.value = String(modelYawDeg);
+      applyYawRotation();
+      loadedSig = null;
+      selectedPartKeys.clear();
+      hiddenTexGroups.clear();
+      hiddenPhyGroups.clear();
       saveStatus.textContent = "";
+      acquireStatus.textContent = "";
+      dryRunOutput?.classList.add("hidden");
+      agentOutput?.classList.add("hidden");
+      copyAgentBtn?.classList.add("hidden");
+      groupAgentBox?.classList.add("hidden");
+      syncAutoModeUI();
+
+      const defProv = data.project?.default_provider || "tripo_cn";
+      if (providerSelect && Array.from(providerSelect.options).some((o) => o.value === defProv)) {
+        providerSelect.value = defProv;
+      }
+
       rebuildPartMapFromGroups();
       populateDropdowns();
-      updateSummary();
+      renderSourceStatus();
+      renderActiveProviderBanner();
+      renderSegmentJobs();
+      renderStatsPanel();
+      renderExportedList(data.part_groups_exported || []);
       renderPartList();
-      if (partMap.size) {
-        selectPart(partMap.keys().next().value, false);
-      } else {
-        activePartEmpty.classList.remove("hidden");
-        activePartBox.classList.add("hidden");
-      }
-      if (active) {
-        ensureGlbsLoaded();
-      }
+      syncSelectionUI(false);
+      if (active) ensureGlbsLoaded();
+    },
+    updateProviderStatus(providers, defaults) {
+      if (!projectData) projectData = {};
+      if (providers) projectData.provider_status = providers;
+      if (defaults) projectData.settings_defaults = defaults;
+      renderActiveProviderBanner();
+    },
+    applyViewPrefs(prefs) {
+      const val = Number(prefs?.model_yaw_deg);
+      if (![-90, 0, 90, 180].includes(val)) return;
+      modelYawDeg = val;
+      if (yawSelect) yawSelect.value = String(modelYawDeg);
+      applyYawRotation();
+      syncNudgeSlidersFromSelection();
     },
     setActive(nextActive) {
       active = Boolean(nextActive);

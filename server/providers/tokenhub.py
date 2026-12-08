@@ -10,26 +10,14 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from server.settings_store import SettingsStore
+
 
 DEFAULT_BASE_URL = "https://tokenhub.tencentmaas.com"
 
 
 def load_api_key(key_file: Optional[str] = None) -> str:
-    env_key = os.environ.get("TOKENHUB_API_KEY", "").strip()
-    if env_key:
-        return env_key
-    raw_path = (key_file or os.environ.get("TOKENHUB_KEY_FILE", "")).strip()
-    if not raw_path:
-        raise FileNotFoundError(
-            "TokenHub API key not configured: set TOKENHUB_API_KEY or TOKENHUB_KEY_FILE"
-        )
-    path = Path(raw_path).expanduser()
-    if not path.exists():
-        raise FileNotFoundError(f"TokenHub API key file not found: {path}")
-    key = path.read_text(encoding="utf-8").strip()
-    if not key:
-        raise ValueError(f"TokenHub API key file is empty: {path}")
-    return key
+    return SettingsStore().resolve_provider_key("tokenhub", explicit_key_file=key_file)
 
 
 class TokenHubClient:
@@ -41,8 +29,10 @@ class TokenHubClient:
         base_url: Optional[str] = None,
         timeout: int = 60,
     ) -> None:
+        settings = SettingsStore()
         self._api_key = api_key or load_api_key()
-        self.base_url = (base_url or DEFAULT_BASE_URL).rstrip("/")
+        resolved_base = base_url or settings.resolve_provider_base_url("tokenhub") or DEFAULT_BASE_URL
+        self.base_url = resolved_base.rstrip("/")
         self.timeout = timeout
 
     def _post_json(self, path: str, payload: Dict[str, Any]) -> Dict[str, Any]:

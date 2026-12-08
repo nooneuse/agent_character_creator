@@ -271,58 +271,167 @@ def _render_group_qa(
     print(f"Saved QA sheet: {out_path}")
 
 
-def main() -> None:
-    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]
-    parser = argparse.ArgumentParser(description="Classify segmented parts & export 5 texture-group GLBs")
-    parser.add_argument("--head-glb", required=True)
-    parser.add_argument("--body-glb", required=True)
-    parser.add_argument("--rules-json", required=True)
-    parser.add_argument("--out-dir", required=True)
-    parser.add_argument("--work-blend", required=True)
-    parser.add_argument("--groups-json", required=True)
-    parser.add_argument("--qa-texture-png", required=True)
-    parser.add_argument("--qa-physics-png", required=True)
-    args = parser.parse_args(argv)
+def _assign_from_groups_json(
+    all_meshes: List[bpy.types.Object],
+    groups_doc: Dict[str, Any],
+    strict_coords: bool,
+) -> Tuple[
+    Dict[str, List[bpy.types.Object]],
+    Dict[str, List[bpy.types.Object]],
+    Dict[str, List[str]],
+    Dict[str, List[str]],
+    Dict[str, str],
+    Dict[str, str],
+]:
+    tex_by_part: Dict[str, str] = {}
+    phys_by_part: Dict[str, str] = {}
+    tex_notes: Dict[str, str] = {}
+    phys_notes: Dict[str, str] = {}
 
-    with open(args.rules_json, "r", encoding="utf-8") as f:
-        rules_cfg = json.load(f)
-
-    _clear_scene()
-    head_meshes = _import_tagged(args.head_glb, "head")
-    body_meshes = _import_tagged(args.body_glb, "body")
-    all_meshes = head_meshes + body_meshes
-
-    # Apply geometric nudges (e.g., seat floating back bow flush onto lower back)
-    _apply_nudges(all_meshes, rules_cfg.get("nudges", []))
+    for tg, gmeta in (groups_doc.get("texture_groups") or {}).items():
+        if isinstance(gmeta, dict):
+            if gmeta.get("note"):
+                tex_notes[tg] = str(gmeta["note"])
+            for p in gmeta.get("parts") or []:
+                tex_by_part[str(p)] = str(tg)
+    for pg, gmeta in (groups_doc.get("physics_groups") or {}).items():
+        if isinstance(gmeta, dict):
+            if gmeta.get("note"):
+                phys_notes[pg] = str(gmeta["note"])
+            for p in gmeta.get("parts") or []:
+                phys_by_part[str(p)] = str(pg)
 
     tex_groups: Dict[str, List[bpy.types.Object]] = {}
     phys_groups: Dict[str, List[bpy.types.Object]] = {}
-    tex_names_manifest: Dict[str, List[str]] = {}
-    phys_names_manifest: Dict[str, List[str]] = {}
+    tex_names: Dict[str, List[str]] = {}
+    phys_names: Dict[str, List[str]] = {}
 
-    rules = rules_cfg["rules"]
     for obj in all_meshes:
-        m = _mesh_metrics(obj)
-        matched = None
-        for rule in rules:
-            if _matches_rule(m, rule.get("match", {})):
-                matched = rule
-                break
-        if matched is None:
-            raise RuntimeError(f"Unclassified mesh part: {m}")
-        tg = matched["texture_group"]
-        pg = matched["physics_group"]
+        tg = tex_by_part.get(obj.name, "unassigned")
+        pg = phys_by_part.get(obj.name, "fixed")
         obj["acc_texture_group"] = tg
         obj["acc_physics_group"] = pg
         tex_groups.setdefault(tg, []).append(obj)
         phys_groups.setdefault(pg, []).append(obj)
-        tex_names_manifest.setdefault(tg, []).append(obj.name)
-        phys_names_manifest.setdefault(pg, []).append(obj.name)
+        tex_names.setdefault(tg, []).append(obj.name)
+        phys_names.setdefault(pg, []).append(obj.name)
 
-    # Export 5 grouped GLBs (head space & body space stay strictly separated!)
+    if strict_coords:
+        for tg, objs in tex_groups.items():
+            if tg == "unassigned":
+                continue
+            sources = {str(o.get("acc_source") or "") for o in objs}
+            if len(sources) > 1:
+                raise RuntimeError(
+                    f"Coordinate collision in texture group '{tg}': mixes head and body parts"
+                )
+
+    return tex_groups, phys_groups, tex_names, phys_names, tex_notes, phys_notes
+
+
+def main() -> None:
+    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]
+    parser = argparse.ArgumentParser(description="Classify segmented parts & export 5 texture-group GLBs")
+    parser.add_argument("--head-glb", default="")
+    parser.add_argument("--body-glb", default="")
+    parser.add_argument("--rules-json", default="")
+    parser.add_argument("--from-groups-json", default="")
+    parser.add_argument("--out-dir", required=True)
+    parser.add_argument("--work-blend", required=True)
+    parser.add_argument("--groups-json", required=True)
+    parser.add_argument("--qa-texture-png", default="")
+    parser.add_argument("--qa-physics-png", default="")
+    parser.add_argument("--skip-qa", action="store_true")
+    parser.add_argument("--strict-coords", action="store_true")
+    args = parser.parse_args(argv)
+
+    has_head = bool(args.head_glb and os.path.isfile(args.head_glb))
+    has_body = bool(args.body_glb and os.path.isfile(args.body_glb))
+    if not has_head and not has_body:
+        raise RuntimeError("At least one valid --head-glb or --body-glb must be provided")
+    if not args.from_groups_json and not args.rules_json:
+        raise RuntimeError("Provide either --rules-json or --from-groups-json")
+    if not args.skip_qa and (not args.qa_texture_png or not args.qa_physics_png):
+        raise RuntimeError("--qa-texture-png and --qa-physics-png are required unless --skip-qa is passed")
+
+    _clear_scene()
+    head_meshes = _import_tagged(args.head_glb, "head") if has_head else []
+    body_meshes = _import_tagged(args.body_glb, "body") if has_body else []
+    all_meshes = head_meshes + body_meshes
+    if not all_meshes:
+        raise RuntimeError("No MESH objects found in segmented GLB inputs")
+
+    kept_part_nudges: Dict[str, List[float]] = {}
+    if args.from_groups_json:
+        with open(args.from_groups_json, "r", encoding="utf-8") as f:
+            in_groups = json.load(f)
+        raw_part_nudges = in_groups.get("part_nudges") or {}
+        if isinstance(raw_part_nudges, dict) and raw_part_nudges:
+            by_name = {o.name: o for o in all_meshes}
+            nudged_cnt = 0
+            for pname, vec in raw_part_nudges.items():
+                if not isinstance(vec, (list, tuple)) or len(vec) != 3:
+                    continue
+                try:
+                    dx, dy, dz = (float(vec[0]), float(vec[1]), float(vec[2]))
+                except (TypeError, ValueError):
+                    continue
+                if abs(dx) <= 1e-6 and abs(dy) <= 1e-6 and abs(dz) <= 1e-6:
+                    continue
+                kept_part_nudges[str(pname)] = [round(dx, 5), round(dy, 5), round(dz, 5)]
+                obj = by_name.get(str(pname))
+                if obj is not None:
+                    # glTF (+X right, +Y up, +Z front) -> Blender Z-up (+X right, -Z forward, +Y up)
+                    delta_bl = Vector((dx, -dz, dy))
+                    for v in obj.data.vertices:
+                        v.co += delta_bl
+                    obj.data.update()
+                    nudged_cnt += 1
+            print(f"Applied per-part GLTF nudges to {nudged_cnt} objects")
+        tex_groups, phys_groups, tex_names_manifest, phys_names_manifest, tex_notes, phys_notes = (
+            _assign_from_groups_json(all_meshes, in_groups, args.strict_coords)
+        )
+    else:
+        with open(args.rules_json, "r", encoding="utf-8") as f:
+            rules_cfg = json.load(f)
+        _apply_nudges(all_meshes, rules_cfg.get("nudges", []))
+        tex_groups = {}
+        phys_groups = {}
+        tex_names_manifest = {}
+        phys_names_manifest = {}
+        tex_notes = dict(rules_cfg.get("texture_group_notes", {}) or {})
+        phys_notes = dict(rules_cfg.get("physics_group_notes", {}) or {})
+        rules = rules_cfg["rules"]
+        for obj in all_meshes:
+            m = _mesh_metrics(obj)
+            matched = None
+            for rule in rules:
+                if _matches_rule(m, rule.get("match", {})):
+                    matched = rule
+                    break
+            if matched is None:
+                raise RuntimeError(f"Unclassified mesh part: {m}")
+            tg = matched["texture_group"]
+            pg = matched["physics_group"]
+            obj["acc_texture_group"] = tg
+            obj["acc_physics_group"] = pg
+            tex_groups.setdefault(tg, []).append(obj)
+            phys_groups.setdefault(pg, []).append(obj)
+            tex_names_manifest.setdefault(tg, []).append(obj.name)
+            phys_names_manifest.setdefault(pg, []).append(obj.name)
+        if args.strict_coords:
+            for tg, objs in tex_groups.items():
+                if tg != "unassigned" and len({str(o.get("acc_source") or "") for o in objs}) > 1:
+                    raise RuntimeError(
+                        f"Coordinate collision in texture group '{tg}': mixes head and body parts"
+                    )
+
+    # Export grouped GLBs (head space & body space stay strictly separated!)
     os.makedirs(args.out_dir, exist_ok=True)
     exported_groups: Dict[str, Any] = {}
     for tg, objs in sorted(tex_groups.items()):
+        if not objs or tg == "unassigned":
+            continue
         glb_out = os.path.join(args.out_dir, f"group_{tg}.glb")
         info = _export_group_glb(objs, glb_out)
         info["part_count"] = len(objs)
@@ -330,9 +439,10 @@ def main() -> None:
         print(f"Exported texture group {tg:12s}: parts={len(objs):3d}, polys={info['polygons']:5d} -> {glb_out}")
 
     # Render QA verification sheets BEFORE saving final clean work blend (materials untouched)
-    _setup_world_and_lights()
-    _render_group_qa(head_meshes, body_meshes, "acc_texture_group", TEX_COLORS, args.qa_texture_png)
-    _render_group_qa(head_meshes, body_meshes, "acc_physics_group", PHYS_COLORS, args.qa_physics_png)
+    if not args.skip_qa:
+        _setup_world_and_lights()
+        _render_group_qa(head_meshes, body_meshes, "acc_texture_group", TEX_COLORS, args.qa_texture_png)
+        _render_group_qa(head_meshes, body_meshes, "acc_physics_group", PHYS_COLORS, args.qa_physics_png)
 
     # Organize collections in work/parts_classified.blend
     for tg, objs in sorted(tex_groups.items()):
@@ -348,27 +458,34 @@ def main() -> None:
     print(f"Saved classified blend -> {args.work_blend}")
 
     # Persist groups.json compatible with ProjectStore.set_groups
+    tex_doc: Dict[str, Any] = {}
+    for tg in sorted(tex_names_manifest.keys()):
+        entry: Dict[str, Any] = {
+            "parts": sorted(tex_names_manifest[tg]),
+            "part_count": len(tex_names_manifest[tg]),
+            "note": tex_notes.get(tg, ""),
+        }
+        if tg in exported_groups:
+            entry["polygons"] = exported_groups[tg]["polygons"]
+            entry["vertices"] = exported_groups[tg]["vertices"]
+            entry["group_glb"] = os.path.relpath(
+                exported_groups[tg]["path"], os.path.dirname(os.path.dirname(os.path.abspath(args.groups_json)))
+            )
+        tex_doc[tg] = entry
+
     groups_doc = {
-        "texture_groups": {
-            tg: {
-                "parts": sorted(tex_names_manifest[tg]),
-                "part_count": len(tex_names_manifest[tg]),
-                "polygons": exported_groups[tg]["polygons"],
-                "vertices": exported_groups[tg]["vertices"],
-                "group_glb": os.path.relpath(exported_groups[tg]["path"], os.path.dirname(os.path.dirname(args.groups_json))),
-                "note": rules_cfg.get("texture_group_notes", {}).get(tg, ""),
-            }
-            for tg in sorted(tex_names_manifest.keys())
-        },
+        "texture_groups": tex_doc,
         "physics_groups": {
             pg: {
                 "parts": sorted(phys_names_manifest[pg]),
                 "part_count": len(phys_names_manifest[pg]),
-                "note": rules_cfg.get("physics_group_notes", {}).get(pg, ""),
+                "note": phys_notes.get(pg, ""),
             }
             for pg in sorted(phys_names_manifest.keys())
         },
     }
+    if kept_part_nudges:
+        groups_doc["part_nudges"] = kept_part_nudges
     os.makedirs(os.path.dirname(os.path.abspath(args.groups_json)), exist_ok=True)
     with open(args.groups_json, "w", encoding="utf-8") as f:
         json.dump(groups_doc, f, ensure_ascii=False, indent=2)

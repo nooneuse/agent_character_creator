@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import shutil
 import time
@@ -166,19 +167,49 @@ class ProjectStore:
         self._atomic_write(project_id, data)
         return data
 
+    @staticmethod
+    def _sanitize_part_nudges(raw_nudges: Optional[Dict[str, Any]]) -> Dict[str, List[float]]:
+        if not isinstance(raw_nudges, dict):
+            return {}
+        cleaned: Dict[str, List[float]] = {}
+        for key, vec in raw_nudges.items():
+            name = str(key or "").strip()
+            if not name or not isinstance(vec, (list, tuple)) or len(vec) != 3:
+                continue
+            try:
+                floats = [round(float(v), 5) for v in vec]
+            except (TypeError, ValueError):
+                continue
+            if not all(math.isfinite(v) for v in floats):
+                continue
+            if any(abs(v) > 1e-6 for v in floats):
+                cleaned[name] = floats
+        return cleaned
+
     def set_groups(
         self,
         project_id: str,
         texture_groups: Dict[str, Any],
         physics_groups: Dict[str, Any],
         expected_revision: Optional[int] = None,
+        part_nudges: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         data = self.get_project(project_id)
         self._assert_revision(data, expected_revision)
-        data["groups"] = {
+        if part_nudges is None:
+            existing_nudges = (data.get("groups") or {}).get("part_nudges")
+            cleaned_nudges = self._sanitize_part_nudges(existing_nudges)
+        else:
+            cleaned_nudges = self._sanitize_part_nudges(part_nudges)
+
+        groups_payload: Dict[str, Any] = {
             "texture_groups": texture_groups,
             "physics_groups": physics_groups,
         }
+        if cleaned_nudges:
+            groups_payload["part_nudges"] = cleaned_nudges
+
+        data["groups"] = groups_payload
         parts_file = self.project_dir(project_id) / "parts" / "groups.json"
         parts_file.parent.mkdir(parents=True, exist_ok=True)
         parts_file.write_text(json.dumps(data["groups"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -217,12 +248,33 @@ class ProjectStore:
         expected_revision: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Update the project's default 3D generation provider with optimistic revision locking."""
-        allowed = ("tokenhub", "tripo_cn", "tripo_global", "manual_web")
+        allowed = ("tokenhub", "tripo_cn", "tripo_global", "tripo_web_cn", "tripo_web_global", "manual_web")
         if provider not in allowed:
             raise ValueError(f"Unsupported provider {provider!r}; expected one of {allowed}")
         data = self.get_project(project_id)
         self._assert_revision(data, expected_revision)
         data["default_provider"] = provider
+        data["revision"] += 1
+        data["updated_at"] = _now_iso()
+        self._atomic_write(project_id, data)
+        return data
+
+    def remove_asset(
+        self,
+        project_id: str,
+        slot: str,
+        expected_revision: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Remove an asset registration and any candidate selection pointing to it."""
+        data = self.get_project(project_id)
+        self._assert_revision(data, expected_revision)
+        assets = data.get("assets") or {}
+        if slot in assets:
+            del assets[slot]
+        selected = data.get("selected") or {}
+        for role in list(selected.keys()):
+            if selected[role] == slot:
+                del selected[role]
         data["revision"] += 1
         data["updated_at"] = _now_iso()
         self._atomic_write(project_id, data)

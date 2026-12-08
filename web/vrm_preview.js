@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 
 const FINGER_GROUPS = [
@@ -57,6 +58,8 @@ export function createVrmPreviewController(els) {
     metaReferencesInput,
     metaCopyrightInput,
     metaContactInput,
+    metaOtherLicenseUrlInput,
+    metaThirdPartyLicensesInput,
     metaAvatarPermSelect,
     metaCommercialSelect,
     metaCreditSelect,
@@ -66,16 +69,28 @@ export function createVrmPreviewController(els) {
     exportStatus,
     releaseDownloads,
     relThumbPreview,
-    relDownloadVrm,
+    vrmRelDownloadVrm: relDownloadVrm,
     relDownloadBlend,
     relDownloadBundle,
+    rigPanel,
+    exprPanel,
+    releasePanel,
+    bodyCamGroup,
+    faceCamGroup,
+    vrmaInput,
+    clearVrmaBtn,
+    vrmaStatus,
     onRevisionUpdated,
   } = els;
 
   let active = false;
+  let viewMode = "rig"; // "rig" | "expressions" | "vrm"
   let rafId = null;
   let currentVrm = null;
   let currentVrmUrl = null;
+  let latestStage56 = null;
+  let vrmaMixer = null;
+  let vrmaAction = null;
   let activeProjectId = null;
   let activeProjectRevision = null;
   let hipsRestY = 0;
@@ -102,6 +117,15 @@ export function createVrmPreviewController(els) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
   container.appendChild(renderer.domElement);
+
+  try {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.72;
+    pmrem.dispose();
+  } catch {
+    // Fallback to directional + hemisphere lights
+  }
 
   const camera = new THREE.PerspectiveCamera(32, 1, 0.04, 50);
   camera.position.set(0, 0.92, 2.75);
@@ -145,13 +169,17 @@ export function createVrmPreviewController(els) {
   }
 
   function resize() {
-    const w = Math.max(container.clientWidth, 1);
-    const h = Math.max(container.clientHeight, 1);
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    if (!w || !h) return;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
   }
   window.addEventListener("resize", resize);
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => resize()).observe(container);
+  }
 
   function getBone(name) {
     return currentVrm?.humanoid?.getNormalizedBoneNode(name) || null;
@@ -325,15 +353,24 @@ export function createVrmPreviewController(els) {
     if (!currentVrm?.humanoid) return;
 
     currentVrm.scene.updateMatrixWorld(true);
-    const focusBoneName =
-      preset === "head" ? "head" : preset === "left_hand" ? "leftHand" : "rightHand";
+    const isHeadPreset = preset === "head" || preset === "head_up" || preset === "head_left" || preset === "head_right";
+    const focusBoneName = isHeadPreset ? "head" : preset === "left_hand" ? "leftHand" : "rightHand";
     const node = getBone(focusBoneName);
     if (!node) return;
     const wp = new THREE.Vector3();
     node.getWorldPosition(wp);
     if (preset === "head") {
       orbit.target.set(wp.x, wp.y + 0.05, wp.z);
-      camera.position.set(wp.x + 0.08, wp.y + 0.10, wp.z + 0.72);
+      camera.position.set(wp.x + 0.04, wp.y + 0.08, wp.z + 0.68);
+    } else if (preset === "head_up") {
+      orbit.target.set(wp.x, wp.y + 0.05, wp.z);
+      camera.position.set(wp.x + 0.05, wp.y - 0.14, wp.z + 0.58);
+    } else if (preset === "head_left") {
+      orbit.target.set(wp.x, wp.y + 0.05, wp.z);
+      camera.position.set(wp.x + 0.44, wp.y + 0.08, wp.z + 0.50);
+    } else if (preset === "head_right") {
+      orbit.target.set(wp.x, wp.y + 0.05, wp.z);
+      camera.position.set(wp.x - 0.44, wp.y + 0.08, wp.z + 0.50);
     } else {
       const sideSign = preset === "left_hand" ? 0.06 : -0.06;
       orbit.target.copy(wp);
@@ -393,14 +430,35 @@ export function createVrmPreviewController(els) {
   renderer.domElement.addEventListener("pointerup", endDrag);
   renderer.domElement.addEventListener("pointercancel", endDrag);
 
+  function stopExternalVrma() {
+    if (vrmaAction) {
+      vrmaAction.stop();
+      vrmaAction = null;
+    }
+    if (vrmaMixer) {
+      vrmaMixer.stopAllAction();
+      vrmaMixer = null;
+    }
+    clearVrmaBtn?.classList.add("hidden");
+  }
+
   function disposeCurrentVrm() {
+    stopExternalVrma();
     if (currentVrm) {
       vrmRoot.remove(currentVrm.scene);
       VRMUtils.deepDispose(currentVrm.scene);
       currentVrm = null;
     }
     while (helperRoot.children.length > 0) {
-      helperRoot.remove(helperRoot.children[0]);
+      const child = helperRoot.children[0];
+      child.traverse((node) => {
+        node.geometry?.dispose?.();
+        if (node.material) {
+          const mats = Array.isArray(node.material) ? node.material : [node.material];
+          mats.forEach((m) => m?.dispose?.());
+        }
+      });
+      helperRoot.remove(child);
     }
     vrmRoot.position.set(0, 0, 0);
   }
@@ -425,6 +483,12 @@ export function createVrmPreviewController(els) {
     }
     if (metaContactInput && meta.contact_information !== undefined) {
       metaContactInput.value = meta.contact_information;
+    }
+    if (metaOtherLicenseUrlInput && meta.other_license_url !== undefined) {
+      metaOtherLicenseUrlInput.value = meta.other_license_url;
+    }
+    if (metaThirdPartyLicensesInput && meta.third_party_licenses !== undefined) {
+      metaThirdPartyLicensesInput.value = meta.third_party_licenses;
     }
     if (metaAvatarPermSelect && meta.avatar_permission) {
       metaAvatarPermSelect.value = meta.avatar_permission;
@@ -479,14 +543,23 @@ export function createVrmPreviewController(els) {
     if (data?.project?.revision !== undefined) {
       activeProjectRevision = data.project.revision;
     }
+    if (data?.stage56_vrm) {
+      latestStage56 = data.stage56_vrm;
+    }
     syncReleaseUi(data);
 
     const vrmUrl = data?.files?.vrm_preview;
     if (!vrmUrl) {
       disposeCurrentVrm();
-      metaSummary.textContent = "尚未生成预览 VRM，请先完成 Stage 5 导出。";
+      metaSummary.textContent = "尚未生成预览 VRM，请先在第 5 页「绑骨物理」完成装配导出。";
       if (downloadLink) downloadLink.classList.add("hidden");
-      loadingBanner.classList.add("hidden");
+      loadingBanner.textContent =
+        viewMode === "expressions"
+          ? "尚未生成 VRM 预览：请先在第 5 页完成绑骨物理装配后再进入第 6 页制作表情。"
+          : viewMode === "vrm"
+          ? "尚未生成 VRM 预览：请先完成第 5 页绑骨物理后即可总检并发布。"
+          : "尚未生成预览 VRM：请在右侧 ① 选「Agent 任务包」或「Tripo 绑骨 + 本地装配」生成！";
+      loadingBanner.classList.remove("hidden");
       return;
     }
 
@@ -513,8 +586,9 @@ export function createVrmPreviewController(els) {
         }
       }
 
+      const nextHelperRoot = new THREE.Group();
       const loader = new GLTFLoader();
-      loader.register((parser) => new VRMLoaderPlugin(parser, { helperRoot }));
+      loader.register((parser) => new VRMLoaderPlugin(parser, { helperRoot: nextHelperRoot }));
 
       const gltf = await new Promise((resolve, reject) => {
         loader.load(`${vrmUrl}?t=${Date.now()}`, resolve, undefined, reject);
@@ -537,6 +611,23 @@ export function createVrmPreviewController(els) {
       currentVrm = vrm;
       currentVrmUrl = vrmUrl;
       vrmRoot.add(vrm.scene);
+
+      while (nextHelperRoot.children.length > 0) {
+        const h = nextHelperRoot.children[0];
+        h.traverse((node) => {
+          if (node.material) {
+            const mats = Array.isArray(node.material) ? node.material : [node.material];
+            mats.forEach((m) => {
+              m.depthTest = false;
+              m.transparent = true;
+              m.opacity = 0.85;
+            });
+          }
+          node.renderOrder = 999;
+        });
+        helperRoot.add(h);
+      }
+      helperRoot.visible = Boolean(helpersToggle?.checked);
 
       const hipsNode = getBone("hips");
       hipsRestY = hipsNode ? hipsNode.position.y : 0;
@@ -563,15 +654,35 @@ export function createVrmPreviewController(els) {
         return !["neutral", "lookUp", "lookDown", "lookLeft", "lookRight"].includes(k);
       }).length;
 
+      const chk = latestStage56?.vrm_check || {};
+      let mtoonMatCount = 0;
+      let totalMatSet = new Set();
+      vrm.scene.traverse((obj) => {
+        if (!obj.isMesh || !obj.material) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((mat) => {
+          if (!mat || totalMatSet.has(mat.uuid)) return;
+          totalMatSet.add(mat.uuid);
+          if (mat.isMToonMaterial || mat.type === "MToonMaterial" || mat.userData?.vrmMaterialProperties) {
+            mtoonMatCount += 1;
+          }
+        });
+      });
+      const shownMtoon = chk.mtoon_material_count ?? mtoonMatCount;
+      const totalMats = chk.material_count ?? totalMatSet.size;
+      const shownPbr = Math.max(0, totalMats - shownMtoon);
+
       metaSummary.innerHTML =
         `<div><strong>名称：</strong>${meta.name || data.project?.name || "VRM Avatar"}</div>` +
         `<div><strong>规范：</strong>VRM ${meta.metaVersion || "1.0"} · ` +
         `<strong>人形骨：</strong>${boneCount} · ` +
-        `<strong>表情：</strong>${exprCount} · ` +
-        `<strong>物理链：</strong>${springCount} · ` +
-        `<strong>碰撞体：</strong>${colliderCount}</div>`;
+        `<strong>表情：</strong>${exprCount}</div>` +
+        `<div><strong>物理链：</strong>${springCount} · ` +
+        `<strong>碰撞体：</strong>${colliderCount} · ` +
+        `<strong>MToon：</strong>${shownMtoon} · ` +
+        `<strong>PBR：</strong>${shownPbr}</div>`;
 
-      focusCamera("front");
+      focusCamera(viewMode === "expressions" ? "head" : "front");
     } catch (err) {
       showError(`VRM 加载失败：${err.message || err}`);
     } finally {
@@ -582,11 +693,57 @@ export function createVrmPreviewController(els) {
   // Bind UI controls
   motionButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
+      stopExternalVrma();
+      if (vrmaStatus) vrmaStatus.textContent = "正在使用内置动作检验";
       activeMotion = btn.dataset.motion || "walk";
       motionButtons.forEach((b) => b.classList.toggle("active", b === btn));
       animTime = 0;
       applyProceduralMotion(0);
     });
+  });
+
+  clearVrmaBtn?.addEventListener("click", () => {
+    stopExternalVrma();
+    if (vrmaStatus) vrmaStatus.textContent = "已切回内置动作";
+    animTime = 0;
+    applyProceduralMotion(0);
+  });
+
+  vrmaInput?.addEventListener("change", async () => {
+    const file = vrmaInput.files?.[0];
+    vrmaInput.value = "";
+    if (!file) return;
+    if (!currentVrm) {
+      if (vrmaStatus) vrmaStatus.textContent = "请先生成并加载预览 VRM 后再导入 .vrma 动作";
+      return;
+    }
+    if (vrmaStatus) vrmaStatus.textContent = `正在加载 ${file.name}…`;
+    const objUrl = URL.createObjectURL(file);
+    try {
+      const { VRMAnimationLoaderPlugin, createVRMAnimationClip } = await import("@pixiv/three-vrm-animation");
+      const vrmaLoader = new GLTFLoader();
+      vrmaLoader.register((parser) => new VRMAnimationLoaderPlugin(parser));
+      const gltf = await new Promise((resolve, reject) => {
+        vrmaLoader.load(objUrl, resolve, undefined, reject);
+      });
+      const vrmAnim = gltf.userData?.vrmAnimations?.[0];
+      if (!vrmAnim) {
+        throw new Error("文件中未找到 VRMAnimation (VRMC_vrm_animation) 数据");
+      }
+      stopExternalVrma();
+      resetAllHumanoidBones();
+      const clip = createVRMAnimationClip(vrmAnim, currentVrm);
+      vrmaMixer = new THREE.AnimationMixer(currentVrm.scene);
+      vrmaAction = vrmaMixer.clipAction(clip);
+      vrmaAction.play();
+      motionButtons.forEach((b) => b.classList.remove("active"));
+      clearVrmaBtn?.classList.remove("hidden");
+      if (vrmaStatus) vrmaStatus.textContent = `正在播放外部动作：${file.name}`;
+    } catch (err) {
+      if (vrmaStatus) vrmaStatus.textContent = `动作加载失败：${err.message || err}`;
+    } finally {
+      URL.revokeObjectURL(objUrl);
+    }
   });
 
   cameraButtons.forEach((btn) => {
@@ -793,6 +950,8 @@ export function createVrmPreviewController(els) {
           .filter(Boolean),
         copyright_information: (metaCopyrightInput?.value || "").trim(),
         contact_information: (metaContactInput?.value || "").trim(),
+        other_license_url: (metaOtherLicenseUrlInput?.value || "").trim(),
+        third_party_licenses: (metaThirdPartyLicensesInput?.value || "").trim(),
         avatar_permission: metaAvatarPermSelect?.value || "onlyAuthor",
         commercial_usage: metaCommercialSelect?.value || "personalNonProfit",
         credit_notation: metaCreditSelect?.value || "required",
@@ -846,10 +1005,16 @@ export function createVrmPreviewController(els) {
 
     const dt = Math.min(clock.getDelta(), 0.05);
     if (currentVrm) {
-      if (!paused) {
-        animTime += dt * animSpeed;
+      if (vrmaMixer) {
+        if (!paused) {
+          vrmaMixer.update(dt * animSpeed);
+        }
+      } else {
+        if (!paused) {
+          animTime += dt * animSpeed;
+        }
+        applyProceduralMotion(animTime);
       }
-      applyProceduralMotion(animTime);
       applyExpressions(dt);
       if (physicsEnabled) {
         currentVrm.update(dt);
@@ -858,11 +1023,37 @@ export function createVrmPreviewController(els) {
         currentVrm.expressionManager?.update();
         currentVrm.nodeConstraintManager?.update();
         currentVrm.springBoneManager?.reset();
+        currentVrm.scene.updateMatrixWorld(true);
+      }
+      if (helperRoot.visible) {
+        helperRoot.children.forEach((h) => h.update?.());
       }
     }
 
     orbit.update();
     renderer.render(scene, camera);
+  }
+
+  function setMode(nextMode) {
+    viewMode = nextMode === "expressions" || nextMode === "vrm" ? nextMode : "rig";
+    rigPanel?.classList.toggle("hidden", viewMode !== "rig");
+    exprPanel?.classList.toggle("hidden", viewMode !== "expressions");
+    releasePanel?.classList.toggle("hidden", viewMode !== "vrm");
+    bodyCamGroup?.classList.toggle("hidden", viewMode === "expressions");
+    faceCamGroup?.classList.toggle("hidden", viewMode !== "expressions");
+
+    const defaultFocus = viewMode === "expressions" ? "head" : "front";
+    cameraButtons.forEach((b) => b.classList.toggle("active", b.dataset.focus === defaultFocus));
+    if (currentVrm) {
+      focusCamera(defaultFocus);
+    } else {
+      loadingBanner.textContent =
+        viewMode === "expressions"
+          ? "尚未生成 VRM 预览：请先在第 5 页完成绑骨物理装配后再进入第 6 页制作表情。"
+          : viewMode === "vrm"
+          ? "尚未生成 VRM 预览：请先完成第 5 页绑骨物理后即可总检并发布。"
+          : "尚未生成预览 VRM：请在右侧 ① 选「Agent 任务包」或「Tripo 绑骨 + 本地装配」生成！";
+    }
   }
 
   function setActive(nextActive) {
@@ -881,6 +1072,7 @@ export function createVrmPreviewController(els) {
 
   return {
     setActive,
+    setMode,
     loadProjectData,
     focusCamera,
   };
