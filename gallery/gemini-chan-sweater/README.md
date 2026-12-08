@@ -10,7 +10,7 @@
 
 | 项目 | 详情 |
 | --- | --- |
-| 模型文件 | [`avatar.vrm`](avatar.vrm) (`52,872,168` 字节 / `50.4 MiB`) |
+| 模型文件 | [`avatar.vrm`](avatar.vrm) (`52,877,612` 字节 / `50.4 MiB`) |
 | 协议规范 | VRM 1.0 (`VRMC_vrm`, `VRMC_springBone`, `VRMC_materials_mtoon`) |
 | 人形骨骼 | **52** 根 VRM Humanoid 骨骼 |
 | 绑定表情 | **13** 组 VRM 1.0 表情（`neutral` 外加 `happy`、`angry`、`sad`、`relaxed`、`surprised`、`blink`、`blinkLeft`、`blinkRight` 与 `aa`/`ih`/`ou`/`ee`/`oh` 口型；含 3/4 视角凹陷眼白平滑、`28×16` 不透明眼皮帘与 `28×4` 随动双眼皮褶皱精修） |

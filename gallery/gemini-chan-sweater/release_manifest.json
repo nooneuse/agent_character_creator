@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-08T11:14:39Z",
+  "generated_at": "2026-12-08T11:38:24Z",
   "release_meta": {
     "name": "Gemini Chan Sweater",
     "version": "1.0.0",
@@ -31,24 +31,26 @@
     "spring_count": 23,
     "collider_count": 9,
     "mtoon_material_count": 15,
+    "uv_normal_mismatch_count": 0,
+    "missing_uv_primitive_count": 0,
     "thumbnail_embedded": true
   },
   "artifacts": {
     "avatar.vrm": {
-      "sha256": "c2c35208618d857de3ffea8fa58bf504a21bd01843d116f36ffc469b0af52f98",
-      "bytes": 52872168
+      "sha256": "35eea9fec61cc5d61331e9175c0192693175daea32395207a1cd6b789dadd231",
+      "bytes": 52877612
     },
     "avatar.blend": {
-      "sha256": "0baecdd0e80c5d94dc82a47f2207ba135934b19446e7044813c7478edeb1d25e",
-      "bytes": 48509383
+      "sha256": "052b0bee153682de8bf94c3e24a8a2a190f479225b665098f91d27446267d219",
+      "bytes": 48509313
     },
     "thumbnail.png": {
-      "sha256": "9dc5a6c8b9f0a342261df50bdadc6a39247be6809b53e67e2466012e88c7ac8e",
+      "sha256": "94112f8362994324c16e979417a148d85ae24bc110f44c54aec71a314eec5c20",
       "bytes": 367735
     },
     "bundle.zip": {
-      "sha256": "f34437b726dbad174d2e4d50e27e29ca88aebfce7364f9944ca36a0a24365a3e",
-      "bytes": 98626931
+      "sha256": "c31f6ba3818f7c1752cc0f5cda4e1cb7c73aade3466a9368c35b43c994c23f33",
+      "bytes": 98631729
     }
   }
 }

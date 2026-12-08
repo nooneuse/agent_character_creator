@@ -53,7 +53,9 @@
   "mesh_count": 193,
   "material_count": 17,
   "mtoon_material_count": 15,
+  "uv_normal_mismatch_count": 0,
+  "missing_uv_primitive_count": 0,
   "spring_count": 23,
   "collider_count": 9,
-  "total_length": 52872168
+  "total_length": 52877612
 }
