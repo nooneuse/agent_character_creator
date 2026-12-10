@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import stat
@@ -110,7 +111,7 @@ class TestWebServerRelease(unittest.TestCase):
         # 1. Provider status returns boolean availability without secrets
         st_prov, prov_body = self._request_json("/api/providers/status")
         self.assertEqual(st_prov, 200)
-        for key in ("tokenhub", "tripo_cn", "tripo_global", "gemini", "manual_web"):
+        for key in ("tokenhub", "tripo_cn", "tripo_global", "gemini", "openai", "manual_web"):
             self.assertIn(key, prov_body["providers"])
             self.assertIsInstance(prov_body["providers"][key]["configured"], bool)
 
@@ -412,6 +413,91 @@ class TestWebServerRelease(unittest.TestCase):
                 ["head_back", "head_front", "head_left", "head_right"],
             )
 
+    def test_openai_image_generation_and_edit(self) -> None:
+        png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+        source = Path(self.tmp.name) / "concept.png"
+        source.write_bytes(png)
+        self.store.register_asset("demo", "concept_three_view", source, expected_revision=1)
+        settings = self.settings_store.save({
+            "defaults": {"image_provider": "openai"},
+            "providers": {"openai": {"base_url": "https://images.example.test/v1/"}},
+        })
+        self.assertEqual(settings["defaults"]["image_provider"], "openai")
+
+        calls = []
+
+        def fake_open(request, timeout):
+            payload = json.loads(request.data)
+            calls.append((request, payload))
+            response = io.BytesIO(json.dumps({
+                "data": [{"b64_json": base64.b64encode(png).decode("ascii")}],
+            }).encode("utf-8"))
+            response.headers = {"x-request-id": f"req_{len(calls)}"}
+            return response
+
+        endpoint = "/api/projects/demo/images/generate"
+        payload = {
+            "expected_revision": 2,
+            "provider": "openai",
+            "mode": "image_to_image",
+            "target_slot": "head_front",
+            "source_slots": ["concept_three_view"],
+            "prompt": "Orthographic head front view",
+        }
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "fake-openai-test-key"}), mock.patch(
+            "server.providers.openai_image.urlopen", side_effect=fake_open,
+        ):
+            status, preview = self._request_json(endpoint, {**payload, "confirmed": "false"})
+            self.assertEqual(status, 200)
+            self.assertEqual(preview["model"], "gpt-image-2.6-sunburst")
+            self.assertEqual(preview["endpoint"], "/v1/images/edits")
+            self.assertEqual(preview["estimated_tasks"], 1)
+            self.assertEqual(calls, [])
+
+            status, _ = self._request_json(endpoint, {**payload, "mode": "image_to_multiview", "confirmed": True})
+            self.assertEqual(status, 400)
+            self.assertEqual(calls, [])
+
+            for invalid in ("", "  ", "two models", ["gpt-image-1"], None):
+                with self.subTest(invalid_model=invalid):
+                    status, _ = self._request_json(endpoint, {**payload, "model": invalid})
+                    self.assertEqual(status, 400)
+            self.assertEqual(calls, [])
+            status, edit = self._request_json(endpoint, {**payload, "model": "gpt-image-1", "confirmed": True})
+            self.assertEqual(status, 200, edit)
+            request, sent = calls[0]
+            self.assertEqual(request.full_url, "https://images.example.test/v1/images/edits")
+            self.assertEqual(request.get_header("Authorization"), "Bearer fake-openai-test-key")
+            self.assertEqual(sent["images"], [{"image_url": "data:image/png;base64," + base64.b64encode(png).decode()}])
+            self.assertEqual(sent["size"], "1024x1536")
+            self.assertEqual(sent["model"], "gpt-image-1")
+            self.assertEqual(edit["downloaded_slots"], {"head_front": "images/head_front.png"})
+            self.assertEqual(edit["job"]["provider_task_id"], "req_1")
+            self.assertEqual(
+                edit["job"]["params"]["client_request_id"], request.get_header("X-client-request-id"),
+            )
+
+            status, _ = self._request_json(endpoint, {**payload, "confirmed": True})
+            self.assertEqual(status, 409)
+            self.assertEqual(len(calls), 1)
+            status, sync = self._request_json("/api/projects/demo/jobs/sync", {"job_id": edit["job"]["job_id"]})
+            self.assertEqual(status, 200)
+            self.assertEqual(sync["status"], "success")
+            self.assertEqual(len(calls), 1)
+
+            status, generated = self._request_json(endpoint, {
+                **payload, "expected_revision": edit["revision"], "mode": "text_to_image",
+                "target_slot": "concept_three_view", "source_slots": [],
+                "model": "studio/illustrator-v2", "confirmed": True,
+            })
+            self.assertEqual(status, 200, generated)
+            request, sent = calls[1]
+            self.assertEqual(request.full_url, "https://images.example.test/v1/images/generations")
+            self.assertEqual(sent["model"], "studio/illustrator-v2")
+            self.assertEqual(sent["size"], "1536x1024")
+            self.assertNotIn("images", sent)
+            self.assertNotIn("fake-openai-test-key", json.dumps(generated))
+
     def test_ref_prompts_gemini_and_agent_workflow(self) -> None:
         tiny_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
         src_img = Path(self.tmp.name) / "concept.png"
@@ -445,6 +531,34 @@ class TestWebServerRelease(unittest.TestCase):
         self.assertEqual(st_ag, 200)
         self.assertTrue(b_ag["agent_workflow"])
         self.assertIn("--slot head_left", b_ag["agent_instruction"])
+
+        for target in ("head", "body"):
+            with self.subTest(multiview_target=target):
+                status, bundle = self._request_json(
+                    "/api/projects/demo/images/generate",
+                    {
+                        "expected_revision": 2,
+                        "provider": "manual_web",
+                        "mode": "image_to_multiview",
+                        "target_slot": target,
+                        "prompt": "Keep the hairpin" if target == "head" else "",
+                        "source_slots": ["concept_three_view"],
+                        "confirmed": True,
+                    },
+                )
+                self.assertEqual(status, 200)
+                self.assertTrue(bundle["agent_workflow"])
+                self.assertEqual(bundle["revision"], 2)
+                instruction = bundle["agent_instruction"]
+                self.assertIn("生成并登记全部四张", instruction)
+                if target == "head":
+                    self.assertIn("Keep the hairpin", instruction)
+                for view in ("front", "left", "back", "right"):
+                    slot = f"{target}_{view}"
+                    self.assertIn(
+                        f'--slot {slot} --file "<{slot} 生成图路径>" --expected-revision',
+                        instruction,
+                    )
 
         # 3. Gemini synchronous generation (mocked client, no secret leakage)
         gem_key = Path(self.tmp.name) / "gem.txt"
@@ -926,6 +1040,87 @@ class TestWebServerRelease(unittest.TestCase):
         self.assertEqual(st_sg, 200)
         self.assertEqual(b_sg["groups"]["part_nudges"], {"head__star": [0.02, -0.01, 0.03]})
 
+    def test_stage4_agent_uv_route_uses_current_imported_glb(self) -> None:
+        pdir = self.store.project_dir("demo")
+        glb = b"glTF\x02\x00\x00\x00\x10\x00\x00\x00JSON{}"
+        for group in ("head", "hair"):
+            (pdir / "parts" / f"group_{group}.glb").write_bytes(glb)
+        refs = pdir / "textures" / "refs"
+        refs.mkdir()
+        (refs / "ref_head_front.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        job = self.store.record_job_submitted(
+            "demo", "uv", "tripo_cn", "default", "old_uv_task", 1,
+            {"group": "head", "target_slot": "uv_head_02"}, expected_revision=1,
+        )
+        src = Path(self.tmp.name) / "old.glb"
+        src.write_bytes(glb)
+        self.store.register_asset(
+            "demo", "uv_head_02", src,
+            source_meta={"provider": "tripo_cn", "provider_task_id": "old_uv_task"},
+            expected_revision=2,
+        )
+        self.store.update_job("demo", job["job_id"], "success", expected_revision=3)
+        status, imported = self._request_json("/api/projects/demo/textures/upload", {
+            "expected_revision": 4, "group": "head", "kind": "uv_glb", "filename": "studio.glb",
+            "content_base64": base64.b64encode(glb).decode("ascii"),
+        })
+        self.assertEqual(status, 200, imported)
+        uv = imported["stage4_textures"]["groups"]["head"]["uv_glb"]
+        self.assertEqual(uv["path"], "textures/uv_head_01.glb")
+        self.assertEqual(uv["provider_task_id"], "")
+
+        bundle_endpoint = "/api/projects/demo/textures/agent-bundle"
+        for provider, site in (("tripo_web_cn", "studio.tripo3d.com"), ("tripo_web_global", "studio.tripo3d.ai")):
+            with self.subTest(provider=provider):
+                status, bundle = self._request_json(bundle_endpoint, {"uv_provider": provider})
+                self.assertEqual(status, 200, bundle)
+                self.assertEqual(bundle["pending_uv_groups"], ["hair"])
+                instruction = bundle["agent_instruction"]
+                self.assertIn(site, instruction)
+                self.assertIn(f"`stage=texture`、`provider={provider.replace('tripo_web_', 'tripo_')}`", instruction)
+                self.assertIn("parts/group_hair.glb", instruction)
+                self.assertIn("上传 UV 结果", instruction)
+                self.assertIn("require_uv=true", instruction)
+                self.assertNotIn("stage=uv", instruction)
+                self.assertNotIn("old_uv_task", instruction)
+        status, official = self._request_json(bundle_endpoint, {"uv_provider": "tripo_global"})
+        self.assertEqual(status, 200, official)
+        self.assertIn("`stage=uv`、`provider=tripo_global`", official["agent_instruction"])
+        self.assertIn("`stage=texture`、`provider=tripo_global`", official["agent_instruction"])
+        self.settings_store.save({"defaults": {"model_provider": "tripo_web_global"}})
+        status, bundle = self._request_json(bundle_endpoint, {})
+        self.assertEqual(status, 200, bundle)
+        self.assertEqual(bundle["uv_provider"], "tripo_global")
+        self.assertIn("`stage=texture`、`provider=tripo_global`", bundle["agent_instruction"])
+        status, bundle = self._request_json(bundle_endpoint, {"uv_provider": "tripo_cn"})
+        self.assertEqual(status, 200, bundle)
+        self.assertIn("`stage=texture`、`provider=tripo_cn`", bundle["agent_instruction"])
+        status, _ = self._request_json(bundle_endpoint, {"uv_provider": "unknown"})
+        self.assertEqual(status, 400)
+
+        run_endpoint = "/api/projects/demo/textures/run-api"
+        payload = {
+            "expected_revision": imported["revision"], "provider": "tripo_cn",
+            "group": "head", "stage": "texture", "reuse_uv": True, "require_uv": True,
+        }
+        status, preview = self._request_json(run_endpoint, payload)
+        self.assertEqual(status, 200, preview)
+        self.assertEqual(preview["resolved_input"], "textures/uv_head_01.glb")
+        status, missing = self._request_json(run_endpoint, {**payload, "group": "hair", "confirmed": True})
+        self.assertEqual(status, 400)
+        self.assertIn("缺少已登记的 UV GLB", missing["error"])
+
+        client = mock.MagicMock()
+        client.upload_file.side_effect = ["imported_uv_token", "front_ref_token"]
+        client.submit_texture.return_value = {"data": {"task_id": "new_texture"}}
+        with mock.patch.dict(os.environ, {"TRIPO_CN_API_KEY": "test-key"}), mock.patch(
+            "server.web_server.TripoV3Client", return_value=client,
+        ):
+            status, result = self._request_json(run_endpoint, {**payload, "confirmed": True})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(client.upload_file.call_args_list[0].args[0], pdir / "textures" / "uv_head_01.glb")
+        self.assertEqual(client.submit_texture.call_args.kwargs["input"], "imported_uv_token")
+
     def test_stage4_materials_guides_texture_api_and_assemble(self) -> None:
         tiny_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
         fake_glb = b"glTF\x02\x00\x00\x00\x10\x00\x00\x00JSON{}"
@@ -1116,13 +1311,25 @@ class TestWebServerRelease(unittest.TestCase):
         )
         self.assertEqual(st_nf, 200)
         self.assertTrue(b_nf["agent_workflow"])
-        self.assertIn("character_pre_neck_fix.blend", b_nf["agent_instruction"])
-        self.assertIn("qa_neck_before.png", b_nf["agent_instruction"])
-        self.assertIn("--reset-params", b_nf["agent_instruction"])
-        self.assertIn("Silver armored valkyrie", b_nf["agent_instruction"])
-        self.assertNotIn("丸子头", b_nf["agent_instruction"])
+        instruction = b_nf["agent_instruction"]
+        for filename in ("work/character.blend", "work/character_assembly_base.blend", "work/proportion_state.json"):
+            self.assertIn(filename, instruction)
+        for anchor in ("Silver armored valkyrie", "Chrome cuirass", "±25°", "1.5–3.0 cm"):
+            self.assertIn(anchor, instruction)
+        self.assertIn("qa_neck_before.png", instruction)
+        self.assertIn("qa_neck_after.png", instruction)
+        self.assertIn("--overwrite-base --reset-params", instruction)
+        self.assertIn("页面滑块回到默认值", instruction)
+        self.assertIn(f"--expected-revision {b_nf['revision']}`", instruction)
+        self.assertIn("脖子正面有大约 1cm 小缝", instruction)
+        self.assertIn("在第 4 页验收", instruction)
+        self.assertIn("覆盖本次修复", instruction)
+        for unrelated in ("丸子头", "VRM 验收发布", "实拍特写"):
+            self.assertNotIn(unrelated, instruction)
 
-        self.store.register_asset("demo", "work_character_blend", pdir / "work" / "character.blend")
+        self.store.register_asset(
+            "demo", "work_character_blend", pdir / "work" / "character.blend", expected_revision=b_nf["revision"],
+        )
         st_cli, b_cli = self._request_json("/api/projects/demo")
         self.assertEqual(st_cli, 200)
         self.assertFalse(b_cli["stage4_textures"]["preview_stale"])
@@ -1252,6 +1459,13 @@ class TestWebServerRelease(unittest.TestCase):
         self.assertIn("character_vrm_pre_expressions.blend", b_eb["agent_instruction"])
         self.assertIn("Tex_head", b_eb["agent_instruction"])
         self.assertIn("Gold visor", b_eb["agent_instruction"])
+        for anchor in (
+            "原上眼线网格和 UV", "微笑自然一点", "character_vrm_pre_eye_fix.blend",
+            "character_vrm_pre_eyelid_fix.blend", "expressions_vrm.py", "eye-eyelid-polish.md",
+            "work_character_vrm_ready", "export_avatar_preview", "--expected-revision",
+        ):
+            self.assertIn(anchor, b_eb["agent_instruction"])
+        self.assertNotIn("--migrate-legacy-eyeliner", b_eb["agent_instruction"])
 
         def _fake_expr_build(cmd, **kwargs):
             (pdir / "work" / "vrm_preview_check.json").write_text(

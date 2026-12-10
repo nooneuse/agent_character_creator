@@ -595,6 +595,16 @@
               </label>
 
               <div id="matAgentPanel">
+                <label class="release-field" style="margin-bottom:6px;">
+                  UV 生成通道
+                  <select id="matAgentUvProviderSelect">
+                    <option value="">跟随设置中的 Tripo 站点（官方 API）</option>
+                    <option value="tripo_cn">Tripo 官方 API · 国内站</option>
+                    <option value="tripo_global">Tripo 官方 API · 国际站</option>
+                    <option value="tripo_web_cn">Tripo Studio 网页端 · 国内站</option>
+                    <option value="tripo_web_global">Tripo Studio 网页端 · 国际站</option>
+                  </select>
+                </label>
                 <input id="matAgentNotesInput" type="text" placeholder="补充贴图要求（如材质细节、配色强调，可选）" style="margin-bottom:6px;" />
                 <button id="matAgentBundleBtn" type="button" class="secondary-btn small-btn" style="width:100%;">✨ 生成 Agent 贴图任务包</button>
                 <div id="matAgentBox" class="hidden" style="margin-top:6px;">
@@ -683,8 +693,10 @@
         <div id="matPreviewStaleBanner" class="stale-preview-banner hidden">
           检测到已有新的贴图产物尚未装配进左侧 3D 预览，请点击下方按钮刷新全彩模型。
         </div>
-        <button id="matAssembleBtn" type="button" class="primary-btn" style="margin-top:8px;">一键组装并刷新 3D 预览</button>
-        <div id="matAssembleStatus" class="save-status"></div>
+        <div>
+          <button id="matAssembleBtn" type="button" class="primary-btn" style="margin-top:8px;">一键组装并刷新 3D 预览</button>
+          <div id="matAssembleStatus" class="save-status"></div>
+        </div>
       </div>
 
       <div class="card sliders-card">
@@ -1261,6 +1273,7 @@
                 <option value="tripo_cn">Tripo 官方 v3 国内站 (tripo_cn)</option>
                 <option value="tripo_global">Tripo 官方 v3 国际站 (tripo_global)</option>
                 <option value="gemini">Gemini 生图模型 (gemini)</option>
+                <option value="openai">OpenAI GPT Image</option>
                 <option value="manual_web">手动 / Agent 工作流 (manual_web)</option>
               </select>
             </label>
@@ -1315,6 +1328,7 @@
               <option value="tripo_cn">Tripo 国内站 (tripo_cn)</option>
               <option value="tripo_global">Tripo 国际站 (tripo_global)</option>
               <option value="gemini">Gemini 生图 API (gemini)</option>
+              <option value="openai">OpenAI GPT Image API</option>
               <option value="manual_web">Agent / 手动指令工作流 (manual_web)</option>
             </select>
           </label>
@@ -1322,17 +1336,19 @@
             生图模式
             <select id="refGenModeSelect">
               <option value="image_to_image">图生图 / 拆视图</option>
-              <option value="image_to_multiview">单图一键衍生四视图 (Tripo)</option>
+              <option value="image_to_multiview">单图一键衍生四视图</option>
               <option value="text_to_image">纯文本从零生成</option>
             </select>
           </label>
         </div>
 
         <div class="release-two-col">
-          <label id="refGenModelField" class="release-field">
-            生成模型
+          <div class="release-field">
+            <label id="refGenModelLabel" for="refGenModelSelect">生成模型</label>
             <select id="refGenModelSelect"></select>
-          </label>
+            <input id="refGenOpenaiModel" class="hidden" list="refGenOpenaiModels" placeholder="选择或输入模型 ID" />
+            <datalist id="refGenOpenaiModels"></datalist>
+          </div>
           <label class="release-field">
             输出目标槽位
             <select id="refGenTargetSelect"></select>
@@ -1346,7 +1362,7 @@
 
         <div id="refGenPromptField" class="release-field">
           <div class="sub-box-head">
-            <span>生图 / 返修提示词（按槽位自动记忆）</span>
+            <span id="refGenPromptLabel">生图 / 返修提示词（按槽位自动记忆）</span>
             <div style="display:flex; gap:10px; align-items:center;">
               <button id="refGenInjectDefectsBtn" class="link-mini-btn hidden" type="button">+ 带入待修瑕疵</button>
               <button id="refGenResetPromptBtn" class="link-mini-btn" type="button">恢复默认提示词</button>

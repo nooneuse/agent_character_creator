@@ -45,6 +45,14 @@ PROVIDER_SPECS: Dict[str, Dict[str, Any]] = {
         "default_base_url": "https://generativelanguage.googleapis.com",
         "builtin": False,
     },
+    "openai": {
+        "label": "OpenAI GPT Image 生图 / 修图",
+        "env_vars": ("OPENAI_API_KEY",),
+        "file_env_vars": ("OPENAI_KEY_FILE",),
+        "capabilities": ["image"],
+        "default_base_url": "https://api.openai.com/v1",
+        "builtin": False,
+    },
     "manual_web": {
         "label": "手动 / Agent 浏览器工作流 (无需密钥)",
         "env_vars": (),
@@ -71,8 +79,8 @@ PROVIDER_SPECS: Dict[str, Dict[str, Any]] = {
     },
 }
 
-MANAGED_KEY_PROVIDERS = ("tokenhub", "tripo_cn", "tripo_global", "gemini")
-ALLOWED_IMAGE_PROVIDERS = ("tripo_cn", "tripo_global", "gemini", "manual_web")
+MANAGED_KEY_PROVIDERS = ("tokenhub", "tripo_cn", "tripo_global", "gemini", "openai")
+ALLOWED_IMAGE_PROVIDERS = ("tripo_cn", "tripo_global", "gemini", "openai", "manual_web")
 ALLOWED_MODEL_PROVIDERS = (
     "tokenhub",
     "tripo_cn",

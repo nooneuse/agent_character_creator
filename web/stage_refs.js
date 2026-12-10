@@ -51,8 +51,20 @@ const MODELS_BY_PROVIDER = {
     ["gemini-2.5-flash-image", "gemini-2.5-flash-image (标准快图)"],
     ["gemini-3-pro-image-preview", "gemini-3-pro-image-preview (高精细节)"],
   ],
+  openai: [
+    ["gpt-image-2.6-sunburst", "GPT Image 2.6 Sunburst"],
+    ["gpt-image-2.6-flare", "GPT Image 2.6 Flare"],
+    ["gpt-image-2.5-sunburst", "GPT Image 2.5 Sunburst"],
+    ["gpt-image-2.5-flare", "GPT Image 2.5 Flare"],
+    ["gpt-image-2", "GPT Image 2"],
+    ["gpt-image-1.5", "GPT Image 1.5"],
+    ["gpt-image-1", "GPT Image 1"],
+    ["gpt-image-1-mini", "GPT Image 1 Mini"],
+  ],
   manual_web: [["agent-workflow", "Agent / 手动指令生成（免 API 计费）"]],
 };
+
+const SINGLE_IMAGE_PROVIDERS = { gemini: "Gemini", openai: "OpenAI GPT Image" };
 
 const DEFAULT_SLOT_PROMPTS = {
   concept_three_view:
@@ -141,7 +153,12 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
   const genShortcutBtn = document.getElementById("refGenShortcutBtn");
   const genProviderSelect = document.getElementById("refGenProviderSelect");
   const genModeSelect = document.getElementById("refGenModeSelect");
-  const genModelField = document.getElementById("refGenModelField");
+  const openaiModelInput = document.getElementById("refGenOpenaiModel");
+  const openaiModels = document.getElementById("refGenOpenaiModels");
+  for (const [id, label] of MODELS_BY_PROVIDER.openai) {
+    openaiModels.appendChild(new Option(label, id));
+  }
+  openaiModelInput.value = MODELS_BY_PROVIDER.openai[0][0];
   const genModelSelect = document.getElementById("refGenModelSelect");
   const genTargetSelect = document.getElementById("refGenTargetSelect");
   const genSourceField = document.getElementById("refGenSourceField");
@@ -416,11 +433,16 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
   // ---- Contextual AI Image Generation Modal ----
 
   function populateModelOptions(provider, mode) {
+    const isOpenai = provider === "openai";
+    document.getElementById("refGenModelLabel").htmlFor = isOpenai ? openaiModelInput.id : genModelSelect.id;
+    genModelSelect.classList.toggle("hidden", isOpenai);
+    openaiModelInput.classList.toggle("hidden", !isOpenai);
+    if (isOpenai) return;
     genModelSelect.innerHTML = "";
     if (mode === "image_to_multiview") {
       const opt = document.createElement("option");
       opt.value = "";
-      opt.textContent = "Tripo Multiview 默认引擎";
+      opt.textContent = provider === "manual_web" ? "Agent / 手动指令" : "Tripo Multiview 默认引擎";
       genModelSelect.appendChild(opt);
       genModelSelect.disabled = true;
       return;
@@ -478,18 +500,29 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
     const provider = genProviderSelect.value;
     const mvOption = genModeSelect.querySelector('option[value="image_to_multiview"]');
     if (mvOption) {
-      mvOption.disabled = provider === "gemini";
-      if (provider === "gemini" && genModeSelect.value === "image_to_multiview") {
+      mvOption.disabled = Boolean(SINGLE_IMAGE_PROVIDERS[provider]);
+      if (mvOption.disabled && genModeSelect.value === "image_to_multiview") {
         genModeSelect.value = "image_to_image";
       }
     }
     const mode = genModeSelect.value;
     populateModelOptions(provider, mode);
+    const previousTarget = genTargetSelect.value;
     populateTargetOptions(mode, preferredTarget);
     populateSourceOptions(preferredSource);
 
     genSourceField.classList.toggle("hidden", mode === "text_to_image");
-    genPromptField.classList.toggle("hidden", mode === "image_to_multiview");
+    const multiview = mode === "image_to_multiview";
+    genPromptField.classList.toggle("hidden", multiview && provider !== "manual_web");
+    genResetPromptBtn.classList.toggle("hidden", multiview);
+    document.getElementById("refGenPromptLabel").textContent = multiview
+      ? "四视图补充要求（可选）" : "生图 / 返修提示词（按槽位自动记忆）";
+    // A single-slot default can ask for just one view. Carry only the artist's edits into a four-view brief.
+    if (ALL_SLOTS.includes(previousTarget) && multiview && genPromptInput.value === computePromptForSlot(previousTarget, false)) {
+      genPromptInput.value = "";
+    } else if ((previousTarget === "head" || previousTarget === "body") && !multiview) {
+      genPromptInput.value = computePromptForSlot(genTargetSelect.value);
+    }
 
     const singleSlot = mode !== "image_to_multiview" ? genTargetSelect.value : null;
     const unresolved = singleSlot ? getUnresolvedDefects(singleSlot) : [];
@@ -498,8 +531,8 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
     if (provider === "manual_web") {
       genSubmitBtn.textContent = "生成 Agent 指令包";
       genDryRunBtn.classList.add("hidden");
-    } else if (provider === "gemini") {
-      genSubmitBtn.textContent = "确认调用 Gemini 生图";
+    } else if (SINGLE_IMAGE_PROVIDERS[provider]) {
+      genSubmitBtn.textContent = `确认调用 ${SINGLE_IMAGE_PROVIDERS[provider]} 生图`;
       genDryRunBtn.classList.remove("hidden");
     } else {
       genSubmitBtn.textContent = "确认调用 Tripo 生图";
@@ -614,7 +647,7 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
 
   genShortcutBtn?.addEventListener("click", () => {
     if (!shortcutConfig) return;
-    if (genProviderSelect.value === "gemini") {
+    if (SINGLE_IMAGE_PROVIDERS[genProviderSelect.value]) {
       genProviderSelect.value = settingsDefaults.image_provider === "tripo_global" ? "tripo_global" : "tripo_cn";
     }
     genModeSelect.value = shortcutConfig.mode;
@@ -682,11 +715,12 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
 
   function buildGeneratePayload(confirmed) {
     const mode = genModeSelect.value;
+    const model = genProviderSelect.value === "openai" ? openaiModelInput.value.trim() : genModelSelect.value;
     return {
       expected_revision: getRevision(),
       provider: genProviderSelect.value,
       mode,
-      model: mode === "image_to_multiview" ? "" : genModelSelect.value,
+      model: mode === "image_to_multiview" ? "" : model,
       target_slot: genTargetSelect.value,
       source_slots: mode === "text_to_image" ? [] : [genSourceSelect.value],
       prompt: genPromptInput.value.trim(),
@@ -738,19 +772,31 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
     }
   }
 
+  async function requestImageGeneration(id, payload) {
+    const res = await fetch(`/api/projects/${encodeURIComponent(id)}/images/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const out = await res.json();
+    if (!res.ok) {
+      if (payload.provider === "openai" && projectId === id) {
+        const revision = out.current_revision ?? out.revision;
+        if (typeof revision === "number") onMutated(revision, false);
+      }
+      const requestId = out.client_request_id ? `（请求 ID ${out.client_request_id}）` : "";
+      throw new Error(`${out.error || `HTTP ${res.status}`}${requestId}`);
+    }
+    return out;
+  }
+
   genDryRunBtn?.addEventListener("click", async () => {
     if (!projectId) return;
     genCopyBtn.classList.add("hidden");
     genPreviewOutput.classList.remove("hidden");
     genPreviewOutput.textContent = "正在预检生图参数 (Safe Dry-Run)…";
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/images/generate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildGeneratePayload(false)),
-      });
-      const out = await res.json();
-      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      const out = await requestImageGeneration(projectId, buildGeneratePayload(false));
       genPreviewOutput.textContent = `# 预检通过（未发送计费请求）\n# 密钥就绪: ${out.provider_configured ? "YES" : "NO"} | 目标: ${out.target_description}\n${JSON.stringify(out, null, 2)}`;
     } catch (err) {
       genPreviewOutput.textContent = `预检失败：${err.message || err}`;
@@ -770,25 +816,42 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
   genSubmitBtn?.addEventListener("click", async () => {
     if (!projectId) return;
     stopPolling();
+    const id = projectId;
     const prov = genProviderSelect.value;
+    const payload = buildGeneratePayload(false);
     genSubmitBtn.disabled = true;
     genCopyBtn.classList.add("hidden");
     genStatus.textContent =
       prov === "manual_web"
         ? "正在生成 Agent / 手动生图指令包…"
-        : prov === "gemini"
-          ? "正在调用 Gemini 生图并同步入库（请稍候）…"
-          : "正在上传参考底图并向 Tripo 提交生图任务…";
+        : prov === "openai"
+          ? "正在预检 OpenAI GPT Image 生图参数…"
+          : prov === "gemini"
+            ? "正在调用 Gemini 生图并同步入库（请稍候）…"
+            : "正在上传参考底图并向 Tripo 提交生图任务…";
     genStatus.className = "save-status";
 
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/images/generate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildGeneratePayload(true)),
-      });
-      const out = await res.json();
-      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (prov === "openai") {
+        const preview = await requestImageGeneration(id, payload);
+        if (!preview.provider_configured) throw new Error("请先在「设置」中配置 OpenAI API 密钥。");
+        const summary = [
+          "供应商  OpenAI GPT Image",
+          `模型  ${preview.model}`,
+          `接口  ${preview.endpoint}`,
+          `输入版本  ${preview.project_id} rev ${preview.revision}`,
+          `输出  ${preview.target_slot} · ${preview.size}`,
+          `任务数  ${preview.estimated_tasks}`,
+        ].join("\n");
+        if (id !== projectId || genModal.classList.contains("hidden") || !window.confirm(`确认提交付费生图任务？\n\n${summary}`)) {
+          genStatus.textContent = "";
+          genSubmitBtn.disabled = false;
+          return;
+        }
+        genStatus.textContent = "正在调用 OpenAI GPT Image 生图并同步入库（请稍候）…";
+      }
+      const out = await requestImageGeneration(id, { ...payload, confirmed: true });
+      if (id !== projectId) return;
 
       if (out.agent_workflow) {
         genPreviewOutput.classList.remove("hidden");
@@ -807,7 +870,7 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
         if (dlKeys.length) selectedSlot = dlKeys[0];
         renderGrid();
         renderActiveEditor();
-        genStatus.textContent = `Gemini 生图完成并入库：${dlKeys.join(", ")} (rev ${out.revision})`;
+        genStatus.textContent = `${SINGLE_IMAGE_PROVIDERS[prov]} 生图完成并入库：${dlKeys.join(", ")} (rev ${out.revision})`;
         genStatus.className = "save-status ok";
         genSubmitBtn.disabled = false;
         onMutated(out.revision, dlKeys.includes("concept_three_view"));

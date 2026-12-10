@@ -1,6 +1,10 @@
 ---
 name: vrm-facial-expressions
-description: Run Stage 6 VRM 1.0 facial expression authoring: manage the non-destructive backup chain (pre_eye_fix -> pre_expressions -> pre_eyelid_fix), optionally level recessed eye sclera behind curved irises (fix_eye_sclera.py), measure actual Tex_head bounds (respecting Stage 4 12-axis height/head scaling), generate 13 VRM 1.0 Shape Keys and binds using parabolic iris-centered curves and welded-graph Laplacian lip/eyelid fields with clean anime inner mouths, install smooth quad curtain eyelids + continuous moving double-eyelid creases (fix_eyelid_curtain.py, protecting cheek blush and open-eye arch curvature), verify via 4x4 + 6-view QA renders and binary GLB audit, and test interactively in Web Studio Tab 6 (?tab=expressions).
+description: >-
+  Author and verify 13 VRM 1.0 expressions in Stage 6. Use for eye-white and iris
+  transitions, blink and eyeliner polish, and lip shapes. Preserve the backup
+  chain and existing VRM binds, verify the exported model, and test it in Web
+  Studio Tab 6.
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
@@ -20,7 +24,7 @@ Never iterate Shape Keys or eye fixes directly onto an unbacked `work/character_
 
 ## 2. Head Sub-Mesh Semantic Classification (`_classify_head_meshes`)
 
-Auto-classify all `head` meshes (`acc_texture_group == "head"`) from evaluated world bounding boxes and vertex counts:
+Classify `head` meshes (`acc_texture_group == "head"`) using world bounding boxes and vertex counts. The Z bands below describe the unscaled reference head. Measure the current `Tex_head` and iris bounds when identifying features on a scaled character.
 
 - **`skin`**: Largest non-cap face mesh (holds eyelids, nose, cheeks, outer lips, and inner oral pocket).
 - **`eyelid_crease_{l,r}`** (`min_z >= 1.370`, `vertices < 200`): Upper eyelid crease strip. **Must be split out of `upper_lash`** so half-blinks (`blink = 0.5`) and closed eyes never display two diverging black lines.
@@ -38,8 +42,8 @@ On segmented head shells with UV seams, raw `bmesh` `e.is_boundary` edges includ
    - Center `eye_cx` and half-width `eye_hw` on the actual **iris bounding box** (`eye_{l,r}`), not the wide wing-extended `upper_lash` bbox.
 2. **Welded-graph Laplacian eyelid field (`eye_lid_sign`)**:
    - Weld coincident UV-split vertices at `0.05 mm` precision to recover true topological skin connectivity, pin `+1.0` at `p.z >= mid_z + 0.0020` and `-1.0` at `p.z <= mid_z - 0.0020`, and relax corner vertices with Jacobi iterations.
-3. **100% synced lash translation + watertight overlap + flush upward-view clearance**:
-   - **Never scale total downward lash displacement** (doing `dz * 0.72` detaches lashes `~7–11 mm` above the skin rim during blinks!). Instead apply full rigid shift `seam_z - lash_mid_z` minus local ribbon flattening (`-0.60 * (p.z - lash_mid_z)`).
+3. **Continuous original eyeliner, lid overlap and contact**:
+   - Drive the same upper-eyeliner mesh and UVs from neutral through closure. Translate it fully down to the closing rim, then compress its local height around that rim. Compare the open and closed width, inner-to-outer thickness changes and raised or tapered wing. A flatter closed arc should still read as the same eye makeup. See the [eyeliner procedure](references/eye-eyelid-polish.md#continuous-upper-eyeliner-through-the-blink).
    - Use a **flat-top `1.0` horizontal plateau** (`|dx_n| <= 0.95`) on upper/lower skin lids plus `±1.0 mm` overlap across `seam_z` so closed eyes never leave corner gaps or iris bleed.
    - Keep `upper_lash` forward offset flush (`lash_dy = -0.0020` to `-0.0024` m, skin `dy = +0.0004` to `+0.0005` m) so upward-tilted cameras see zero floating gap between lashes and closed eyelids.
    - **`happy` (`override_blink = "block"`)**: Use a gentle anime crescent (`mid_rim + 0.0005 - 0.0052 * dx_n^2`), bring lower lid + upper cheek up to `seam_z`, and tuck `eyelid_crease` + `lower_lash` behind closed skin so zero secondary dark seam shows underneath. Set `override_blink = "block"` on `happy` and `relaxed` to prevent auto-blink jitter.
@@ -66,27 +70,17 @@ Closed-mouth baked textures often bake dark shadows into oral pockets and leave 
 
 ## 6. Eye Sclera Leveling, Smooth Curtain Eyelids & Moving Double-Eyelid Creases
 
-For full implementation details, geometry/MToon invariants, and edge-case rules, see [references/eye-eyelid-polish.md](references/eye-eyelid-polish.md).
+Replace `BLENDER` in the commands below with the local Blender executable. For geometry and MToon details, see [references/eye-eyelid-polish.md](references/eye-eyelid-polish.md).
 
-1. **Pre-expression eye sclera leveling (`blender/fix_eye_sclera.py`)**:
-   - Inspect left/right 3/4 oblique views before authoring blink keys. If eye sclera sits recessed behind the curved iris (`head__tripo_part_9`/`37` vs `97`/`96`), level it forward (`0.6 mm` clearance behind the fitted iris plane with `+1.2 mm` local backface protection against iris center poke-through) and refresh `character_vrm_pre_expressions.blend`:
-     ```bash
-     /Applications/Blender.app/Contents/MacOS/Blender --background \
-       --python blender/fix_eye_sclera.py -- \
-       --blend projects/<id>/work/character_vrm_ready.blend \
-       --backup-blend projects/<id>/work/character_vrm_pre_eye_fix.blend \
-       --out-qa-before projects/<id>/work/qa_eye_before.png \
-       --out-qa-after projects/<id>/work/qa_eye_after.png
-     ```
-2. **Smooth quad curtain eyelids & moving creases (`blender/fix_eyelid_curtain.py`)**:
+1. **Check the visible sclera before authoring expressions.** Inspect neutral from both 45° views and run `blender/fix_eye_sclera.py --inspect-only` with a depth report. Confirm the surface that actually touches the iris. An automatic run that moves zero vertices while the visible step remains requires the manual fix in the [eye polish guide](references/eye-eyelid-polish.md#repair-manually-in-blender). Validate the iris seam from front and both sides, then check both near-profile head silhouettes for sclera patch protrusions before refreshing the pre-expression backup.
+2. **After authoring expressions with the command in §7**, inspect the blink. If the eyelids need polishing, run `blender/fix_eyelid_curtain.py` on the authored scene. For a repeat pass, add `--restore-backup` only after verifying the pre-eyelid backup belongs to this expression version.
    - Coarse Tripo upper-lid triangles warp painted double-eyelid creases into waves and smear baked open-eye rim shadow when closed, while static creases/3D crease fragments linger high near the eye socket at `blink = 0.50`.
    - Run `blender/fix_eyelid_curtain.py` (default `--crease-style moving_crease`; use `--crease-style clean` for minimal pure-skin closed lids) to sync `Mtoon1ShadeMultiplyTexture`, install `28×16` opaque smooth curtain eyelids (`head__eyelid_curtain_{l,r}`), softly erase static face creases (strictly gated above lower-eyelid/cheek blush and below eyebrows), park coarse 3D crease fragments, and build `28×4` smooth moving crease ribbons (`head__eyelid_crease_{l,r}`) with a gentle anti-"catfish-whisker" open-eye arch:
      ```bash
-     /Applications/Blender.app/Contents/MacOS/Blender --background \
+     BLENDER --background \
        --python blender/fix_eyelid_curtain.py -- \
        --blend projects/<id>/work/character_vrm_ready.blend \
        --backup-blend projects/<id>/work/character_vrm_pre_eyelid_fix.blend \
-       --restore-backup \
        --crease-style moving_crease \
        --out-vrm projects/<id>/exports/avatar_preview.vrm \
        --out-vrm-check-json projects/<id>/work/vrm_preview_check.json \
@@ -94,15 +88,19 @@ For full implementation details, geometry/MToon invariants, and edge-case rules,
        --out-qa-after projects/<id>/work/qa_eyelid_after.png
      ```
 
+3. **If QA finds a local eyelid defect**, use the [eyelid troubleshooting guide](references/eye-eyelid-polish.md#5-eyelid-troubleshooting) to diagnose contact, exposed marks or a hard edge. Compare the fix with the source preview through the blink before registration.
+
+4. For an authored model with closed-only liners, follow the [optional legacy migration appendix](references/eye-eyelid-polish.md#legacy-eyeliner-migration-optional-appendix).
+
 ## 7. Authoring, Binary Audit & Live Web Studio QA (`web/stage_vrm_pipeline.js`, `web/vrm_preview.js`)
 
-Run `blender/expressions_vrm.py` to generate the 13 VRM 1.0 preset binds (`aa`, `ih`, `ou`, `ee`, `oh`, `blink`, `blinkLeft`, `blinkRight`, `happy`, `relaxed`, `surprised`, `angry`, `sad`), export `exports/avatar_preview.vrm`, write `work/vrm_preview_check.json`, and render the 4×4 close-up sheet (`work/expressions_13_grid.png`):
+For first authoring, use the verified pre-expression scene. For a full rebuild, restore that baseline to the working copy first. Run `blender/expressions_vrm.py` to generate the 13 VRM 1.0 preset binds (`aa`, `ih`, `ou`, `ee`, `oh`, `blink`, `blinkLeft`, `blinkRight`, `happy`, `relaxed`, `surprised`, `angry`, `sad`), export `exports/avatar_preview.vrm`, write `work/vrm_preview_check.json`, and render the 4×4 close-up sheet (`work/expressions_13_grid.png`):
 
 ```bash
-cp projects/<id>/work/character_vrm_pre_expressions.blend projects/<id>/work/character_vrm_ready.blend && \
-/Applications/Blender.app/Contents/MacOS/Blender --background \
+BLENDER --background \
   --python blender/expressions_vrm.py -- \
   --blend projects/<id>/work/character_vrm_ready.blend \
+  --backup-blend projects/<id>/work/character_vrm_pre_expressions.blend \
   --out-vrm projects/<id>/exports/avatar_preview.vrm \
   --out-vrm-check-json projects/<id>/work/vrm_preview_check.json \
   --out-qa-image projects/<id>/work/expressions_13_grid.png
@@ -111,6 +109,7 @@ cp projects/<id>/work/character_vrm_pre_expressions.blend projects/<id>/work/cha
 After running `blender/fix_eyelid_curtain.py`, inspect `work/qa_eyelid_after.png` (6 panels), register `work_character_vrm_ready` and `export_avatar_preview`, and verify live in Web Studio Tab 6 (`http://127.0.0.1:8790/?project=<id>&tab=expressions`):
 - **`Basis` (`正面特写`)**: Gentle, broad, symmetric open-eye crease arch over iris (zero steep outer bend or drooping corner tail), zero faint remnant line above it, and **smooth cheek blush directly under both eyes** (zero sawtooth boundary).
 - **`blink = 0.50` (`正面特写`)**: Zero high-socket ghost crease; moving crease glides smoothly right above descending upper lashes.
-- **`blink = 1.00` (`正面特写` & `左 45°`)** and **`relaxed = 1.00`**: Flush closed lash lines, zero texture stretching, zero gray rim smear, zero eyeball/sclera poke-through.
+- **From half-blink to full closure (scrub through e.g. `0.50 / 0.75 / 0.90 / 1.00` from front and both 45° cameras)**: Eye corners remain covered by moving lids, with no flash of old liner or dark gaps.
+- **`blink = 1.00` (front, both 45° cameras and low angle)** and **`relaxed = 1.00`**: The original eye makeup retains its recognizable width, thickness profile and wing. The closed line sits flush with complete lid coverage, smooth curvature and zero skin or eyeball intersections.
 - **`happy = 1.00` (`正面特写`)**: Unbroken smiling `^ ^` lash arcs, matching upward moving creases, zero inner-corner dots.
 - **Vowels & Mouth (`微仰角检视` & `正面特写`)**: `aa = 1.00`, `oh = 1.00`, `ou = 1.00`, auto-blink, and vowel lip-sync loop (`A/I/U/E/O`) with luminous red-rose oral interior, zero white palate spots, intact expressions/springs/colliders, and zero console/HTTP errors.

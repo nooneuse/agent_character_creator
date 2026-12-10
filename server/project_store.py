@@ -329,8 +329,11 @@ class ProjectStore:
         status: str,
         output: Optional[Dict[str, Any]] = None,
         error: Optional[str] = None,
+        expected_revision: Optional[int] = None,
+        provider_task_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         data = self.get_project(project_id)
+        self._assert_revision(data, expected_revision)
         if job_id not in data["jobs"]:
             raise KeyError(f"Job {job_id!r} not found in project {project_id!r}")
         job = data["jobs"][job_id]
@@ -339,6 +342,8 @@ class ProjectStore:
             job["output"] = output
         if error is not None:
             job["error"] = error
+        if provider_task_id:
+            job["provider_task_id"] = provider_task_id
         job["updated_at"] = _now_iso()
         data["revision"] += 1
         data["updated_at"] = job["updated_at"]

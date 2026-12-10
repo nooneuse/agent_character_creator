@@ -95,6 +95,7 @@ export function createMaterialsController({
   const groupMatrix = document.getElementById("matGroupMatrix");
   const channelSelect = document.getElementById("matChannelSelect");
   const agentPanel = document.getElementById("matAgentPanel");
+  const agentUvProviderSelect = document.getElementById("matAgentUvProviderSelect");
   const apiPanel = document.getElementById("matApiPanel");
   const uploadPanel = document.getElementById("matUploadPanel");
 
@@ -162,14 +163,19 @@ export function createMaterialsController({
   }
 
   function syncChannelVisibility() {
-    const ch = channelSelect?.value || "agent_bundle";
-    agentPanel?.classList.toggle("hidden", ch !== "agent_bundle");
+    const ch = channelSelect.value;
+    const isAgent = ch === "agent_bundle";
+    const webUv = isAgent && agentUvProviderSelect.value.startsWith("tripo_web_");
+    agentPanel?.classList.toggle("hidden", !isAgent);
     apiPanel?.classList.toggle("hidden", ch !== "tripo_api");
-    uploadPanel?.classList.toggle("hidden", ch !== "manual_upload");
+    uploadPanel?.classList.toggle("hidden", ch !== "manual_upload" && !webUv);
+    if (webUv && uploadKindSelect) uploadKindSelect.value = "uv_glb";
+    renderStaleBanner();
   }
 
   function renderStaleBanner() {
     if (!staleBanner) return;
+    staleBanner.textContent = "贴图已更新。点击「一键组装并刷新 3D 预览」查看最新全彩模型。";
     staleBanner.classList.toggle("hidden", !stage4Textures?.preview_stale);
   }
 
@@ -446,6 +452,10 @@ export function createMaterialsController({
   }
 
   channelSelect?.addEventListener("change", syncChannelVisibility);
+  agentUvProviderSelect.addEventListener("change", () => {
+    agentBox?.classList.add("hidden");
+    syncChannelVisibility();
+  });
   groupSelect?.addEventListener("change", () => {
     if (uploadGroupSelect) uploadGroupSelect.value = groupSelect.value;
     renderGroupMatrix();
@@ -513,17 +523,20 @@ export function createMaterialsController({
   agentBundleBtn?.addEventListener("click", async () => {
     if (!projectId) return;
     agentBundleBtn.disabled = true;
+    agentUvProviderSelect.disabled = true;
+    if (copyAgentBtn) copyAgentBtn.disabled = true;
     if (agentOutput) agentOutput.textContent = "正在生成 Agent 贴图重绘任务包…";
     agentBox?.classList.remove("hidden");
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/textures/agent-bundle`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notes: agentNotesInput?.value || "" }),
+        body: JSON.stringify({ notes: agentNotesInput?.value || "", uv_provider: agentUvProviderSelect.value }),
       });
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       if (agentOutput) agentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
+      if (copyAgentBtn) copyAgentBtn.disabled = false;
       texStatus.textContent = "已生成 Agent 贴图任务包！完成后点「↻ 刷新状态」即可预览。";
       texStatus.className = "save-status ok";
     } catch (err) {
@@ -532,6 +545,7 @@ export function createMaterialsController({
       texStatus.className = "save-status err";
     } finally {
       agentBundleBtn.disabled = false;
+      agentUvProviderSelect.disabled = false;
     }
   });
 

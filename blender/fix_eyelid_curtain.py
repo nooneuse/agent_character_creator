@@ -34,13 +34,21 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
-from expressions_vrm import EXPRESSION_PRESETS, _inspect_vrm_binary  # noqa: E402
+from qa_render import render_qa_frames
+from expressions_vrm import (  # noqa: E402
+    CLOSED_EYELINER_THICKNESS,
+    EXPRESSION_PRESETS,
+    UPPER_EYELINER_SIDE,
+    _classify_head_meshes,
+    _inspect_vrm_binary,
+)
 
 
 CURTAIN_OBJS = ("head__eyelid_curtain_l", "head__eyelid_curtain_r")
 CURTAIN_MAT_NAME = "eyelid_curtain_mtoon"
 CURTAIN_IMG_NAME = "eyelid_curtain_skin_tex"
 CREASE_OBJS = ("head__eyelid_crease_l", "head__eyelid_crease_r")
+LEGACY_LASH_OBJS = ("head__closed_lash_l", "head__closed_lash_r")
 CREASE_MAT_NAME = "eyelid_crease_mtoon"
 CREASE_IMG_NAME = "eyelid_crease_tex"
 CLEAN_SKIN_IMG_NAME = "Face skin eyelid clean canvas"
@@ -98,8 +106,7 @@ def _find_head_skin_mesh() -> bpy.types.Object:
     return cands[0][1]
 
 
-def _remove_existing_curtains(arm: bpy.types.Object) -> None:
-    target_names = CURTAIN_OBJS + CREASE_OBJS
+def _remove_eye_addons(arm: bpy.types.Object, target_names: tuple[str, ...]) -> None:
     if hasattr(arm.data, "vrm_addon_extension"):
         vrm1 = arm.data.vrm_addon_extension.vrm1
         preset = vrm1.expressions.preset
@@ -267,21 +274,21 @@ def _sample_upper_lid_skin_rgb(
     return float(med[0]), float(med[1]), float(med[2])
 
 
-def _find_open_eye_meshes() -> Dict[str, bpy.types.Object]:
+def _find_open_eye_meshes(protected: set[bpy.types.Object]) -> Dict[str, bpy.types.Object]:
     """Locate left (+X) and right (-X) open sclera/lash meshes (`head__tripo_part_9` / `37`)."""
     out: Dict[str, bpy.types.Object] = {}
     for side, name in (("left", "head__tripo_part_9"), ("right", "head__tripo_part_37")):
         obj = bpy.data.objects.get(name)
-        if obj is not None and obj.type == "MESH" and obj.data.shape_keys:
+        if obj is not None and obj not in protected and obj.type == "MESH" and obj.data.shape_keys:
             out[side] = obj
     if len(out) == 2:
         return out
 
     for obj in bpy.data.objects:
-        if obj.type != "MESH" or not obj.data.shape_keys:
+        if obj.type != "MESH" or obj in protected or not obj.data.shape_keys:
             continue
         in_head = any(c.name == "Tex_head" for c in obj.users_collection) or obj.get("acc_texture_group") == "head"
-        if not in_head or obj.name in CURTAIN_OBJS or "closed_lash" in obj.name:
+        if not in_head or obj.name in CURTAIN_OBJS + CREASE_OBJS + LEGACY_LASH_OBJS:
             continue
         sks = {k.name for k in obj.data.shape_keys.key_blocks}
         if "blink" not in sks:
@@ -813,6 +820,7 @@ def _find_upper_crease_meshes(
     eye_l: Tuple[float, float, float, float, float, float],
     eye_r: Tuple[float, float, float, float, float, float],
     z_brow_min: float,
+    protected: set[bpy.types.Object],
 ) -> Dict[str, List[bpy.types.Object]]:
     """Locate independent 3D upper-eyelid contour/crease meshes on left (+X) and right (-X)."""
     out: Dict[str, List[bpy.types.Object]] = {"left": [], "right": []}
@@ -831,17 +839,17 @@ def _find_upper_crease_meshes(
 
     for name in KNOWN_UPPER_CREASE_OBJS:
         obj = bpy.data.objects.get(name)
-        if obj is not None and obj.type == "MESH" and obj.data.vertices:
+        if obj is not None and obj not in protected and obj.type == "MESH" and obj.data.vertices:
             _add_obj(obj)
 
-    open_eye_objs = set(_find_open_eye_meshes().values())
+    open_eye_objs = set(_find_open_eye_meshes(protected).values())
     z_band_lo = min(eye_l[2], eye_r[2]) - 0.008
     z_band_hi = max(eye_l[3], eye_r[3]) + 0.008
     ex_min = min(eye_l[0], eye_r[0]) - 0.005
     ex_max = max(eye_l[1], eye_r[1]) + 0.012
 
     for obj in bpy.data.objects:
-        if obj.type != "MESH" or obj.name in seen or obj == skin_obj or obj in open_eye_objs:
+        if obj.type != "MESH" or obj.name in seen or obj == skin_obj or obj in open_eye_objs or obj in protected:
             continue
         if obj.name in CURTAIN_OBJS or "closed_lash" in obj.name:
             continue
@@ -970,6 +978,217 @@ def _build_skin_bvh(skin_obj: bpy.types.Object, sk_name: Optional[str] = None) -
     verts_w = [mw @ (kb.data[i].co if kb is not None else v.co) for i, v in enumerate(skin_obj.data.vertices)]
     polys = [tuple(p.vertices) for p in skin_obj.data.polygons]
     return BVHTree.FromPolygons(verts_w, polys)
+
+
+def _world_key_points(obj: bpy.types.Object, name: str) -> list[Vector]:
+    return [obj.matrix_world @ point.co for point in obj.data.shape_keys.key_blocks[name].data]
+
+
+def _resolve_eyeliner(
+    skin: bpy.types.Object, side: str, explicit: Optional[str], fallback: list[bpy.types.Object],
+) -> list[bpy.types.Object]:
+    """Use authored upper-liner roles or a verified mesh selected by the artist."""
+    flag = "left" if side == "l" else "right"
+    required = CLOSED_KEYS_LEFT if side == "l" else CLOSED_KEYS_RIGHT
+    candidates = (
+        [bpy.data.objects.get(explicit)]
+        if explicit
+        else [obj for obj in bpy.data.objects if obj.get(UPPER_EYELINER_SIDE) == side]
+    )
+    if not candidates:
+        compatible = [
+            obj for obj in fallback if obj.data.shape_keys and not obj.hide_render
+            and obj.name not in LEGACY_LASH_OBJS + CURTAIN_OBJS + CREASE_OBJS
+            and set(required).issubset(obj.data.shape_keys.key_blocks.keys())
+        ]
+        if len(compatible) == 1:
+            candidates = compatible
+            print(f"Using {candidates[0].name} as the {flag} upper eyeliner based on its eye position.")
+        else:
+            print(f"Warning: cannot identify the {flag} upper eyeliner. Sclera tucking is skipped on this "
+                  f"side. Inspect closure or pass --eyeliner-{flag} MESH.", file=sys.stderr)
+    for obj in candidates:
+        if (
+            obj is None
+            or obj == skin
+            or obj.name in LEGACY_LASH_OBJS + CURTAIN_OBJS + CREASE_OBJS
+            or obj.type != "MESH"
+            or not obj.data.polygons
+            or not obj.data.shape_keys
+            or not set(required).issubset(obj.data.shape_keys.key_blocks.keys())
+        ):
+            raise ValueError(f"Select a {flag} upper eyeliner with all closing keys via --eyeliner-{flag}.")
+        xs = [p.x for p in _world_key_points(obj, "Basis")]
+        if (max(xs) + min(xs)) * (1 if side == "l" else -1) <= 0:
+            raise ValueError(f"{obj.name} is on the opposite side from --eyeliner-{flag}.")
+    def width(obj: bpy.types.Object) -> float:
+        xs = [p.x for p in _world_key_points(obj, "Basis")]
+        return max(xs) - min(xs)
+    return sorted(candidates, key=width, reverse=True)
+
+
+def _subdivide_eyeliner(obj: bpy.types.Object) -> None:
+    """Subdivide in place so all keys, weights and UVs interpolate with the original surface."""
+    # The fitted rim is sampled in 61 columns. Dense strips already resolve that curve.
+    face_count = len(obj.data.polygons)
+    if face_count >= 128:
+        return
+    cuts = 2 if face_count < 32 else 1
+    context = bpy.context
+    active = context.view_layer.objects.active
+    selected = list(context.selected_objects)
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    context.view_layer.objects.active = obj
+    try:
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.mesh.subdivide(number_cuts=cuts, smoothness=0.0)
+    finally:
+        if obj.mode == "EDIT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        obj.select_set(False)
+        for other in selected:
+            other.select_set(True)
+        context.view_layer.objects.active = active
+
+
+def _eyeliner_open_profile(obj: bpy.types.Object, points: list[Vector]) -> tuple[np.ndarray, np.ndarray]:
+    """Smooth the open upper envelope, leaving the wing and thickness in the local residual."""
+    cols = np.linspace(min(p.x for p in points), max(p.x for p in points), 61)
+    envelope = np.full(len(cols), np.nan)
+    for i, x in enumerate(cols):
+        hits = []
+        for edge in obj.data.edges:
+            a, b = (points[j] for j in edge.vertices)
+            if a.x != b.x and min(a.x, b.x) <= x <= max(a.x, b.x):
+                hits.append(a.z + (b.z - a.z) * (x - a.x) / (b.x - a.x))
+        if hits:
+            envelope[i] = max(hits)
+    valid = np.isfinite(envelope)
+    if valid.sum() < 4:
+        raise ValueError(f"Cannot measure the open eyeliner profile of {obj.name}.")
+    profile = np.interp(cols, cols[valid], envelope[valid])
+    for _ in range(6):
+        profile[1:-1] = 0.25 * profile[:-2] + 0.5 * profile[1:-1] + 0.25 * profile[2:]
+    return cols, profile
+
+
+def _migrate_legacy_liner(
+    arm: bpy.types.Object,
+    skin: bpy.types.Object,
+    original: bpy.types.Object,
+    legacy: bpy.types.Object,
+    upper: bpy.types.Object,
+    side: str,
+) -> None:
+    """Restore the original liner through its own keys, using the old rim only for alignment."""
+    basis = _world_key_points(original, "Basis")
+    columns, profile = _eyeliner_open_profile(original, basis)
+    span = float(columns[-1] - columns[0])
+    legacy_points = _world_key_points(legacy, "blink")
+    legacy_span = max(p.x for p in legacy_points) - min(p.x for p in legacy_points)
+    if span < 0.75 * legacy_span:
+        raise ValueError(f"{original.name} is narrower than the old closing line. Verify the original eyeliner.")
+    profile -= 0.036 * span
+
+    # Keep the open outline and UVs exactly as subdivided. Use the normalized
+    # closed span only when needed to seat the very ends inside existing lids.
+    _subdivide_eyeliner(original)
+    basis = _world_key_points(original, "Basis")
+    source = _build_skin_bvh(original)
+    lo, hi = columns[0], columns[-1]
+    lid_basis = _world_key_points(upper, "Basis")[:N_U + 1]
+    lo = max(lo, min(p.x for p in lid_basis) + span * 0.004)
+    hi = min(hi, max(p.x for p in lid_basis) - span * 0.012)
+    if hi - lo < span * 0.82:
+        raise ValueError(f"{original.name} does not align with the existing eye opening. Fit it by hand.")
+
+    sign = 1.0 if side == "l" else -1.0
+    inv = original.matrix_world.inverted()
+    keys = CLOSED_KEYS_LEFT if side == "l" else CLOSED_KEYS_RIGHT
+    lower = bpy.data.objects.get(f"head__eyelid_curtain_lower_{side}")
+    crease = bpy.data.objects.get(f"head__eyelid_crease_{side}")
+    ray_direction = Vector((0.0, 1.0, 0.0))
+    ray_start = min(p.y for p in basis) - 2.0 * span
+
+    def hit_depth(tree: BVHTree, x: float, z: float) -> Optional[float]:
+        loc, _, _, _ = tree.ray_cast((x, ray_start, z), ray_direction)
+        return loc.y if loc is not None else None
+
+    for key in keys:
+        row = sorted(_world_key_points(upper, key)[:N_U + 1], key=lambda p: p.x)
+        xs = np.array([p.x for p in row])
+        ys = np.array([p.y for p in row])
+        seam = np.array([p.z for p in row]) + span * 0.009
+        # A shallow closed arc, still anchored to the nose and temple. Taper
+        # the correction before the ends so the original lid overlap remains.
+        u = np.clip((xs - lo) / (hi - lo), 0.0, 1.0)
+        u = u if sign > 0 else 1.0 - u
+        inner_x = lo if sign > 0 else hi
+        outer_x = inner_x + sign * 0.84 * (hi - lo)
+        inner = np.interp(inner_x, xs, seam)
+        outer = np.interp(outer_x, xs, seam) - 0.013 * span
+        t = np.minimum(1.0, u / 0.90)
+        curve = (1.0 - t) * inner + t * outer - 0.083 * span * 4.0 * t * (1.0 - t)
+        ease = np.array([_smoothstep((v - 0.012) / 0.12) * _smoothstep((0.97 - v) / 0.17) for v in u])
+        shift = np.clip(curve - seam, -0.036 * span, 0.10 * span) * ease
+        if key == "happy":
+            shift[:] = 0.0
+
+        contact_surfaces = [_build_skin_bvh(skin, key)]
+        for obj, upper_lid in ((upper, True), (lower, False), (crease, False)):
+            if obj is None:
+                continue
+            layer = obj.data.shape_keys.key_blocks.get(key) if obj.data.shape_keys else None
+            if layer is None:
+                continue
+            transform = obj.matrix_world.inverted()
+            points = _world_key_points(obj, key)
+            z_bottom, z_top = min(p.z for p in points), max(p.z for p in points)
+            height = max(z_top - z_bottom, 1e-6)
+            grid_rows = len(points) // (N_U + 1)
+            for i, (vert, p) in enumerate(zip(layer.data, points)):
+                if obj == crease:
+                    weight = 1.0
+                elif grid_rows * (N_U + 1) == len(points) and grid_rows > 1:
+                    v = (i // (N_U + 1)) / (grid_rows - 1)
+                    weight = 1.0 - _smoothstep(v / 0.74) if upper_lid else _smoothstep(v / 0.81)
+                else:
+                    z_weight = _smoothstep((p.z - z_bottom) / height)
+                    weight = 1.0 - z_weight if upper_lid else z_weight
+                p.z += weight * float(np.interp(p.x, xs, shift))
+                if obj == crease:
+                    u = np.clip((p.x - lo) / (hi - lo), 0.0, 1.0)
+                    p.z += 0.0095 * span * math.sin(math.pi * u)
+                    y = hit_depth(contact_surfaces[-1], p.x, p.z)
+                    if y is not None and abs(y - p.y) < span * 0.035:
+                        p.y = y - min(0.00018, span * 0.0032)
+                vert.co = transform @ p
+            obj.data.update()
+            if obj != crease:
+                contact_surfaces.append(_build_skin_bvh(obj, key))
+
+        for vert, point in zip(original.data.shape_keys.key_blocks[key].data, basis):
+            t_point = (point.x - columns[0]) / span
+            x = float(lo + (hi - lo) * t_point)
+            local_z = float(np.clip(
+                point.z - np.interp(point.x, columns, profile), -0.162 * span, 0.144 * span
+            ))
+            taper = 0.55 + 0.45 * math.sin(math.pi * max(0.0, min(1.0, t_point))) ** 0.45
+            thickness = 0.36 if key == "happy" else CLOSED_EYELINER_THICKNESS
+            rim = float(np.interp(x, xs, seam + shift))
+            offset = 0.0093 * span if key == "happy" else 0.0009 * span
+            z = rim + offset + local_z * thickness * taper
+            depths = [y for tree in contact_surfaces if (y := hit_depth(tree, x, z)) is not None]
+            y = min(depths) if depths else float(np.interp(x, xs, ys))
+            original_y = hit_depth(source, point.x, point.z)
+            shell = min(max(point.y - original_y, 0.0), span * 0.065) if original_y is not None else 0.0
+            clearance = min(span * 0.0053, 0.00040)
+            vert.co = inv @ Vector((x, y - clearance + shell * 0.045, z))
+
+    original.data.update()
+    _bind_mesh_keys_to_vrm1(arm, original, keys)
 
 
 def _compute_side_grid_params(
@@ -1335,16 +1554,11 @@ def _set_expression_pose(sk_name: Optional[str], value: float) -> None:
                 kb.value = value
 
 
-def _render_eyelid_qa_sheet(skin_obj: bpy.types.Object, out_path: str) -> None:
+def _render_eyelid_qa_sheet(
+    skin_obj: bpy.types.Object, out_path: str, eyeliners: list[bpy.types.Object], render_engine: str = "auto",
+) -> None:
     """Render 6-panel close-up QA grid: Basis, Blink 0.5, Blink 1.0, Blink 3/4, Happy, Relaxed."""
     scene = bpy.context.scene
-    for eng in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE", "CYCLES"):
-        try:
-            scene.render.engine = eng
-            break
-        except Exception:
-            continue
-
     orig_cam = scene.camera
     orig_res = (scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage)
     orig_vt = scene.view_settings.view_transform
@@ -1376,13 +1590,16 @@ def _render_eyelid_qa_sheet(skin_obj: bpy.types.Object, out_path: str) -> None:
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
 
-    eye_l = _extract_eye_bounds_from_blink(skin_obj, 1.0)
-    eye_r = _extract_eye_bounds_from_blink(skin_obj, -1.0)
-    target = Vector((
-        0.0,
-        0.5 * (eye_l[4] + eye_l[5]),
-        0.5 * (eye_l[2] + eye_l[3]) - 0.002,
-    ))
+    if eyeliners:
+        points = [p for obj in eyeliners for p in _world_key_points(obj, "Basis")]
+        target = Vector((
+            0.5 * (min(p.x for p in points) + max(p.x for p in points)) if len(eyeliners) > 1 else 0.0,
+            0.5 * (min(p.y for p in points) + max(p.y for p in points)),
+            0.5 * (min(p.z for p in points) + max(p.z for p in points)) - 0.004,
+        ))
+    else:
+        eye_l = _extract_eye_bounds_from_blink(skin_obj, 1.0)
+        target = Vector((0.0, 0.5 * (eye_l[4] + eye_l[5]), 0.5 * (eye_l[2] + eye_l[3]) - 0.002))
     front_cam = Vector((0.0, target.y - 0.255, target.z + 0.004))
     oblique_cam = Vector((0.125, target.y - 0.215, target.z + 0.006))
 
@@ -1398,18 +1615,20 @@ def _render_eyelid_qa_sheet(skin_obj: bpy.types.Object, out_path: str) -> None:
     out_dir = os.path.dirname(os.path.abspath(out_path))
     os.makedirs(out_dir, exist_ok=True)
     tiles: List[np.ndarray] = []
-    tmp_files: List[str] = []
+    tmp_files = set()
 
-    try:
+    def frame_paths():
         for label, sk_name, val, cam_pos in panels:
             _set_expression_pose(sk_name, val)
             bpy.context.view_layer.update()
             cam_obj.location = cam_pos
             cam_obj.rotation_euler = (target - cam_pos).normalized().to_track_quat("-Z", "Y").to_euler()
             tmp_p = os.path.join(out_dir, f"_tmp_eyelid_{label}.png")
-            tmp_files.append(tmp_p)
-            scene.render.filepath = tmp_p
-            bpy.ops.render.render(write_still=True)
+            tmp_files.add(tmp_p)
+            yield tmp_p
+
+    try:
+        for tmp_p in render_qa_frames(scene, frame_paths, render_engine):
             img = bpy.data.images.load(tmp_p, check_existing=False)
             img.colorspace_settings.name = "Non-Color"
             arr = np.array(img.pixels[:], dtype=np.float32).reshape((th, tw, 4))[::-1, :, :]
@@ -1451,50 +1670,23 @@ def _render_eyelid_qa_sheet(skin_obj: bpy.types.Object, out_path: str) -> None:
         scene.view_settings.view_transform = orig_vt
 
 
-def main() -> None:
-    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]
-    parser = argparse.ArgumentParser(description="Install smooth quad curtain eyelids (Scheme A)")
-    parser.add_argument("--blend", required=True)
-    parser.add_argument("--backup-blend", default="")
-    parser.add_argument("--restore-backup", action="store_true")
-    parser.add_argument(
-        "--crease-style",
-        choices=("moving_crease", "clean", "soft_crease"),
-        default="moving_crease",
-    )
-    parser.add_argument("--out-vrm", default="")
-    parser.add_argument("--out-vrm-check-json", default="")
-    parser.add_argument("--out-qa-before", default="")
-    parser.add_argument("--out-qa-after", default="")
-    args = parser.parse_args(argv)
-
-    blend_abs = os.path.abspath(args.blend)
-    if args.backup_blend:
-        bkp_abs = os.path.abspath(args.backup_blend)
-        if not os.path.exists(bkp_abs):
-            os.makedirs(os.path.dirname(bkp_abs), exist_ok=True)
-            shutil.copy2(blend_abs, bkp_abs)
-            print(f"Created pre-eyelid-fix backup -> {bkp_abs}")
-        elif args.restore_backup:
-            shutil.copy2(bkp_abs, blend_abs)
-            print(f"Restored pre-eyelid-fix backup -> {blend_abs}")
-
-    bpy.ops.wm.open_mainfile(filepath=blend_abs)
-    arm = _find_armature()
-    skin_obj = _find_head_skin_mesh()
-    _remove_existing_curtains(arm)
-
-    if args.out_qa_before:
-        _render_eyelid_qa_sheet(skin_obj, os.path.abspath(args.out_qa_before))
-
+def _install_curtains(
+    arm: bpy.types.Object,
+    skin_obj: bpy.types.Object,
+    eyeliners: dict[str, list[bpy.types.Object]],
+    crease_style: str,
+) -> None:
+    protected = {obj for group in eyeliners.values() for obj in group}
+    protected.update(obj for obj in bpy.data.objects if obj.get(UPPER_EYELINER_SIDE) in ("l", "r"))
+    _remove_eye_addons(arm, CURTAIN_OBJS + CREASE_OBJS)
     shade_synced = _sync_skin_shade_texture(skin_obj)
     eye_l = _extract_eye_bounds_from_blink(skin_obj, 1.0)
     eye_r = _extract_eye_bounds_from_blink(skin_obj, -1.0)
     z_brow_min = _find_eyebrow_min_z(skin_obj, max(eye_l[3], eye_r[3]))
     skin_rgb = _sample_upper_lid_skin_rgb(skin_obj, eye_l, eye_r)
 
-    lash_l = bpy.data.objects.get("head__closed_lash_l")
-    lash_r = bpy.data.objects.get("head__closed_lash_r")
+    lash_l = next(iter(eyeliners["l"]), None)
+    lash_r = next(iter(eyeliners["r"]), None)
     ref_obj = lash_l or skin_obj
     ref_cols = [c for c in ref_obj.users_collection if c != bpy.context.scene.collection]
     if not ref_cols:
@@ -1503,19 +1695,19 @@ def main() -> None:
             ref_cols = [tex_head]
 
     xs_l, yu_l, zu_l, ztop_l = _compute_side_grid_params(
-        "left", 1.0, skin_obj, lash_l, eye_l, z_brow_min, crease_style=args.crease_style
+        "left", 1.0, skin_obj, lash_l, eye_l, z_brow_min, crease_style=crease_style
     )
     xs_r, yu_r, zu_r, ztop_r = _compute_side_grid_params(
-        "right", -1.0, skin_obj, lash_r, eye_r, z_brow_min, crease_style=args.crease_style
+        "right", -1.0, skin_obj, lash_r, eye_r, z_brow_min, crease_style=crease_style
     )
 
     erased_px = 0
-    if args.crease_style == "moving_crease":
+    if crease_style == "moving_crease":
         erased_px = _erase_static_skin_crease_texture(
             skin_obj, eye_l, eye_r, xs_l, zu_l, xs_r, zu_r, z_brow_min, skin_rgb
         )
 
-    curtain_mat = _build_curtain_material(skin_obj, skin_rgb, crease_style=args.crease_style)
+    curtain_mat = _build_curtain_material(skin_obj, skin_rgb, crease_style=crease_style)
 
     bvh_basis = _build_skin_bvh(skin_obj, None)
     calmed_count = _calm_skin_upper_eyelids(
@@ -1532,15 +1724,15 @@ def main() -> None:
 
     left_obj = _build_side_curtain_mesh(
         "left", 1.0, arm, skin_obj, lash_l, curtain_mat,
-        xs_l, yu_l, zu_l, ztop_l, bvh_basis, bvh_closed, ref_cols, crease_style=args.crease_style,
+        xs_l, yu_l, zu_l, ztop_l, bvh_basis, bvh_closed, ref_cols, crease_style=crease_style,
     )
     right_obj = _build_side_curtain_mesh(
         "right", -1.0, arm, skin_obj, lash_r, curtain_mat,
-        xs_r, yu_r, zu_r, ztop_r, bvh_basis, bvh_closed, ref_cols, crease_style=args.crease_style,
+        xs_r, yu_r, zu_r, ztop_r, bvh_basis, bvh_closed, ref_cols, crease_style=crease_style,
     )
 
-    crease_meshes = _find_upper_crease_meshes(skin_obj, eye_l, eye_r, z_brow_min)
-    if args.crease_style == "moving_crease":
+    crease_meshes = _find_upper_crease_meshes(skin_obj, eye_l, eye_r, z_brow_min, protected)
+    if crease_style == "moving_crease":
         tucked_crease = _park_upper_crease_meshes_permanently(crease_meshes)
         crease_mat = _build_crease_material(skin_obj, skin_rgb)
         _build_side_crease_ribbon(
@@ -1554,19 +1746,111 @@ def main() -> None:
     else:
         tucked_crease = _tuck_upper_crease_meshes(arm, crease_meshes, lash_l, lash_r, skin_obj, xs_l, xs_r)
 
-    tucked_count = _tuck_open_eye_meshes_behind_curtain(_find_open_eye_meshes())
+    # Only tuck secondary eye geometry when the primary liner is identified.
+    open_eyes = _find_open_eye_meshes(protected)
+    tucked_count = _tuck_open_eye_meshes_behind_curtain({
+        side_name: obj for side_name, obj in open_eyes.items() if eyeliners[side_name[0]]
+    })
     _bind_curtains_to_vrm1(arm, left_obj, right_obj)
-    _reset_all_shape_keys()
-
-    bpy.ops.wm.save_as_mainfile(filepath=blend_abs)
     print(
-        f"Installed curtain eyelids ({args.crease_style}): skin_rgb=({skin_rgb[0]:.3f},{skin_rgb[1]:.3f},{skin_rgb[2]:.3f}) "
+        f"Installed curtain eyelids ({crease_style}): skin_rgb={skin_rgb} "
         f"shade_synced={shade_synced} erased_px={erased_px} calmed_skin_verts={calmed_count} "
-        f"tucked_open_eye={tucked_count} tucked_crease_objs={tucked_crease} -> {blend_abs}"
+        f"tucked_open_eye={tucked_count} tucked_crease_objs={tucked_crease}"
     )
 
+
+def main() -> None:
+    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]
+    parser = argparse.ArgumentParser(description="Install smooth quad curtain eyelids (Scheme A)")
+    parser.add_argument("--blend", required=True)
+    parser.add_argument("--backup-blend", default="")
+    parser.add_argument("--restore-backup", action="store_true")
+    parser.add_argument(
+        "--crease-style",
+        choices=("moving_crease", "clean", "soft_crease"),
+        default="moving_crease",
+    )
+    parser.add_argument("--eyeliner-left", help="Verified original upper eyeliner mesh on the character's left")
+    parser.add_argument("--eyeliner-right", help="Verified original upper eyeliner mesh on the character's right")
+    parser.add_argument(
+        "--migrate-legacy-eyeliner", action="store_true",
+        help="Replace old closed-only liners without rebuilding a scene that already uses continuous eyeliner",
+    )
+    parser.add_argument("--out-vrm", default="")
+    parser.add_argument("--out-vrm-check-json", default="")
+    parser.add_argument("--render-engine", choices=("auto", "eevee", "cycles"), default="auto")
+    parser.add_argument("--out-qa-before", default="")
+    parser.add_argument("--out-qa-after", default="")
+    args = parser.parse_args(argv)
+
+    blend_abs = os.path.realpath(args.blend)
+    backup = os.path.realpath(args.backup_blend) if args.backup_blend else None
+    if backup == blend_abs:
+        parser.error("--backup-blend must differ from --blend")
+    source = backup if args.restore_backup and backup and os.path.isfile(backup) else blend_abs
+    bpy.ops.wm.open_mainfile(filepath=source)
+    arm = _find_armature()
+    skin_obj = _find_head_skin_mesh()
+    legacy = {
+        side: obj for side, name in zip(("l", "r"), LEGACY_LASH_OBJS)
+        if (obj := bpy.data.objects.get(name)) is not None
+    }
+    if args.migrate_legacy_eyeliner and not legacy:
+        print("No old closed-only eyeliner meshes found. The working file was left intact.")
+        return
+    if legacy and not args.migrate_legacy_eyeliner:
+        raise ValueError(
+            "Found old closed-only liners. Inspect the current poses and use "
+            "--migrate-legacy-eyeliner on a working copy when the existing lid coverage is sound."
+        )
+    explicit = {"l": args.eyeliner_left, "r": args.eyeliner_right}
+    tagged = {obj.get(UPPER_EYELINER_SIDE) for obj in bpy.data.objects}
+    buckets = {}
+    if not legacy and any(not explicit[side] and side not in tagged for side in explicit):
+        if any(obj.type == "MESH" and obj.get("acc_texture_group") == "head" for obj in bpy.data.objects):
+            buckets = _classify_head_meshes()
+    eyeliners = {
+        side: _resolve_eyeliner(skin_obj, side, name, buckets.get(f"upper_lash_{side}", []))
+        for side, name in explicit.items()
+    }
+    for side in legacy:
+        if len(eyeliners[side]) != 1:
+            flag = "left" if side == "l" else "right"
+            raise ValueError(f"Legacy closed liner found. Pass --eyeliner-{flag} with the verified original mesh.")
+    upper = {side: bpy.data.objects.get(name) for side, name in zip(("l", "r"), CURTAIN_OBJS)}
+    for side in legacy:
+        obj = upper[side]
+        required = CLOSED_KEYS_LEFT if side == "l" else CLOSED_KEYS_RIGHT
+        if obj is None or obj.type != "MESH" or not obj.data.shape_keys or not set(required).issubset(obj.data.shape_keys.key_blocks.keys()):
+            raise ValueError(f"Side {side} needs an intact keyed eyelid before automatic liner migration.")
+
+    refs = [group[0] for group in eyeliners.values() if group]
+    if args.out_qa_before:
+        _render_eyelid_qa_sheet(skin_obj, os.path.abspath(args.out_qa_before), refs, args.render_engine)
+
+    for side, objects in eyeliners.items():
+        for obj in objects:
+            obj[UPPER_EYELINER_SIDE] = side
+    for side, overlay in legacy.items():
+        _migrate_legacy_liner(arm, skin_obj, eyeliners[side][0], overlay, upper[side], side)
+    if legacy:
+        _remove_eye_addons(arm, tuple(obj.name for obj in legacy.values()))
+    if not legacy:
+        _install_curtains(arm, skin_obj, eyeliners, args.crease_style)
+    else:
+        print("Original liners used in draft:", {side: eyeliners[side][0].name for side in legacy})
+        print("Draft migration. Inspect lid coverage, liner contact and intermediate blinks before registration.")
+
+    _reset_all_shape_keys()
+
+    if backup and not os.path.exists(backup):
+        os.makedirs(os.path.dirname(backup), exist_ok=True)
+        shutil.copy2(blend_abs, backup)
+        print(f"Created pre-eyelid-fix backup -> {backup}")
+    bpy.ops.wm.save_as_mainfile(filepath=blend_abs)
+
     if args.out_qa_after:
-        _render_eyelid_qa_sheet(skin_obj, os.path.abspath(args.out_qa_after))
+        _render_eyelid_qa_sheet(skin_obj, os.path.abspath(args.out_qa_after), refs, args.render_engine)
 
     if args.out_vrm:
         vrm_abs = os.path.abspath(args.out_vrm)
@@ -1578,6 +1862,8 @@ def main() -> None:
             armature_object_name=arm.name,
             ignore_warning=True,
         )
+        if res != {"FINISHED"}:
+            raise RuntimeError(f"VRM export failed: {res}")
         print(f"Exported VRM 1.0 -> {vrm_abs} (result={res})")
         if args.out_vrm_check_json:
             vrm_check = _inspect_vrm_binary(vrm_abs)
