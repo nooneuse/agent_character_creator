@@ -7,7 +7,7 @@
 ## 核心特性
 
 - **七标签页 Web Studio 工作流**：浏览器内贯通 `1. 参考图`、`2. 选模与API`、`3. 分件分组`、`4. 贴图与比例`、`5. 绑骨物理`、`6. 表情制作`、`7. 验收发布`，支持直接新建项目、本地资产上传、分步 Agent 一键复制规范与可视化进度追踪。
-- **统一设置中心与多通道生图 / 建模 API**：顶部右上角「设置」弹窗管理 `Gemini`（生图/修图）、`Tripo 国内站` / `Tripo 国际站`（生图与 3D 多视图建模）与 `TokenHub` 密钥文件路径或环境变量（持久化至已忽略的 `local/config.json`，后端不回传明文密钥）；各阶段支持在官方 API、网页端 4 选 1 省积分模式与本地手动上传间自由混搭，默认沿用 `confirmed=false` Dry-Run 预检与 `revision` 乐观锁。
+- **统一设置中心与多通道生图 / 建模 API**：顶部右上角「设置」弹窗管理 `OpenAI GPT Image` 与 `Gemini`（生图/修图）、`Tripo 国内站` / `Tripo 国际站`（生图与 3D 多视图建模）与 `TokenHub` 密钥文件路径或环境变量（持久化至已忽略的 `local/config.json`，后端不回传明文密钥）；各阶段支持在官方 API、网页端 4 选 1 省积分模式与本地手动上传间自由混搭，默认沿用 `confirmed=false` Dry-Run 预检与 `revision` 乐观锁。
 - **三维度解耦分组、材质混搭与无损热更新**：第 3 页支持 **5 纹理组 × 9 材质组 × 5 物理组** 解耦划分（不增加 Smart UV / 4K 重贴图积分，上下半身分别细分为 `衣着` / `饰品` / `皮肤`）；第 4 页支持 `MToon × glTF PBR` 分组混搭与 12 轴头身比例微调；第 4/7 页支持 **`blender/reapply_materials.py` 一键无损材质热更新**，改材质混搭后直接写回已绑骨/已做表情的 VRM 并自动恢复原版 4K PBR 贴图，**免重做第 5~6 步**。
 - **VRM 1.0 绑骨物理、VRMA 动作与表情精修**：第 5~6 页支持独立触发绑骨权重与 SpringBone 配置、上传 `.vrma` 外部动作文件、开启透视级 **「显示物理骨架与碰撞体」** 叠加层、多角度面部特写镜头（`head` / `head_up` / `head_left` / `head_right`）以及 `blender/fix_eye_sclera.py` + `blender/fix_eyelid_curtain.py`（3/4 凹陷眼白平滑、`28×16` 不透明眼皮帘、`28×4` 随动双眼皮褶皱与 `happy` 内眼角收口精修）；第 7 页支持完整 VRM 1.0 Meta 授权（含 `otherLicenseUrl` 与 `thirdPartyLicenses`）正式导出与自检。
 - **七阶段模块化 Agent Skills**：`.agents/skills/` 完整沉淀正交参考图、多视角 3D 候选、分件双分组、Smart UV + 4K MToon×PBR 贴图组装、VRM 1.0 绑骨与 SpringBone、13 表情 Shape Keys + 眼睑精修以及正式打包发布全流程。
@@ -33,6 +33,7 @@ agent_character_creator/
 
 ```bash
 export GEMINI_API_KEY="your_gemini_key"       # 可选：Gemini 生图/修图 API Key
+export OPENAI_API_KEY="your_openai_key"       # 可选：GPT Image 生图/修图 API Key
 export TOKENHUB_API_KEY="your_tokenhub_key"   # 可选：腾讯云 TokenHub API Key
 export TRIPO_API_KEY="your_tripo_key"         # 可选：Tripo v3 API Key（或使用 *_KEY_FILE 指定路径）
 

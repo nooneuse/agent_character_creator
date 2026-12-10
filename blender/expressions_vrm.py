@@ -46,6 +46,8 @@ EXPRESSION_PRESETS: list[tuple[str, str, str]] = [
     ("angry", "angry", "none"),
     ("sad", "sad", "none"),
 ]
+UPPER_EYELINER_SIDE = "acc_upper_eyeliner_side"
+CLOSED_EYELINER_THICKNESS = 0.48
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
@@ -135,7 +137,62 @@ def _classify_head_meshes() -> dict[str, list[bpy.types.Object]]:
             else:
                 buckets[f"eye_{side}"].append(obj)
 
+    if any(not buckets[f"upper_lash_{side}"] for side in ("l", "r")):
+        _classify_scaled_eye_meshes(head_objs, skin_obj, buckets)
     return dict(buckets)
+
+
+def _classify_scaled_eye_meshes(head_objs, skin_obj, buckets) -> None:
+    """Recover upper-liner roles when the nominal eye bands miss a scaled face."""
+    if __package__:
+        from .fix_eye_sclera import _detect_irises
+    else:
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        if script_dir not in sys.path:
+            sys.path.insert(0, script_dir)
+        from fix_eye_sclera import _detect_irises
+
+    def bounds(obj):
+        points = [obj.matrix_world @ v.co for v in obj.data.vertices]
+        return (
+            Vector(tuple(min(p[i] for p in points) for i in range(3))),
+            Vector(tuple(max(p[i] for p in points) for i in range(3))),
+        )
+
+    irises = _detect_irises([obj for obj in head_objs if not obj.hide_render])
+    for side, side_name, sign in (("l", "left", 1), ("r", "right", -1)):
+        if buckets[f"upper_lash_{side}"]:
+            continue
+        iris = irises.get(side_name)
+        if iris is None:
+            continue
+        lo, hi = bounds(iris)
+        width, height = hi.x - lo.x, hi.z - lo.z
+        candidates = []
+        for obj in head_objs:
+            if obj in (skin_obj, iris) or not obj.data.polygons or obj.hide_render:
+                continue
+            low, high = bounds(obj)
+            if (
+                sign * (low.x + high.x) > 0
+                and low.x <= lo.x and high.x >= hi.x
+                and 1.30 * width <= high.x - low.x <= 3.25 * width
+                and low.z < hi.z - 0.12 * height <= high.z <= hi.z + 0.38 * height
+                and low.z >= lo.z - 0.50 * height
+                and low.y <= lo.y + 0.10 * height
+            ):
+                candidates.append((high.x - low.x, obj.name, obj))
+        if not candidates:
+            continue
+        liner = max(candidates)[2]
+        for group in buckets.values():
+            group[:] = [obj for obj in group if obj not in (liner, iris)]
+        buckets[f"upper_lash_{side}"] = [liner]
+        buckets[f"eye_{side}"].insert(0, iris)
+        existing_brows = buckets[f"brow_{side}"]
+        verified_brows = [obj for obj in existing_brows if bounds(obj)[0].z > hi.z + 0.14 * height]
+        if verified_brows:
+            buckets[f"brow_{side}"] = verified_brows
 
 
 def _clear_mtoon_aux_textures(mat: bpy.types.Material) -> bool:
@@ -431,8 +488,8 @@ def _measure_face_landmarks(buckets: dict[str, list[bpy.types.Object]]) -> dict:
     landmarks: dict = {}
     eye_defs: dict = {}
     for side in ("l", "r"):
-        ul_min, ul_max, ul_c = bbox_of(buckets[f"upper_lash_{side}"])
-        ll_min, ll_max, ll_c = bbox_of(buckets[f"lower_lash_{side}"])
+        if not all(buckets.get(f"{role}_{side}") for role in ("upper_lash", "eye", "brow")):
+            raise RuntimeError(f"Cannot identify the upper eyeliner, iris and brow on side {side}.")
         ey_min, ey_max, ey_c = bbox_of(buckets[f"eye_{side}"])
         br_min, br_max, br_c = bbox_of(buckets[f"brow_{side}"])
 
@@ -440,7 +497,6 @@ def _measure_face_landmarks(buckets: dict[str, list[bpy.types.Object]]) -> dict:
         eye_hw = max(0.018, 0.5 * (ey_max.x - ey_min.x) * 1.45)
         eye_top_z = ey_max.z
         eye_bot_z = ey_min.z
-        eye_close_z = ll_max.z + 0.0012
         eye_mid_z = 0.5 * (eye_top_z + eye_bot_z)
 
         u_fn, l_fn = _make_parabolic_eye_fns(eye_cx, eye_hw, eye_top_z, eye_bot_z)
@@ -452,7 +508,6 @@ def _measure_face_landmarks(buckets: dict[str, list[bpy.types.Object]]) -> dict:
             "half_w": eye_hw,
             "top_z": eye_top_z,
             "bot_z": eye_bot_z,
-            "close_z": eye_close_z,
             "mid_z": eye_mid_z,
             "brow_cx": br_c.x,
             "brow_half_w": max(0.015, 0.5 * (br_max.x - br_min.x)),
@@ -499,14 +554,14 @@ def _eye_blink_displacement(
     brow_floor = info["brow_min_z"] - 0.001
 
     if mode in ("blink", "happy", "relaxed"):
+        center_l = info["lower_rim_fn"](cx)
+        closed_rim = center_l + 0.70 * (l_rim - center_l)
         if mode == "blink":
-            seam_z = l_rim + 0.0025 - 0.0015 * (1.0 - min(1.0, dx_n * dx_n))
+            seam_z = closed_rim + 0.0025 - 0.0015 * (1.0 - min(1.0, dx_n * dx_n))
             lash_dy = -0.0020
             crease_dy = 0.0065
             lower_lash_dy = 0.0090
             lower_skin_reach = 0.011
-            eye_dz = -0.0015
-            eye_dy = 0.0165
             brow_dz = 0.0
         elif mode == "happy":
             raw_arch = mid_rim + 0.0005 - 0.0052 * min(1.25, dx_n * dx_n)
@@ -515,30 +570,31 @@ def _eye_blink_displacement(
             crease_dy = 0.0075
             lower_lash_dy = 0.0120
             lower_skin_reach = 0.024
-            eye_dz = seam_z - mid_rim
-            eye_dy = 0.0190
             brow_dz = 0.0014
         else:  # relaxed
-            raw_arch = l_rim + 0.0035 + 0.0030 * min(1.25, dx_n * dx_n)
+            raw_arch = closed_rim + 0.0035 + 0.0015 * min(1.25, dx_n * dx_n)
             seam_z = max(l_rim + 0.0020, min(u_rim - 0.0025, raw_arch))
             lash_dy = -0.0020
             crease_dy = 0.0070
             lower_lash_dy = 0.0100
             lower_skin_reach = 0.013
-            eye_dz = seam_z - mid_rim
-            eye_dy = 0.0175
             brow_dz = -0.0015
 
         if role == "upper_lash":
+            # Translate the original liner to the rim and compress its local thickness.
+            # Keeping X and the UVs preserves the original taper and wing silhouette.
             base_dz = seam_z - lash_mid_z
             local_z = p.z - lash_mid_z
-            return Vector((0.0, lash_dy, base_dz - 0.60 * local_z))
+            return Vector((0.0, lash_dy, base_dz + (CLOSED_EYELINER_THICKNESS - 1.0) * local_z))
         if role == "eyelid_crease":
             return Vector((0.0, crease_dy, 0.78 * (seam_z - u_rim)))
         if role == "lower_lash":
             return Vector((0.0, lower_lash_dy, (seam_z - p.z) * 0.90))
         if role == "eye":
-            return Vector((0.0, eye_dy, eye_dz))
+            # The iris contracts along the closing lid. A rigid recess alone
+            # can hide the eye early or leave its upper edge above the lid.
+            z_target = seam_z + (p.z - mid_rim) * 0.12
+            return Vector((0.0, 0.0030, z_target - p.z))
         if role == "brow":
             return Vector((0.0, 0.0, brow_dz))
         if role == "skin":
@@ -761,6 +817,8 @@ def _author_shape_keys_and_bind(
         else:
             role, side = bucket_name, ""
         for obj in objs:
+            if role == "upper_lash":
+                obj[UPPER_EYELINER_SIDE] = side
             role_entries.append((obj, role, side))
 
     all_objs = [o for o, _, _ in role_entries]
@@ -883,6 +941,7 @@ def _inspect_vrm_binary(vrm_path: str) -> dict:
         "meta_authors": vrm_ext.get("meta", {}).get("authors"),
         "humanoid_bone_count": len(human_bones),
         "expression_count": len(expr_summary),
+        "bound_expression_count": sum(info["bind_count"] > 0 for info in expr_summary.values()),
         "expressions": expr_summary,
         "mesh_count": len(gltf.get("meshes", [])),
         "material_count": len(gltf.get("materials", [])),
@@ -908,7 +967,12 @@ def _render_expressions_grid(buckets: dict[str, list[bpy.types.Object]], out_png
     cz = 0.5 * (min(p.z for p in pts) + max(p.z for p in pts))
 
     scene = bpy.context.scene
-    scene.render.engine = "BLENDER_EEVEE"
+    if bpy.app.background:
+        scene.render.engine = "CYCLES"
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = 12
+    else:
+        scene.render.engine = "BLENDER_EEVEE"
     if scene.world is None:
         scene.world = bpy.data.worlds.new("ExprQAWorld")
     scene.world.use_nodes = True

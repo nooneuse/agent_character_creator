@@ -14,8 +14,11 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import threading
 import time
+import urllib.error
 import urllib.parse
+import uuid
 import zipfile
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,10 +27,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from server.project_store import ProjectNotFoundError, ProjectStore, RevisionConflictError
 from server.providers.gemini_image import GeminiImageClient
+from server.providers.openai_image import DEFAULT_MODEL as DEFAULT_OPENAI_IMAGE_MODEL
+from server.providers.openai_image import MODELS as OPENAI_IMAGE_MODELS
+from server.providers.openai_image import OpenAIImageClient
 from server.providers.tokenhub import TokenHubClient
 from server.providers.tripo_v3 import TripoV3Client
 from server.release_service import find_blender_bin, run_release_export
-from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
+from server.settings_store import ALLOWED_IMAGE_PROVIDERS, ALLOWED_MODEL_PROVIDERS, SettingsStore
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -422,7 +428,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "view_prefs": self._load_view_prefs(pdir),
                 "material_styles": self._load_material_styles(pdir),
                 "stage4_textures": self._build_stage4_textures_payload(
-                    pdir, project_id, assets, groups, proj.get("jobs") or {}
+                    pdir, project_id, assets, groups
                 ),
                 "stage56_vrm": self._build_stage56_payload(pdir, project_id, assets),
                 "groups": groups,
@@ -2007,7 +2013,7 @@ class StudioHandler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _find_latest_group_asset(
-        pdir: Path, assets: Dict[str, Any], prefix: str
+        pdir: Path, assets: Dict[str, Any], prefix: str, *, by_registration: bool = False
     ) -> Tuple[Optional[str], Optional[Path], Dict[str, Any]]:
         cands: List[Tuple[str, Path, Dict[str, Any]]] = []
         for slot, meta in (assets or {}).items():
@@ -2017,8 +2023,9 @@ class StudioHandler(BaseHTTPRequestHandler):
             if isinstance(rel, str) and (pdir / rel).is_file():
                 cands.append((slot, pdir / rel, meta))
         if cands:
-            cands.sort(key=lambda x: x[0])
-            return cands[-1]
+            if by_registration:
+                return max(cands, key=lambda x: (x[2].get("registered_at") or "", x[1].stat().st_ctime_ns, x[0]))
+            return max(cands, key=lambda x: x[0])
         tex_dir = pdir / "textures"
         if tex_dir.is_dir():
             matches = sorted(p for p in tex_dir.glob(f"{prefix}*.glb") if p.is_file())
@@ -2034,7 +2041,6 @@ class StudioHandler(BaseHTTPRequestHandler):
         project_id: str,
         assets: Dict[str, Any],
         groups: Dict[str, Any],
-        jobs: Dict[str, Any],
     ) -> Dict[str, Any]:
         canonical = ["head", "hair", "upper_body", "lower_body", "accessories"]
         seen = set(canonical)
@@ -2064,7 +2070,9 @@ class StudioHandler(BaseHTTPRequestHandler):
                 if ref_b is None and (pdir / "textures" / "refs" / f"ref_{grp}_back{ext}").is_file():
                     ref_b = pdir / "textures" / "refs" / f"ref_{grp}_back{ext}"
 
-            uv_slot, uv_fp, uv_meta = cls._find_latest_group_asset(pdir, assets, f"uv_{grp}")
+            uv_slot, uv_fp, uv_meta = cls._find_latest_group_asset(
+                pdir, assets, f"uv_{grp}", by_registration=True
+            )
             tex_slot, tex_fp, tex_meta = cls._find_latest_group_asset(pdir, assets, f"texture_{grp}")
             if tex_fp:
                 textured_count += 1
@@ -2075,19 +2083,6 @@ class StudioHandler(BaseHTTPRequestHandler):
 
             uv_task_id = str(((uv_meta or {}).get("source_meta") or {}).get("provider_task_id") or "")
             uv_provider = str(((uv_meta or {}).get("source_meta") or {}).get("provider") or "")
-            if not uv_task_id:
-                uv_jobs = [
-                    j for j in jobs.values()
-                    if j.get("stage") == "uv"
-                    and (j.get("params") or {}).get("group") == grp
-                    and j.get("status") == "success"
-                    and j.get("provider_task_id")
-                ]
-                if uv_jobs:
-                    uv_jobs.sort(key=lambda x: str(x.get("created_at") or ""))
-                    uv_task_id = str(uv_jobs[-1]["provider_task_id"])
-                    uv_provider = str(uv_jobs[-1].get("provider") or "")
-
             polys = int((tex_meta_map.get(grp) or {}).get("polygons") or 0) if isinstance(tex_meta_map.get(grp), dict) else 0
             group_rows[grp] = {
                 "group": grp,
@@ -2237,7 +2232,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "ok": True,
                 "generated": generated,
                 "stage4_textures": self._build_stage4_textures_payload(
-                    pdir, project_id, assets, groups, proj.get("jobs") or {}
+                    pdir, project_id, assets, groups
                 ),
             },
         )
@@ -2246,6 +2241,17 @@ class StudioHandler(BaseHTTPRequestHandler):
         body = self._parse_json_or_400()
         if body is None:
             return
+        uv_routes = {
+            "tripo_cn": ("Tripo 官方 API · 国内站", None),
+            "tripo_global": ("Tripo 官方 API · 国际站", None),
+            "tripo_web_cn": ("Tripo Studio 网页端 · 国内站", "https://studio.tripo3d.com"),
+            "tripo_web_global": ("Tripo Studio 网页端 · 国际站", "https://studio.tripo3d.ai"),
+        }
+        uv_provider = str(body.get("uv_provider") or "tripo_cn").strip()
+        if uv_provider not in uv_routes:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"不支持的 UV 生成通道: {uv_provider!r}"})
+            return
+        uv_label, studio_url = uv_routes[uv_provider]
         try:
             proj = self.store.get_project(project_id)
         except (ProjectNotFoundError, ValueError) as exc:
@@ -2255,7 +2261,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         pdir = self.store.project_dir(project_id)
         assets = proj.get("assets") or {}
         groups = proj.get("groups") or {}
-        stage4 = self._build_stage4_textures_payload(pdir, project_id, assets, groups, proj.get("jobs") or {})
+        stage4 = self._build_stage4_textures_payload(pdir, project_id, assets, groups)
         existing = [r for r in stage4["groups"].values() if r["group_glb"]["exists"]]
         if not existing:
             self._send_json(
@@ -2284,10 +2290,42 @@ class StudioHandler(BaseHTTPRequestHandler):
         if concept_rel:
             lines.append(f"- 原画三视图参考: `projects/{project_id}/{concept_rel}`")
 
+        pending_uv = [row for row in existing if not row["uv_glb"]["exists"]]
+        pending_steps = "\n".join(
+            f"   - `{row['group']}`：`projects/{project_id}/{row['group_glb']['path']}`"
+            f" → `uv_{row['group']}_01`"
+            for row in pending_uv
+        )
+        texture_api = f"/api/projects/{project_id}/textures/run-api"
+        uv_steps = (
+            "   - 复用各组当前登记的可用 UV。检查 UV 图层，避免拿旧任务替代已导入文件。\n"
+        )
+        if not pending_uv:
+            uv_steps += "   - 任务包生成时，各组均已有 UV 文件。\n"
+        elif studio_url:
+            uv_steps += (
+                f"   - 以下分组等待导入。打开 {studio_url}，逐组上传源 GLB，在 UV 模块使用 Smart UV 并导出带 UV 的 GLB。\n"
+                f"{pending_steps}\n"
+                "   - 在第四页当前 Agent 面板选择对应纹理组和「上传 UV 结果 (.glb)」，逐组导入。"
+                "对照第 3 页分组检查 UV 图层、网格和朝向。如果超出 80,000 三角面或 40,000 四边面上限，先确认如何处理网格。\n"
+                "   - 网页端「生成」可能消耗积分，执行前确认输入版本和待展开组数。"
+                "有缺失时等待导入并刷新项目状态，禁止改走 API 自动补跑 UV。\n"
+            )
+        else:
+            uv_steps += (
+                f"   - 待展开分组如下。逐组核对面数和输入文件，通过 `POST {texture_api}` "
+                f"指定 `stage=uv`、`provider={uv_provider}`、`group` 和当前 `expected_revision`。\n"
+                f"{pending_steps}\n"
+                "   - 先以 `confirmed=false` 预检，展示站点、接口、输入版本与任务数。用户确认后再提交，"
+                "用返回的任务 ID 同步结果直至 UV GLB 入库。恢复中断任务时先同步账本。\n"
+            )
+
         notes_block = f"\n## 用户补充要求\n{notes}\n" if notes else ""
         instruction = (
             f"# Agent 分组 Smart UV 与零串色 4K 贴图重绘任务包 ({project_id} · rev {proj['revision']})\n"
-            f"- 参考 Skill: `.agents/skills/uv-texture-and-mtoon-assembly/SKILL.md`\n\n"
+            f"- UV 生成通道: {uv_label} (`{uv_provider}`)\n"
+            "- 4K 贴图重绘通道: Tripo 官方 API · 国内站 (`tripo_cn`)\n"
+            "- 参考 Skill: `.agents/skills/uv-texture-and-mtoon-assembly/SKILL.md`，UV 执行以本任务包选择的通道为准。\n\n"
             f"## 现有分组资产\n"
             + "\n".join(lines)
             + notes_block
@@ -2298,11 +2336,13 @@ class StudioHandler(BaseHTTPRequestHandler):
             "   - `head`: **无发光头**正面皮肤/五官参考图（避免额头鬓角产生头发印）。\n"
             "   - `hair` / `upper_body` / `lower_body`: 前后正交参考图，仅填充本组区域材质与色彩，其余遮挡或非本组区域留 `#FFFFFF`。\n"
             "   - `accessories`: 前后参考图，保持该组内各独立配饰在原引导图上的精确相对空间位置，切勿重新排版拼图。\n"
-            "3. **Smart UV + 4K 重绘 (`Tripo v3`)**：\n"
-            f"   - 对每组确认面数 `< 80,000` 后提交 `POST /v3/mesh/uv`（已有 `uv_<group>_01` 可直接复用其 `provider_task_id` 节省积分），再提交 `POST /v3/models/texture` (`model=\"v3.5-20260815\"`, `texture_quality=\"detailed\"`, `pbr=true`, `texture_alignment=\"original_image\"`)。\n"
-            f"   - 将产物下载并登记到 `projects/{project_id}/textures/`：\n"
-            f"     `python3 -m server.cli asset-register --id {project_id} --slot texture_<group>_01 --file <路径>`\n"
-            "4. **组装并刷新第 4 页全彩 3D 预览**：\n"
+            f"3. **Smart UV · {uv_label}**\n"
+            + uv_steps
+            + "4. **4K 零串色重绘**\n"
+            f"   - 通过 `POST {texture_api}` 指定 `stage=texture`、`provider=tripo_cn`、`group`、"
+            "`require_uv=true`、`texture_quality=detailed` 和当前 `expected_revision`。预检确认 `resolved_input` 指向当前 UV 的本地文件或其同站点任务 ID。"
+            "网页端导入的 UV 使用本地 GLB。展示任务数并经用户确认后提交，再同步登记 `texture_<group>_01`。\n"
+            "5. **组装并刷新第 4 页全彩 3D 预览**\n"
             f"   - 全部贴图登记完毕后，直接调用 `POST /api/projects/{project_id}/assemble`（或依次运行 `blender/assemble.py` 与 `blender/apply_proportion.py export-preview --overwrite-base`）把贴图装配进 `work/character.blend` 并刷新 `work/preview_head.glb` / `work/preview_body.glb`。\n"
             "   - 完成后提示用户在 Web 工作室第 4 页点击 **「↻ 刷新状态」** 即可直接预览全彩贴图效果，再继续调比例和 MToon × PBR 材质混搭。"
         )
@@ -2313,6 +2353,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "agent_workflow": True,
                 "project_id": project_id,
                 "revision": proj["revision"],
+                "uv_provider": uv_provider,
+                "pending_uv_groups": [row["group"] for row in pending_uv],
                 "agent_instruction": instruction,
             },
         )
@@ -2348,7 +2390,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         pdir = self.store.project_dir(project_id)
         assets = proj.get("assets") or {}
         groups = proj.get("groups") or {}
-        stage4 = self._build_stage4_textures_payload(pdir, project_id, assets, groups, proj.get("jobs") or {})
+        stage4 = self._build_stage4_textures_payload(pdir, project_id, assets, groups)
         g_row = stage4["groups"].get(group)
         if not g_row or not g_row["group_glb"]["exists"]:
             self._send_json(
@@ -2365,6 +2407,13 @@ class StudioHandler(BaseHTTPRequestHandler):
         group_file_rel = g_row["group_glb"]["path"]
         ref_f_rel = g_row["ref_front_path"]
         ref_b_rel = g_row["ref_back_path"]
+
+        if stage == "texture" and body.get("require_uv") is True and not uv_file_rel:
+            self._send_json(
+                HTTPStatus.BAD_REQUEST,
+                {"error": f"{group} 组缺少已登记的 UV GLB，请先展开或导入 UV 后再提交贴图。"},
+            )
+            return
 
         if stage == "texture" and not ref_f_rel:
             self._send_json(
@@ -2543,7 +2592,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "path": dest.relative_to(pdir).as_posix(),
                     "revision": proj["revision"],
                     "stage4_textures": self._build_stage4_textures_payload(
-                        pdir, project_id, assets, groups, proj.get("jobs") or {}
+                        pdir, project_id, assets, groups
                     ),
                 },
             )
@@ -2586,7 +2635,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "path": (assets.get(slot) or {}).get("path", ""),
                 "revision": updated["revision"],
                 "stage4_textures": self._build_stage4_textures_payload(
-                    pdir, project_id, assets, groups, updated.get("jobs") or {}
+                    pdir, project_id, assets, groups
                 ),
                 "files": self._build_files_payload(pdir, project_id, assets),
             },
@@ -2799,7 +2848,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "material_styles": styles,
                 "proportion_state": prop_state,
                 "stage4_textures": self._build_stage4_textures_payload(
-                    pdir, project_id, new_assets, new_groups, updated_proj.get("jobs") or {}
+                    pdir, project_id, new_assets, new_groups
                 ),
                 "stage56_vrm": self._build_stage56_payload(pdir, project_id, new_assets),
                 "files": self._build_files_payload(pdir, project_id, new_assets),
@@ -2834,7 +2883,7 @@ class StudioHandler(BaseHTTPRequestHandler):
 
         assets = proj.get("assets") or {}
         groups = proj.get("groups") or {}
-        stage4 = self._build_stage4_textures_payload(pdir, project_id, assets, groups, proj.get("jobs") or {})
+        stage4 = self._build_stage4_textures_payload(pdir, project_id, assets, groups)
 
         group_args: List[str] = []
         textured_groups: List[str] = []
@@ -2984,7 +3033,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "assembly_params": asm,
                 "material_styles": styles,
                 "stage4_textures": self._build_stage4_textures_payload(
-                    pdir, project_id, new_assets, updated.get("groups") or {}, updated.get("jobs") or {}
+                    pdir, project_id, new_assets, updated.get("groups") or {}
                 ),
                 "stage56_vrm": self._build_stage56_payload(pdir, project_id, new_assets),
                 "files": self._build_files_payload(pdir, project_id, new_assets),
@@ -3486,20 +3535,30 @@ class StudioHandler(BaseHTTPRequestHandler):
             f"{notes_block}"
             + (f"\n{prof_block}" if prof_block else "")
             + "\n## 执行规范（严格备份恢复 + 适配当前角色身高/头部包围盒）\n"
-            "1. **首次强制备份与每次迭代恢复**（严禁直接在多次修改后的文件上叠加位移）：\n"
-            f"   - 若 `character_vrm_pre_expressions.blend` 尚不存在，先复制 `projects/{project_id}/work/character_vrm_ready.blend` 到该路径；每次重跑前均从此备份还原覆盖回 `work/character_vrm_ready.blend`。\n"
-            "2. **检查眼白/虹膜阶梯 + `Tex_head` 实际包围盒再定眼唇阈值**：\n"
-            f"   - 绑定眨眼前先从左右 3/4 斜视角特写检查眼球：若眼白内壁深陷于虹膜之后形成明显阶梯，先运行 `BLENDER --background --python blender/fix_eye_sclera.py -- --blend projects/{project_id}/work/character_vrm_ready.blend --backup-blend projects/{project_id}/work/character_vrm_pre_eye_fix.blend --out-qa-before projects/{project_id}/work/qa_eye_before.png --out-qa-after projects/{project_id}/work/qa_eye_after.png` 将眼白平滑前推至虹膜后方约 `0.6 mm`（修后再更新 `character_vrm_pre_expressions.blend`）。\n"
-            "   - 因第 4 页支持自由调整角色身高与头部三轴尺寸，不同角色的眼睛、眉毛、口腔在世界坐标系里的 Z 高度并不相同！\n"
-            "   - 执行或微调 `blender/expressions_vrm.py` 前，先量出当前模型 `Tex_head` 下巴到头顶的世界坐标区间与虹膜包围盒，按相对比例确认眼睑、上/下睫毛与口唇区域。\n"
-            "3. **生成 13 套 VRM 1.0 表情与 4×4 QA 图**：\n"
+            "1. **备份与版本核对**。先确认项目版本与任务包一致。首次制作时保留 `character_vrm_pre_eye_fix.blend`，并在眼白验收后更新 `character_vrm_pre_expressions.blend`，全量重跑从已核验的干净基线开始。已有表情只做局部精修时，另备份当前版本并在副本上修，保留已有 Shape Keys 和绑定。\n"
+            "2. **核对可见眼白与虹膜的台阶，量出当前眼唇位置**。先看睁眼正面与左右 45°，隔离网格确认眼白实际来自哪个表面。\n"
+            f"   - 先运行 `BLENDER --background --python blender/fix_eye_sclera.py -- --blend projects/{project_id}/work/character_vrm_ready.blend --inspect-only --out-report-json projects/{project_id}/work/qa_eye_depth_before.json --out-qa-before projects/{project_id}/work/qa_eye_before.png`，核对双眼的网格、样本、深度和遮挡。\n"
+            f"   - 独立眼白需要修时，在工作副本上去掉 `--inspect-only`，加 `--backup-blend projects/{project_id}/work/character_vrm_pre_eye_fix.blend` 与 `--out-qa-after projects/{project_id}/work/qa_eye_after.png`，并将报告输出改为 `qa_eye_depth_after.json`。识别有误时可用 `--eye left IRIS_OBJECT SCLERA_OBJECT` 或 `--eye right IRIS_OBJECT SCLERA_OBJECT` 指定核实过的对象。脚本以虹膜边缘后约 `0.6 mm` 为初始目标。\n"
+            "   - 若返回 `manual_required`，或位移为零且肉眼仍有台阶，按精修手册在 Blender 中局部推平已确认的眼白面，或对并入脸部的粗网格添加贴着虹膜曲率的平滑眼白补片。保留眼皮、虹膜轮廓和高光，补片沿用眼区权重并跟随眨眼。\n"
+            "   - 对照修复前后同机位图，检查虹膜边缘无台阶、暗缝或盖色，半闭时逐步收拢，闭眼和笑眼时无露白。最后按实际 `Tex_head` 和虹膜包围盒定位眼睑、眉毛和口唇，适配当前头身比例。\n"
+            "   - 眼白补片的外缘收在眼窝内。导出后从左右近侧面分别检查睁眼、半闭和全闭，画面要包含太阳穴、耳根和后脑，确认补片没有穿出头部轮廓形成尖片。\n"
+            "3. **首次或全量重做时生成 13 套 VRM 1.0 表情与 4×4 QA 图**。迁移已有表情的眼线时，从当前已制作的 Blend 副本开始，保留已有闭眼覆盖和表情绑定，修后另存预览。\n"
             f"   `BLENDER --background --python blender/expressions_vrm.py -- --blend projects/{project_id}/work/character_vrm_ready.blend --out-vrm projects/{project_id}/exports/avatar_preview.vrm --out-vrm-check-json projects/{project_id}/work/vrm_preview_check.json --out-qa-image projects/{project_id}/work/expressions_13_grid.png`\n"
-            "4. **正面与微仰角目视核验（含闭眼平滑纯肤色帘片、动态跟随双眼皮与腮红保护）**：\n"
+            "4. **沿用睁眼眼线，核验闭合与形变**。\n"
+            "   - **睁眼到闭眼使用同一套眼妆**。沿用原上眼线网格和 UV，让它随着眼睑下降，主要压缩局部高度和厚度，再贴合到更平缓的闭合弧。保留角色原来的横向宽度、粗细变化和眼尾形状。全闭时应仍认得出原眼妆，眨眼中途无突缩或换线。\n"
+            "   - **内眼角保留自然收尖**。检查闭眼时内侧眼线是否被压到近乎消失或断开。需要补足时只调原眼线内段的局部厚度与贴合，保持眼睑和面部交界平顺。\n"
+            "   - **旧资产先做分层诊断**。在当前已制作场景的副本上分别隐藏头发、主眼线和帘片，找出露出背景的孔、皮肤或帘片上的锯齿、真正浮空的眼线。先保住已有的闭合覆盖。原眼线独立且与眼睑吻合时，才用 `BLENDER --background --python blender/fix_eyelid_curtain.py -- --blend WORK_BLEND --migrate-legacy-eyeliner --eyeliner-left LEFT_MESH --eyeliner-right RIGHT_MESH --out-vrm QA_VRM` 生成待验收副本。\n"
+            "   - **脚本不适配时按精修手册局部处理**。眼白和眼线同网格时，按睁眼轮廓与 UV 隔离主眼线，只让这部分随眼睑压缩。遇到覆盖缺口或接缝先修眼睑，再做眼线贴合。以正面、左右 45°、微仰角和完整眨眼过程验收，发现浮空、锯齿、碎片、露白或眼妆明显变形时保留测试副本，暂停登记。\n"
             "   - 检查 `work/expressions_13_grid.png`：半眨眼不出现双线分离、闭眼睫毛紧贴无浮空、开心笑眼 `happy` 无下方杂线、`aa/oh/ou` 口型呈圆润拱形且口腔内壁红润无白斑。\n"
-            f"   - 若粗糙脸部三角面导致闭眼后上眼皮纹理拉伸成波浪线、拖出灰褐阴影边或半闭眼高处残留旧眼线，运行 `BLENDER --background --python blender/fix_eyelid_curtain.py -- --blend projects/{project_id}/work/character_vrm_ready.blend --backup-blend projects/{project_id}/work/character_vrm_pre_eyelid_fix.blend --restore-backup --crease-style moving_crease --out-vrm projects/{project_id}/exports/avatar_preview.vrm --out-vrm-check-json projects/{project_id}/work/vrm_preview_check.json --out-qa-before projects/{project_id}/work/qa_eyelid_before.png --out-qa-after projects/{project_id}/work/qa_eyelid_after.png`（如需极简纯肤色闭眼可改用 `--crease-style clean`），安装平滑纯肤色眼睑帘片、动态跟随双眼皮并同步 MToon 阴影贴图。\n"
-            "   - 随后务必核对 `work/qa_eyelid_after.png` 与 Web Studio 预览：`Basis` 睁眼双眼皮弧度自然居中且眼下腮红平滑无锯齿断层、`blink=0.50` 半闭眼高处无残影且折线紧贴跟动、`blink=1.00` 正/斜视无拉伸穿插、`happy=1.00` 笑眼内角干净无杂点。\n"
-            f"   - 登记：`python3 -m server.cli asset-register --id {project_id} --slot work_character_vrm_ready --file projects/{project_id}/work/character_vrm_ready.blend` 与 `export_avatar_preview`。\n"
-            "5. 请用户在第 6 页「表情制作」点击 **「↻ 刷新预览」**，重点点选「正面特写」「左 45°」「微仰角检视」试看睁眼弧度、半闭眼 `0.50`、全闭眼、开心笑颜与口型循环。"
+            f"   - 首次制作或从对应备份重跑帘片时，若粗糙脸部三角面导致闭眼后上眼皮纹理拉伸成波浪线、拖出灰褐阴影边或半闭眼高处残留旧眼线，运行 `BLENDER --background --python blender/fix_eyelid_curtain.py -- --blend projects/{project_id}/work/character_vrm_ready.blend --backup-blend projects/{project_id}/work/character_vrm_pre_eyelid_fix.blend --restore-backup --crease-style moving_crease --out-vrm projects/{project_id}/exports/avatar_preview.vrm --out-vrm-check-json projects/{project_id}/work/vrm_preview_check.json --out-qa-before projects/{project_id}/work/qa_eyelid_before.png --out-qa-after projects/{project_id}/work/qa_eyelid_after.png`（如需极简纯肤色闭眼可改用 `--crease-style clean`），安装平滑纯肤色眼睑帘片、动态跟随双眼皮并同步 MToon 阴影贴图。\n"
+            "   - **眼睑和眼线贴合**。在正面、左右 45° 和微仰角检查 `blink=0.00/0.50/1.00`。量眼线到当前眼睑的局部深度，沿变形后的眼睑逐点投射并平滑。眼线可从约 `0.12–0.35 mm` 的局部离面量起调。验收时全闭严实，正面、左右斜视和微仰角均无浮空、露白、穿插或闪烁。\n"
+            "   - **眼角交错露出**。从正面和左右 45° 拖动 `blink=0.50/0.75/0.84/0.90/0.95/1.00`，逐段看内外眼角。定位交错的多余残片或帘片后，局部增加眼睑覆盖并将残片收进眼皮。让过渡向两侧平滑衰减，保留主眼线及眼尾，确保过程中无断层、缝隙或旧线闪露。\n"
+            "   - **上眼皮硬棱**。用同色漫反射和无光照对照区分几何接缝与色差。把补片上边缘贴回脸部表面并顺着切线过渡，必要时仅柔化最上沿。半闭与全闭正斜视都应没有宽硬边或亮边，盖住眼球的部位保持实心。\n"
+            "   - **保留下睫毛**。用修前同姿势特写区分残线和原有眼妆。清理前确认线条来自网格还是贴图，保护原有下睫毛的网格和贴图区域。具体诊断见精修手册。\n"
+            "   - **局部精修验收**。和最近通过验收的版本同机位对照，从正面、左右 45° 和微仰角连续拖动眨眼，核对睁眼、半闭、将闭和全闭。目标硬边应有可见改善，半闭无新增碎片，原有下睫毛在应可见的阶段保持轮廓和细节。任一项退化即暂停登记。若已登记，同步恢复上次验收通过的 Blend、VRM 和验收图，按当前版本重新登记两项资产。\n"
+            "   - 复查 `work/qa_eyelid_after.png` 和导出的 VRM。睁眼双眼皮居中并保留腮红，半闭无高处残影，笑眼两侧干净，五种口型和 13 个表情绑定完整。\n"
+            f"   - 目视验收通过且本轮授权使用修复版后，依次登记 `work_character_vrm_ready` 和 `export_avatar_preview`，使用 `python3 -m server.cli asset-register --id {project_id} --slot SLOT --file VERIFIED_FILE --expected-revision <当前版本>`。第二次使用第一次返回的 revision。遇到冲突即停止登记并同步状态。\n"
+            "5. 在第 6 页「表情制作」点击 **「↻ 刷新预览」**，复查正面特写、左 45°、右 45° 和微仰角，验收睁眼眼白、眼线贴合、眨眼过程、笑眼和口型循环。"
         )
         self._send_json(
             HTTPStatus.OK,
@@ -3634,7 +3693,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         confirmed = bool(body.get("confirmed", False))
 
         pstatus = self.settings_store.inspect_providers()
-        if provider not in pstatus or provider == "gemini":
+        if provider not in pstatus or "3d" not in pstatus[provider]["capabilities"]:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Unsupported 3D job provider: {provider!r}"})
             return
         prov_info = pstatus[provider]
@@ -4048,7 +4107,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         proj, _ = loaded
 
         provider = str(body.get("provider") or "tripo_cn").strip()
-        if provider not in ("tripo_cn", "tripo_global", "gemini", "manual_web"):
+        if provider not in ALLOWED_IMAGE_PROVIDERS:
             self._send_json(
                 HTTPStatus.BAD_REQUEST,
                 {"error": f"不支持的生图渠道: {provider!r}"},
@@ -4059,15 +4118,18 @@ class StudioHandler(BaseHTTPRequestHandler):
         if mode not in ("text_to_image", "image_to_image", "image_to_multiview"):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Unsupported image generation mode: {mode!r}"})
             return
-        if provider == "gemini" and mode == "image_to_multiview":
+        provider_label = {"gemini": "Gemini", "openai": "OpenAI GPT Image"}.get(provider)
+        if provider_label and mode == "image_to_multiview":
             self._send_json(
                 HTTPStatus.BAD_REQUEST,
-                {"error": "Gemini 渠道单次生成 1 张视图，请选择「图生图 / 拆视图」逐张生成，或切换到 Tripo v3 使用四视图衍生。"},
+                {"error": f"{provider_label} 渠道单次生成 1 张视图，请选择「图生图 / 拆视图」逐张生成，或切换到 Tripo v3 使用四视图衍生。"},
             )
             return
 
         if provider == "gemini":
             default_model = "gemini-2.5-flash-image"
+        elif provider == "openai":
+            default_model = DEFAULT_OPENAI_IMAGE_MODEL
         elif provider == "manual_web":
             default_model = "agent-workflow"
         else:
@@ -4088,6 +4150,31 @@ class StudioHandler(BaseHTTPRequestHandler):
         negative_prompt = str(body.get("negative_prompt") or "").strip() or None
         aspect_ratio = str(body.get("aspect_ratio") or "3:4").strip() or None
         confirmed = bool(body.get("confirmed", False))
+        openai_preview = {}
+        if provider == "openai":
+            model = model or default_model
+            if model not in OPENAI_IMAGE_MODELS:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"不支持的 GPT Image 模型 {model!r}"})
+                return
+            if len(source_slots) > 16 or len(prompt) > 32000:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "GPT Image 最多支持 16 张参考图和 32000 字符的提示词。"})
+                return
+            confirmed = body.get("confirmed") is True
+            if confirmed and body.get("expected_revision") is None:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "提交 GPT Image 任务须提供 expected_revision。"})
+                return
+            sizes = {
+                "1:1": "1024x1024", "3:4": "1024x1536", "2:3": "1024x1536",
+                "4:3": "1536x1024", "3:2": "1536x1024", "auto": "auto",
+            }
+            size = sizes.get("4:3" if target_slot == "concept_three_view" and not body.get("aspect_ratio") else aspect_ratio)
+            if size is None:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "GPT Image 支持方形、横版、竖版或自动尺寸。"})
+                return
+            openai_preview = {
+                "endpoint": "/v1/images/edits" if mode == "image_to_image" else "/v1/images/generations",
+                "size": size,
+            }
 
         if provider != "manual_web" and mode in ("text_to_image", "image_to_image") and not prompt:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "请填写生图提示词 (prompt)"})
@@ -4133,6 +4220,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "source_slots": source_slots,
                     "prompt": prompt,
                     "estimated_tasks": 1 if provider != "manual_web" else 0,
+                    **openai_preview,
                 },
             )
             return
@@ -4144,11 +4232,32 @@ class StudioHandler(BaseHTTPRequestHandler):
             src_lines = "\n".join(
                 f"- `{s}`: `projects/{project_id}/{r}`" for s, r in zip(source_slots, source_rels)
             ) or "- （纯文本从零生成，无需参考底图）"
-            reg_hint = (
-                f"python3 -m server.cli asset-register --id {project_id} --slot {target_slot}_front --file <生成图路径>"
-                if mode == "image_to_multiview"
-                else f"python3 -m server.cli asset-register --id {project_id} --slot {target_slot} --file <生成图路径>"
-            )
+            if mode == "image_to_multiview":
+                slots = [f"{target_slot}_{view}" for view in ("front", "left", "back", "right")]
+                slot_labels = ", ".join(f"`{slot}`" for slot in slots)
+                task = (
+                    "请根据上方参考图生成并登记全部四张正交白底参考图，"
+                    f"分别保存为独立图片，按正面、左侧、背面、右侧对应 {slot_labels}。"
+                    "左右以角色自身为准。"
+                )
+                commands = "\n".join(
+                    f'python3 -m server.cli asset-register --id {project_id} --slot {slot} '
+                    f'--file "<{slot} 生成图路径>" --expected-revision <当前版本号>'
+                    for slot in slots
+                )
+                reg_hint = (
+                    f"首次登记前读取项目当前版本号，确认与任务包的 rev {proj['revision']} 一致。"
+                    "每登记一张后使用返回的 revision 作为下一张的版本号。"
+                    "遇到版本冲突时停止写入并同步最新状态。\n\n"
+                    f"```sh\n{commands}\n```"
+                )
+            else:
+                task = ""
+                reg_hint = (
+                    f"python3 -m server.cli asset-register --id {project_id} "
+                    f"--slot {target_slot} --file <生成图路径>"
+                )
+            prompt_text = "\n\n".join(filter(None, (task, prompt))) or "（请按对应视图生成正交白底参考图）"
             focus_role = "body" if target_slot.startswith("body") else ("head" if target_slot.startswith("head") else "all")
             profile = self._load_character_profile(pdir)
             prof_block = self._format_profile_for_prompt(profile, focus_role=focus_role, heading="## 角色特征档案（自动注入）")
@@ -4158,7 +4267,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 f"- 生图模式: `{mode}`\n"
                 f"- 参考底图:\n{src_lines}\n"
                 f"{prof_block}\n"
-                f"## 提示词 (Prompt)\n{prompt or '（请按对应视图生成正交白底参考图）'}\n\n"
+                f"## 提示词 (Prompt)\n{prompt_text}\n\n"
                 f"## 完成后登记命令（或直接在网页上传图片）\n{reg_hint}"
             )
             self._send_json(
@@ -4181,6 +4290,10 @@ class StudioHandler(BaseHTTPRequestHandler):
                 HTTPStatus.BAD_REQUEST,
                 {"error": f"Provider {provider!r} 未配置密钥，请先在右上角「设置中心」配置密钥文件路径或环境变量。"},
             )
+            return
+
+        if provider == "openai":
+            self._handle_openai_image(proj, pdir, mode, model, target_slot, source_slots, source_paths, prompt, size)
             return
 
         if provider == "gemini":
@@ -4327,6 +4440,86 @@ class StudioHandler(BaseHTTPRequestHandler):
             },
         )
 
+    def _handle_openai_image(
+        self, proj: Dict[str, Any], pdir: Path, mode: str, model: str, target_slot: str,
+        source_slots: List[str], source_paths: List[Path], prompt: str, size: str,
+    ) -> None:
+        project_id = proj["id"]
+        revision = proj["revision"]
+        client_request_id = uuid.uuid4().hex
+        saved_image = None
+        try:
+            client = OpenAIImageClient(
+                api_key=self.settings_store.resolve_provider_key("openai"),
+                base_url=self.settings_store.resolve_provider_base_url("openai"),
+            )
+            request = client.build_request(
+                prompt, model, size, source_paths if mode == "image_to_image" else [], client_request_id,
+            )
+            with self.server.openai_image_submit_lock:
+                job = self.store.record_job_submitted(
+                    project_id, f"image_{mode}", "openai", model, "", revision,
+                    {"mode": mode, "target_slot": target_slot, "source_slots": source_slots,
+                     "prompt": prompt, "size": size, "client_request_id": client_request_id},
+                    expected_revision=revision,
+                )
+            revision += 1
+            try:
+                image, provider_request_id = client.generate(request)
+            except (OSError, ValueError) as exc:
+                # Images API has no result lookup endpoint. A lost response can still be billable.
+                status = "failed" if isinstance(exc, urllib.error.HTTPError) and exc.code < 500 else "unknown"
+                message = f"OpenAI Images API 返回 HTTP {exc.code}" if isinstance(exc, urllib.error.HTTPError) else "未收到可用的 OpenAI 图像"
+                if status == "unknown":
+                    message += "。请求结果未确认，请先根据请求 ID 核对后再重新提交。"
+                self.store.update_job(
+                    project_id, job["job_id"], status, error=message, expected_revision=revision,
+                    provider_task_id=exc.headers.get("x-request-id", "") if isinstance(exc, urllib.error.HTTPError) and exc.headers else None,
+                )
+                self._send_json(HTTPStatus.BAD_GATEWAY, {
+                    "error": message, "job_id": job["job_id"], "client_request_id": client_request_id,
+                    "revision": revision + 1,
+                })
+                return
+
+            saved_image = f"work/{job['job_id']}.png"
+            image_path = pdir / saved_image
+            image_path.parent.mkdir(parents=True, exist_ok=True)
+            image_path.write_bytes(image)
+            self.store.update_job(
+                project_id, job["job_id"], "downloaded", output={"pending_asset": saved_image},
+                expected_revision=revision, provider_task_id=provider_request_id,
+            )
+            revision += 1
+            updated = self.store.register_asset(
+                project_id, target_slot, image_path,
+                source_meta={"provider": "openai", "model": model, "mode": mode, "job_id": job["job_id"]},
+                expected_revision=revision,
+            )
+            assets = updated["assets"]
+            downloaded = {target_slot: assets[target_slot]["path"]}
+            job = self.store.update_job(
+                project_id, job["job_id"], "success", output={"_downloaded_slots": downloaded},
+                expected_revision=updated["revision"],
+            )
+            image_path.unlink(missing_ok=True)
+        except RevisionConflictError as exc:
+            self._send_json(HTTPStatus.CONFLICT, {
+                "error": str(exc) + (f"。生成图已保存到 {saved_image}，可从网页上传登记。" if saved_image else ""),
+                "current_revision": self.store.get_project(project_id)["revision"],
+            })
+            return
+        except (OSError, ValueError) as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc), "revision": revision})
+            return
+
+        self._send_json(HTTPStatus.OK, {
+            "ok": True, "confirmed": True, "completed": True, "status": "success", "job": job,
+            "downloaded_slots": downloaded, "revision": updated["revision"] + 1,
+            "reference_images": self._build_reference_images_payload(pdir, project_id, assets),
+            "files": self._build_files_payload(pdir, project_id, assets),
+        })
+
     def _handle_sync_job(self, project_id: str) -> None:
         body = self._parse_json_or_400()
         if body is None:
@@ -4345,6 +4538,12 @@ class StudioHandler(BaseHTTPRequestHandler):
         job = proj["jobs"][job_id]
         provider = job["provider"]
         task_id = job["provider_task_id"]
+        if provider == "openai":
+            self._send_json(HTTPStatus.OK, {
+                "ok": True, "job": job, "status": job["status"], "revision": proj["revision"],
+                "downloaded_slots": job["output"].get("_downloaded_slots", {}),
+            })
+            return
 
         try:
             resolved_key = self.settings_store.resolve_provider_key(provider)
@@ -4665,7 +4864,6 @@ class StudioHandler(BaseHTTPRequestHandler):
                     project_id,
                     assets,
                     latest_proj.get("groups") or {},
-                    latest_proj.get("jobs") or {},
                 ),
                 "stage56_vrm": self._build_stage56_payload(pdir, project_id, assets),
                 "files": self._build_files_payload(pdir, project_id, assets),
@@ -4865,57 +5063,61 @@ class StudioHandler(BaseHTTPRequestHandler):
         if not char_blend.is_file():
             self._send_json(
                 HTTPStatus.BAD_REQUEST,
-                {"error": "尚未生成 work/character.blend，请先完成第 4 页「一键组装」后再生成头颈修复任务包。"},
+                {"error": "尚未生成 work/character.blend，请先在第 4 页完成模型组装。"},
             )
             return
 
         assets = proj.get("assets") or {}
         concept_rel = self._find_image_rel(pdir, assets, "concept_three_view")
         state_path = pdir / "work" / "proportion_state.json"
-        prop_state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else {}
-        pivot_w = prop_state.get("pivot_world") or [0.0, 0.0, 1.32]
+        try:
+            prop_state = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            prop_state = {}
+        pivot_w = prop_state.get("pivot_world") if isinstance(prop_state, dict) else None
+        if isinstance(pivot_w, list) and len(pivot_w) == 3 and all(type(coord) in (int, float) for coord in pivot_w):
+            pivot_line = f"- 现有比例状态中的颈部枢轴 `pivot_world` 为 `{json.dumps(pivot_w)}`，在模型上核对后使用。\n"
+        else:
+            pivot_line = "- 从当前模型的头颈接缝定位取景中心。\n"
         notes = str(body.get("notes") or "").strip()
-
-        profile = self._load_character_profile(pdir)
-        prof_block = self._format_profile_for_prompt(
-            profile,
-            focus_role="all",
-            include_grouping=False,
-            heading="## 当前角色特征档案（自动注入，来自 work/character_profile.json）",
-        )
-        effective_notes = notes or "头部和颈部之间有缝隙（请围绕颈部前后左右与仰角方向全面检查缺口并自然衔接）"
-        notes_block = f"\n## 用户补充观察与要求\n{effective_notes}\n"
+        notes_block = f"\n## 用户补充观察与要求\n{notes}\n" if notes else ""
         ref_line = (
-            f"- 原画全身三视图对照: `projects/{project_id}/{concept_rel}`\n"
+            f"- 可对照 `projects/{project_id}/{concept_rel}` 中的下颌、颈部、衣领轮廓与材质。\n"
             if concept_rel
-            else "- 原画全身三视图: 暂未上传（请结合标准人体头颈比例与实拍特写图自然过渡）\n"
+            else ""
         )
+        revision = proj["revision"]
+        backup_dir = f"projects/{project_id}/work/neck_fix_backups/rev-{revision}"
 
         instruction = (
-            f"# Agent 头颈衔接缺口与几何过渡修复任务包 ({project_id} · rev {proj['revision']})\n\n"
+            f"# Agent 头颈衔接缺口与几何过渡修复任务包 ({project_id} · rev {revision})\n\n"
             "## 待修补资产与基准信息\n"
             f"- 目标场景 Blend: `projects/{project_id}/work/character.blend`\n"
-            f"- 安全备份路径: `projects/{project_id}/work/character_pre_neck_fix.blend`\n"
-            f"- 颈部枢轴估算坐标 (`pivot_world`): `{json.dumps(pivot_w)}`\n"
+            f"{pivot_line}"
             f"{ref_line}"
             f"{notes_block}"
-            + (f"\n{prof_block}" if prof_block else "")
-            + "\n## 执行规范与步骤（无损修补，严格保留贴图与 MToon/PBR 材质）\n"
-            f"1. **先备份**：执行修复前，先将 `projects/{project_id}/work/character.blend` 复制一份到 `projects/{project_id}/work/character_pre_neck_fix.blend`。\n"
+            "\n## 执行步骤\n"
+            f"1. **核对版本并备份**。用 `python3 -m server.cli project-get --id {project_id}` 核对当前版本为 rev {revision}。"
+            "版本不一致时停止写入，刷新项目并重新生成任务包。\n"
+            f"   - 将 `work/character.blend` 备份到 `{backup_dir}/character_pre_neck_fix.blend`，"
+            "并把现有的 `work/character_assembly_base.blend` 和 `work/proportion_state.json` 按原文件名备份到同一目录。"
+            "重复修复时使用新的备份目录，保留已有备份。\n"
             "2. **多角度颈部特写诊断**：\n"
-            f"   - 用 Blender 打开 `work/character.blend`，围绕 `pivot_world`（颈部连接处）渲染正/左/右/背以及微微仰视角的高清特写对比图保存至 `projects/{project_id}/work/qa_neck_before.png`。\n"
-            "   - 目视确认具体问题类型：上下脱节缝隙、前后错位、颈围粗细突变、或衣领内颈顶未封口导致转头露底。\n"
-            "3. **无损修补颈部网格（`Tex_upper_body` 与 `Tex_head` 衔接处）**：\n"
-            "   - **优先延展既有颈部顶点**：在 `Tex_upper_body` 集合对应的主体网格中，定位衣领上方脖子顶部一圈边界顶点，沿着颈部中心轴向向上平滑延展、并按头部下颌/后颈轮廓适当微收口，使其自然插入 `Tex_head` 颅底/下巴内部约 `1.5 ~ 3.0 cm`（确保后续第 5 步绑骨后抬头/低头/转头 ±25° 也不会露出接缝），同时保持平滑法线和肤色区 UV 连续；**严禁**对已贴图网格重新展开 UV、删改贴图或破坏 `Tex_*` 集合及 `acc_texture_group` / `acc_physics_group` 自定义属性。\n"
-            "   - **若原模型缺脖子**：可在 `Tex_upper_body` 内补建一段光滑过渡颈柱，采样相邻脖子或锁骨皮肤 UV（确保肤色过渡自然且无接缝），上下两端分别稳妥嵌入衣领和 `Tex_head` 内部，再合并回 `Tex_upper_body` 并检查法线一致朝外与材质槽完整。\n"
-            "4. **修复前后视觉验收与刷新第 4 页 3D 预览（必须带 `--reset-params`）**：\n"
-            f"   - 写回 `projects/{project_id}/work/character.blend` 后，同机位渲染 `projects/{project_id}/work/qa_neck_after.png` 与 `qa_neck_before.png` 并排目视确认：缺口完全消失、无刺出下巴或穿模、侧面曲线连贯。\n"
-            "   - 同步刷新 Web Studio 预览与比例基准（注意必须带上 `--overwrite-base --reset-params`，避免浏览器叠加旧缩放导致二次变形）：\n"
+            "   - 在 Blender 围绕实际头颈接缝渲染正面、两侧、背面和微仰视特写，保存为 `work/qa_neck_before.png`。"
+            "确认问题出在接缝、颈围过渡、局部错位还是衣领内露底。\n"
+            "3. **局部修补**。在工作副本中编辑 `Tex_upper_body` 与 `Tex_head` 的接缝，保持当前头身比例和其他部位的形状。\n"
+            "   - 优先延展已有颈部边界顶点，按当前模型的下颌和后颈轮廓决定收口和衔接深度。"
+            "若颈部网格缺失，仅补建连接衣领和头部所需的过渡网格，参照邻近皮肤 UV。\n"
+            "   - 保持肤色区 UV 和法线连续，保留原有贴图、MToon/PBR 材质、`Tex_*` 集合与 `acc_texture_group` / `acc_physics_group` 属性。\n"
+            "4. **对照检查并更新预览**。以相同机位渲染 `work/qa_neck_after.png`，"
+            "对照确认缺口闭合、下巴及衣领无穿出、侧面曲线连贯。通过后再次确认版本一致，再将修复结果写回 `work/character.blend`。\n"
+            "   - 使用 `--overwrite-base --reset-params` 将修复后的模型设为新比例基准。"
+            "已保存的比例会保留在模型几何中，页面滑块回到默认值，避免重复应用旧比例。\n"
             f"     `BLENDER --background --python blender/apply_proportion.py -- export-preview --character-blend projects/{project_id}/work/character.blend --base-blend projects/{project_id}/work/character_assembly_base.blend --out-body-glb projects/{project_id}/work/preview_body.glb --out-head-glb projects/{project_id}/work/preview_head.glb --out-state-json projects/{project_id}/work/proportion_state.json --overwrite-base --reset-params`\n"
-            f"   - 重新登记资产：`python3 -m server.cli asset-register --id {project_id} --slot work_character_blend --file projects/{project_id}/work/character.blend`\n"
-            "5. **交接提醒**：\n"
-            "   - 请用户在第 4 页刷新页面或点击 **「↻ 刷新状态」** 检查多角度与叠图效果。\n"
-            "   - ⚠️ **重要**：颈部修补完成并确认满意后，请**不要**再次点击「一键组装并刷新 3D 预览」（再次点击会从原始分组 GLB 重建，重置本次头颈修复）；直接进入第 5 步「VRM 验收发布」即可。"
+            f"   - 登记修复资产 `python3 -m server.cli asset-register --id {project_id} --slot work_character_blend --file projects/{project_id}/work/character.blend --expected-revision {revision}`。"
+            "若登记产生版本冲突，停止写入并同步最新状态。\n"
+            "5. **在第 4 页验收**。交付修复前后对照图，请用户点击 **「↻ 刷新状态」** 检查新预览。"
+            "重新执行组装会从原始分组 GLB 重建模型，覆盖本次修复。"
         )
         self._send_json(
             HTTPStatus.OK,
@@ -5095,6 +5297,7 @@ class ReusableThreadingServer(ThreadingHTTPServer):
         self.store = store
         self.blender_bin = blender_bin
         self.settings_store = settings_store or SettingsStore()
+        self.openai_image_submit_lock = threading.Lock()
         super().__init__(server_address, RequestHandlerClass)
 
 

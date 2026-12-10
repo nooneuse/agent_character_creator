@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-const CONFIGURABLE_PROVIDERS = ["tokenhub", "tripo_cn", "tripo_global", "gemini"];
+const CONFIGURABLE_PROVIDERS = ["tokenhub", "tripo_cn", "tripo_global", "gemini", "openai"];
 
 function readTextFile(file) {
   return new Promise((resolve, reject) => {
