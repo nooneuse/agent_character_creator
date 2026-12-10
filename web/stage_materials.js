@@ -120,7 +120,6 @@ export function createMaterialsController({
   const uploadInput = document.getElementById("matUploadInput");
   const texStatus = document.getElementById("matTexStatus");
   const staleBanner = document.getElementById("matPreviewStaleBanner");
-  const assembleControls = document.getElementById("matAssembleControls");
 
   const presetBtns = Array.from(document.querySelectorAll(".mat-preset-btn"));
   const styleList = document.getElementById("matStyleList");
@@ -170,16 +169,13 @@ export function createMaterialsController({
     agentPanel?.classList.toggle("hidden", !isAgent);
     apiPanel?.classList.toggle("hidden", ch !== "tripo_api");
     uploadPanel?.classList.toggle("hidden", ch !== "manual_upload" && !webUv);
-    assembleControls.classList.toggle("hidden", isAgent);
     if (webUv && uploadKindSelect) uploadKindSelect.value = "uv_glb";
     renderStaleBanner();
   }
 
   function renderStaleBanner() {
     if (!staleBanner) return;
-    staleBanner.textContent = channelSelect.value === "agent_bundle"
-      ? "贴图已更新。Agent 完成组装后，点击「↻ 刷新状态」查看最新 3D 预览。"
-      : "贴图已更新。点击「一键组装并刷新 3D 预览」查看最新全彩模型。";
+    staleBanner.textContent = "贴图已更新。点击「一键组装并刷新 3D 预览」查看最新全彩模型。";
     staleBanner.classList.toggle("hidden", !stage4Textures?.preview_stale);
   }
 

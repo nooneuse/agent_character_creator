@@ -28,7 +28,6 @@ from typing import Any, Dict, List, Optional, Tuple
 from server.project_store import ProjectNotFoundError, ProjectStore, RevisionConflictError
 from server.providers.gemini_image import GeminiImageClient
 from server.providers.openai_image import DEFAULT_MODEL as DEFAULT_OPENAI_IMAGE_MODEL
-from server.providers.openai_image import MODELS as OPENAI_IMAGE_MODELS
 from server.providers.openai_image import OpenAIImageClient
 from server.providers.tokenhub import TokenHubClient
 from server.providers.tripo_v3 import TripoV3Client
@@ -2247,11 +2246,18 @@ class StudioHandler(BaseHTTPRequestHandler):
             "tripo_web_cn": ("Tripo Studio 网页端 · 国内站", "https://studio.tripo3d.com"),
             "tripo_web_global": ("Tripo Studio 网页端 · 国际站", "https://studio.tripo3d.ai"),
         }
-        uv_provider = str(body.get("uv_provider") or "tripo_cn").strip()
+        defaults = self.settings_store.load()["defaults"]
+        default_route = next(
+            (route for route in (defaults["model_provider"], defaults["image_provider"]) if route in uv_routes),
+            "tripo_cn",
+        )
+        default_api = default_route.replace("tripo_web_", "tripo_")
+        uv_provider = str(body.get("uv_provider") or default_api).strip()
         if uv_provider not in uv_routes:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"不支持的 UV 生成通道: {uv_provider!r}"})
             return
         uv_label, studio_url = uv_routes[uv_provider]
+        texture_provider = uv_provider.replace("tripo_web_", "tripo_")
         try:
             proj = self.store.get_project(project_id)
         except (ProjectNotFoundError, ValueError) as exc:
@@ -2324,7 +2330,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         instruction = (
             f"# Agent 分组 Smart UV 与零串色 4K 贴图重绘任务包 ({project_id} · rev {proj['revision']})\n"
             f"- UV 生成通道: {uv_label} (`{uv_provider}`)\n"
-            "- 4K 贴图重绘通道: Tripo 官方 API · 国内站 (`tripo_cn`)\n"
+            f"- 4K 贴图重绘通道: {uv_routes[texture_provider][0]} (`{texture_provider}`)\n"
             "- 参考 Skill: `.agents/skills/uv-texture-and-mtoon-assembly/SKILL.md`，UV 执行以本任务包选择的通道为准。\n\n"
             f"## 现有分组资产\n"
             + "\n".join(lines)
@@ -2339,7 +2345,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             f"3. **Smart UV · {uv_label}**\n"
             + uv_steps
             + "4. **4K 零串色重绘**\n"
-            f"   - 通过 `POST {texture_api}` 指定 `stage=texture`、`provider=tripo_cn`、`group`、"
+            f"   - 通过 `POST {texture_api}` 指定 `stage=texture`、`provider={texture_provider}`、`group`、"
             "`require_uv=true`、`texture_quality=detailed` 和当前 `expected_revision`。预检确认 `resolved_input` 指向当前 UV 的本地文件或其同站点任务 ID。"
             "网页端导入的 UV 使用本地 GLB。展示任务数并经用户确认后提交，再同步登记 `texture_<group>_01`。\n"
             "5. **组装并刷新第 4 页全彩 3D 预览**\n"
@@ -3525,40 +3531,32 @@ class StudioHandler(BaseHTTPRequestHandler):
         )
         notes_block = f"\n## 用户补充观察与要求\n{notes}\n" if notes else ""
 
+        work = f"projects/{project_id}/work"
+        blend = f"{work}/character_vrm_ready.blend"
+        vrm = f"projects/{project_id}/exports/avatar_preview.vrm"
+        check = f"{work}/vrm_preview_check.json"
         instruction = (
-            f"# Agent VRM 1.0 面部 13 套表情与口型制作任务包 ({project_id} · rev {proj['revision']})\n"
-            "- 参考 Skill: `.agents/skills/vrm-facial-expressions/SKILL.md` 与精修手册 `.agents/skills/vrm-facial-expressions/references/eye-eyelid-polish.md`\n\n"
-            "## 基准资产状态\n"
-            f"- 已绑骨场景 Blend: `projects/{project_id}/work/character_vrm_ready.blend` ({'就绪' if stage56['vrm_ready_blend_exists'] else '需先完成第 5 页绑骨物理'})\n"
-            f"- 表情制作前强制备份路径: `projects/{project_id}/work/character_vrm_pre_expressions.blend`\n"
-            f"- 输出预览 VRM: `projects/{project_id}/exports/avatar_preview.vrm`\n"
-            f"{notes_block}"
-            + (f"\n{prof_block}" if prof_block else "")
-            + "\n## 执行规范（严格备份恢复 + 适配当前角色身高/头部包围盒）\n"
-            "1. **备份与版本核对**。先确认项目版本与任务包一致。首次制作时保留 `character_vrm_pre_eye_fix.blend`，并在眼白验收后更新 `character_vrm_pre_expressions.blend`，全量重跑从已核验的干净基线开始。已有表情只做局部精修时，另备份当前版本并在副本上修，保留已有 Shape Keys 和绑定。\n"
-            "2. **核对可见眼白与虹膜的台阶，量出当前眼唇位置**。先看睁眼正面与左右 45°，隔离网格确认眼白实际来自哪个表面。\n"
-            f"   - 先运行 `BLENDER --background --python blender/fix_eye_sclera.py -- --blend projects/{project_id}/work/character_vrm_ready.blend --inspect-only --out-report-json projects/{project_id}/work/qa_eye_depth_before.json --out-qa-before projects/{project_id}/work/qa_eye_before.png`，核对双眼的网格、样本、深度和遮挡。\n"
-            f"   - 独立眼白需要修时，在工作副本上去掉 `--inspect-only`，加 `--backup-blend projects/{project_id}/work/character_vrm_pre_eye_fix.blend` 与 `--out-qa-after projects/{project_id}/work/qa_eye_after.png`，并将报告输出改为 `qa_eye_depth_after.json`。识别有误时可用 `--eye left IRIS_OBJECT SCLERA_OBJECT` 或 `--eye right IRIS_OBJECT SCLERA_OBJECT` 指定核实过的对象。脚本以虹膜边缘后约 `0.6 mm` 为初始目标。\n"
-            "   - 若返回 `manual_required`，或位移为零且肉眼仍有台阶，按精修手册在 Blender 中局部推平已确认的眼白面，或对并入脸部的粗网格添加贴着虹膜曲率的平滑眼白补片。保留眼皮、虹膜轮廓和高光，补片沿用眼区权重并跟随眨眼。\n"
-            "   - 对照修复前后同机位图，检查虹膜边缘无台阶、暗缝或盖色，半闭时逐步收拢，闭眼和笑眼时无露白。最后按实际 `Tex_head` 和虹膜包围盒定位眼睑、眉毛和口唇，适配当前头身比例。\n"
-            "   - 眼白补片的外缘收在眼窝内。导出后从左右近侧面分别检查睁眼、半闭和全闭，画面要包含太阳穴、耳根和后脑，确认补片没有穿出头部轮廓形成尖片。\n"
-            "3. **首次或全量重做时生成 13 套 VRM 1.0 表情与 4×4 QA 图**。迁移已有表情的眼线时，从当前已制作的 Blend 副本开始，保留已有闭眼覆盖和表情绑定，修后另存预览。\n"
-            f"   `BLENDER --background --python blender/expressions_vrm.py -- --blend projects/{project_id}/work/character_vrm_ready.blend --out-vrm projects/{project_id}/exports/avatar_preview.vrm --out-vrm-check-json projects/{project_id}/work/vrm_preview_check.json --out-qa-image projects/{project_id}/work/expressions_13_grid.png`\n"
-            "4. **沿用睁眼眼线，核验闭合与形变**。\n"
-            "   - **睁眼到闭眼使用同一套眼妆**。沿用原上眼线网格和 UV，让它随着眼睑下降，主要压缩局部高度和厚度，再贴合到更平缓的闭合弧。保留角色原来的横向宽度、粗细变化和眼尾形状。全闭时应仍认得出原眼妆，眨眼中途无突缩或换线。\n"
-            "   - **内眼角保留自然收尖**。检查闭眼时内侧眼线是否被压到近乎消失或断开。需要补足时只调原眼线内段的局部厚度与贴合，保持眼睑和面部交界平顺。\n"
-            "   - **旧资产先做分层诊断**。在当前已制作场景的副本上分别隐藏头发、主眼线和帘片，找出露出背景的孔、皮肤或帘片上的锯齿、真正浮空的眼线。先保住已有的闭合覆盖。原眼线独立且与眼睑吻合时，才用 `BLENDER --background --python blender/fix_eyelid_curtain.py -- --blend WORK_BLEND --migrate-legacy-eyeliner --eyeliner-left LEFT_MESH --eyeliner-right RIGHT_MESH --out-vrm QA_VRM` 生成待验收副本。\n"
-            "   - **脚本不适配时按精修手册局部处理**。眼白和眼线同网格时，按睁眼轮廓与 UV 隔离主眼线，只让这部分随眼睑压缩。遇到覆盖缺口或接缝先修眼睑，再做眼线贴合。以正面、左右 45°、微仰角和完整眨眼过程验收，发现浮空、锯齿、碎片、露白或眼妆明显变形时保留测试副本，暂停登记。\n"
-            "   - 检查 `work/expressions_13_grid.png`：半眨眼不出现双线分离、闭眼睫毛紧贴无浮空、开心笑眼 `happy` 无下方杂线、`aa/oh/ou` 口型呈圆润拱形且口腔内壁红润无白斑。\n"
-            f"   - 首次制作或从对应备份重跑帘片时，若粗糙脸部三角面导致闭眼后上眼皮纹理拉伸成波浪线、拖出灰褐阴影边或半闭眼高处残留旧眼线，运行 `BLENDER --background --python blender/fix_eyelid_curtain.py -- --blend projects/{project_id}/work/character_vrm_ready.blend --backup-blend projects/{project_id}/work/character_vrm_pre_eyelid_fix.blend --restore-backup --crease-style moving_crease --out-vrm projects/{project_id}/exports/avatar_preview.vrm --out-vrm-check-json projects/{project_id}/work/vrm_preview_check.json --out-qa-before projects/{project_id}/work/qa_eyelid_before.png --out-qa-after projects/{project_id}/work/qa_eyelid_after.png`（如需极简纯肤色闭眼可改用 `--crease-style clean`），安装平滑纯肤色眼睑帘片、动态跟随双眼皮并同步 MToon 阴影贴图。\n"
-            "   - **眼睑和眼线贴合**。在正面、左右 45° 和微仰角检查 `blink=0.00/0.50/1.00`。量眼线到当前眼睑的局部深度，沿变形后的眼睑逐点投射并平滑。眼线可从约 `0.12–0.35 mm` 的局部离面量起调。验收时全闭严实，正面、左右斜视和微仰角均无浮空、露白、穿插或闪烁。\n"
-            "   - **眼角交错露出**。从正面和左右 45° 拖动 `blink=0.50/0.75/0.84/0.90/0.95/1.00`，逐段看内外眼角。定位交错的多余残片或帘片后，局部增加眼睑覆盖并将残片收进眼皮。让过渡向两侧平滑衰减，保留主眼线及眼尾，确保过程中无断层、缝隙或旧线闪露。\n"
-            "   - **上眼皮硬棱**。用同色漫反射和无光照对照区分几何接缝与色差。把补片上边缘贴回脸部表面并顺着切线过渡，必要时仅柔化最上沿。半闭与全闭正斜视都应没有宽硬边或亮边，盖住眼球的部位保持实心。\n"
-            "   - **保留下睫毛**。用修前同姿势特写区分残线和原有眼妆。清理前确认线条来自网格还是贴图，保护原有下睫毛的网格和贴图区域。具体诊断见精修手册。\n"
-            "   - **局部精修验收**。和最近通过验收的版本同机位对照，从正面、左右 45° 和微仰角连续拖动眨眼，核对睁眼、半闭、将闭和全闭。目标硬边应有可见改善，半闭无新增碎片，原有下睫毛在应可见的阶段保持轮廓和细节。任一项退化即暂停登记。若已登记，同步恢复上次验收通过的 Blend、VRM 和验收图，按当前版本重新登记两项资产。\n"
-            "   - 复查 `work/qa_eyelid_after.png` 和导出的 VRM。睁眼双眼皮居中并保留腮红，半闭无高处残影，笑眼两侧干净，五种口型和 13 个表情绑定完整。\n"
-            f"   - 目视验收通过且本轮授权使用修复版后，依次登记 `work_character_vrm_ready` 和 `export_avatar_preview`，使用 `python3 -m server.cli asset-register --id {project_id} --slot SLOT --file VERIFIED_FILE --expected-revision <当前版本>`。第二次使用第一次返回的 revision。遇到冲突即停止登记并同步状态。\n"
-            "5. 在第 6 页「表情制作」点击 **「↻ 刷新预览」**，复查正面特写、左 45°、右 45° 和微仰角，验收睁眼眼白、眼线贴合、眨眼过程、笑眼和口型循环。"
+            f"# 阶段 6 · VRM 1.0 表情制作（{project_id} · rev {proj['revision']}）\n"
+            f"- 绑骨场景 `{blend}`（{'就绪' if stage56['vrm_ready_blend_exists'] else '需先完成第 5 页绑骨物理'}）\n"
+            "- 制作流程见 `.agents/skills/vrm-facial-expressions/SKILL.md`。\n"
+            f"{notes_block}{prof_block}\n"
+            "按当前 `Tex_head` 和虹膜包围盒定位眼睑与口唇。睁眼到闭眼沿用原上眼线网格和 UV，保留眼尾形状。\n"
+            "首次制作按眼白、表情、眼睑精修的顺序保留三份备份。已有表情的局部修改在当前版本副本上进行，保留 Shape Keys 和 VRM 绑定。\n\n"
+            "1. 检查眼白与虹膜的深度。需要修复独立眼白时，去掉 `--inspect-only`，用 `--backup-blend` 保存 "
+            f"`{work}/character_vrm_pre_eye_fix.blend` 并核对修复结果。\n"
+            f"   `BLENDER --background --python blender/fix_eye_sclera.py -- --blend {blend} --inspect-only "
+            f"--out-report-json {work}/qa_eye_depth_before.json`\n"
+            "2. 首次制作从通过验收的眼白基线生成 13 个表情、预览 VRM 和表情图。全量重做时先恢复对应基线。\n"
+            f"   `BLENDER --background --python blender/expressions_vrm.py -- --blend {blend} "
+            f"--backup-blend {work}/character_vrm_pre_expressions.blend --out-vrm {vrm} "
+            f"--out-vrm-check-json {check} --out-qa-image {work}/expressions_13_grid.png`\n"
+            "3. 需要精修眼睑时，从表情制作后的基线运行。\n"
+            f"   `BLENDER --background --python blender/fix_eyelid_curtain.py -- --blend {blend} "
+            f"--backup-blend {work}/character_vrm_pre_eyelid_fix.blend --out-vrm {vrm} "
+            f"--out-vrm-check-json {check} --out-qa-after {work}/qa_eyelid_after.png`\n\n"
+            "在第 6 页从正面和两侧拖动眨眼，检查眼线贴合、全闭覆盖、笑眼和五种口型，核对导出的 13 个表情绑定。"
+            "遇到视觉缺陷或历史旧资产迁移时，查阅 `.agents/skills/vrm-facial-expressions/references/eye-eyelid-polish.md` 对应章节。\n"
+            "验收后登记 `work_character_vrm_ready` 和 `export_avatar_preview`，每次带上 `--expected-revision`，冲突时先同步项目状态。"
         )
         self._send_json(
             HTTPStatus.OK,
@@ -4135,7 +4133,8 @@ class StudioHandler(BaseHTTPRequestHandler):
         else:
             default_model = "seedream_v5" if mode != "image_to_multiview" else ""
 
-        model = str(body.get("model") if body.get("model") is not None else default_model).strip()
+        raw_model = body.get("model", default_model)
+        model = str(raw_model if raw_model is not None else default_model).strip()
         default_target = "head" if mode == "image_to_multiview" else "head_front"
         target_slot = str(body.get("target_slot") or default_target).strip()
         if not SAFE_SLOT_RE.match(target_slot):
@@ -4152,9 +4151,8 @@ class StudioHandler(BaseHTTPRequestHandler):
         confirmed = bool(body.get("confirmed", False))
         openai_preview = {}
         if provider == "openai":
-            model = model or default_model
-            if model not in OPENAI_IMAGE_MODELS:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"不支持的 GPT Image 模型 {model!r}"})
+            if not isinstance(raw_model, str) or not model or not all(c.isprintable() and not c.isspace() for c in model):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "请输入有效的 GPT Image 模型 ID。"})
                 return
             if len(source_slots) > 16 or len(prompt) > 32000:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "GPT Image 最多支持 16 张参考图和 32000 字符的提示词。"})
@@ -5079,6 +5077,10 @@ class StudioHandler(BaseHTTPRequestHandler):
             pivot_line = f"- 现有比例状态中的颈部枢轴 `pivot_world` 为 `{json.dumps(pivot_w)}`，在模型上核对后使用。\n"
         else:
             pivot_line = "- 从当前模型的头颈接缝定位取景中心。\n"
+        profile = self._format_profile_for_prompt(
+            self._load_character_profile(pdir), focus_role="all", include_grouping=False,
+            heading="## 角色特征（work/character_profile.json）",
+        )
         notes = str(body.get("notes") or "").strip()
         notes_block = f"\n## 用户补充观察与要求\n{notes}\n" if notes else ""
         ref_line = (
@@ -5087,7 +5089,6 @@ class StudioHandler(BaseHTTPRequestHandler):
             else ""
         )
         revision = proj["revision"]
-        backup_dir = f"projects/{project_id}/work/neck_fix_backups/rev-{revision}"
 
         instruction = (
             f"# Agent 头颈衔接缺口与几何过渡修复任务包 ({project_id} · rev {revision})\n\n"
@@ -5095,22 +5096,19 @@ class StudioHandler(BaseHTTPRequestHandler):
             f"- 目标场景 Blend: `projects/{project_id}/work/character.blend`\n"
             f"{pivot_line}"
             f"{ref_line}"
-            f"{notes_block}"
+            f"{notes_block}{profile}\n"
             "\n## 执行步骤\n"
-            f"1. **核对版本并备份**。用 `python3 -m server.cli project-get --id {project_id}` 核对当前版本为 rev {revision}。"
-            "版本不一致时停止写入，刷新项目并重新生成任务包。\n"
-            f"   - 将 `work/character.blend` 备份到 `{backup_dir}/character_pre_neck_fix.blend`，"
-            "并把现有的 `work/character_assembly_base.blend` 和 `work/proportion_state.json` 按原文件名备份到同一目录。"
-            "重复修复时使用新的备份目录，保留已有备份。\n"
+            "1. 在独立备份目录中保存 `work/character.blend`、现有的 `work/character_assembly_base.blend` "
+            "和 `work/proportion_state.json`，在工作副本上修补。\n"
             "2. **多角度颈部特写诊断**：\n"
             "   - 在 Blender 围绕实际头颈接缝渲染正面、两侧、背面和微仰视特写，保存为 `work/qa_neck_before.png`。"
             "确认问题出在接缝、颈围过渡、局部错位还是衣领内露底。\n"
             "3. **局部修补**。在工作副本中编辑 `Tex_upper_body` 与 `Tex_head` 的接缝，保持当前头身比例和其他部位的形状。\n"
-            "   - 优先延展已有颈部边界顶点，按当前模型的下颌和后颈轮廓决定收口和衔接深度。"
+            "   - 优先延展已有颈部边界顶点，常规人形可参考向上嵌入颅底 1.5–3.0 cm，并以抬头、低头和转头约 ±25° 检查接缝。按当前角色尺度、下颌和衣领轮廓调整深度。"
             "若颈部网格缺失，仅补建连接衣领和头部所需的过渡网格，参照邻近皮肤 UV。\n"
             "   - 保持肤色区 UV 和法线连续，保留原有贴图、MToon/PBR 材质、`Tex_*` 集合与 `acc_texture_group` / `acc_physics_group` 属性。\n"
             "4. **对照检查并更新预览**。以相同机位渲染 `work/qa_neck_after.png`，"
-            "对照确认缺口闭合、下巴及衣领无穿出、侧面曲线连贯。通过后再次确认版本一致，再将修复结果写回 `work/character.blend`。\n"
+            "对照确认缺口闭合、下巴及衣领无穿出、侧面曲线连贯。通过后核对项目仍为本包版本，再写回 `work/character.blend`。\n"
             "   - 使用 `--overwrite-base --reset-params` 将修复后的模型设为新比例基准。"
             "已保存的比例会保留在模型几何中，页面滑块回到默认值，避免重复应用旧比例。\n"
             f"     `BLENDER --background --python blender/apply_proportion.py -- export-preview --character-blend projects/{project_id}/work/character.blend --base-blend projects/{project_id}/work/character_assembly_base.blend --out-body-glb projects/{project_id}/work/preview_body.glb --out-head-glb projects/{project_id}/work/preview_head.glb --out-state-json projects/{project_id}/work/proportion_state.json --overwrite-base --reset-params`\n"

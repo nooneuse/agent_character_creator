@@ -458,13 +458,19 @@ class TestWebServerRelease(unittest.TestCase):
             self.assertEqual(status, 400)
             self.assertEqual(calls, [])
 
-            status, edit = self._request_json(endpoint, {**payload, "confirmed": True})
+            for invalid in ("", "  ", "two models", ["gpt-image-1"], None):
+                with self.subTest(invalid_model=invalid):
+                    status, _ = self._request_json(endpoint, {**payload, "model": invalid})
+                    self.assertEqual(status, 400)
+            self.assertEqual(calls, [])
+            status, edit = self._request_json(endpoint, {**payload, "model": "gpt-image-1", "confirmed": True})
             self.assertEqual(status, 200, edit)
             request, sent = calls[0]
             self.assertEqual(request.full_url, "https://images.example.test/v1/images/edits")
             self.assertEqual(request.get_header("Authorization"), "Bearer fake-openai-test-key")
             self.assertEqual(sent["images"], [{"image_url": "data:image/png;base64," + base64.b64encode(png).decode()}])
             self.assertEqual(sent["size"], "1024x1536")
+            self.assertEqual(sent["model"], "gpt-image-1")
             self.assertEqual(edit["downloaded_slots"], {"head_front": "images/head_front.png"})
             self.assertEqual(edit["job"]["provider_task_id"], "req_1")
             self.assertEqual(
@@ -482,12 +488,12 @@ class TestWebServerRelease(unittest.TestCase):
             status, generated = self._request_json(endpoint, {
                 **payload, "expected_revision": edit["revision"], "mode": "text_to_image",
                 "target_slot": "concept_three_view", "source_slots": [],
-                "model": "gpt-image-2.6-flare", "confirmed": True,
+                "model": "studio/illustrator-v2", "confirmed": True,
             })
             self.assertEqual(status, 200, generated)
             request, sent = calls[1]
             self.assertEqual(request.full_url, "https://images.example.test/v1/images/generations")
-            self.assertEqual(sent["model"], "gpt-image-2.6-flare")
+            self.assertEqual(sent["model"], "studio/illustrator-v2")
             self.assertEqual(sent["size"], "1536x1024")
             self.assertNotIn("images", sent)
             self.assertNotIn("fake-openai-test-key", json.dumps(generated))
@@ -535,6 +541,7 @@ class TestWebServerRelease(unittest.TestCase):
                         "provider": "manual_web",
                         "mode": "image_to_multiview",
                         "target_slot": target,
+                        "prompt": "Keep the hairpin" if target == "head" else "",
                         "source_slots": ["concept_three_view"],
                         "confirmed": True,
                     },
@@ -544,6 +551,8 @@ class TestWebServerRelease(unittest.TestCase):
                 self.assertEqual(bundle["revision"], 2)
                 instruction = bundle["agent_instruction"]
                 self.assertIn("生成并登记全部四张", instruction)
+                if target == "head":
+                    self.assertIn("Keep the hairpin", instruction)
                 for view in ("front", "left", "back", "right"):
                     slot = f"{target}_{view}"
                     self.assertIn(
@@ -1068,6 +1077,7 @@ class TestWebServerRelease(unittest.TestCase):
                 self.assertEqual(bundle["pending_uv_groups"], ["hair"])
                 instruction = bundle["agent_instruction"]
                 self.assertIn(site, instruction)
+                self.assertIn(f"`stage=texture`、`provider={provider.replace('tripo_web_', 'tripo_')}`", instruction)
                 self.assertIn("parts/group_hair.glb", instruction)
                 self.assertIn("上传 UV 结果", instruction)
                 self.assertIn("require_uv=true", instruction)
@@ -1076,7 +1086,15 @@ class TestWebServerRelease(unittest.TestCase):
         status, official = self._request_json(bundle_endpoint, {"uv_provider": "tripo_global"})
         self.assertEqual(status, 200, official)
         self.assertIn("`stage=uv`、`provider=tripo_global`", official["agent_instruction"])
-        self.assertIn("`stage=texture`、`provider=tripo_cn`", official["agent_instruction"])
+        self.assertIn("`stage=texture`、`provider=tripo_global`", official["agent_instruction"])
+        self.settings_store.save({"defaults": {"model_provider": "tripo_web_global"}})
+        status, bundle = self._request_json(bundle_endpoint, {})
+        self.assertEqual(status, 200, bundle)
+        self.assertEqual(bundle["uv_provider"], "tripo_global")
+        self.assertIn("`stage=texture`、`provider=tripo_global`", bundle["agent_instruction"])
+        status, bundle = self._request_json(bundle_endpoint, {"uv_provider": "tripo_cn"})
+        self.assertEqual(status, 200, bundle)
+        self.assertIn("`stage=texture`、`provider=tripo_cn`", bundle["agent_instruction"])
         status, _ = self._request_json(bundle_endpoint, {"uv_provider": "unknown"})
         self.assertEqual(status, 400)
 
@@ -1294,8 +1312,10 @@ class TestWebServerRelease(unittest.TestCase):
         self.assertEqual(st_nf, 200)
         self.assertTrue(b_nf["agent_workflow"])
         instruction = b_nf["agent_instruction"]
-        self.assertIn(f"neck_fix_backups/rev-{b_nf['revision']}/character_pre_neck_fix.blend", instruction)
-        self.assertIn("把现有的 `work/character_assembly_base.blend` 和 `work/proportion_state.json` 按原文件名备份", instruction)
+        for filename in ("work/character.blend", "work/character_assembly_base.blend", "work/proportion_state.json"):
+            self.assertIn(filename, instruction)
+        for anchor in ("Silver armored valkyrie", "Chrome cuirass", "±25°", "1.5–3.0 cm"):
+            self.assertIn(anchor, instruction)
         self.assertIn("qa_neck_before.png", instruction)
         self.assertIn("qa_neck_after.png", instruction)
         self.assertIn("--overwrite-base --reset-params", instruction)
@@ -1304,7 +1324,7 @@ class TestWebServerRelease(unittest.TestCase):
         self.assertIn("脖子正面有大约 1cm 小缝", instruction)
         self.assertIn("在第 4 页验收", instruction)
         self.assertIn("覆盖本次修复", instruction)
-        for unrelated in ("Silver armored valkyrie", "丸子头", "VRM 验收发布", "±25°", "1.5 ~ 3.0 cm", "实拍特写"):
+        for unrelated in ("丸子头", "VRM 验收发布", "实拍特写"):
             self.assertNotIn(unrelated, instruction)
 
         self.store.register_asset(
@@ -1439,11 +1459,13 @@ class TestWebServerRelease(unittest.TestCase):
         self.assertIn("character_vrm_pre_expressions.blend", b_eb["agent_instruction"])
         self.assertIn("Tex_head", b_eb["agent_instruction"])
         self.assertIn("Gold visor", b_eb["agent_instruction"])
-        self.assertIn("睁眼到闭眼使用同一套眼妆", b_eb["agent_instruction"])
-        self.assertIn("横向宽度、粗细变化和眼尾形状", b_eb["agent_instruction"])
-        self.assertIn("--migrate-legacy-eyeliner", b_eb["agent_instruction"])
-        self.assertIn("旧资产先做分层诊断", b_eb["agent_instruction"])
-        self.assertIn("脚本不适配时按精修手册局部处理", b_eb["agent_instruction"])
+        for anchor in (
+            "原上眼线网格和 UV", "微笑自然一点", "character_vrm_pre_eye_fix.blend",
+            "character_vrm_pre_eyelid_fix.blend", "expressions_vrm.py", "eye-eyelid-polish.md",
+            "work_character_vrm_ready", "export_avatar_preview", "--expected-revision",
+        ):
+            self.assertIn(anchor, b_eb["agent_instruction"])
+        self.assertNotIn("--migrate-legacy-eyeliner", b_eb["agent_instruction"])
 
         def _fake_expr_build(cmd, **kwargs):
             (pdir / "work" / "vrm_preview_check.json").write_text(

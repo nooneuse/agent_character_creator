@@ -29,6 +29,12 @@ import bmesh
 from mathutils import Vector
 import bpy
 
+if __package__:
+    from .qa_render import render_qa_frames
+else:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from qa_render import render_qa_frames
+
 
 # Map Shape Key name -> (VRM Blender Add-on preset attr, override_blink)
 EXPRESSION_PRESETS: list[tuple[str, str, str]] = [
@@ -61,6 +67,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--out-vrm", required=True, help="Output exports/avatar_preview.vrm")
     parser.add_argument("--out-vrm-check-json", required=True, help="Output VRM binary check JSON")
     parser.add_argument("--out-qa-image", required=True, help="Output 4x4 expressions QA grid PNG")
+    parser.add_argument("--render-engine", choices=("auto", "eevee", "cycles"), default="auto")
     return parser.parse_args(argv)
 
 
@@ -147,9 +154,6 @@ def _classify_scaled_eye_meshes(head_objs, skin_obj, buckets) -> None:
     if __package__:
         from .fix_eye_sclera import _detect_irises
     else:
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        if script_dir not in sys.path:
-            sys.path.insert(0, script_dir)
         from fix_eye_sclera import _detect_irises
 
     def bounds(obj):
@@ -957,7 +961,7 @@ def _inspect_vrm_binary(vrm_path: str) -> dict:
     }
 
 
-def _render_expressions_grid(buckets: dict[str, list[bpy.types.Object]], out_png: str) -> None:
+def _render_expressions_grid(buckets: dict[str, list[bpy.types.Object]], out_png: str, render_engine: str = "auto") -> None:
     """Render a 4x4 face close-up sheet (with hair visible!) across all 13 expressions."""
     skin = buckets["skin"][0]
     omw = skin.matrix_world
@@ -967,12 +971,6 @@ def _render_expressions_grid(buckets: dict[str, list[bpy.types.Object]], out_png
     cz = 0.5 * (min(p.z for p in pts) + max(p.z for p in pts))
 
     scene = bpy.context.scene
-    if bpy.app.background:
-        scene.render.engine = "CYCLES"
-        scene.cycles.device = "CPU"
-        scene.cycles.samples = 12
-    else:
-        scene.render.engine = "BLENDER_EEVEE"
     if scene.world is None:
         scene.world = bpy.data.worlds.new("ExprQAWorld")
     scene.world.use_nodes = True
@@ -995,6 +993,7 @@ def _render_expressions_grid(buckets: dict[str, list[bpy.types.Object]], out_png
     tw, th = 420, 420
     scene.render.resolution_x = tw
     scene.render.resolution_y = th
+    scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
 
     # 15 slots on 4x4 grid (row-major top-left -> bottom-right)
@@ -1020,7 +1019,6 @@ def _render_expressions_grid(buckets: dict[str, list[bpy.types.Object]], out_png
     head_objs = [o for o in bpy.data.objects if o.type == "MESH" and o.get("acc_texture_group") == "head"]
     out_dir = os.path.dirname(os.path.abspath(out_png))
     os.makedirs(out_dir, exist_ok=True)
-    tmp_paths: list[str] = []
 
     def reset_sk():
         for o in head_objs:
@@ -1029,17 +1027,16 @@ def _render_expressions_grid(buckets: dict[str, list[bpy.types.Object]], out_png
                     if kb.name != "Basis":
                         kb.value = 0.0
 
-    for idx, (label, vals) in enumerate(panels):
-        reset_sk()
-        for sk_name, w in vals.items():
-            for o in head_objs:
-                if o.data.shape_keys and sk_name in o.data.shape_keys.key_blocks:
-                    o.data.shape_keys.key_blocks[sk_name].value = w
-        p = os.path.join(out_dir, f"_tmp_expr_{idx:02d}_{label}.png")
-        scene.render.filepath = p
-        bpy.ops.render.render(write_still=True)
-        tmp_paths.append(p)
+    def frame_paths():
+        for idx, (label, vals) in enumerate(panels):
+            reset_sk()
+            for sk_name, w in vals.items():
+                for o in head_objs:
+                    if o.data.shape_keys and sk_name in o.data.shape_keys.key_blocks:
+                        o.data.shape_keys.key_blocks[sk_name].value = w
+            yield os.path.join(out_dir, f"_tmp_expr_{idx:02d}_{label}.png")
 
+    tmp_paths = render_qa_frames(scene, frame_paths, render_engine)
     reset_sk()
 
     # Stitch 4x4 grid
@@ -1128,7 +1125,7 @@ def main() -> None:
     with open(args.out_vrm_check_json, "w", encoding="utf-8") as f:
         json.dump(vrm_check, f, indent=2, ensure_ascii=False)
 
-    _render_expressions_grid(buckets, os.path.abspath(args.out_qa_image))
+    _render_expressions_grid(buckets, os.path.abspath(args.out_qa_image), args.render_engine)
     print(
         f"DONE expressions={vrm_check['expression_count']} springs={vrm_check['spring_count']} "
         f"colliders={vrm_check['collider_count']} humanoid_bones={vrm_check['humanoid_bone_count']} "

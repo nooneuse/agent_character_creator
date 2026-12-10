@@ -10,14 +10,7 @@ import urllib.request
 from pathlib import Path
 from urllib.request import urlopen
 
-MODELS = (
-    "gpt-image-2.6-sunburst",
-    "gpt-image-2.6-flare",
-    "gpt-image-2.5-sunburst",
-    "gpt-image-2.5-flare",
-    "gpt-image-2",
-)
-DEFAULT_MODEL = MODELS[0]
+DEFAULT_MODEL = "gpt-image-2.6-sunburst"
 
 
 class OpenAIImageClient:

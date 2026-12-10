@@ -34,10 +34,12 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
+from qa_render import render_qa_frames
 from expressions_vrm import (  # noqa: E402
     CLOSED_EYELINER_THICKNESS,
     EXPRESSION_PRESETS,
     UPPER_EYELINER_SIDE,
+    _classify_head_meshes,
     _inspect_vrm_binary,
 )
 
@@ -983,7 +985,7 @@ def _world_key_points(obj: bpy.types.Object, name: str) -> list[Vector]:
 
 
 def _resolve_eyeliner(
-    skin: bpy.types.Object, side: str, explicit: Optional[str]
+    skin: bpy.types.Object, side: str, explicit: Optional[str], fallback: list[bpy.types.Object],
 ) -> list[bpy.types.Object]:
     """Use authored upper-liner roles or a verified mesh selected by the artist."""
     flag = "left" if side == "l" else "right"
@@ -993,6 +995,18 @@ def _resolve_eyeliner(
         if explicit
         else [obj for obj in bpy.data.objects if obj.get(UPPER_EYELINER_SIDE) == side]
     )
+    if not candidates:
+        compatible = [
+            obj for obj in fallback if obj.data.shape_keys and not obj.hide_render
+            and obj.name not in LEGACY_LASH_OBJS + CURTAIN_OBJS + CREASE_OBJS
+            and set(required).issubset(obj.data.shape_keys.key_blocks.keys())
+        ]
+        if len(compatible) == 1:
+            candidates = compatible
+            print(f"Using {candidates[0].name} as the {flag} upper eyeliner based on its eye position.")
+        else:
+            print(f"Warning: cannot identify the {flag} upper eyeliner. Sclera tucking is skipped on this "
+                  f"side. Inspect closure or pass --eyeliner-{flag} MESH.", file=sys.stderr)
     for obj in candidates:
         if (
             obj is None
@@ -1015,6 +1029,11 @@ def _resolve_eyeliner(
 
 def _subdivide_eyeliner(obj: bpy.types.Object) -> None:
     """Subdivide in place so all keys, weights and UVs interpolate with the original surface."""
+    # The fitted rim is sampled in 61 columns. Dense strips already resolve that curve.
+    face_count = len(obj.data.polygons)
+    if face_count >= 128:
+        return
+    cuts = 2 if face_count < 32 else 1
     context = bpy.context
     active = context.view_layer.objects.active
     selected = list(context.selected_objects)
@@ -1024,7 +1043,7 @@ def _subdivide_eyeliner(obj: bpy.types.Object) -> None:
     try:
         bpy.ops.object.mode_set(mode="EDIT")
         bpy.ops.mesh.select_all(action="SELECT")
-        bpy.ops.mesh.subdivide(number_cuts=3, smoothness=0.0)
+        bpy.ops.mesh.subdivide(number_cuts=cuts, smoothness=0.0)
     finally:
         if obj.mode == "EDIT":
             bpy.ops.object.mode_set(mode="OBJECT")
@@ -1536,18 +1555,10 @@ def _set_expression_pose(sk_name: Optional[str], value: float) -> None:
 
 
 def _render_eyelid_qa_sheet(
-    skin_obj: bpy.types.Object, out_path: str, eyeliners: list[bpy.types.Object],
+    skin_obj: bpy.types.Object, out_path: str, eyeliners: list[bpy.types.Object], render_engine: str = "auto",
 ) -> None:
     """Render 6-panel close-up QA grid: Basis, Blink 0.5, Blink 1.0, Blink 3/4, Happy, Relaxed."""
     scene = bpy.context.scene
-    orig_engine = scene.render.engine
-    orig_device = scene.cycles.device
-    orig_samples = scene.cycles.samples
-    if bpy.app.background:
-        scene.render.engine = "CYCLES"
-        scene.cycles.device = "CPU"
-        scene.cycles.samples = 12
-
     orig_cam = scene.camera
     orig_res = (scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage)
     orig_vt = scene.view_settings.view_transform
@@ -1604,18 +1615,20 @@ def _render_eyelid_qa_sheet(
     out_dir = os.path.dirname(os.path.abspath(out_path))
     os.makedirs(out_dir, exist_ok=True)
     tiles: List[np.ndarray] = []
-    tmp_files: List[str] = []
+    tmp_files = set()
 
-    try:
+    def frame_paths():
         for label, sk_name, val, cam_pos in panels:
             _set_expression_pose(sk_name, val)
             bpy.context.view_layer.update()
             cam_obj.location = cam_pos
             cam_obj.rotation_euler = (target - cam_pos).normalized().to_track_quat("-Z", "Y").to_euler()
             tmp_p = os.path.join(out_dir, f"_tmp_eyelid_{label}.png")
-            tmp_files.append(tmp_p)
-            scene.render.filepath = tmp_p
-            bpy.ops.render.render(write_still=True)
+            tmp_files.add(tmp_p)
+            yield tmp_p
+
+    try:
+        for tmp_p in render_qa_frames(scene, frame_paths, render_engine):
             img = bpy.data.images.load(tmp_p, check_existing=False)
             img.colorspace_settings.name = "Non-Color"
             arr = np.array(img.pixels[:], dtype=np.float32).reshape((th, tw, 4))[::-1, :, :]
@@ -1652,9 +1665,6 @@ def _render_eyelid_qa_sheet(
         bpy.data.cameras.remove(cam_data)
         bpy.data.objects.remove(lobj, do_unlink=True)
         bpy.data.lights.remove(ldata)
-        scene.cycles.device = orig_device
-        scene.cycles.samples = orig_samples
-        scene.render.engine = orig_engine
         scene.camera = orig_cam
         scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = orig_res
         scene.view_settings.view_transform = orig_vt
@@ -1768,6 +1778,7 @@ def main() -> None:
     )
     parser.add_argument("--out-vrm", default="")
     parser.add_argument("--out-vrm-check-json", default="")
+    parser.add_argument("--render-engine", choices=("auto", "eevee", "cycles"), default="auto")
     parser.add_argument("--out-qa-before", default="")
     parser.add_argument("--out-qa-after", default="")
     args = parser.parse_args(argv)
@@ -1780,10 +1791,6 @@ def main() -> None:
     bpy.ops.wm.open_mainfile(filepath=source)
     arm = _find_armature()
     skin_obj = _find_head_skin_mesh()
-    eyeliners = {
-        "l": _resolve_eyeliner(skin_obj, "l", args.eyeliner_left),
-        "r": _resolve_eyeliner(skin_obj, "r", args.eyeliner_right),
-    }
     legacy = {
         side: obj for side, name in zip(("l", "r"), LEGACY_LASH_OBJS)
         if (obj := bpy.data.objects.get(name)) is not None
@@ -1796,6 +1803,16 @@ def main() -> None:
             "Found old closed-only liners. Inspect the current poses and use "
             "--migrate-legacy-eyeliner on a working copy when the existing lid coverage is sound."
         )
+    explicit = {"l": args.eyeliner_left, "r": args.eyeliner_right}
+    tagged = {obj.get(UPPER_EYELINER_SIDE) for obj in bpy.data.objects}
+    buckets = {}
+    if not legacy and any(not explicit[side] and side not in tagged for side in explicit):
+        if any(obj.type == "MESH" and obj.get("acc_texture_group") == "head" for obj in bpy.data.objects):
+            buckets = _classify_head_meshes()
+    eyeliners = {
+        side: _resolve_eyeliner(skin_obj, side, name, buckets.get(f"upper_lash_{side}", []))
+        for side, name in explicit.items()
+    }
     for side in legacy:
         if len(eyeliners[side]) != 1:
             flag = "left" if side == "l" else "right"
@@ -1809,7 +1826,7 @@ def main() -> None:
 
     refs = [group[0] for group in eyeliners.values() if group]
     if args.out_qa_before:
-        _render_eyelid_qa_sheet(skin_obj, os.path.abspath(args.out_qa_before), refs)
+        _render_eyelid_qa_sheet(skin_obj, os.path.abspath(args.out_qa_before), refs, args.render_engine)
 
     for side, objects in eyeliners.items():
         for obj in objects:
@@ -1833,7 +1850,7 @@ def main() -> None:
     bpy.ops.wm.save_as_mainfile(filepath=blend_abs)
 
     if args.out_qa_after:
-        _render_eyelid_qa_sheet(skin_obj, os.path.abspath(args.out_qa_after), refs)
+        _render_eyelid_qa_sheet(skin_obj, os.path.abspath(args.out_qa_after), refs, args.render_engine)
 
     if args.out_vrm:
         vrm_abs = os.path.abspath(args.out_vrm)

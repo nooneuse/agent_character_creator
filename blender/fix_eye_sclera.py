@@ -19,6 +19,12 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
+if __package__:
+    from .qa_render import render_qa_frames
+else:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from qa_render import render_qa_frames
+
 
 def _find_head_meshes() -> List[bpy.types.Object]:
     out: List[bpy.types.Object] = []
@@ -91,12 +97,16 @@ def _probe_eye(iris, surfaces, sclera=None):
     names = Counter()
     gaps = []
     masked = 0
+    edge_crossings = 0
     for z in np.linspace(lo.z + 0.21 * (hi.z - lo.z), hi.z - 0.21 * (hi.z - lo.z), 11):
         row = [(x, _ray(iris_surface, x, z, front_y)) for x in np.linspace(lo.x, hi.x, 81)]
         hits = [(x, y) for x, y in row if y is not None]
         if not hits:
             continue
         for direction, (x, iris_y) in zip((-1, 1), (hits[0], hits[-1])):
+            if sclera is not None:
+                edge_depth = _ray(surfaces[sclera], x, z, front_y)
+                edge_crossings += edge_depth is not None and edge_depth < iris_y - 0.00005
             outside_x = x + direction * width * 0.035
             outside_hits = [
                 (depth, name)
@@ -125,7 +135,7 @@ def _probe_eye(iris, surfaces, sclera=None):
         "samples": len(gaps),
         "median_gap_mm": round(float(np.median(gaps)), 3) if gaps else None,
         "p90_gap_mm": round(float(np.percentile(gaps, 90)), 3) if gaps else None,
-        "edge_crossings": sum(gap < -0.05 for gap in gaps),
+        "edge_crossings": edge_crossings,
         "iris_occlusion_samples": masked,
     }
 
@@ -138,14 +148,20 @@ def _level_eye_sclera(eye_obj, iris_obj, clearance_mm):
     half_height = (hi.z - lo.z) / 2
 
     def terms(x, z):
-        x = (x - mid.x) / half_width
-        z = (z - mid.z) / half_height
         return np.stack((np.ones_like(x), x, z, x * x, x * z, z * z), axis=-1)
 
     points = np.array([tuple(iris_obj.matrix_world @ v.co) for v in iris_obj.data.vertices])
-    coefficients = np.linalg.lstsq(terms(points[:, 0], points[:, 2]), points[:, 1], rcond=None)[0]
+    iris_x = (points[:, 0] - mid.x) / half_width
+    iris_z = (points[:, 2] - mid.z) / half_height
+    coefficients = np.linalg.lstsq(terms(iris_x, iris_z), points[:, 1], rcond=None)[0]
     iris_surface = _surface(iris_obj)
     front_y = lo.y - max(half_width * 8, 0.05)
+    # Sample the visible iris surface; a thick iris may also have hidden back faces.
+    iris_front = np.array([
+        (x, depth, z) for x, _, z in points
+        if (depth := _ray(iris_surface, x, z, front_y)) is not None
+    ]).reshape(-1, 3)
+    neighbor_radius = min(0.009, 0.5 * min(half_width, half_height))
     mw = eye_obj.matrix_world
     inv = mw.inverted()
     normal_matrix = inv.to_3x3().transposed()
@@ -157,22 +173,32 @@ def _level_eye_sclera(eye_obj, iris_obj, clearance_mm):
     moved = 0
     max_shift = 0.0
     clearance = clearance_mm / 1000
+    iris_clearance = max(clearance, 0.0012)
     for verts in welded.values():
         p = mw @ verts[0].co
-        if abs(p.x - mid.x) > 2.4 * half_width or abs(p.z - mid.z) > 1.15 * half_height:
+        dx = (p.x - mid.x) / half_width
+        dz = (p.z - mid.z) / half_height
+        # Fade into the untouched eye socket outside the iris, in both axes.
+        falloff = max(0.0, (abs(dx) - 1.0) / 1.4, (abs(dz) - 1.0) / 0.5)
+        if falloff >= 1.0:
             continue
         normal = sum((normal_matrix @ vert.normal for vert in verts), Vector())
         if normal.normalized().y > -0.25:
             continue
-        x = min(hi.x, max(lo.x, p.x))
-        z = min(hi.z, max(lo.z, p.z))
-        target = float(terms(x, z) @ coefficients) + clearance
+        r2 = dx * dx + dz * dz
+        # Extend the fitted rim with a backward curve outside the iris footprint.
+        radius = max(1.0, math.sqrt(r2))
+        rim_y = float(terms(dx / radius, dz / radius) @ coefficients)
+        target = rim_y + clearance + 0.0004 * max(0.0, r2 - 0.85)
         iris_y = _ray(iris_surface, p.x, p.z, front_y)
         if iris_y is not None:
-            target = max(target, iris_y + clearance)
-        shift = p.y - target
+            target = max(target, iris_y + iris_clearance)
+        near = (iris_front[:, 0] - p.x) ** 2 + (iris_front[:, 2] - p.z) ** 2 < neighbor_radius ** 2
+        if np.any(near):
+            target = max(target, float(iris_front[near, 1].max()) + iris_clearance)
+        shift = (p.y - target) * (1.0 - falloff * falloff * (3.0 - 2.0 * falloff))
         if shift > 1e-5:
-            p.y = target
+            p.y -= shift
             for vert in verts:
                 vert.co = inv @ p
             moved += len(verts)
@@ -217,12 +243,11 @@ def _inspect_eye(side, iris, meshes, surfaces, explicit_sclera, target_p90):
     else:
         eye_obj = meshes[sclera]
         eye_lo, eye_hi = _world_bbox(eye_obj)
-        if (
+        spans_face = (
             eye_hi.x - eye_lo.x > (hi.x - lo.x) * 4
-            or eye_hi.z - eye_lo.z > (hi.z - lo.z) * 2.1
-            or eye_obj.data.shape_keys is not None
-            or eye_obj.data.users > 1
-        ):
+            and eye_hi.z - eye_lo.z > (hi.z - lo.z) * 2.1
+        )
+        if spans_face or eye_obj.data.shape_keys is not None:
             result.update(status="manual_required", reason="shared_face_or_authored_mesh")
         elif before["iris_occlusion_samples"] or before["edge_crossings"]:
             result.update(status="manual_required", reason="surface_already_crosses_iris")
@@ -244,34 +269,31 @@ def _repair_eye(result, meshes, surfaces, clearance, target_p90):
     iris = meshes[result["iris_mesh"]]
     sclera = result["sclera_mesh"]
     eye_obj = meshes[sclera]
+    if eye_obj.data.users > 1:
+        eye_obj.data = eye_obj.data.copy()
     moved, shift = _level_eye_sclera(eye_obj, iris, clearance)
     surfaces[sclera] = _surface(eye_obj)
     after = _probe_eye(iris, surfaces, sclera)
     result.update(after=after, verts_moved=moved, max_shift_mm=shift)
-    if moved and _probe_passes(after, target_p90) and after["surface_hits"].get(sclera, 0) * 2 > after["samples"]:
-        result.update(status="repaired")
+    if not moved:
+        result.update(status="manual_required", reason="zero_displacement")
+    elif after["iris_occlusion_samples"] or after["edge_crossings"]:
+        result.update(status="manual_required", reason="iris_intersection")
+    elif after["samples"] < 8 or after["surface_hits"].get(sclera, 0) * 2 <= after["samples"]:
+        result.update(status="manual_required", reason="ambiguous_visible_surface")
+    elif after["p90_gap_mm"] > target_p90:
+        result.update(status="repaired_with_warning", reason="residual_edge_gap")
     else:
-        result.update(
-            status="manual_required",
-            reason="residual_step_or_intersection" if moved else "zero_displacement",
-        )
+        result.update(status="repaired")
 
 
 def _render_eye_closeup_qa(
-    irises: dict[str, bpy.types.Object], out_path: str
+    irises: dict[str, bpy.types.Object], out_path: str, render_engine: str = "auto"
 ) -> None:
     scene = bpy.context.scene
-    orig_engine = scene.render.engine
-    orig_device = scene.cycles.device
-    orig_samples = scene.cycles.samples
-    scene.render.engine = "CYCLES"
-    scene.cycles.device = "CPU"
-    scene.cycles.samples = 12
-
     orig_cam = scene.camera
     orig_res = (scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage)
     orig_vt = scene.view_settings.view_transform
-    orig_file = scene.render.filepath
     orig_format = scene.render.image_settings.file_format
 
     orig_world = scene.world
@@ -305,7 +327,7 @@ def _render_eye_closeup_qa(
     tiles: List[np.ndarray] = []
     scratch = TemporaryDirectory(prefix="eye-qa-", dir=out_dir)
 
-    try:
+    def frame_paths():
         for side_label, iris_obj in irises.items():
             bmin, bmax = _world_bbox(iris_obj)
             ctr = 0.5 * (bmin + bmax)
@@ -314,9 +336,10 @@ def _render_eye_closeup_qa(
             x_off = span * (3.4 if side_label == "left" else -3.4)
             cam_obj.location = Vector((ctr.x + x_off, ctr.y - 4.6 * span, ctr.z - 0.16 * span))
             cam_obj.rotation_euler = (ctr - cam_obj.location).normalized().to_track_quat("-Z", "Y").to_euler()
-            tmp_p = os.path.join(scratch.name, f"eye_{side_label}.png")
-            scene.render.filepath = tmp_p
-            bpy.ops.render.render(write_still=True)
+            yield os.path.join(scratch.name, f"eye_{side_label}.png")
+
+    try:
+        for tmp_p in render_qa_frames(scene, frame_paths, render_engine):
             img = bpy.data.images.load(tmp_p, check_existing=False)
             img.colorspace_settings.name = "Non-Color"
             tiles.append(np.array(img.pixels[:], dtype=np.float32).reshape((512, 512, 4))[::-1, :, :])
@@ -347,10 +370,6 @@ def _render_eye_closeup_qa(
         qa_world = scene.world
         scene.world = orig_world
         bpy.data.worlds.remove(qa_world)
-        scene.cycles.device = orig_device
-        scene.cycles.samples = orig_samples
-        scene.render.engine = orig_engine
-        scene.render.filepath = orig_file
         scene.render.image_settings.file_format = orig_format
         scene.camera = orig_cam
         scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = orig_res
@@ -371,6 +390,7 @@ def main() -> None:
         "--eye", action="append", nargs=3, metavar=("SIDE", "IRIS", "SCLERA"),
         help="Override a pair by mesh name. SIDE is left or right. Use 'auto' to detect the sclera.",
     )
+    parser.add_argument("--render-engine", choices=("auto", "eevee", "cycles"), default="auto")
     parser.add_argument("--clearance-mm", type=float, default=0.6)
     parser.add_argument("--restore-backup", action="store_true", help="Use the existing backup as the input")
     args = parser.parse_args(argv)
@@ -415,21 +435,21 @@ def main() -> None:
 
     surfaces = {name: _surface(obj) for name, obj in meshes.items()}
     if args.out_qa_before and irises:
-        _render_eye_closeup_qa(irises, os.path.abspath(args.out_qa_before))
+        _render_eye_closeup_qa(irises, os.path.abspath(args.out_qa_before), args.render_engine)
     target_p90 = args.clearance_mm + 0.9
     results = [
         _inspect_eye(side, irises.get(side), meshes, surfaces, explicit_scleras.get(side), target_p90)
         for side in ("left", "right")
     ]
     candidates = [result for result in results if result["status"] == "auto_candidate"]
-    if len(candidates) == 2 and candidates[0]["sclera_mesh"] == candidates[1]["sclera_mesh"]:
+    if candidates and results[0].get("sclera_mesh") == results[1].get("sclera_mesh"):
         for result in candidates:
             result.update(status="manual_required", reason="both_eyes_share_surface")
     if not args.inspect_only and all(result["status"] != "manual_required" for result in results):
         for result in candidates:
             _repair_eye(result, meshes, surfaces, args.clearance_mm, target_p90)
     needs_manual = any(result["status"] == "manual_required" for result in results)
-    changed = any(result["status"] == "repaired" for result in results)
+    changed = any(result["status"] in ("repaired", "repaired_with_warning") for result in results)
     saved = not args.inspect_only and not needs_manual and (changed or args.restore_backup)
     report = {
         "inspect_only": args.inspect_only,
@@ -458,7 +478,7 @@ def main() -> None:
         sys.exit(2)
 
     if args.out_qa_after and irises:
-        _render_eye_closeup_qa(irises, os.path.abspath(args.out_qa_after))
+        _render_eye_closeup_qa(irises, os.path.abspath(args.out_qa_after), args.render_engine)
 
     if args.out_vrm:
         arm = next((obj for obj in bpy.data.objects if obj.type == "ARMATURE"), None)

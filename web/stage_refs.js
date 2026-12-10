@@ -57,6 +57,9 @@ const MODELS_BY_PROVIDER = {
     ["gpt-image-2.5-sunburst", "GPT Image 2.5 Sunburst"],
     ["gpt-image-2.5-flare", "GPT Image 2.5 Flare"],
     ["gpt-image-2", "GPT Image 2"],
+    ["gpt-image-1.5", "GPT Image 1.5"],
+    ["gpt-image-1", "GPT Image 1"],
+    ["gpt-image-1-mini", "GPT Image 1 Mini"],
   ],
   manual_web: [["agent-workflow", "Agent / 手动指令生成（免 API 计费）"]],
 };
@@ -150,7 +153,12 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
   const genShortcutBtn = document.getElementById("refGenShortcutBtn");
   const genProviderSelect = document.getElementById("refGenProviderSelect");
   const genModeSelect = document.getElementById("refGenModeSelect");
-  const genModelField = document.getElementById("refGenModelField");
+  const openaiModelInput = document.getElementById("refGenOpenaiModel");
+  const openaiModels = document.getElementById("refGenOpenaiModels");
+  for (const [id, label] of MODELS_BY_PROVIDER.openai) {
+    openaiModels.appendChild(new Option(label, id));
+  }
+  openaiModelInput.value = MODELS_BY_PROVIDER.openai[0][0];
   const genModelSelect = document.getElementById("refGenModelSelect");
   const genTargetSelect = document.getElementById("refGenTargetSelect");
   const genSourceField = document.getElementById("refGenSourceField");
@@ -425,11 +433,16 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
   // ---- Contextual AI Image Generation Modal ----
 
   function populateModelOptions(provider, mode) {
+    const isOpenai = provider === "openai";
+    document.getElementById("refGenModelLabel").htmlFor = isOpenai ? openaiModelInput.id : genModelSelect.id;
+    genModelSelect.classList.toggle("hidden", isOpenai);
+    openaiModelInput.classList.toggle("hidden", !isOpenai);
+    if (isOpenai) return;
     genModelSelect.innerHTML = "";
     if (mode === "image_to_multiview") {
       const opt = document.createElement("option");
       opt.value = "";
-      opt.textContent = "Tripo Multiview 默认引擎";
+      opt.textContent = provider === "manual_web" ? "Agent / 手动指令" : "Tripo Multiview 默认引擎";
       genModelSelect.appendChild(opt);
       genModelSelect.disabled = true;
       return;
@@ -494,11 +507,22 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
     }
     const mode = genModeSelect.value;
     populateModelOptions(provider, mode);
+    const previousTarget = genTargetSelect.value;
     populateTargetOptions(mode, preferredTarget);
     populateSourceOptions(preferredSource);
 
     genSourceField.classList.toggle("hidden", mode === "text_to_image");
-    genPromptField.classList.toggle("hidden", mode === "image_to_multiview");
+    const multiview = mode === "image_to_multiview";
+    genPromptField.classList.toggle("hidden", multiview && provider !== "manual_web");
+    genResetPromptBtn.classList.toggle("hidden", multiview);
+    document.getElementById("refGenPromptLabel").textContent = multiview
+      ? "四视图补充要求（可选）" : "生图 / 返修提示词（按槽位自动记忆）";
+    // A single-slot default can ask for just one view. Carry only the artist's edits into a four-view brief.
+    if (ALL_SLOTS.includes(previousTarget) && multiview && genPromptInput.value === computePromptForSlot(previousTarget, false)) {
+      genPromptInput.value = "";
+    } else if ((previousTarget === "head" || previousTarget === "body") && !multiview) {
+      genPromptInput.value = computePromptForSlot(genTargetSelect.value);
+    }
 
     const singleSlot = mode !== "image_to_multiview" ? genTargetSelect.value : null;
     const unresolved = singleSlot ? getUnresolvedDefects(singleSlot) : [];
@@ -691,15 +715,15 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
 
   function buildGeneratePayload(confirmed) {
     const mode = genModeSelect.value;
-    const isAgentMultiview = mode === "image_to_multiview" && genProviderSelect.value === "manual_web";
+    const model = genProviderSelect.value === "openai" ? openaiModelInput.value.trim() : genModelSelect.value;
     return {
       expected_revision: getRevision(),
       provider: genProviderSelect.value,
       mode,
-      model: mode === "image_to_multiview" ? "" : genModelSelect.value,
+      model: mode === "image_to_multiview" ? "" : model,
       target_slot: genTargetSelect.value,
       source_slots: mode === "text_to_image" ? [] : [genSourceSelect.value],
-      prompt: isAgentMultiview ? "" : genPromptInput.value.trim(),
+      prompt: genPromptInput.value.trim(),
       confirmed,
     };
   }
