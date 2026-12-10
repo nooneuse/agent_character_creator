@@ -426,6 +426,13 @@ export function createVrmPipelineController({
 
   exprBuildLocalBtn?.addEventListener("click", async () => {
     if (!projectId) return;
+    const hasBackupOrPreview =
+      stage56.pre_expressions_backup_exists || stage56.preview_vrm_exists || projectData?.files?.vrm_preview;
+    if (hasBackupOrPreview && !window.confirm(
+      "将从表情前备份重做基础 13 套表情，会覆盖当前的眼睑/眼线精修；如果只需查看最新模型，请点击「刷新预览」。确定继续？"
+    )) {
+      return;
+    }
     exprBuildLocalBtn.disabled = true;
     exprStatus.textContent = "正在备份并调用 Blender 生成 13 套 VRM 1.0 面部表情（约 10~20 秒）…";
     exprStatus.className = "save-status";

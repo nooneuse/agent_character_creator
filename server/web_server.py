@@ -20,6 +20,7 @@ import urllib.error
 import urllib.parse
 import uuid
 import zipfile
+from contextlib import ExitStack
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -113,6 +114,12 @@ class StudioHandler(BaseHTTPRequestHandler):
     @property
     def blender_bin(self) -> str:
         return self.server.blender_bin  # type: ignore[attr-defined]
+
+    def _blender_script_command(self, script: Path, *, factory_startup: bool = False) -> List[str]:
+        cmd = [self.blender_bin, "--background"]
+        if factory_startup:
+            cmd.append("--factory-startup")
+        return [*cmd, "--python-exit-code", "1", "--python", str(script), "--"]
 
     def log_message(self, format: str, *args: Any) -> None:
         # Keep daemon logs tidy
@@ -219,22 +226,17 @@ class StudioHandler(BaseHTTPRequestHandler):
                     three_view_rel = cand
                     break
 
-        vrm_rel = None
-        preview_cand = pdir / "exports" / "avatar_preview.vrm"
-        release_cand = pdir / "exports" / "avatar.vrm"
-        if preview_cand.is_file() and release_cand.is_file():
-            if preview_cand.stat().st_mtime > release_cand.stat().st_mtime + 0.5:
-                vrm_rel = "exports/avatar_preview.vrm"
-            else:
-                vrm_rel = "exports/avatar.vrm"
-        elif release_cand.is_file():
-            vrm_rel = "exports/avatar.vrm"
-        elif preview_cand.is_file():
-            vrm_rel = "exports/avatar_preview.vrm"
-        if vrm_rel is None:
-            reg_vrm = assets.get("export_avatar_preview", {}).get("path")
-            if reg_vrm and (pdir / reg_vrm).is_file():
-                vrm_rel = reg_vrm
+        # copy2 preserves mtime on registered copies. Prefer the standard filename on a tie.
+        candidates = (
+            "exports/avatar.vrm",
+            "exports/avatar_preview.vrm",
+            assets.get("export_avatar_preview", {}).get("path"),
+        )
+        vrm_rel = max(
+            (rel for rel in candidates if rel and (pdir / rel).is_file()),
+            key=lambda rel: (pdir / rel).stat().st_mtime_ns,
+            default=None,
+        )
 
         def _opt_url(rel: str) -> Optional[str]:
             return f"/api/projects/{project_id}/files/{rel}" if (pdir / rel).is_file() else None
@@ -794,11 +796,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             with tempfile.NamedTemporaryFile(dir=pdir / "work", suffix=".png", delete=False) as tf:
                 tmp_out = Path(tf.name)
             cmd = [
-                self.blender_bin,
-                "--background",
-                "--python",
-                str(ALIGN_SCRIPT),
-                "--",
+                *self._blender_script_command(ALIGN_SCRIPT),
                 "mirror",
                 "--input",
                 str(src_path),
@@ -1694,7 +1692,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         if head_exists:
             file_lines.append(f"- 头部拆件 GLB: `projects/{project_id}/parts/parts_head_segmented.glb` ({head_count} 个 mesh 零件，Key 前缀 `head__`)")
             inspect_cmds.append(
-                f"{self.blender_bin} --background --factory-startup --python blender/render_preview.py -- inspect-parts "
+                f"{self.blender_bin} --background --factory-startup --python-exit-code 1 --python blender/render_preview.py -- inspect-parts "
                 f"--model projects/{project_id}/parts/parts_head_segmented.glb "
                 f"--color-output projects/{project_id}/work/qa_parts/parts_head_colorid_4view.png "
                 f"--textured-output projects/{project_id}/work/qa_parts/parts_head_textured_4view.png "
@@ -1703,7 +1701,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         if body_exists:
             file_lines.append(f"- 身体拆件 GLB: `projects/{project_id}/parts/parts_body_segmented.glb` ({body_count} 个 mesh 零件，Key 前缀 `body__`)")
             inspect_cmds.append(
-                f"{self.blender_bin} --background --factory-startup --python blender/render_preview.py -- inspect-parts "
+                f"{self.blender_bin} --background --factory-startup --python-exit-code 1 --python blender/render_preview.py -- inspect-parts "
                 f"--model projects/{project_id}/parts/parts_body_segmented.glb "
                 f"--color-output projects/{project_id}/work/qa_parts/parts_body_colorid_4view.png "
                 f"--textured-output projects/{project_id}/work/qa_parts/parts_body_textured_4view.png "
@@ -1841,12 +1839,7 @@ class StudioHandler(BaseHTTPRequestHandler):
 
         work_blend = pdir / "work" / "parts_classified.blend"
         cmd = [
-            self.blender_bin,
-            "--background",
-            "--factory-startup",
-            "--python",
-            str(GROUP_PARTS_SCRIPT),
-            "--",
+            *self._blender_script_command(GROUP_PARTS_SCRIPT, factory_startup=True),
             "--from-groups-json",
             str(groups_json_path),
             "--out-dir",
@@ -2196,12 +2189,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             out_f = pdir / "textures" / "guides" / f"guide_{grp}_front.png"
             out_b = pdir / "textures" / "guides" / f"guide_{grp}_back.png"
             cmd = [
-                self.blender_bin,
-                "--background",
-                "--factory-startup",
-                "--python",
-                str(RENDER_PREVIEW_SCRIPT),
-                "--",
+                *self._blender_script_command(RENDER_PREVIEW_SCRIPT, factory_startup=True),
                 "guides",
                 "--model",
                 str(glb_fp),
@@ -2670,11 +2658,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         out_check_json: Optional[Path] = None,
     ) -> subprocess.CompletedProcess[str]:
         cmd = [
-            self.blender_bin,
-            "--background",
-            "--python",
-            str(REAPPLY_MATERIALS_SCRIPT),
-            "--",
+            *self._blender_script_command(REAPPLY_MATERIALS_SCRIPT),
             "--blend",
             str(blend_path),
             "--material-styles-json",
@@ -2768,11 +2752,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     )
                     return
                 cmd_exp = [
-                    self.blender_bin,
-                    "--background",
-                    "--python",
-                    str(APPLY_SCRIPT),
-                    "--",
+                    *self._blender_script_command(APPLY_SCRIPT),
                     "export-preview",
                     "--character-blend",
                     str(char_blend),
@@ -2917,11 +2897,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         state_json = pdir / "work" / "proportion_state.json"
 
         cmd_asm = [
-            self.blender_bin,
-            "--background",
-            "--python",
-            str(ASSEMBLE_SCRIPT),
-            "--",
+            *self._blender_script_command(ASSEMBLE_SCRIPT),
             "--classified-blend",
             str(classified_blend),
             "--material-styles-json",
@@ -2943,11 +2919,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             return
 
         cmd_exp = [
-            self.blender_bin,
-            "--background",
-            "--python",
-            str(APPLY_SCRIPT),
-            "--",
+            *self._blender_script_command(APPLY_SCRIPT),
             "export-preview",
             "--character-blend",
             str(out_blend),
@@ -2973,11 +2945,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         saved_p = self._extract_proportion_params(prop_state.get("params") or {})
         if self._has_custom_proportion(saved_p):
             cmd_reapply = [
-                self.blender_bin,
-                "--background",
-                "--python",
-                str(APPLY_SCRIPT),
-                "--",
+                *self._blender_script_command(APPLY_SCRIPT),
                 "apply",
                 "--base-blend",
                 str(base_blend),
@@ -3127,11 +3095,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         out_meta = pdir / "work" / "rig_input_meta.json"
         out_qa = pdir / "work" / "rig_input_hairless_4view.png"
         cmd = [
-            self.blender_bin,
-            "--background",
-            "--python",
-            str(RIG_WEIGHT_SCRIPT),
-            "--",
+            *self._blender_script_command(RIG_WEIGHT_SCRIPT),
             "export-rig-input",
             "--character-blend",
             str(char_blend),
@@ -3413,11 +3377,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         weight_report = pdir / "work" / "rig_weight_report.json"
         qa_pose = pdir / "work" / "rig_pose_qa_4panel.png"
         cmd_transfer = [
-            self.blender_bin,
-            "--background",
-            "--python",
-            str(RIG_WEIGHT_SCRIPT),
-            "--",
+            *self._blender_script_command(RIG_WEIGHT_SCRIPT),
             "transfer",
             "--character-blend",
             str(char_blend),
@@ -3449,11 +3409,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         qa_springs = pdir / "work" / "springbone_chains_4view.png"
         vrm_name = f"{proj.get('name') or project_id} (Preview)"
         cmd_sb = [
-            self.blender_bin,
-            "--background",
-            "--python",
-            str(SPRINGS_VRM_SCRIPT),
-            "--",
+            *self._blender_script_command(SPRINGS_VRM_SCRIPT),
             "--blend",
             str(rigged_blend),
             "--out-blend",
@@ -3576,7 +3532,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         loaded = self._load_proj_and_check_rev(project_id, body)
         if loaded is None:
             return
-        _, expected_rev = loaded
+        project, _ = loaded
 
         pdir = self.store.project_dir(project_id)
         vrm_ready = pdir / "work" / "character_vrm_ready.blend"
@@ -3588,54 +3544,63 @@ class StudioHandler(BaseHTTPRequestHandler):
             )
             return
 
-        if not pre_backup.is_file():
-            shutil.copy2(vrm_ready, pre_backup)
-        else:
-            shutil.copy2(pre_backup, vrm_ready)
-
         out_vrm = pdir / "exports" / "avatar_preview.vrm"
         check_json = pdir / "work" / "vrm_preview_check.json"
         qa_grid = pdir / "work" / "expressions_13_grid.png"
-        cmd = [
-            self.blender_bin,
-            "--background",
-            "--python",
-            str(EXPRESSIONS_VRM_SCRIPT),
-            "--",
-            "--blend",
-            str(vrm_ready),
-            "--out-vrm",
-            str(out_vrm),
-            "--out-vrm-check-json",
-            str(check_json),
-            "--out-qa-image",
-            str(qa_grid),
-        ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if proc.returncode != 0:
+        try:
+            with tempfile.TemporaryDirectory(dir=pdir, prefix=".expressions-") as tmp, ExitStack() as cleanup:
+                staging = Path(tmp)
+                # Blender resolves // paths relative to the open blend. Keep the copy beside the original.
+                blend = vrm_ready.with_name(f"{staging.name}.blend")
+                cleanup.callback(blend.unlink, missing_ok=True)
+                cleanup.callback(Path(f"{blend}1").unlink, missing_ok=True)
+                outputs = {
+                    vrm_ready: blend,
+                    out_vrm: staging / out_vrm.name,
+                    check_json: staging / check_json.name,
+                }
+                baseline = pre_backup if pre_backup.is_file() else vrm_ready
+                shutil.copy2(baseline, blend)
+                if baseline == vrm_ready:
+                    outputs[pre_backup] = staging / pre_backup.name
+                    shutil.copy2(blend, outputs[pre_backup])
+
+                cmd = [
+                    *self._blender_script_command(EXPRESSIONS_VRM_SCRIPT),
+                    "--blend", str(blend),
+                    "--out-vrm", str(outputs[out_vrm]),
+                    "--out-vrm-check-json", str(outputs[check_json]),
+                    "--out-qa-image", str(staging / qa_grid.name),
+                ]
+                proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                if proc.returncode:
+                    raise subprocess.CalledProcessError(proc.returncode, cmd, proc.stdout, proc.stderr)
+                if not outputs[out_vrm].is_file() or not outputs[out_vrm].stat().st_size:
+                    raise ValueError("Blender 未生成新的预览 VRM")
+                if not outputs[check_json].is_file():
+                    raise ValueError("Blender 未生成新的 VRM 检查报告")
+                report = json.loads(outputs[check_json].read_text(encoding="utf-8"))
+                if not isinstance(report, dict):
+                    raise ValueError("Blender 未生成有效的 VRM 检查报告")
+                report["vrm_path"] = str(out_vrm)
+                outputs[check_json].write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+                if (staging / qa_grid.name).is_file():
+                    outputs[qa_grid] = staging / qa_grid.name
+                updated = self._publish_expression_build(project, staging, outputs, blend, outputs[out_vrm])
+        except subprocess.CalledProcessError as exc:
             self._send_json(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
-                {"error": f"Blender 生成 13 套表情失败 (exit {proc.returncode})", "detail": proc.stderr[-1200:]},
+                {
+                    "error": f"Blender 生成 13 套表情失败 (exit {exc.returncode})",
+                    "detail": (exc.stderr or exc.stdout or "")[-1200:],
+                },
             )
             return
-
-        try:
-            u1 = self.store.register_asset(
-                project_id,
-                "work_character_vrm_ready",
-                vrm_ready,
-                source_meta={"stage": "expressions_13"},
-                expected_revision=expected_rev,
-            )
-            updated = self.store.register_asset(
-                project_id,
-                "export_avatar_preview",
-                out_vrm,
-                source_meta={"stage": "preview_vrm_with_expressions"},
-                expected_revision=int(u1["revision"]),
-            )
         except RevisionConflictError as exc:
             self._send_conflict_or_bad_request(project_id, exc)
+            return
+        except (OSError, ValueError) as exc:
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"生成或保存表情预览失败：{exc}"})
             return
 
         new_assets = updated.get("assets") or {}
@@ -3649,6 +3614,47 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "files": self._build_files_payload(pdir, project_id, new_assets),
             },
         )
+
+    def _publish_expression_build(
+        self, project: Dict[str, Any], staging: Path, outputs: Dict[Path, Path], blend: Path, vrm: Path
+    ) -> Dict[str, Any]:
+        # Prepare both slot copies and their manifest together. Neither registration is visible on its own.
+        project_id = project["id"]
+        pdir = self.store.project_dir(project_id)
+        staged_store = ProjectStore(staging / "registry")
+        manifest = staged_store.manifest_path(project_id)
+        manifest.parent.mkdir()
+        manifest.write_text(json.dumps(project), encoding="utf-8")
+        updated = project
+        for slot, source, stage in (
+            ("work_character_vrm_ready", blend, "expressions_13"),
+            ("export_avatar_preview", vrm, "preview_vrm_with_expressions"),
+        ):
+            updated = staged_store.register_asset(
+                project_id, slot, source, source_meta={"stage": stage}, expected_revision=updated["revision"]
+            )
+            rel = updated["assets"][slot]["path"]
+            outputs[pdir / rel] = manifest.parent / rel
+
+        # Keep a rollback link to each previous file until the manifest swap succeeds.
+        with self.server.expression_publish_lock, ExitStack() as rollback:
+            self.store._assert_revision(self.store.get_project(project_id), project["revision"])
+            for index, (dest, source) in enumerate(outputs.items()):
+                if dest.exists():
+                    previous = staging / f"previous-{index}"
+                    try:
+                        os.link(dest, previous)
+                    except OSError:
+                        shutil.copy2(dest, previous)
+                    source.replace(dest)
+                    rollback.callback(previous.replace, dest)
+                else:
+                    source.replace(dest)
+                    rollback.callback(dest.unlink, missing_ok=True)
+            self.store._assert_revision(self.store.get_project(project_id), project["revision"])
+            manifest.replace(self.store.manifest_path(project_id))
+            rollback.pop_all()
+        return updated
 
     def _handle_set_provider(self, project_id: str) -> None:
         body = self._parse_json_or_400()
@@ -5162,11 +5168,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         p = self._extract_proportion_params(body)
 
         cmd = [
-            self.blender_bin,
-            "--background",
-            "--python",
-            str(APPLY_SCRIPT),
-            "--",
+            *self._blender_script_command(APPLY_SCRIPT),
             "apply",
             "--base-blend",
             str(base_blend),
@@ -5296,6 +5298,7 @@ class ReusableThreadingServer(ThreadingHTTPServer):
         self.blender_bin = blender_bin
         self.settings_store = settings_store or SettingsStore()
         self.openai_image_submit_lock = threading.Lock()
+        self.expression_publish_lock = threading.Lock()
         super().__init__(server_address, RequestHandlerClass)
 
 
