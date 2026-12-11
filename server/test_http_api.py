@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Contracts at the Web Studio HTTP boundary."""
+
+import json
+import os
+import tempfile
+import threading
+import unittest
+from http.client import HTTPConnection
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from server.http_api import routes
+from server.project_store import ProjectStore
+from server.settings_store import SettingsStore
+from server.web_server import ReusableThreadingServer, StudioHandler
+
+
+class TestRouteTable(unittest.TestCase):
+    def test_registered_endpoints(self):
+        self.assertEqual(set(routes.GET_ROUTES), {"/api/projects", "/api/settings", "/api/providers/status"})
+        self.assertEqual(set(routes.PROJECT_GET_ROUTES), {(), ("candidates", "export-views"), ("files", "*")})
+        self.assertEqual({"/".join(parts) for parts in routes.POST_ROUTES}, {
+            "api/projects", "api/settings", "api/settings/import-key-file", "api/settings/clear-key",
+        })
+        self.assertEqual(set(routes.PROJECT_POST_ROUTES), {
+            "proportion", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
+            "release-meta", "ref-review", "ref-prompts", "profile/extract-bundle", "profile",
+            "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
+            "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
+            "parts/segment", "parts/upload", "parts/group-bundle", "parts/export-groups",
+            "textures/guides", "textures/agent-bundle", "textures/run-api", "textures/upload",
+            "material-styles", "materials/reapply", "assemble", "rig/export-input", "rig/agent-bundle",
+            "rig/run-api", "rig/upload-fbx", "rig/build-vrm", "expressions/agent-bundle",
+            "expressions/build", "provider", "jobs/submit", "jobs/sync",
+        })
+        for route in routes.PROJECT_POST_ROUTES.values():
+            self.assertTrue(callable(getattr(StudioHandler, route.method)))
+
+    def test_request_body_limits(self):
+        default_limit = 40 * 1024 * 1024
+        upload_limit = 120 * 1024 * 1024
+        large_uploads = {"candidates/batch-upload", "parts/upload", "textures/upload", "rig/upload-fbx"}
+        for route in routes.POST_ROUTES.values():
+            self.assertEqual(route.body_limit, default_limit)
+        for suffix, route in routes.PROJECT_POST_ROUTES.items():
+            self.assertEqual(route.body_limit, upload_limit if suffix in large_uploads else default_limit, suffix)
+
+        # Stub the input stream so a read at the exact limit needs only a two-byte JSON fixture.
+        for path, limit in (("/api/settings", default_limit), ("/api/projects/demo/parts/upload", upload_limit)):
+            for length in (limit, limit + 1):
+                with self.subTest(path=path, length=length):
+                    handler = object.__new__(StudioHandler)
+                    handler.path = path
+                    handler.headers = {"Content-Length": str(length)}
+                    handler.rfile = Mock()
+                    handler.rfile.read.return_value = b"[]"
+                    handler._send_json = Mock()
+                    handler.do_POST()
+                    if length == limit:
+                        handler.rfile.read.assert_called_once_with(length)
+                        handler._send_json.assert_called_once_with(400, {"error": "JSON body must be an object"})
+                    else:
+                        handler.rfile.read.assert_not_called()
+                        handler._send_json.assert_called_once_with(400, {"error": "Invalid request body length"})
+
+
+class TestHTTPBoundary(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        store = ProjectStore(self.root / "projects")
+        store.create_project("demo")
+        self.project_dir = store.project_dir("demo")
+        self.server = ReusableThreadingServer(
+            ("127.0.0.1", 0), StudioHandler, store, "original-blender", SettingsStore(self.root / "config.json"),
+        )
+        self.addCleanup(self.server.server_close)
+        thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.shutdown)
+
+    def request(self, method, path, body=None):
+        conn = HTTPConnection(*self.server.server_address, timeout=5)
+        try:
+            conn.request(method, path, body=body, headers={"Content-Type": "application/json"})
+            response = conn.getresponse()
+            return response.status, response.headers, response.read()
+        finally:
+            conn.close()
+
+    def test_unknown_routes_and_missing_project(self):
+        for method, path in (
+            ("GET", "/api/unknown"), ("POST", "/api/projects/demo/unknown"),
+            ("GET", "/api/settings/"), ("GET", "/api/projects/demo/files"),
+        ):
+            with self.subTest(method=method, path=path):
+                # The unknown POST must return 404 even with malformed JSON.
+                status, _, raw = self.request(method, path + "?v=1", b"{" if method == "POST" else None)
+                self.assertEqual(status, 404)
+                self.assertEqual(json.loads(raw), {"error": f"Unknown route: {path}"})
+
+        status, _, detail = self.request("GET", "/api/projects/missing")
+        self.assertEqual(status, 404)
+        self.assertIn("Project 'missing' not found", json.loads(detail)["error"])
+        status, _, proportion = self.request("POST", "/api/projects/missing/proportion", b"{}")
+        self.assertEqual(status, 400)
+        self.assertEqual(json.loads(proportion), json.loads(detail))
+
+    def test_static_file_allowlist(self):
+        (self.root / "index.html").write_bytes(b"studio")
+        (self.root / "unlisted.js").touch()
+        with patch.object(StudioHandler, "web_root", self.root):
+            for path in ("/", "/index.html?v=1"):
+                status, headers, raw = self.request("GET", path)
+                self.assertEqual((status, raw), (200, b"studio"))
+                self.assertEqual(headers["Content-Type"], "text/html; charset=utf-8")
+                self.assertEqual(headers["Cache-Control"], "no-store")
+            for path in ("/unlisted.js", "/%69ndex.html"):
+                status, _, raw = self.request("GET", path)
+                self.assertEqual(status, 404)
+                self.assertEqual(json.loads(raw), {"error": f"Unknown route: {path}"})
+
+    def test_project_file_and_zip_download_headers(self):
+        (self.project_dir / "work/preview model.vrm").write_bytes(b"model")
+        base = "/api/projects/demo/files/"
+        status, headers, raw = self.request("GET", base + "work/preview%20model.vrm")
+        self.assertEqual((status, raw), (200, b"model"))
+        self.assertEqual(headers["Content-Type"], "model/gltf-binary")
+        self.assertEqual(headers["Content-Length"], "5")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertNotIn("Content-Disposition", headers)
+
+        status, _, raw = self.request("GET", base + "../outside.vrm")
+        self.assertEqual(status, 403)
+        self.assertEqual(json.loads(raw), {"error": "Path escapes project directory"})
+
+        (self.project_dir / "images/body_front.png").write_bytes(b"view")
+        status, headers, raw = self.request("GET", "/api/projects/demo/candidates/export-views?role=%62ody")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "application/zip")
+        self.assertEqual(headers["Content-Length"], str(len(raw)))
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(headers["Content-Disposition"], 'attachment; filename="demo_body_4views.zip"')
+
+    def test_saved_blender_path_reaches_next_export(self):
+        blender = self.root / "blender"
+        blender.touch()
+        key = "test-only-provider-value"
+        with patch.dict(os.environ, {"TOKENHUB_API_KEY": key}):
+            status, _, raw = self.request("POST", "/api/settings", json.dumps({"blender_bin": str(blender)}))
+            self.assertEqual(status, 200)
+            self.assertNotIn(key.encode(), raw)
+            payload = json.loads(raw)
+            self.assertTrue(payload["providers"]["tokenhub"]["configured"])
+            self.assertEqual(payload["blender"], {
+                "configured_bin": str(blender), "active_bin": str(blender), "exists": True,
+            })
+        with patch("server.web_server.run_release_export", return_value={"ok": True}) as export:
+            status, _, _ = self.request("POST", "/api/projects/demo/export-release", b'{"expected_revision":1}')
+            self.assertEqual(status, 200)
+            self.assertEqual(export.call_args.kwargs["blender_bin"], str(blender))

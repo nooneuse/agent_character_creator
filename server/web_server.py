@@ -5,11 +5,8 @@ from __future__ import annotations
 
 import argparse
 import base64
-import io
 import json
-import mimetypes
 import os
-import re
 import shutil
 import struct
 import subprocess
@@ -19,14 +16,14 @@ import time
 import urllib.error
 import urllib.parse
 import uuid
-import zipfile
 from contextlib import ExitStack
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from server.http_api import project_views
+from server.http_api.handler import SAFE_SLOT_RE, StudioHTTPHandler
 from server.http_api.project_views import REF_SLOTS_ORDER
 from server.project_store import ProjectNotFoundError, ProjectStore, RevisionConflictError
 from server.providers.gemini_image import GeminiImageClient
@@ -35,7 +32,7 @@ from server.providers.openai_image import OpenAIImageClient
 from server.providers.tokenhub import TokenHubClient
 from server.providers.tripo_v3 import TripoV3Client
 from server.release_service import find_blender_bin, run_release_export
-from server.settings_store import ALLOWED_IMAGE_PROVIDERS, ALLOWED_MODEL_PROVIDERS, SettingsStore
+from server.settings_store import ALLOWED_IMAGE_PROVIDERS, SettingsStore
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -72,38 +69,12 @@ def _default_material_group_for_texture(tex_grp: str) -> str:
         return "lower_clothes"
     return tex_grp
 
-STATIC_FILES: Dict[str, Tuple[str, str]] = {
-    "/": ("index.html", "text/html; charset=utf-8"),
-    "/index.html": ("index.html", "text/html; charset=utf-8"),
-    "/styles.css": ("styles.css", "text/css; charset=utf-8"),
-    "/app.js": ("app.js", "application/javascript; charset=utf-8"),
-    "/vrm_preview.js": ("vrm_preview.js", "application/javascript; charset=utf-8"),
-    "/stage_refs.js": ("stage_refs.js", "application/javascript; charset=utf-8"),
-    "/stage_candidates.js": ("stage_candidates.js", "application/javascript; charset=utf-8"),
-    "/stage_groups.js": ("stage_groups.js", "application/javascript; charset=utf-8"),
-    "/stage_materials.js": ("stage_materials.js", "application/javascript; charset=utf-8"),
-    "/stage_vrm_pipeline.js": ("stage_vrm_pipeline.js", "application/javascript; charset=utf-8"),
-    "/settings_modal.js": ("settings_modal.js", "application/javascript; charset=utf-8"),
-}
-
 ALLOWED_UPLOAD_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".fbx", ".glb", ".gltf", ".obj", ".json"}
-SAFE_SLOT_RE = re.compile(r"^[a-zA-Z0-9_.-]+$")
 
 
-class StudioHandler(BaseHTTPRequestHandler):
-    server_version = "AgentCharacterCreatorStudio/0.1"
-
-    @property
-    def store(self) -> ProjectStore:
-        return self.server.store  # type: ignore[attr-defined]
-
-    @property
-    def settings_store(self) -> SettingsStore:
-        return self.server.settings_store  # type: ignore[attr-defined]
-
-    @property
-    def blender_bin(self) -> str:
-        return self.server.blender_bin  # type: ignore[attr-defined]
+class StudioHandler(StudioHTTPHandler):
+    web_root = WEB_ROOT
+    donor_blend = DONOR_VRM_BLEND
 
     def _blender_script_command(self, script: Path, *, factory_startup: bool = False) -> List[str]:
         cmd = [self.blender_bin, "--background"]
@@ -111,104 +82,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             cmd.append("--factory-startup")
         return [*cmd, "--python-exit-code", "1", "--python", str(script), "--"]
 
-    def log_message(self, format: str, *args: Any) -> None:
-        # Keep daemon logs tidy
-        pass
-
-    def _send_json(self, status: int, payload: Any) -> None:
-        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(raw)
-
-    def _send_file(self, path: Path, content_type: Optional[str] = None) -> None:
-        if not path.is_file():
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": f"File not found: {path.name}"})
-            return
-        ext = path.suffix.lower()
-        if content_type is None:
-            if ext in (".glb", ".vrm"):
-                content_type = "model/gltf-binary"
-            elif ext == ".fbx":
-                content_type = "application/octet-stream"
-            elif ext == ".webp":
-                content_type = "image/webp"
-            elif ext == ".zip":
-                content_type = "application/zip"
-            elif ext == ".blend":
-                content_type = "application/octet-stream"
-            elif ext == ".js":
-                content_type = "application/javascript; charset=utf-8"
-            elif ext == ".css":
-                content_type = "text/css; charset=utf-8"
-            elif ext == ".html":
-                content_type = "text/html; charset=utf-8"
-            elif ext == ".json":
-                content_type = "application/json; charset=utf-8"
-            else:
-                content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-        data = path.read_bytes()
-        self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
-
-    def _read_json_body(self, max_bytes: int = 40 * 1024 * 1024) -> Dict[str, Any]:
-        length = int(self.headers.get("Content-Length", "0"))
-        if length <= 0 or length > max_bytes:
-            raise ValueError("Invalid request body length")
-        raw = self.rfile.read(length)
-        return json.loads(raw.decode("utf-8"))
-
-    def do_GET(self) -> None:  # noqa: N802
-        parsed = urllib.parse.urlparse(self.path)
-        path = parsed.path
-
-        if path in STATIC_FILES:
-            rel, ctype = STATIC_FILES[path]
-            self._send_file(WEB_ROOT / rel, ctype)
-            return
-        if path == "/api/settings":
-            self._send_json(HTTPStatus.OK, self._build_settings_payload())
-            return
-        if path == "/api/providers/status":
-            self._send_json(HTTPStatus.OK, {"providers": self.settings_store.inspect_providers()})
-            return
-        if path == "/api/projects":
-            self._send_json(
-                HTTPStatus.OK,
-                {
-                    "projects": self.store.list_projects(),
-                    "provider_status": self.settings_store.inspect_providers(),
-                    "settings_defaults": self.settings_store.load().get("defaults", {}),
-                },
-            )
-            return
-
-        parts = [urllib.parse.unquote(p) for p in path.split("/") if p]
-        if len(parts) == 3 and parts[0] == "api" and parts[1] == "projects":
-            self._handle_project_get(parts[2])
-            return
-        if len(parts) == 5 and parts[:2] == ["api", "projects"] and parts[3:] == ["candidates", "export-views"]:
-            self._handle_export_candidate_views(parts[2], parsed.query)
-            return
-        if len(parts) >= 5 and parts[0] == "api" and parts[1] == "projects" and parts[3] == "files":
-            rel = "/".join(parts[4:])
-            self._handle_project_file(parts[2], rel)
-            return
-
-        self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown route: {path}"})
-
     def _build_files_payload(self, pdir: Path, project_id: str, assets: Dict[str, Any]) -> Dict[str, Any]:
         return project_views.build_files_payload(pdir, project_id, assets)
-
-    def _find_image_rel(self, pdir: Path, assets: Dict[str, Any], slot: str) -> Optional[str]:
-        return project_views.find_image_rel(pdir, assets, slot)
 
     def _build_reference_images_payload(
         self, pdir: Path, project_id: str, assets: Dict[str, Any]
@@ -227,173 +102,6 @@ class StudioHandler(BaseHTTPRequestHandler):
     @staticmethod
     def _build_exported_part_groups(pdir: Path, project_id: str) -> List[Dict[str, Any]]:
         return project_views.build_exported_part_groups(pdir, project_id)
-
-    def _handle_project_get(self, project_id: str) -> None:
-        try:
-            proj = self.store.get_project(project_id)
-        except (ProjectNotFoundError, ValueError) as exc:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-            return
-
-        payload = project_views.build_project_detail(
-            self.store.project_dir(project_id), project_id, proj, self.settings_store, DONOR_VRM_BLEND
-        )
-        self._send_json(HTTPStatus.OK, payload)
-
-    def _handle_project_file(self, project_id: str, rel_path: str) -> None:
-        try:
-            pdir = self.store.project_dir(project_id).resolve()
-        except ValueError as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-            return
-        if not rel_path or rel_path.startswith("/") or "\\" in rel_path:
-            self._send_json(HTTPStatus.FORBIDDEN, {"error": "Invalid relative file path"})
-            return
-        target = (pdir / rel_path).resolve()
-        if target != pdir and pdir not in target.parents:
-            self._send_json(HTTPStatus.FORBIDDEN, {"error": "Path escapes project directory"})
-            return
-        self._send_file(target)
-
-    def do_POST(self) -> None:  # noqa: N802
-        parsed = urllib.parse.urlparse(self.path)
-        parts = [urllib.parse.unquote(p) for p in parsed.path.split("/") if p]
-        if parts == ["api", "projects"]:
-            self._handle_create_project()
-            return
-        if parts == ["api", "settings"]:
-            self._handle_save_settings()
-            return
-        if parts == ["api", "settings", "import-key-file"]:
-            self._handle_import_key_file()
-            return
-        if parts == ["api", "settings", "clear-key"]:
-            self._handle_clear_key()
-            return
-        if len(parts) >= 4 and parts[0] == "api" and parts[1] == "projects":
-            project_id = parts[2]
-            sub = "/".join(parts[3:])
-            post_routes = {
-                "proportion": self._handle_apply_proportion,
-                "proportion/agent-bundle": self._handle_proportion_agent_bundle,
-                "proportion/neck-fix-bundle": self._handle_neck_fix_agent_bundle,
-                "export-release": self._handle_export_release,
-                "release-meta": self._handle_save_release_meta,
-                "ref-review": self._handle_save_ref_review,
-                "ref-prompts": self._handle_save_ref_prompts,
-                "profile/extract-bundle": self._handle_profile_extract_bundle,
-                "profile": self._handle_save_character_profile,
-                "view-prefs": self._handle_save_view_prefs,
-                "assets/upload": self._handle_asset_upload,
-                "images/mirror": self._handle_mirror_image,
-                "images/generate": self._handle_generate_image,
-                "candidates/select": self._handle_select_candidates,
-                "candidates/generate": self._handle_generate_candidate,
-                "candidates/batch-upload": self._handle_batch_upload_candidates,
-                "candidates/delete": self._handle_delete_candidate,
-                "groups": self._handle_save_groups,
-                "parts/segment": self._handle_segment_parts,
-                "parts/upload": self._handle_upload_segmented_part,
-                "parts/group-bundle": self._handle_parts_group_bundle,
-                "parts/export-groups": self._handle_export_part_groups,
-                "textures/guides": self._handle_generate_texture_guides,
-                "textures/agent-bundle": self._handle_texture_agent_bundle,
-                "textures/run-api": self._handle_run_texture_api,
-                "textures/upload": self._handle_upload_stage4_asset,
-                "material-styles": self._handle_save_material_styles,
-                "materials/reapply": self._handle_reapply_materials,
-                "assemble": self._handle_assemble_character,
-                "rig/export-input": self._handle_rig_export_input,
-                "rig/agent-bundle": self._handle_rig_agent_bundle,
-                "rig/run-api": self._handle_rig_run_api,
-                "rig/upload-fbx": self._handle_rig_upload_fbx,
-                "rig/build-vrm": self._handle_rig_build_vrm,
-                "expressions/agent-bundle": self._handle_expressions_agent_bundle,
-                "expressions/build": self._handle_expressions_build,
-                "provider": self._handle_set_provider,
-                "jobs/submit": self._handle_submit_job,
-                "jobs/sync": self._handle_sync_job,
-            }
-            handler = post_routes.get(sub)
-            if handler is not None:
-                handler(project_id)
-                return
-        self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown route: {parsed.path}"})
-
-    def _parse_json_or_400(self, max_bytes: int = 40 * 1024 * 1024) -> Optional[Dict[str, Any]]:
-        try:
-            body = self._read_json_body(max_bytes=max_bytes)
-            if not isinstance(body, dict):
-                raise ValueError("JSON body must be an object")
-            return body
-        except ValueError as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-            return None
-
-    def _load_proj_and_check_rev(
-        self, project_id: str, body: Dict[str, Any]
-    ) -> Optional[Tuple[Dict[str, Any], Optional[int]]]:
-        try:
-            proj = self.store.get_project(project_id)
-        except ProjectNotFoundError as exc:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-            return None
-        except ValueError as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-            return None
-
-        raw_rev = body.get("expected_revision")
-        expected_rev = int(raw_rev) if raw_rev is not None else None
-        if expected_rev is not None and expected_rev != int(proj["revision"]):
-            self._send_json(
-                HTTPStatus.CONFLICT,
-                {
-                    "error": f"Revision conflict: expected {expected_rev}, current is {proj['revision']}",
-                    "current_revision": proj["revision"],
-                },
-            )
-            return None
-        return proj, expected_rev
-
-    def _send_conflict_or_bad_request(self, project_id: str, exc: Exception) -> None:
-        if isinstance(exc, RevisionConflictError):
-            cur = self.store.get_project(project_id)
-            self._send_json(HTTPStatus.CONFLICT, {"error": str(exc), "current_revision": cur["revision"]})
-        elif isinstance(exc, ProjectNotFoundError):
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-        else:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-
-    def _handle_create_project(self) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        project_id = str(body.get("id") or "").strip()
-        if not project_id or not SAFE_SLOT_RE.match(project_id):
-            self._send_json(
-                HTTPStatus.BAD_REQUEST,
-                {"error": "项目 ID 仅允许字母、数字、下划线、短横线或点号"},
-            )
-            return
-        name = str(body.get("name") or project_id).strip() or project_id
-        raw_provider = str(body.get("default_provider") or "").strip()
-        if not raw_provider:
-            settings_def = str((self.settings_store.load().get("defaults") or {}).get("model_provider") or "").strip()
-            default_provider = settings_def if settings_def in ALLOWED_MODEL_PROVIDERS else "tokenhub"
-        else:
-            default_provider = raw_provider
-        if default_provider not in ALLOWED_MODEL_PROVIDERS:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Unsupported provider: {default_provider!r}"})
-            return
-        try:
-            proj = self.store.create_project(project_id, name=name, default_provider=default_provider)
-        except FileExistsError as exc:
-            self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
-            return
-        except ValueError as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-            return
-        self._send_json(HTTPStatus.CREATED, {"ok": True, "project": proj})
 
     def _handle_save_release_meta(self, project_id: str) -> None:
         body = self._parse_json_or_400()
@@ -950,46 +658,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             raise ValueError("Uploaded file is empty")
         return raw_bytes
 
-    def _handle_export_candidate_views(self, project_id: str, query_str: str) -> None:
-        try:
-            proj = self.store.get_project(project_id)
-        except (ProjectNotFoundError, ValueError) as exc:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-            return
-        qs = urllib.parse.parse_qs(query_str or "")
-        role = str((qs.get("role") or ["head"])[0]).strip().lower()
-        if role not in ("head", "body"):
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "role 必须为 head 或 body"})
-            return
-
-        pdir = self.store.project_dir(project_id)
-        assets = proj.get("assets") or {}
-        slots = [f"{role}_front", f"{role}_left", f"{role}_back", f"{role}_right"]
-        found: List[Tuple[str, Path]] = []
-        for idx, slot in enumerate(slots, 1):
-            rel = self._find_image_rel(pdir, assets, slot)
-            if rel and (pdir / rel).is_file():
-                fp = pdir / rel
-                found.append((f"{idx}_{slot}{fp.suffix.lower()}", fp))
-        if not found:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": f"当前项目尚未准备好 {role} 四视图参考图"})
-            return
-
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            for arcname, fp in found:
-                zf.write(fp, arcname=arcname)
-        data = buf.getvalue()
-        self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", "application/zip")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Content-Disposition", f'attachment; filename="{project_id}_{role}_4views.zip"')
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
-
     def _handle_batch_upload_candidates(self, project_id: str) -> None:
-        body = self._parse_json_or_400(max_bytes=120 * 1024 * 1024)
+        body = self._parse_json_or_400()
         if body is None:
             return
         loaded = self._load_proj_and_check_rev(project_id, body)
@@ -1379,7 +1049,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         )
 
     def _handle_upload_segmented_part(self, project_id: str) -> None:
-        body = self._parse_json_or_400(max_bytes=120 * 1024 * 1024)
+        body = self._parse_json_or_400()
         if body is None:
             return
         loaded = self._load_proj_and_check_rev(project_id, body)
@@ -2151,7 +1821,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         )
 
     def _handle_upload_stage4_asset(self, project_id: str) -> None:
-        body = self._parse_json_or_400(max_bytes=120 * 1024 * 1024)
+        body = self._parse_json_or_400()
         if body is None:
             return
         loaded = self._load_proj_and_check_rev(project_id, body)
@@ -2860,7 +2530,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         )
 
     def _handle_rig_upload_fbx(self, project_id: str) -> None:
-        body = self._parse_json_or_400(max_bytes=120 * 1024 * 1024)
+        body = self._parse_json_or_400()
         if body is None:
             return
         loaded = self._load_proj_and_check_rev(project_id, body)
@@ -4774,66 +4444,6 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "assembly_params": asm,
             },
         )
-
-    def _build_settings_payload(self) -> Dict[str, Any]:
-        return {
-            "settings": self.settings_store.load(),
-            "providers": self.settings_store.inspect_providers(),
-            "blender": self.settings_store.inspect_blender(self.blender_bin),
-            "config_path": self.settings_store.display_config_path(),
-        }
-
-    def _handle_save_settings(self) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        try:
-            self.settings_store.save(body)
-            cfg_bin = self.settings_store.load().get("blender_bin", "")
-            if cfg_bin:
-                resolved_bin = self.settings_store.resolve_path(cfg_bin)
-                if resolved_bin.exists():
-                    self.server.blender_bin = str(resolved_bin)  # type: ignore[attr-defined]
-        except ValueError as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-            return
-        self._send_json(HTTPStatus.OK, {"ok": True, **self._build_settings_payload()})
-
-    def _handle_import_key_file(self) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        provider = str(body.get("provider") or "").strip()
-        filename = str(body.get("filename") or "").strip()
-        content = body.get("content")
-        if content is None and body.get("content_base64"):
-            b64_raw = str(body.get("content_base64") or "").strip()
-            if "," in b64_raw and b64_raw.startswith("data:"):
-                b64_raw = b64_raw.split(",", 1)[1]
-            try:
-                content = base64.b64decode(b64_raw, validate=True).decode("utf-8")
-            except Exception as exc:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"无效的文本密钥文件编码: {exc}"})
-                return
-        try:
-            self.settings_store.import_key_file(provider, str(content or ""), filename=filename)
-        except ValueError as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-            return
-        self._send_json(HTTPStatus.OK, {"ok": True, **self._build_settings_payload()})
-
-    def _handle_clear_key(self) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        provider = str(body.get("provider") or "").strip()
-        delete_file = bool(body.get("delete_managed_file", True))
-        try:
-            self.settings_store.clear_key_file(provider, delete_managed_file=delete_file)
-        except ValueError as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-            return
-        self._send_json(HTTPStatus.OK, {"ok": True, **self._build_settings_payload()})
 
 
 class ReusableThreadingServer(ThreadingHTTPServer):
