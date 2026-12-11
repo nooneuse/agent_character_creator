@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Local segmented parts, classification and grouped mesh export."""
+"""Part segmentation, classification and grouped mesh export."""
 
 from __future__ import annotations
 
 import json
 import struct
+from functools import partial
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import TYPE_CHECKING, Any, Dict, List
 
 from server.blender_runner import BLENDER_SCRIPTS, BlenderRunner
 from server.project_store import ProjectStore
@@ -15,6 +16,9 @@ from server.services import (
     project_write, read_project, register_upload,
 )
 from server.services.references import find_image_rel, format_profile_for_prompt, load_character_profile
+
+if TYPE_CHECKING:
+    from server.services.jobs import ProviderJobs
 
 
 def count_glb_mesh_nodes(path: Path) -> int:
@@ -316,3 +320,149 @@ def export_part_groups(
         "exported": exported_info,
         "warnings": warnings,
     })
+
+
+def segment_parts(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    proj = checked_project(jobs.store, project_id, body)
+
+    role = str(body.get("role") or "head").strip().lower()
+    if role not in ("head", "body"):
+        raise InvalidInput("role 必须为 head 或 body")
+
+    provider = str(body.get("provider") or proj.get("default_provider") or "tripo_cn").strip()
+    if provider not in ("tripo_cn", "tripo_global", "tripo_web_cn", "tripo_web_global", "manual_web"):
+        raise InvalidInput(f"第 3 页拆件不支持通道 {provider!r}，请选择 Tripo 官方 API 或 Tripo 网页端 / Agent。")
+
+    model = str(body.get("model") or "v2.0-20260430").strip()
+    granularity = str(body.get("segmentation_granularity") or "balanced").strip().lower()
+    if granularity not in ("simple", "balanced", "detailed"):
+        granularity = "balanced"
+    split_by_connectivity = bool(body.get("split_by_connectivity", True))
+    req_input_mode = str(body.get("input_mode") or "auto").strip().lower()
+    if req_input_mode not in ("auto", "upload_file", "task_id"):
+        req_input_mode = "auto"
+    confirmed = body.get("confirmed") is True
+
+    pdir = jobs.store.project_dir(project_id)
+    assets = proj.get("assets") or {}
+    selected = proj.get("selected") or {}
+    selected_slot = str(selected.get(role) or "").strip()
+    cand_meta = assets.get(selected_slot) if selected_slot else None
+    cand_rel = (cand_meta or {}).get("path") if isinstance(cand_meta, dict) else None
+    if not cand_rel and selected_slot:
+        for ext in (".fbx", ".glb", ".gltf", ".obj"):
+            rel_try = f"candidates/{selected_slot}{ext}"
+            if (pdir / rel_try).is_file():
+                cand_rel = rel_try
+                break
+    cand_path = (pdir / cand_rel) if isinstance(cand_rel, str) and (pdir / cand_rel).is_file() else None
+    src_meta = (cand_meta or {}).get("source_meta") if isinstance(cand_meta, dict) else {}
+    cand_task_id = str((src_meta or {}).get("provider_task_id") or "").strip()
+    cand_provider = str((src_meta or {}).get("provider") or "").strip()
+    target_slot = f"parts_{role}_segmented"
+
+    if not selected_slot or (cand_path is None and not cand_task_id):
+        raise InvalidInput(f"请先在第 2 页选定 {role} 定稿候选模型，再发起拆件。")
+
+    if provider in ("tripo_web_cn", "tripo_web_global", "manual_web"):
+        site_url = "https://studio.tripo3d.ai" if provider == "tripo_web_global" else "https://studio.tripo3d.com"
+        role_zh = "头部" if role == "head" else "身体"
+        src_desc = f"`projects/{project_id}/{cand_rel}`" if cand_rel else selected_slot
+        tid_line = f"\n- 原候选 Task ID: `{cand_task_id}`（来源 `{cand_provider or 'unknown'}`）" if cand_task_id else ""
+        profile = load_character_profile(pdir)
+        prof_block = format_profile_for_prompt(profile, focus_role=role, heading="## 角色外观核对要点（来自角色特征档案）")
+        instruction = (
+            f"# Agent 浏览器 / Tripo 网页端智能拆件任务包 ({project_id} · {role_zh})\n"
+            f"- 目标网址: {site_url}（{provider}）\n"
+            f"- 定稿候选: `{selected_slot}` ({src_desc}){tid_line}\n"
+            f"- 拆件建议参数: model=`{model}`, granularity=`{granularity}`, split_by_connectivity=`{split_by_connectivity}`, 导出格式 `.glb`\n"
+            f"{prof_block}\n"
+            f"## 操作步骤（可手动或由 Browser Use 执行）\n"
+            f"1. 在 {site_url} 打开该候选模型或上传 {src_desc}。\n"
+            f"2. 执行「智能拆件 / Segment Mesh」（建议粒度 `{granularity}`，保持离散连通部件拆分）。\n"
+            f"3. 将拆件结果导出为 `.glb` 文件，直接拖入本页「上传已拆件 GLB」区域（自动保存为 `parts/{target_slot}.glb`），或运行命令登记：\n"
+            f"   python3 -m server.cli asset-register --id {project_id} --slot {target_slot} --file <导出GLB路径>"
+        )
+        return {
+            "dry_run": False,
+            "agent_workflow": True,
+            "provider": provider,
+            "role": role,
+            "selected_slot": selected_slot,
+            "target_slot": target_slot,
+            "web_url": site_url,
+            "agent_instruction": instruction,
+            "revision": proj["revision"],
+        }
+
+    if req_input_mode == "task_id":
+        if not cand_task_id:
+            raise InvalidInput(f"{selected_slot} 缺少 provider_task_id，无法使用 task_id 直传，请改为上传本地候选文件。")
+        effective_input_mode = "task_id"
+    elif req_input_mode == "upload_file":
+        if cand_path is None:
+            raise InvalidInput(f"{selected_slot} 缺少本地候选文件，无法上传。")
+        effective_input_mode = "upload_file"
+    else:
+        if cand_task_id and cand_provider == provider:
+            effective_input_mode = "task_id"
+        elif cand_path is not None:
+            effective_input_mode = "upload_file"
+        else:
+            effective_input_mode = "task_id"
+
+    prov_info = jobs.settings.inspect_providers().get(provider, {})
+    params_summary: Dict[str, Any] = {
+        "role": role,
+        "selected_slot": selected_slot,
+        "target_slot": target_slot,
+        "input_mode": effective_input_mode,
+        "segmentation_granularity": granularity,
+        "split_by_connectivity": split_by_connectivity,
+    }
+    if not confirmed:
+        return {
+            **jobs.preview(proj, provider, prov_info),
+            "role": role,
+            "selected_slot": selected_slot,
+            "resolved_input_mode": effective_input_mode,
+            "target_slot": target_slot,
+            "model": model,
+            "segmentation_granularity": granularity,
+            "split_by_connectivity": split_by_connectivity,
+            "estimated_tasks": 1,
+        }
+
+    if not prov_info.get("configured"):
+        raise InvalidInput(f"Provider {provider!r} 未配置密钥，请先在右上角「设置中心」配置密钥后再正式提交。")
+
+    try:
+        v3 = jobs.client(provider)
+        if effective_input_mode == "task_id":
+            input_source: Any = cand_task_id
+        else:
+            if cand_path is None:
+                raise FileNotFoundError(f"找不到候选文件: {selected_slot}")
+            input_source = v3.upload_file(cand_path)
+        send = partial(
+            v3.submit_segment,
+            input=input_source,
+            model=model,
+            segmentation_granularity=granularity,
+            split_by_connectivity=split_by_connectivity,
+        )
+        job, _ = jobs.submit_confirmed(
+            proj, "segment", provider, model, params_summary, send,
+            missing_id="Tripo v3 segment response missing task_id: {response}",
+        )
+        updated = jobs.store.get_project(project_id)
+    except Exception as exc:
+        raise InvalidInput(str(exc)) from exc
+
+    return {
+        "dry_run": False,
+        "confirmed": True,
+        "job": job,
+        "target_slot": target_slot,
+        "revision": updated["revision"],
+    }
