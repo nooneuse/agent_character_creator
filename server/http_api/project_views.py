@@ -5,22 +5,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
+from server.services.materials_and_assembly import inspect_texture_groups, load_material_styles
+from server.services.references import REF_SLOTS_ORDER, find_image_rel, load_character_profile, load_view_prefs
 from server.settings_store import SettingsStore
-
-
-REF_SLOTS_ORDER: Tuple[str, ...] = (
-    "concept_three_view",
-    "head_front",
-    "head_left",
-    "head_back",
-    "head_right",
-    "body_front",
-    "body_left",
-    "body_back",
-    "body_right",
-)
 
 
 def build_project_detail(
@@ -129,30 +118,6 @@ def build_files_payload(pdir: Path, project_id: str, assets: Dict[str, Any]) -> 
     }
 
 
-def find_image_rel(pdir: Path, assets: Dict[str, Any], slot: str) -> Optional[str]:
-    reg = assets.get(slot)
-    if isinstance(reg, dict) and isinstance(reg.get("path"), str):
-        rel = reg["path"]
-        if (pdir / rel).is_file():
-            return rel
-    candidates: Tuple[str, ...]
-    if slot == "concept_three_view":
-        candidates = (
-            "images/concept_three_view.jpg",
-            "images/concept_three_view.jpeg",
-            "images/concept_three_view.png",
-            "images/concept_three_view.webp",
-            "images/three_view.png",
-            "images/three_view.jpg",
-        )
-    else:
-        candidates = tuple(f"images/{slot}{ext}" for ext in (".png", ".jpg", ".jpeg", ".webp"))
-    for rel in candidates:
-        if (pdir / rel).is_file():
-            return rel
-    return None
-
-
 def build_reference_images_payload(
     pdir: Path, project_id: str, assets: Dict[str, Any]
 ) -> List[Dict[str, Any]]:
@@ -248,177 +213,24 @@ def build_exported_part_groups(pdir: Path, project_id: str) -> List[Dict[str, An
     return out
 
 
-def default_material_styles() -> Dict[str, Any]:
-    return {
-        "preset": "all_mtoon",
-        "groups": {
-            "head": {"mode": "mtoon_matte", "roughness": 0.90, "metallic": 0.0},
-            "hair": {"mode": "mtoon_matte", "roughness": 0.80, "metallic": 0.0},
-            "upper_clothes": {"mode": "mtoon_matte", "roughness": 0.85, "metallic": 0.0},
-            "upper_accessories": {"mode": "mtoon_matte", "roughness": 0.78, "metallic": 0.0},
-            "upper_skin": {"mode": "mtoon_matte", "roughness": 0.90, "metallic": 0.0},
-            "lower_clothes": {"mode": "mtoon_matte", "roughness": 0.85, "metallic": 0.0},
-            "lower_accessories": {"mode": "mtoon_matte", "roughness": 0.78, "metallic": 0.0},
-            "lower_skin": {"mode": "mtoon_matte", "roughness": 0.90, "metallic": 0.0},
-            "accessories": {"mode": "mtoon_matte", "roughness": 0.78, "metallic": 0.0},
-        },
-        "part_overrides": {},
-    }
-
-
-def normalize_style_entry(cfg: Dict[str, Any]) -> Dict[str, Any]:
-    mode = str(cfg.get("mode") or "mtoon_matte").strip()
-    if mode not in ("mtoon_matte", "mtoon_gloss", "pbr_gloss"):
-        mode = "mtoon_matte"
-    try:
-        rough = max(0.04, min(1.0, round(float(cfg.get("roughness", 0.30)), 3)))
-    except (TypeError, ValueError):
-        rough = 0.30
-    try:
-        metal = max(0.0, min(1.0, round(float(cfg.get("metallic", 0.05)), 3)))
-    except (TypeError, ValueError):
-        metal = 0.05
-    return {"mode": mode, "roughness": rough, "metallic": metal}
-
-
-def normalize_material_styles_payload(payload: Dict[str, Any], default_preset: str) -> Dict[str, Any]:
-    clean = default_material_styles()
-    preset = str(payload.get("preset") or default_preset).strip()
-    if preset not in ("all_mtoon", "hybrid_pbr_clothes", "all_pbr", "custom"):
-        preset = "custom"
-    clean["preset"] = preset
-    in_groups = payload.get("groups")
-    if isinstance(in_groups, dict):
-        for grp, cfg in in_groups.items():
-            if not isinstance(cfg, dict):
-                continue
-            clean["groups"][str(grp)] = normalize_style_entry(cfg)
-        # Legacy compatibility: mirror upper_body/lower_body into *_clothes when split keys were omitted
-        if isinstance(in_groups.get("upper_body"), dict) and not isinstance(in_groups.get("upper_clothes"), dict):
-            clean["groups"]["upper_clothes"] = normalize_style_entry(in_groups["upper_body"])
-        if isinstance(in_groups.get("lower_body"), dict) and not isinstance(in_groups.get("lower_clothes"), dict):
-            clean["groups"]["lower_clothes"] = normalize_style_entry(in_groups["lower_body"])
-    if isinstance(payload.get("part_overrides"), dict):
-        clean["part_overrides"] = payload["part_overrides"]
-    return clean
-
-
-def load_material_styles(pdir: Path) -> Dict[str, Any]:
-    base = default_material_styles()
-    ms_path = pdir / "work" / "material_styles.json"
-    if not ms_path.is_file():
-        return base
-    try:
-        loaded = json.loads(ms_path.read_text(encoding="utf-8"))
-        if not isinstance(loaded, dict):
-            return base
-        return normalize_material_styles_payload(loaded, default_preset=base["preset"])
-    except Exception:
-        return base
-
-
-def find_latest_group_asset(
-    pdir: Path, assets: Dict[str, Any], prefix: str, *, by_registration: bool = False
-) -> Tuple[Optional[str], Optional[Path], Dict[str, Any]]:
-    cands: List[Tuple[str, Path, Dict[str, Any]]] = []
-    for slot, meta in (assets or {}).items():
-        if not (slot == prefix or slot.startswith(prefix + "_")):
-            continue
-        rel = meta.get("path") if isinstance(meta, dict) else None
-        if isinstance(rel, str) and (pdir / rel).is_file():
-            cands.append((slot, pdir / rel, meta))
-    if cands:
-        if by_registration:
-            return max(cands, key=lambda x: (x[2].get("registered_at") or "", x[1].stat().st_ctime_ns, x[0]))
-        return max(cands, key=lambda x: x[0])
-    tex_dir = pdir / "textures"
-    if tex_dir.is_dir():
-        matches = sorted(p for p in tex_dir.glob(f"{prefix}*.glb") if p.is_file())
-        if matches:
-            fp = matches[-1]
-            return fp.stem, fp, {}
-    return None, None, {}
-
-
 def build_stage4_textures_payload(
     pdir: Path,
     project_id: str,
     assets: Dict[str, Any],
     groups: Dict[str, Any],
 ) -> Dict[str, Any]:
-    canonical = ["head", "hair", "upper_body", "lower_body", "accessories"]
-    seen = set(canonical)
-    extra_groups = []
-    parts_dir = pdir / "parts"
-    if parts_dir.is_dir():
-        for fp in sorted(parts_dir.glob("group_*.glb")):
-            g = fp.stem.removeprefix("group_")
-            if g not in seen:
-                extra_groups.append(g)
-                seen.add(g)
-
-    tex_meta_map = (groups.get("texture_groups") or {}) if isinstance(groups, dict) else {}
-    group_rows: Dict[str, Any] = {}
-    textured_count = 0
-    latest_texture_mtime = 0.0
-    for grp in canonical + extra_groups:
-        grp_glb = parts_dir / f"group_{grp}.glb"
-        guide_f = pdir / "textures" / "guides" / f"guide_{grp}_front.png"
-        guide_b = pdir / "textures" / "guides" / f"guide_{grp}_back.png"
-
-        ref_f: Optional[Path] = None
-        ref_b: Optional[Path] = None
-        for ext in (".png", ".jpg", ".jpeg", ".webp"):
-            if ref_f is None and (pdir / "textures" / "refs" / f"ref_{grp}_front{ext}").is_file():
-                ref_f = pdir / "textures" / "refs" / f"ref_{grp}_front{ext}"
-            if ref_b is None and (pdir / "textures" / "refs" / f"ref_{grp}_back{ext}").is_file():
-                ref_b = pdir / "textures" / "refs" / f"ref_{grp}_back{ext}"
-
-        uv_slot, uv_fp, uv_meta = find_latest_group_asset(
-            pdir, assets, f"uv_{grp}", by_registration=True
-        )
-        tex_slot, tex_fp, tex_meta = find_latest_group_asset(pdir, assets, f"texture_{grp}")
-        if tex_fp:
-            textured_count += 1
-            try:
-                latest_texture_mtime = max(latest_texture_mtime, tex_fp.stat().st_mtime)
-            except OSError:
-                pass
-
-        uv_task_id = str(((uv_meta or {}).get("source_meta") or {}).get("provider_task_id") or "")
-        uv_provider = str(((uv_meta or {}).get("source_meta") or {}).get("provider") or "")
-        polys = int((tex_meta_map.get(grp) or {}).get("polygons") or 0) if isinstance(tex_meta_map.get(grp), dict) else 0
-        group_rows[grp] = {
-            "group": grp,
-            "polygons": polys,
-            "group_glb": {
-                "exists": grp_glb.is_file(),
-                "path": f"parts/group_{grp}.glb" if grp_glb.is_file() else None,
-                "url": f"/api/projects/{project_id}/files/parts/group_{grp}.glb" if grp_glb.is_file() else None,
-                "bytes": grp_glb.stat().st_size if grp_glb.is_file() else 0,
-            },
-            "guide_front": f"/api/projects/{project_id}/files/{guide_f.relative_to(pdir).as_posix()}" if guide_f.is_file() else None,
-            "guide_back": f"/api/projects/{project_id}/files/{guide_b.relative_to(pdir).as_posix()}" if guide_b.is_file() else None,
-            "ref_front": f"/api/projects/{project_id}/files/{ref_f.relative_to(pdir).as_posix()}" if ref_f else None,
-            "ref_front_path": ref_f.relative_to(pdir).as_posix() if ref_f else None,
-            "ref_back": f"/api/projects/{project_id}/files/{ref_b.relative_to(pdir).as_posix()}" if ref_b else None,
-            "ref_back_path": ref_b.relative_to(pdir).as_posix() if ref_b else None,
-            "uv_glb": {
-                "exists": bool(uv_fp),
-                "slot": uv_slot,
-                "path": uv_fp.relative_to(pdir).as_posix() if uv_fp else None,
-                "url": f"/api/projects/{project_id}/files/{uv_fp.relative_to(pdir).as_posix()}" if uv_fp else None,
-                "provider_task_id": uv_task_id,
-                "provider": uv_provider,
-            },
-            "texture_glb": {
-                "exists": bool(tex_fp),
-                "slot": tex_slot,
-                "path": tex_fp.relative_to(pdir).as_posix() if tex_fp else None,
-                "url": f"/api/projects/{project_id}/files/{tex_fp.relative_to(pdir).as_posix()}" if tex_fp else None,
-                "bytes": tex_fp.stat().st_size if tex_fp else 0,
-            },
-        }
+    group_rows, textured_count, latest_texture_mtime = inspect_texture_groups(pdir, assets, groups)
+    file_url = f"/api/projects/{project_id}/files/"
+    for row in group_rows.values():
+        for key in ("group_glb", "uv_glb", "texture_glb"):
+            rel = row[key]["path"]
+            row[key]["url"] = file_url + rel if rel else None
+        for key in ("guide_front", "guide_back"):
+            if row[key]:
+                row[key] = file_url + row[key]
+        for side in ("front", "back"):
+            rel = row[f"ref_{side}_path"]
+            row[f"ref_{side}"] = file_url + rel if rel else None
 
     preview_head = pdir / "work" / "preview_head.glb"
     preview_body = pdir / "work" / "preview_body.glb"
@@ -518,28 +330,3 @@ def build_stage56_payload(
             f"/api/projects/{project_id}/files/work/expressions_13_grid.png" if qa_expr_fp.is_file() else None
         ),
     }
-
-
-def load_character_profile(pdir: Path) -> Dict[str, Any]:
-    prof_path = pdir / "work" / "character_profile.json"
-    if not prof_path.is_file():
-        return {}
-    try:
-        loaded = json.loads(prof_path.read_text(encoding="utf-8"))
-        return loaded if isinstance(loaded, dict) else {}
-    except Exception:
-        return {}
-
-
-def load_view_prefs(pdir: Path) -> Dict[str, Any]:
-    vp_path = pdir / "work" / "view_prefs.json"
-    if not vp_path.is_file():
-        return {"model_yaw_deg": -90}
-    try:
-        loaded = json.loads(vp_path.read_text(encoding="utf-8"))
-        yaw = int(loaded.get("model_yaw_deg", -90))
-        if yaw not in (-90, 0, 90, 180):
-            yaw = -90
-        return {"model_yaw_deg": yaw}
-    except Exception:
-        return {"model_yaw_deg": -90}
