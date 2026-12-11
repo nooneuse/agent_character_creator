@@ -8,7 +8,6 @@ import base64
 import json
 import os
 import shutil
-import struct
 import subprocess
 import tempfile
 import threading
@@ -22,9 +21,9 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from server.blender_runner import BLENDER_SCRIPTS, DONOR_VRM_BLEND, REPO_ROOT, BlenderRunner
 from server.http_api import project_views
-from server.http_api.handler import SAFE_SLOT_RE, StudioHTTPHandler
-from server.http_api.project_views import REF_SLOTS_ORDER
+from server.http_api.handler import StudioHTTPHandler, local_endpoint
 from server.project_store import ProjectNotFoundError, ProjectStore, RevisionConflictError
 from server.providers.gemini_image import GeminiImageClient
 from server.providers.openai_image import DEFAULT_MODEL as DEFAULT_OPENAI_IMAGE_MODEL
@@ -32,22 +31,16 @@ from server.providers.openai_image import OpenAIImageClient
 from server.providers.tokenhub import TokenHubClient
 from server.providers.tripo_v3 import TripoV3Client
 from server.release_service import find_blender_bin, run_release_export
+from server.services import SAFE_SLOT_RE, candidates, materials_and_assembly, parts, references
 from server.settings_store import ALLOWED_IMAGE_PROVIDERS, SettingsStore
 
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PROJECTS_ROOT = REPO_ROOT / "projects"
 WEB_ROOT = REPO_ROOT / "web"
-APPLY_SCRIPT = REPO_ROOT / "blender" / "apply_proportion.py"
-ALIGN_SCRIPT = REPO_ROOT / "blender" / "align_views.py"
-GROUP_PARTS_SCRIPT = REPO_ROOT / "blender" / "group_parts.py"
-ASSEMBLE_SCRIPT = REPO_ROOT / "blender" / "assemble.py"
-RENDER_PREVIEW_SCRIPT = REPO_ROOT / "blender" / "render_preview.py"
-RIG_WEIGHT_SCRIPT = REPO_ROOT / "blender" / "rig_and_weight.py"
-SPRINGS_VRM_SCRIPT = REPO_ROOT / "blender" / "springs_and_vrm.py"
-EXPRESSIONS_VRM_SCRIPT = REPO_ROOT / "blender" / "expressions_vrm.py"
-REAPPLY_MATERIALS_SCRIPT = REPO_ROOT / "blender" / "reapply_materials.py"
-DONOR_VRM_BLEND = REPO_ROOT / "assets" / "donor" / "donor-vrm.blend"
+RIG_WEIGHT_SCRIPT = BLENDER_SCRIPTS / "rig_and_weight.py"
+SPRINGS_VRM_SCRIPT = BLENDER_SCRIPTS / "springs_and_vrm.py"
+EXPRESSIONS_VRM_SCRIPT = BLENDER_SCRIPTS / "expressions_vrm.py"
+
 
 CANONICAL_MATERIAL_GROUPS: Tuple[str, ...] = (
     "head",
@@ -69,18 +62,17 @@ def _default_material_group_for_texture(tex_grp: str) -> str:
         return "lower_clothes"
     return tex_grp
 
-ALLOWED_UPLOAD_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".fbx", ".glb", ".gltf", ".obj", ".json"}
-
 
 class StudioHandler(StudioHTTPHandler):
     web_root = WEB_ROOT
     donor_blend = DONOR_VRM_BLEND
 
+    @property
+    def blender_runner(self) -> BlenderRunner:
+        return self.server.blender_runner  # type: ignore[attr-defined]
+
     def _blender_script_command(self, script: Path, *, factory_startup: bool = False) -> List[str]:
-        cmd = [self.blender_bin, "--background"]
-        if factory_startup:
-            cmd.append("--factory-startup")
-        return [*cmd, "--python-exit-code", "1", "--python", str(script), "--"]
+        return self.blender_runner.command(script, factory_startup=factory_startup)
 
     def _build_files_payload(self, pdir: Path, project_id: str, assets: Dict[str, Any]) -> Dict[str, Any]:
         return project_views.build_files_payload(pdir, project_id, assets)
@@ -160,264 +152,19 @@ class StudioHandler(StudioHTTPHandler):
         os.replace(tmp, meta_path)
         self._send_json(HTTPStatus.OK, {"ok": True, "release_meta": clean})
 
-    def _handle_save_ref_review(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        loaded = self._load_proj_and_check_rev(project_id, body)
-        if loaded is None:
-            return
-        _, expected_rev = loaded
+    @local_endpoint()
+    def _handle_save_ref_review(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return references.save_ref_review(self.store, project_id, body)
 
-        slots = body.get("slots") if isinstance(body.get("slots"), dict) else {}
-        defects = body.get("defects") if isinstance(body.get("defects"), list) else []
-        pdir = self.store.project_dir(project_id)
-        review_path = pdir / "work" / "ref_review.json"
-        review_path.parent.mkdir(parents=True, exist_ok=True)
-        import time
+    @local_endpoint()
+    def _handle_mirror_image(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = references.mirror_image(self.store, project_id, body, self.blender_runner)
+        return self._with_project_views(project_id, result, "reference_images", "files")
 
-        review_doc = {
-            "slots": slots,
-            "defects": defects,
-            "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        }
-        tmp_path = review_path.with_suffix(".json.tmp")
-        tmp_path.write_text(json.dumps(review_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp_path, review_path)
-
-        try:
-            updated = self.store.register_asset(
-                project_id,
-                "work_ref_review",
-                review_path,
-                source_meta={"stage": "reference_review", "defect_count": len(defects)},
-                expected_revision=expected_rev,
-            )
-        except Exception as exc:
-            self._send_conflict_or_bad_request(project_id, exc)
-            return
-
-        self._send_json(
-            HTTPStatus.OK,
-            {"ok": True, "revision": updated["revision"], "ref_review": review_doc},
-        )
-
-    def _handle_asset_upload(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        loaded = self._load_proj_and_check_rev(project_id, body)
-        if loaded is None:
-            return
-        _, expected_rev = loaded
-
-        slot = str(body.get("slot") or "").strip()
-        if not slot or not SAFE_SLOT_RE.match(slot):
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Invalid asset slot: {slot!r}"})
-            return
-        filename = str(body.get("filename") or f"{slot}.bin").strip()
-        ext = Path(filename).suffix.lower()
-        if ext not in ALLOWED_UPLOAD_EXTS:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Unsupported file extension: {ext!r}"})
-            return
-        b64_raw = str(body.get("content_base64") or "").strip()
-        if not b64_raw:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "content_base64 is required"})
-            return
-        if "," in b64_raw and b64_raw.startswith("data:"):
-            b64_raw = b64_raw.split(",", 1)[1]
-        try:
-            raw_bytes = base64.b64decode(b64_raw, validate=True)
-        except Exception as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Invalid base64 payload: {exc}"})
-            return
-        if not raw_bytes:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Uploaded file is empty"})
-            return
-
-        pdir = self.store.project_dir(project_id)
-        tmp_dir = pdir / "work"
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-        tmp_path: Optional[Path] = None
-        try:
-            with tempfile.NamedTemporaryFile(dir=tmp_dir, suffix=ext, delete=False) as tf:
-                tf.write(raw_bytes)
-                tmp_path = Path(tf.name)
-            source_meta = body.get("source_meta") if isinstance(body.get("source_meta"), dict) else {}
-            source_meta = {**source_meta, "uploaded_filename": Path(filename).name, "via": "web_upload"}
-            updated = self.store.register_asset(
-                project_id,
-                slot,
-                tmp_path,
-                source_meta=source_meta,
-                expected_revision=expected_rev,
-            )
-        except Exception as exc:
-            self._send_conflict_or_bad_request(project_id, exc)
-            return
-        finally:
-            if tmp_path is not None and tmp_path.exists():
-                tmp_path.unlink(missing_ok=True)
-
-        assets = updated.get("assets") or {}
-        selected = updated.get("selected") or {}
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "revision": updated["revision"],
-                "slot": slot,
-                "asset": assets.get(slot),
-                "reference_images": self._build_reference_images_payload(pdir, project_id, assets),
-                "candidates": self._build_candidates_payload(pdir, project_id, assets, selected),
-                "files": self._build_files_payload(pdir, project_id, assets),
-            },
-        )
-
-    def _handle_mirror_image(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        loaded = self._load_proj_and_check_rev(project_id, body)
-        if loaded is None:
-            return
-        proj, expected_rev = loaded
-
-        source_slot = str(body.get("source_slot") or body.get("slot") or "").strip()
-        target_slot = str(body.get("target_slot") or source_slot).strip()
-        if not source_slot or not SAFE_SLOT_RE.match(source_slot) or not SAFE_SLOT_RE.match(target_slot):
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid image slot"})
-            return
-
-        pdir = self.store.project_dir(project_id)
-        assets = proj.get("assets") or {}
-        src_rel = self._find_image_rel(pdir, assets, source_slot)
-        if not src_rel:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Image for slot {source_slot!r} not found"})
-            return
-        src_path = pdir / src_rel
-
-        tmp_out: Optional[Path] = None
-        try:
-            with tempfile.NamedTemporaryFile(dir=pdir / "work", suffix=".png", delete=False) as tf:
-                tmp_out = Path(tf.name)
-            cmd = [
-                *self._blender_script_command(ALIGN_SCRIPT),
-                "mirror",
-                "--input",
-                str(src_path),
-                "--output",
-                str(tmp_out),
-            ]
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-            if proc.returncode != 0:
-                self._send_json(
-                    HTTPStatus.INTERNAL_SERVER_ERROR,
-                    {"error": f"Mirror failed (exit {proc.returncode})", "detail": proc.stderr[-800:]},
-                )
-                return
-            updated = self.store.register_asset(
-                project_id,
-                target_slot,
-                tmp_out,
-                source_meta={"derived_from": source_slot, "operation": "horizontal_mirror"},
-                expected_revision=expected_rev,
-            )
-        except Exception as exc:
-            self._send_conflict_or_bad_request(project_id, exc)
-            return
-        finally:
-            if tmp_out is not None and tmp_out.exists():
-                tmp_out.unlink(missing_ok=True)
-
-        new_assets = updated.get("assets") or {}
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "revision": updated["revision"],
-                "slot": target_slot,
-                "reference_images": self._build_reference_images_payload(pdir, project_id, new_assets),
-                "files": self._build_files_payload(pdir, project_id, new_assets),
-            },
-        )
-
-    def _handle_select_candidates(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        loaded = self._load_proj_and_check_rev(project_id, body)
-        if loaded is None:
-            return
-        proj, expected_rev = loaded
-
-        selections = body.get("selections")
-        if not isinstance(selections, dict) or not selections:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "selections must be a non-empty object"})
-            return
-
-        # Auto-register candidate model file on disk if user created it manually in candidates/
-        pdir = self.store.project_dir(project_id)
-        assets = proj.get("assets") or {}
-        for role, slot in list(selections.items()):
-            if slot not in assets:
-                for ext in (".fbx", ".glb", ".gltf", ".obj"):
-                    cand_fp = pdir / "candidates" / f"{slot}{ext}"
-                    if cand_fp.is_file():
-                        proj = self.store.register_asset(
-                            project_id,
-                            slot,
-                            cand_fp,
-                            source_meta={"role": role, "discovered_in": "candidates"},
-                            expected_revision=expected_rev,
-                        )
-                        expected_rev = proj["revision"]
-                        assets = proj.get("assets") or {}
-                        break
-
-        try:
-            updated = self.store.select_candidates(
-                project_id,
-                {str(k): str(v) for k, v in selections.items()},
-                expected_revision=expected_rev,
-            )
-        except Exception as exc:
-            self._send_conflict_or_bad_request(project_id, exc)
-            return
-
-        new_assets = updated.get("assets") or {}
-        new_selected = updated.get("selected") or {}
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "revision": updated["revision"],
-                "selected": new_selected,
-                "candidates": self._build_candidates_payload(pdir, project_id, new_assets, new_selected),
-            },
-        )
-
-    @staticmethod
-    def _next_candidate_indices(pdir: Path, assets: Dict[str, Any], role: str) -> int:
-        model_exts = {".fbx", ".glb", ".gltf", ".obj"}
-        cand_dir = pdir / "candidates"
-        existing_slots = set(assets.keys())
-        if cand_dir.is_dir():
-            for fp in cand_dir.iterdir():
-                if fp.is_file() and fp.suffix.lower() in model_exts:
-                    existing_slots.add(fp.stem)
-        prefix = f"candidate_{role}_"
-        max_idx = 0
-        for s in existing_slots:
-            if s.startswith(prefix):
-                tail = s[len(prefix) :]
-                if tail.isdigit():
-                    max_idx = max(max_idx, int(tail))
-        return max_idx
-
-    @classmethod
-    def _next_candidate_slot(cls, pdir: Path, assets: Dict[str, Any], role: str) -> str:
-        return f"candidate_{role}_{cls._next_candidate_indices(pdir, assets, role) + 1:02d}"
+    @local_endpoint()
+    def _handle_select_candidates(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = candidates.select_candidates(self.store, project_id, body)
+        return self._with_project_views(project_id, result, "candidates")
 
     def _handle_generate_candidate(self, project_id: str) -> None:
         body = self._parse_json_or_400()
@@ -470,7 +217,7 @@ class StudioHandler(StudioHTTPHandler):
             )
             return
 
-        target_slot = self._next_candidate_slot(pdir, assets, role)
+        target_slot = candidates.next_candidate_slot(pdir, assets, role)
         source_slots = [f"{role}_{vk}" for vk, _, _ in view_paths]
 
         if provider in ("tripo_web_cn", "tripo_web_global", "manual_web"):
@@ -480,8 +227,8 @@ class StudioHandler(StudioHTTPHandler):
                 for vk, _, rel in view_paths
             )
             role_zh = "头部" if role == "head" else "身体"
-            profile = self._load_character_profile(pdir)
-            prof_block = self._format_profile_for_prompt(profile, focus_role=role, heading="## 候选验收核对要点（来自角色特征档案）")
+            profile = references.load_character_profile(pdir)
+            prof_block = references.format_profile_for_prompt(profile, focus_role=role, heading="## 候选验收核对要点（来自角色特征档案）")
             instruction = (
                 f"# Agent 浏览器 / Tripo 网页端 4 选 1 省积分任务包 ({project_id} · {role_zh})\n"
                 f"- 目标网址: {site_url}（{provider}）\n"
@@ -646,209 +393,19 @@ class StudioHandler(StudioHTTPHandler):
                     return u
         return None
 
-    @staticmethod
-    def _decode_base64_bytes(b64_raw: str) -> bytes:
-        text = str(b64_raw or "").strip()
-        if "," in text and text.startswith("data:"):
-            text = text.split(",", 1)[1]
-        if not text:
-            raise ValueError("content_base64 is required")
-        raw_bytes = base64.b64decode(text, validate=True)
-        if not raw_bytes:
-            raise ValueError("Uploaded file is empty")
-        return raw_bytes
+    @local_endpoint()
+    def _handle_batch_upload_candidates(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = candidates.batch_upload_candidates(self.store, project_id, body)
+        return self._with_project_views(project_id, result, "candidates")
 
-    def _handle_batch_upload_candidates(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        loaded = self._load_proj_and_check_rev(project_id, body)
-        if loaded is None:
-            return
-        proj, expected_rev = loaded
+    @local_endpoint()
+    def _handle_delete_candidate(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = candidates.delete_candidate(self.store, project_id, body)
+        return self._with_project_views(project_id, result, "candidates")
 
-        role = str(body.get("role") or "head").strip().lower()
-        if role not in ("head", "body"):
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "role 必须为 head 或 body"})
-            return
-        raw_files = body.get("files")
-        if not isinstance(raw_files, list) or not raw_files:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "files 必须为非空数组"})
-            return
-
-        model_exts = {".fbx", ".glb", ".gltf", ".obj"}
-        image_exts = {".png", ".jpg", ".jpeg", ".webp"}
-        model_items: List[Tuple[str, str, bytes]] = []
-        image_items: List[Tuple[str, str, bytes]] = []
-        for idx, entry in enumerate(raw_files):
-            if not isinstance(entry, dict):
-                continue
-            fname = Path(str(entry.get("filename") or f"candidate_{idx}.glb")).name
-            ext = Path(fname).suffix.lower()
-            try:
-                raw_bytes = self._decode_base64_bytes(str(entry.get("content_base64") or ""))
-            except Exception as exc:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"{fname}: {exc}"})
-                return
-            if ext in model_exts:
-                model_items.append((fname, Path(fname).stem.lower(), raw_bytes))
-            elif ext in image_exts:
-                image_items.append((fname, Path(fname).stem.lower(), raw_bytes))
-            else:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"不支持的文件格式: {fname}"})
-                return
-
-        if not model_items:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "请至少选择 1 个 3D 模型文件 (.fbx/.glb/.gltf/.obj)"})
-            return
-
-        pdir = self.store.project_dir(project_id)
-        cand_dir = pdir / "candidates"
-        cand_dir.mkdir(parents=True, exist_ok=True)
-        max_idx = self._next_candidate_indices(pdir, proj.get("assets") or {}, role)
-        prefix = f"candidate_{role}_"
-
-        img_by_stem: Dict[str, Tuple[str, bytes]] = {
-            stem: (fname, raw) for fname, stem, raw in image_items
-        }
-        tmp_dir = pdir / "work"
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-
-        imported: List[Dict[str, Any]] = []
-        cur_proj = proj
-        cur_rev = expected_rev
-        for m_idx, (fname, m_stem, m_bytes) in enumerate(model_items):
-            next_num = max_idx + m_idx + 1
-            slot = f"{prefix}{next_num:02d}"
-            ext = Path(fname).suffix.lower()
-            tmp_path: Optional[Path] = None
-            try:
-                with tempfile.NamedTemporaryFile(dir=tmp_dir, suffix=ext, delete=False) as tf:
-                    tf.write(m_bytes)
-                    tmp_path = Path(tf.name)
-                cur_proj = self.store.register_asset(
-                    project_id,
-                    slot,
-                    tmp_path,
-                    source_meta={"role": role, "uploaded_filename": fname, "via": "batch_upload"},
-                    expected_revision=cur_rev,
-                )
-                cur_rev = cur_proj["revision"]
-            except Exception as exc:
-                self._send_conflict_or_bad_request(project_id, exc)
-                return
-            finally:
-                if tmp_path is not None and tmp_path.exists():
-                    tmp_path.unlink(missing_ok=True)
-
-            paired_img: Optional[Tuple[str, bytes]] = None
-            for key_cand in (m_stem, f"{m_stem}_tripo_preview", f"{m_stem}_preview"):
-                if key_cand in img_by_stem:
-                    paired_img = img_by_stem[key_cand]
-                    break
-            if paired_img is None and len(image_items) == len(model_items):
-                paired_img = (image_items[m_idx][0], image_items[m_idx][2])
-
-            if paired_img is not None:
-                img_ext = Path(paired_img[0]).suffix.lower() or ".png"
-                (cand_dir / f"{slot}_preview{img_ext}").write_bytes(paired_img[1])
-
-            imported.append({"slot": slot, "filename": fname, "has_preview": paired_img is not None})
-
-        new_assets = cur_proj.get("assets") or {}
-        new_selected = cur_proj.get("selected") or {}
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "revision": cur_proj["revision"],
-                "imported": imported,
-                "candidates": self._build_candidates_payload(pdir, project_id, new_assets, new_selected),
-            },
-        )
-
-    def _handle_delete_candidate(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        loaded = self._load_proj_and_check_rev(project_id, body)
-        if loaded is None:
-            return
-        proj, expected_rev = loaded
-
-        slot = str(body.get("slot") or "").strip()
-        if not slot or not SAFE_SLOT_RE.match(slot) or not slot.startswith("candidate"):
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"无效的候选槽位: {slot!r}"})
-            return
-
-        pdir = self.store.project_dir(project_id)
-        assets = proj.get("assets") or {}
-        reg_rel = (assets.get(slot) or {}).get("path")
-        cand_dir = (pdir / "candidates").resolve()
-
-        targets: List[Path] = []
-        if isinstance(reg_rel, str):
-            targets.append((pdir / reg_rel).resolve())
-        for ext in (".fbx", ".glb", ".gltf", ".obj"):
-            targets.append((cand_dir / f"{slot}{ext}").resolve())
-        for prev in (f"{slot}_tripo_preview", f"{slot}_preview"):
-            for iext in (".png", ".jpg", ".jpeg", ".webp"):
-                targets.append((cand_dir / f"{prev}{iext}").resolve())
-
-        for tp in targets:
-            if cand_dir in tp.parents and tp.is_file():
-                tp.unlink(missing_ok=True)
-
-        try:
-            updated = self.store.remove_asset(project_id, slot, expected_revision=expected_rev)
-        except Exception as exc:
-            self._send_conflict_or_bad_request(project_id, exc)
-            return
-
-        new_assets = updated.get("assets") or {}
-        new_selected = updated.get("selected") or {}
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "revision": updated["revision"],
-                "selected": new_selected,
-                "candidates": self._build_candidates_payload(pdir, project_id, new_assets, new_selected),
-            },
-        )
-
-    def _handle_save_groups(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        loaded = self._load_proj_and_check_rev(project_id, body)
-        if loaded is None:
-            return
-        _, expected_rev = loaded
-
-        tex_groups = body.get("texture_groups")
-        phy_groups = body.get("physics_groups")
-        if not isinstance(tex_groups, dict) or not isinstance(phy_groups, dict):
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "texture_groups and physics_groups must be objects"})
-            return
-        mat_groups = body.get("material_groups") if isinstance(body.get("material_groups"), dict) else None
-        part_nudges = body.get("part_nudges") if isinstance(body.get("part_nudges"), dict) else None
-        try:
-            updated = self.store.set_groups(
-                project_id,
-                texture_groups=tex_groups,
-                physics_groups=phy_groups,
-                expected_revision=expected_rev,
-                part_nudges=part_nudges,
-                material_groups=mat_groups,
-            )
-        except Exception as exc:
-            self._send_conflict_or_bad_request(project_id, exc)
-            return
-        self._send_json(
-            HTTPStatus.OK,
-            {"ok": True, "revision": updated["revision"], "groups": updated["groups"]},
-        )
+    @local_endpoint()
+    def _handle_save_groups(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return parts.save_groups(self.store, project_id, body)
 
     def _handle_segment_parts(self, project_id: str) -> None:
         body = self._parse_json_or_400()
@@ -912,8 +469,8 @@ class StudioHandler(StudioHTTPHandler):
             role_zh = "头部" if role == "head" else "身体"
             src_desc = f"`projects/{project_id}/{cand_rel}`" if cand_rel else selected_slot
             tid_line = f"\n- 原候选 Task ID: `{cand_task_id}`（来源 `{cand_provider or 'unknown'}`）" if cand_task_id else ""
-            profile = self._load_character_profile(pdir)
-            prof_block = self._format_profile_for_prompt(profile, focus_role=role, heading="## 角色外观核对要点（来自角色特征档案）")
+            profile = references.load_character_profile(pdir)
+            prof_block = references.format_profile_for_prompt(profile, focus_role=role, heading="## 角色外观核对要点（来自角色特征档案）")
             instruction = (
                 f"# Agent 浏览器 / Tripo 网页端智能拆件任务包 ({project_id} · {role_zh})\n"
                 f"- 目标网址: {site_url}（{provider}）\n"
@@ -1048,381 +605,19 @@ class StudioHandler(StudioHTTPHandler):
             },
         )
 
-    def _handle_upload_segmented_part(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        loaded = self._load_proj_and_check_rev(project_id, body)
-        if loaded is None:
-            return
-        _, expected_rev = loaded
+    @local_endpoint()
+    def _handle_upload_segmented_part(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = parts.upload_segmented_part(self.store, project_id, body)
+        return self._with_project_views(project_id, result, "files")
 
-        role = str(body.get("role") or "head").strip().lower()
-        if role not in ("head", "body"):
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "role 必须为 head 或 body"})
-            return
-        fname = Path(str(body.get("filename") or f"parts_{role}_segmented.glb")).name
-        ext = Path(fname).suffix.lower()
-        if ext not in (".glb", ".gltf"):
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"分件模型仅支持 .glb / .gltf 格式: {fname}"})
-            return
+    @local_endpoint()
+    def _handle_parts_group_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return parts.parts_group_bundle(self.store, project_id, body, self.blender_bin)
 
-        try:
-            raw_bytes = self._decode_base64_bytes(str(body.get("content_base64") or ""))
-        except Exception as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-            return
-
-        pdir = self.store.project_dir(project_id)
-        tmp_dir = pdir / "work"
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-        slot = f"parts_{role}_segmented"
-        tmp_path: Optional[Path] = None
-        try:
-            with tempfile.NamedTemporaryFile(dir=tmp_dir, suffix=ext, delete=False) as tf:
-                tf.write(raw_bytes)
-                tmp_path = Path(tf.name)
-            updated = self.store.register_asset(
-                project_id,
-                slot,
-                tmp_path,
-                source_meta={"role": role, "uploaded_by": "user", "original_filename": fname},
-                expected_revision=expected_rev,
-            )
-        except Exception as exc:
-            self._send_conflict_or_bad_request(project_id, exc)
-            return
-        finally:
-            if tmp_path is not None and tmp_path.exists():
-                tmp_path.unlink(missing_ok=True)
-
-        assets = updated.get("assets") or {}
-        rel_path = (assets.get(slot) or {}).get("path", "")
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "role": role,
-                "slot": slot,
-                "path": rel_path,
-                "revision": updated["revision"],
-                "files": self._build_files_payload(pdir, project_id, assets),
-            },
-        )
-
-    @staticmethod
-    def _count_glb_mesh_nodes(path: Path) -> int:
-        if not path.is_file():
-            return 0
-        try:
-            data = path.read_bytes()
-            if len(data) < 20 or data[:4] != b"glTF":
-                return 0
-            chunk_len = struct.unpack("<I", data[12:16])[0]
-            if 20 + chunk_len > len(data):
-                return 0
-            doc = json.loads(data[20 : 20 + chunk_len].decode("utf-8"))
-            nodes = doc.get("nodes") or []
-            cnt = sum(1 for n in nodes if isinstance(n, dict) and "mesh" in n)
-            return cnt if cnt > 0 else len(doc.get("meshes") or [])
-        except Exception:
-            return 0
-
-    def _handle_parts_group_bundle(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        try:
-            proj = self.store.get_project(project_id)
-        except (ProjectNotFoundError, ValueError) as exc:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-            return
-
-        notes = str(body.get("notes") or "").strip()
-        pdir = self.store.project_dir(project_id)
-        head_glb = pdir / "parts" / "parts_head_segmented.glb"
-        body_glb = pdir / "parts" / "parts_body_segmented.glb"
-        head_exists = head_glb.is_file()
-        body_exists = body_glb.is_file()
-        if not head_exists and not body_exists:
-            self._send_json(
-                HTTPStatus.BAD_REQUEST,
-                {"error": "请先在「① 分件获取与导入」生成或上传至少一个分件 GLB"},
-            )
-            return
-
-        head_count = self._count_glb_mesh_nodes(head_glb)
-        body_count = self._count_glb_mesh_nodes(body_glb)
-        concept_rel = self._find_image_rel(pdir, proj.get("assets") or {}, "concept_three_view")
-
-        file_lines = []
-        inspect_cmds = []
-        if head_exists:
-            file_lines.append(f"- 头部拆件 GLB: `projects/{project_id}/parts/parts_head_segmented.glb` ({head_count} 个 mesh 零件，Key 前缀 `head__`)")
-            inspect_cmds.append(
-                f"{self.blender_bin} --background --factory-startup --python-exit-code 1 --python blender/render_preview.py -- inspect-parts "
-                f"--model projects/{project_id}/parts/parts_head_segmented.glb "
-                f"--color-output projects/{project_id}/work/qa_parts/parts_head_colorid_4view.png "
-                f"--textured-output projects/{project_id}/work/qa_parts/parts_head_textured_4view.png "
-                f"--inventory-json projects/{project_id}/work/qa_parts/parts_head_inventory.json"
-            )
-        if body_exists:
-            file_lines.append(f"- 身体拆件 GLB: `projects/{project_id}/parts/parts_body_segmented.glb` ({body_count} 个 mesh 零件，Key 前缀 `body__`)")
-            inspect_cmds.append(
-                f"{self.blender_bin} --background --factory-startup --python-exit-code 1 --python blender/render_preview.py -- inspect-parts "
-                f"--model projects/{project_id}/parts/parts_body_segmented.glb "
-                f"--color-output projects/{project_id}/work/qa_parts/parts_body_colorid_4view.png "
-                f"--textured-output projects/{project_id}/work/qa_parts/parts_body_textured_4view.png "
-                f"--inventory-json projects/{project_id}/work/qa_parts/parts_body_inventory.json"
-            )
-        if concept_rel:
-            file_lines.append(f"- 设定三视图参考: `projects/{project_id}/{concept_rel}`")
-
-        notes_block = f"\n## 用户补充要求\n{notes}\n" if notes else ""
-        profile = self._load_character_profile(pdir)
-        prof_block = self._format_profile_for_prompt(
-            profile,
-            focus_role="all",
-            include_grouping=True,
-            heading="## 当前角色特征档案（自动注入，来自 work/character_profile.json）",
-        )
-        instruction = (
-            f"# Agent 视觉分件与三维度分组任务包 ({project_id} · rev {proj['revision']})\n"
-            f"- 参考 Skill: `.agents/skills/mesh-segmentation-and-grouping/SKILL.md`\n\n"
-            f"## 输入资产\n"
-            + "\n".join(file_lines)
-            + notes_block
-            + (f"\n{prof_block}" if prof_block else "")
-            + "\n## 1. 生成分件彩色 ID / 原贴图对照四视图与零件清单（包含每个零件的空间包围盒）\n"
-            + "\n".join(inspect_cmds)
-            + "\n\n> 请先用 `read_file` 目视检查上述生成的 `*_colorid_4view.png`、`*_textured_4view.png` 以及参考三视图，结合 `*_inventory.json` 的空间坐标逐个归类所有 `head__*` 和 `body__*` 零件。\n\n"
-            "## 2. 三维度分组规范（严禁合并不同坐标系的头/身零件）\n"
-            "- **维度一 · 纹理组 (`texture_groups`，5 组，管第 4 步 Smart UV 与 4K 重贴图，绝不拆分增加积分)**：\n"
-            "  - `head`: 面部皮肤、眼睛、眉睫、鼻嘴及内耳轮廓等头部主体\n"
-            "  - `hair`: 全部发丝/发片、刘海、马尾/双丸子等发型结构，以及附着在头部的发饰/兽耳（**提示**：头部与身体分处各自 1m 局部坐标系，严禁把 `head__*` 与 `body__*` 混进同一个纹理组；头部小发饰应留在 `hair` 或单拆 `accessories_head`）\n"
-            "  - `upper_body`: 脖颈、上装（内搭/外套/领饰/胸饰等）、衣袖、手臂与手掌\n"
-            "  - `lower_body`: 下装（裙身/裤装/打底安全裤/腰链腿环等）、腿部、袜子与鞋靴（下装与腿鞋必须在同一个 `lower_body` 纹理组，避免贴图割裂）\n"
-            "  - `accessories`: 身体侧独立大件配饰（如尾巴、大型背饰/腰饰、独立飘带挂件等）\n"
-            "- **维度二 · 材质组 (`material_groups`，9 组，共享上述 4K 贴图，仅决定第 4/7 页 MToon × PBR 混搭归属，0 额外积分)**：\n"
-            "  - `head`: 面部皮肤与眼嘴（`head` 纹理组默认继承）\n"
-            "  - `hair`: 头发与发饰（或可将头饰拆进 `upper_accessories`）\n"
-            "  - `upper_clothes`: 上半身衣着（毛衣/衬衫/外套/袖口等）\n"
-            "  - `upper_accessories`: 上半身饰品（领结/胸针/拉链扣/金属配饰等）\n"
-            "  - `upper_skin`: 上半身裸露皮肤（脖颈/锁骨/裸臂/手掌等，强烈建议单独设为卡通皮肤 MToon）\n"
-            "  - `lower_clothes`: 下半身衣着（裙子/裤装/打底裤/袜子/鞋靴）\n"
-            "  - `lower_accessories`: 下半身饰品（腰链/腿环/鞋扣等）\n"
-            "  - `lower_skin`: 下半身裸露皮肤（大腿/小腿膝盖等，强烈建议单独设为卡通皮肤 MToon）\n"
-            "  - `accessories`: 独立大件配饰（尾巴/大型背饰/飘带）\n"
-            "- **维度三 · 物理组 (`physics_groups`，5 组，管第 5 步 SpringBone 飘动)**：\n"
-            "  - `fixed`: 固定骨骼权重部位（脸部、头顶主体、打底安全裤、腿脚鞋袜、躯干与贴身衣物等；注意内衬打底裤建议设为 `fixed` 避免穿透）\n"
-            "  - `swing_hair`: 垂坠发束、长鬓角与需要物理晃动的发尾\n"
-            "  - `swing_skirt`: 下装外层裙摆、垂片或摆动衣摆\n"
-            "  - `swing_tail`: 尾饰部件（如有）\n"
-            "  - `swing_ribbons`: 飘带、垂坠饰带或独立悬挂配饰（如有）\n\n"
-            "## 3. 悬浮饰品无损贴合检查（可选 `part_nudges`）\n"
-            "- 若在渲染图中观察到少数独立饰品（如发卡、挂饰、背饰）明显悬空，可在 `parts/groups.json` 增加 `\"part_nudges\": {\"head__tripo_part_X\": [dx, dy, dz]}`（单位：glTF 米，`+X` 右 / `+Y` 上 / `+Z` 前）；无需位移时省略即可。\n\n"
-            "## 4. 写入 `parts/groups.json` 并登记同步\n"
-            f"1. 将完整三维度分组结果（含 `texture_groups`、`material_groups`、`physics_groups` 及可选 `part_nudges`）写入 `projects/{project_id}/parts/groups.json`（每个零件名必须带 `head__` 或 `body__` 前缀，且 100% 覆盖上述所有 mesh）。\n"
-            f"2. 执行持久化同步命令：\n"
-            f"   python3 -m server.cli groups-set --id {project_id} --file projects/{project_id}/parts/groups.json\n"
-            f"3. 完成后提示用户在 Web 工作室第 3 页点击右上角 **「↻ 刷新分组」**，即可切换纹理/材质/物理三维着色视图核对并点击 **「导出 5 组纹理 GLB」**。"
-        )
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "agent_workflow": True,
-                "project_id": project_id,
-                "revision": proj["revision"],
-                "head_parts_count": head_count,
-                "body_parts_count": body_count,
-                "agent_instruction": instruction,
-            },
-        )
-
-    def _handle_export_part_groups(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        loaded = self._load_proj_and_check_rev(project_id, body)
-        if loaded is None:
-            return
-        proj, expected_rev = loaded
-        strict_coords = bool(body.get("strict_coords", True))
-
-        if isinstance(body.get("texture_groups"), dict) and isinstance(body.get("physics_groups"), dict):
-            part_nudges = body.get("part_nudges") if isinstance(body.get("part_nudges"), dict) else None
-            mat_groups = body.get("material_groups") if isinstance(body.get("material_groups"), dict) else None
-            try:
-                proj = self.store.set_groups(
-                    project_id,
-                    texture_groups=body["texture_groups"],
-                    physics_groups=body["physics_groups"],
-                    expected_revision=expected_rev,
-                    part_nudges=part_nudges,
-                    material_groups=mat_groups,
-                )
-            except Exception as exc:
-                self._send_conflict_or_bad_request(project_id, exc)
-                return
-
-        pdir = self.store.project_dir(project_id)
-        head_glb = pdir / "parts" / "parts_head_segmented.glb"
-        body_glb = pdir / "parts" / "parts_body_segmented.glb"
-        if not head_glb.is_file() and not body_glb.is_file():
-            self._send_json(
-                HTTPStatus.BAD_REQUEST,
-                {"error": "尚未找到 parts_head_segmented.glb 或 parts_body_segmented.glb，无法导出分组 GLB。"},
-            )
-            return
-
-        groups_json_path = pdir / "parts" / "groups.json"
-        if groups_json_path.is_file():
-            groups_doc = json.loads(groups_json_path.read_text(encoding="utf-8"))
-        else:
-            groups_doc = proj.get("groups") or {"texture_groups": {}, "physics_groups": {}}
-            groups_json_path.parent.mkdir(parents=True, exist_ok=True)
-            groups_json_path.write_text(json.dumps(groups_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-        tex_groups = groups_doc.get("texture_groups") or {}
-        if not tex_groups:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "当前分组为空，请先点击「自动预分组」或手动分配部件后再导出。"})
-            return
-
-        if strict_coords:
-            for tg, gmeta in tex_groups.items():
-                if tg == "unassigned" or not isinstance(gmeta, dict):
-                    continue
-                plist = [str(p) for p in (gmeta.get("parts") or [])]
-                has_h = any(p.startswith("head__") for p in plist)
-                has_b = any(p.startswith("body__") for p in plist)
-                if has_h and has_b:
-                    self._send_json(
-                        HTTPStatus.BAD_REQUEST,
-                        {
-                            "error": f"坐标系防呆拦截：纹理组 '{tg}' 同时包含头部 (head__) 与身体 (body__) 零件！请将头部装饰保留在 hair 或单独的 accessories_head 组，避免第 4 步位置重叠。"
-                        },
-                    )
-                    return
-
-        work_blend = pdir / "work" / "parts_classified.blend"
-        cmd = [
-            *self._blender_script_command(GROUP_PARTS_SCRIPT, factory_startup=True),
-            "--from-groups-json",
-            str(groups_json_path),
-            "--out-dir",
-            str(pdir / "parts"),
-            "--work-blend",
-            str(work_blend),
-            "--groups-json",
-            str(groups_json_path),
-            "--skip-qa",
-        ]
-        if strict_coords:
-            cmd.append("--strict-coords")
-        if head_glb.is_file():
-            cmd.extend(["--head-glb", str(head_glb)])
-        if body_glb.is_file():
-            cmd.extend(["--body-glb", str(body_glb)])
-
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if proc.returncode != 0:
-            self._send_json(
-                HTTPStatus.INTERNAL_SERVER_ERROR,
-                {"error": f"Blender 导出分组 GLB 失败 (exit {proc.returncode})", "detail": proc.stderr[-1200:]},
-            )
-            return
-
-        out_groups = json.loads(groups_json_path.read_text(encoding="utf-8"))
-        updated = self.store.set_groups(
-            project_id,
-            texture_groups=out_groups.get("texture_groups") or {},
-            physics_groups=out_groups.get("physics_groups") or {},
-            part_nudges=out_groups.get("part_nudges") if isinstance(out_groups.get("part_nudges"), dict) else {},
-            material_groups=out_groups.get("material_groups") if isinstance(out_groups.get("material_groups"), dict) else None,
-        )
-        exported_info: List[Dict[str, Any]] = []
-        warnings: List[str] = []
-        for tg, gmeta in sorted((out_groups.get("texture_groups") or {}).items()):
-            if tg == "unassigned" or not isinstance(gmeta, dict):
-                if tg == "unassigned" and gmeta.get("part_count", 0) > 0:
-                    warnings.append(f"仍有 {gmeta['part_count']} 个未归类 (unassigned) 零件未导出 GLB。")
-                continue
-            rel_glb = gmeta.get("group_glb")
-            if isinstance(rel_glb, str) and (pdir / rel_glb).is_file():
-                updated = self.store.register_asset(
-                    project_id,
-                    f"part_group_{tg}",
-                    pdir / rel_glb,
-                    source_meta={"group": tg, "polygons": gmeta.get("polygons", 0), "part_count": gmeta.get("part_count", 0)},
-                )
-                polys = int(gmeta.get("polygons") or 0)
-                if polys > 80000:
-                    warnings.append(f"纹理组 '{tg}' 面数为 {polys:,} (> 80,000)，提交 Tripo UV 前建议精简或拆分。")
-                exported_info.append(
-                    {
-                        "group": tg,
-                        "path": rel_glb,
-                        "polygons": polys,
-                        "vertices": int(gmeta.get("vertices") or 0),
-                        "part_count": int(gmeta.get("part_count") or 0),
-                    }
-                )
-        if work_blend.is_file():
-            updated = self.store.register_asset(
-                project_id,
-                "work_parts_classified_blend",
-                work_blend,
-                source_meta={"stage": "parts_classified"},
-            )
-
-        assets = updated.get("assets") or {}
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "revision": updated["revision"],
-                "groups": updated["groups"],
-                "exported": exported_info,
-                "warnings": warnings,
-                "part_groups_exported": self._build_exported_part_groups(pdir, project_id),
-                "files": self._build_files_payload(pdir, project_id, assets),
-            },
-        )
-
-    @staticmethod
-    def _default_material_styles() -> Dict[str, Any]:
-        return project_views.default_material_styles()
-
-    @staticmethod
-    def _normalize_style_entry(cfg: Dict[str, Any]) -> Dict[str, Any]:
-        return project_views.normalize_style_entry(cfg)
-
-    @classmethod
-    def _normalize_material_styles_payload(cls, payload: Dict[str, Any], default_preset: str) -> Dict[str, Any]:
-        return project_views.normalize_material_styles_payload(payload, default_preset)
-
-    @classmethod
-    def _load_material_styles(cls, pdir: Path) -> Dict[str, Any]:
-        return project_views.load_material_styles(pdir)
-
-    @classmethod
-    def _save_material_styles(cls, pdir: Path, payload: Dict[str, Any]) -> Dict[str, Any]:
-        clean = cls._normalize_material_styles_payload(payload, default_preset="custom")
-        clean["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-
-        ms_path = pdir / "work" / "material_styles.json"
-        ms_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = ms_path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(clean, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, ms_path)
-        return clean
-
-    @staticmethod
-    def _find_latest_group_asset(
-        pdir: Path, assets: Dict[str, Any], prefix: str, *, by_registration: bool = False
-    ) -> Tuple[Optional[str], Optional[Path], Dict[str, Any]]:
-        return project_views.find_latest_group_asset(pdir, assets, prefix, by_registration=by_registration)
+    @local_endpoint()
+    def _handle_export_part_groups(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = parts.export_part_groups(self.store, project_id, body, self.blender_runner)
+        return self._with_project_views(project_id, result, "part_groups_exported", "files")
 
     @classmethod
     def _build_stage4_textures_payload(
@@ -1434,209 +629,14 @@ class StudioHandler(StudioHTTPHandler):
     ) -> Dict[str, Any]:
         return project_views.build_stage4_textures_payload(pdir, project_id, assets, groups)
 
-    def _handle_generate_texture_guides(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        try:
-            proj = self.store.get_project(project_id)
-        except (ProjectNotFoundError, ValueError) as exc:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-            return
+    @local_endpoint()
+    def _handle_generate_texture_guides(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = materials_and_assembly.generate_texture_guides(self.store, project_id, body, self.blender_runner)
+        return self._with_project_views(project_id, result, "stage4_textures")
 
-        pdir = self.store.project_dir(project_id)
-        parts_dir = pdir / "parts"
-        req_groups = body.get("groups")
-        targets: List[Tuple[str, Path]] = []
-        if isinstance(req_groups, list) and req_groups:
-            for g in req_groups:
-                gs = str(g).strip()
-                if not SAFE_SLOT_RE.match(gs):
-                    continue
-                fp = parts_dir / f"group_{gs}.glb"
-                if fp.is_file():
-                    targets.append((gs, fp))
-        else:
-            if parts_dir.is_dir():
-                for fp in sorted(parts_dir.glob("group_*.glb")):
-                    if fp.is_file():
-                        targets.append((fp.stem.removeprefix("group_"), fp))
-
-        if not targets:
-            self._send_json(
-                HTTPStatus.BAD_REQUEST,
-                {"error": "尚未找到 parts/group_*.glb，请先在第 3 页点击「导出 5 组纹理 GLB」。"},
-            )
-            return
-
-        generated: List[str] = []
-        for grp, glb_fp in targets:
-            out_f = pdir / "textures" / "guides" / f"guide_{grp}_front.png"
-            out_b = pdir / "textures" / "guides" / f"guide_{grp}_back.png"
-            cmd = [
-                *self._blender_script_command(RENDER_PREVIEW_SCRIPT, factory_startup=True),
-                "guides",
-                "--model",
-                str(glb_fp),
-                "--out-front",
-                str(out_f),
-                "--out-back",
-                str(out_b),
-                "--front-axis",
-                "+X",
-                "--size",
-                "1024",
-            ]
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-            if proc.returncode != 0:
-                self._send_json(
-                    HTTPStatus.INTERNAL_SERVER_ERROR,
-                    {"error": f"Blender 导出 {grp} 引导图失败 (exit {proc.returncode})", "detail": proc.stderr[-1000:]},
-                )
-                return
-            generated.append(grp)
-
-        assets = proj.get("assets") or {}
-        groups = proj.get("groups") or {}
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "generated": generated,
-                "stage4_textures": self._build_stage4_textures_payload(
-                    pdir, project_id, assets, groups
-                ),
-            },
-        )
-
-    def _handle_texture_agent_bundle(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        uv_routes = {
-            "tripo_cn": ("Tripo 官方 API · 国内站", None),
-            "tripo_global": ("Tripo 官方 API · 国际站", None),
-            "tripo_web_cn": ("Tripo Studio 网页端 · 国内站", "https://studio.tripo3d.com"),
-            "tripo_web_global": ("Tripo Studio 网页端 · 国际站", "https://studio.tripo3d.ai"),
-        }
-        defaults = self.settings_store.load()["defaults"]
-        default_route = next(
-            (route for route in (defaults["model_provider"], defaults["image_provider"]) if route in uv_routes),
-            "tripo_cn",
-        )
-        default_api = default_route.replace("tripo_web_", "tripo_")
-        uv_provider = str(body.get("uv_provider") or default_api).strip()
-        if uv_provider not in uv_routes:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"不支持的 UV 生成通道: {uv_provider!r}"})
-            return
-        uv_label, studio_url = uv_routes[uv_provider]
-        texture_provider = uv_provider.replace("tripo_web_", "tripo_")
-        try:
-            proj = self.store.get_project(project_id)
-        except (ProjectNotFoundError, ValueError) as exc:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-            return
-
-        pdir = self.store.project_dir(project_id)
-        assets = proj.get("assets") or {}
-        groups = proj.get("groups") or {}
-        stage4 = self._build_stage4_textures_payload(pdir, project_id, assets, groups)
-        existing = [r for r in stage4["groups"].values() if r["group_glb"]["exists"]]
-        if not existing:
-            self._send_json(
-                HTTPStatus.BAD_REQUEST,
-                {"error": "尚未找到已导出的 parts/group_*.glb，请先完成第 3 页导出。"},
-            )
-            return
-
-        notes = str(body.get("notes") or "").strip()
-        concept_rel = self._find_image_rel(pdir, assets, "concept_three_view")
-        profile = self._load_character_profile(pdir)
-        prof_block = self._format_profile_for_prompt(
-            profile,
-            focus_role="all",
-            include_grouping=True,
-            heading="## 当前角色特征档案（自动注入，来自 work/character_profile.json）",
-        )
-        lines: List[str] = []
-        for r in existing:
-            g = r["group"]
-            polys = r["polygons"] or "?"
-            gd_str = "已导出引导图" if r["guide_front"] else "待导出引导图"
-            uv_str = f"已有 UV (`{r['uv_glb']['path']}`)" if r["uv_glb"]["exists"] else "待 UV"
-            tx_str = f"已有贴图 (`{r['texture_glb']['path']}`)" if r["texture_glb"]["exists"] else "待贴图"
-            lines.append(f"- `{g}`: `{r['group_glb']['path']}` (polys={polys}) · {gd_str} · {uv_str} · {tx_str}")
-        if concept_rel:
-            lines.append(f"- 原画三视图参考: `projects/{project_id}/{concept_rel}`")
-
-        pending_uv = [row for row in existing if not row["uv_glb"]["exists"]]
-        pending_steps = "\n".join(
-            f"   - `{row['group']}`：`projects/{project_id}/{row['group_glb']['path']}`"
-            f" → `uv_{row['group']}_01`"
-            for row in pending_uv
-        )
-        texture_api = f"/api/projects/{project_id}/textures/run-api"
-        uv_steps = (
-            "   - 复用各组当前登记的可用 UV。检查 UV 图层，避免拿旧任务替代已导入文件。\n"
-        )
-        if not pending_uv:
-            uv_steps += "   - 任务包生成时，各组均已有 UV 文件。\n"
-        elif studio_url:
-            uv_steps += (
-                f"   - 以下分组等待导入。打开 {studio_url}，逐组上传源 GLB，在 UV 模块使用 Smart UV 并导出带 UV 的 GLB。\n"
-                f"{pending_steps}\n"
-                "   - 在第四页当前 Agent 面板选择对应纹理组和「上传 UV 结果 (.glb)」，逐组导入。"
-                "对照第 3 页分组检查 UV 图层、网格和朝向。如果超出 80,000 三角面或 40,000 四边面上限，先确认如何处理网格。\n"
-                "   - 网页端「生成」可能消耗积分，执行前确认输入版本和待展开组数。"
-                "有缺失时等待导入并刷新项目状态，禁止改走 API 自动补跑 UV。\n"
-            )
-        else:
-            uv_steps += (
-                f"   - 待展开分组如下。逐组核对面数和输入文件，通过 `POST {texture_api}` "
-                f"指定 `stage=uv`、`provider={uv_provider}`、`group` 和当前 `expected_revision`。\n"
-                f"{pending_steps}\n"
-                "   - 先以 `confirmed=false` 预检，展示站点、接口、输入版本与任务数。用户确认后再提交，"
-                "用返回的任务 ID 同步结果直至 UV GLB 入库。恢复中断任务时先同步账本。\n"
-            )
-
-        notes_block = f"\n## 用户补充要求\n{notes}\n" if notes else ""
-        instruction = (
-            f"# Agent 分组 Smart UV 与零串色 4K 贴图重绘任务包 ({project_id} · rev {proj['revision']})\n"
-            f"- UV 生成通道: {uv_label} (`{uv_provider}`)\n"
-            f"- 4K 贴图重绘通道: {uv_routes[texture_provider][0]} (`{texture_provider}`)\n"
-            "- 参考 Skill: `.agents/skills/uv-texture-and-mtoon-assembly/SKILL.md`，UV 执行以本任务包选择的通道为准。\n\n"
-            f"## 现有分组资产\n"
-            + "\n".join(lines)
-            + notes_block
-            + (f"\n{prof_block}" if prof_block else "")
-            + "\n## 执行规范（严格防串色）\n"
-            "1. **确保灰模纯白背景引导图**：若尚未导出，先调用 `blender/render_preview.py guides --front-axis +X --size 1024 --mode auto`（未贴图模型会自动用带立体明暗的中性灰陶材质渲染，背景严格 `#FFFFFF`）为每组导出 `textures/guides/guide_<group>_{front,back}.png`。\n"
-            "2. **生成零串色参考图**（`textures/refs/ref_<group>_{front,back}.png`，100% 保持对应组轮廓、位置与纯白 `#FFFFFF` 背景）：\n"
-            "   - `head`: **无发光头**正面皮肤/五官参考图（避免额头鬓角产生头发印）。\n"
-            "   - `hair` / `upper_body` / `lower_body`: 前后正交参考图，仅填充本组区域材质与色彩，其余遮挡或非本组区域留 `#FFFFFF`。\n"
-            "   - `accessories`: 前后参考图，保持该组内各独立配饰在原引导图上的精确相对空间位置，切勿重新排版拼图。\n"
-            f"3. **Smart UV · {uv_label}**\n"
-            + uv_steps
-            + "4. **4K 零串色重绘**\n"
-            f"   - 通过 `POST {texture_api}` 指定 `stage=texture`、`provider={texture_provider}`、`group`、"
-            "`require_uv=true`、`texture_quality=detailed` 和当前 `expected_revision`。预检确认 `resolved_input` 指向当前 UV 的本地文件或其同站点任务 ID。"
-            "网页端导入的 UV 使用本地 GLB。展示任务数并经用户确认后提交，再同步登记 `texture_<group>_01`。\n"
-            "5. **组装并刷新第 4 页全彩 3D 预览**\n"
-            f"   - 全部贴图登记完毕后，直接调用 `POST /api/projects/{project_id}/assemble`（或依次运行 `blender/assemble.py` 与 `blender/apply_proportion.py export-preview --overwrite-base`）把贴图装配进 `work/character.blend` 并刷新 `work/preview_head.glb` / `work/preview_body.glb`。\n"
-            "   - 完成后提示用户在 Web 工作室第 4 页点击 **「↻ 刷新状态」** 即可直接预览全彩贴图效果，再继续调比例和 MToon × PBR 材质混搭。"
-        )
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "agent_workflow": True,
-                "project_id": project_id,
-                "revision": proj["revision"],
-                "uv_provider": uv_provider,
-                "pending_uv_groups": [row["group"] for row in pending_uv],
-                "agent_instruction": instruction,
-            },
-        )
+    @local_endpoint()
+    def _handle_texture_agent_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return materials_and_assembly.texture_agent_bundle(self.store, project_id, body, self.settings_store)
 
     def _handle_run_texture_api(self, project_id: str) -> None:
         body = self._parse_json_or_400()
@@ -1820,484 +820,25 @@ class StudioHandler(StudioHTTPHandler):
             },
         )
 
-    def _handle_upload_stage4_asset(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        loaded = self._load_proj_and_check_rev(project_id, body)
-        if loaded is None:
-            return
-        proj, expected_rev = loaded
+    @local_endpoint()
+    def _handle_upload_stage4_asset(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = materials_and_assembly.upload_stage4_asset(self.store, project_id, body)
+        views = ("stage4_textures", "files") if "slot" in result.fields else ("stage4_textures",)
+        return self._with_project_views(project_id, result, *views)
 
-        group = str(body.get("group") or "head").strip()
-        if not SAFE_SLOT_RE.match(group):
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Invalid group: {group!r}"})
-            return
-        kind = str(body.get("kind") or "texture_glb").strip()
-        if kind not in ("texture_glb", "uv_glb", "ref_front", "ref_back"):
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Unsupported upload kind: {kind!r}"})
-            return
-        fname = Path(str(body.get("filename") or "upload.bin")).name
-        ext = Path(fname).suffix.lower()
+    @local_endpoint()
+    def _handle_save_material_styles(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return materials_and_assembly.save_material_styles(self.store, project_id, body)
 
-        try:
-            raw_bytes = self._decode_base64_bytes(str(body.get("content_base64") or ""))
-        except Exception as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-            return
+    @local_endpoint()
+    def _handle_reapply_materials(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = materials_and_assembly.reapply_materials(self.store, project_id, body, self.blender_runner)
+        return self._with_project_views(project_id, result, "stage4_textures", "stage56_vrm", "files")
 
-        pdir = self.store.project_dir(project_id)
-        if kind in ("ref_front", "ref_back"):
-            if ext not in (".png", ".jpg", ".jpeg", ".webp"):
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"参考图仅支持 PNG/JPG/WEBP: {fname}"})
-                return
-            refs_dir = pdir / "textures" / "refs"
-            refs_dir.mkdir(parents=True, exist_ok=True)
-            side = "front" if kind == "ref_front" else "back"
-            for old_ext in (".png", ".jpg", ".jpeg", ".webp"):
-                old_fp = refs_dir / f"ref_{group}_{side}{old_ext}"
-                if old_fp.is_file() and old_ext != ext:
-                    old_fp.unlink(missing_ok=True)
-            dest = refs_dir / f"ref_{group}_{side}{ext}"
-            dest.write_bytes(raw_bytes)
-            assets = proj.get("assets") or {}
-            groups = proj.get("groups") or {}
-            self._send_json(
-                HTTPStatus.OK,
-                {
-                    "ok": True,
-                    "kind": kind,
-                    "group": group,
-                    "path": dest.relative_to(pdir).as_posix(),
-                    "revision": proj["revision"],
-                    "stage4_textures": self._build_stage4_textures_payload(
-                        pdir, project_id, assets, groups
-                    ),
-                },
-            )
-            return
-
-        if ext not in (".glb", ".gltf"):
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"3D 模型仅支持 .glb / .gltf: {fname}"})
-            return
-        slot = f"uv_{group}_01" if kind == "uv_glb" else f"texture_{group}_01"
-        tmp_dir = pdir / "work"
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-        tmp_path: Optional[Path] = None
-        try:
-            with tempfile.NamedTemporaryFile(dir=tmp_dir, suffix=ext, delete=False) as tf:
-                tf.write(raw_bytes)
-                tmp_path = Path(tf.name)
-            updated = self.store.register_asset(
-                project_id,
-                slot,
-                tmp_path,
-                source_meta={"group": group, "kind": kind, "uploaded_by": "user", "original_filename": fname},
-                expected_revision=expected_rev,
-            )
-        except Exception as exc:
-            self._send_conflict_or_bad_request(project_id, exc)
-            return
-        finally:
-            if tmp_path is not None and tmp_path.exists():
-                tmp_path.unlink(missing_ok=True)
-
-        assets = updated.get("assets") or {}
-        groups = updated.get("groups") or {}
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "kind": kind,
-                "group": group,
-                "slot": slot,
-                "path": (assets.get(slot) or {}).get("path", ""),
-                "revision": updated["revision"],
-                "stage4_textures": self._build_stage4_textures_payload(
-                    pdir, project_id, assets, groups
-                ),
-                "files": self._build_files_payload(pdir, project_id, assets),
-            },
-        )
-
-    def _handle_save_material_styles(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        try:
-            self.store.get_project(project_id)
-        except (ProjectNotFoundError, ValueError) as exc:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-            return
-        pdir = self.store.project_dir(project_id)
-        clean = self._save_material_styles(pdir, body)
-        self._send_json(HTTPStatus.OK, {"ok": True, "material_styles": clean})
-
-    def _run_reapply_on_blend(
-        self,
-        blend_path: Path,
-        ms_path: Path,
-        groups_json: Path,
-        textures_dir: Path,
-        out_vrm: Optional[Path] = None,
-        out_check_json: Optional[Path] = None,
-    ) -> subprocess.CompletedProcess[str]:
-        cmd = [
-            *self._blender_script_command(REAPPLY_MATERIALS_SCRIPT),
-            "--blend",
-            str(blend_path),
-            "--material-styles-json",
-            str(ms_path),
-        ]
-        if groups_json.is_file():
-            cmd.extend(["--groups-json", str(groups_json)])
-        if textures_dir.is_dir():
-            cmd.extend(["--textures-dir", str(textures_dir)])
-        if out_vrm is not None:
-            cmd.extend(["--out-vrm", str(out_vrm)])
-        if out_check_json is not None:
-            cmd.extend(["--out-vrm-check-json", str(out_check_json)])
-        return subprocess.run(cmd, capture_output=True, text=True, check=False)
-
-    def _handle_reapply_materials(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        loaded = self._load_proj_and_check_rev(project_id, body)
-        if loaded is None:
-            return
-        proj, expected_rev = loaded
-
-        req_target = str(body.get("target") or "auto").strip().lower()
-        if req_target not in ("auto", "character", "vrm", "both"):
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"无效的 target 参数: {req_target!r}"})
-            return
-
-        pdir = self.store.project_dir(project_id)
-        if isinstance(body.get("material_styles"), dict):
-            styles = self._save_material_styles(pdir, body["material_styles"])
-        else:
-            styles = self._load_material_styles(pdir)
-        ms_path = pdir / "work" / "material_styles.json"
-        if not ms_path.is_file():
-            styles = self._save_material_styles(pdir, styles)
-
-        groups_json = pdir / "parts" / "groups.json"
-        textures_dir = pdir / "textures"
-        char_blend = pdir / "work" / "character.blend"
-        base_blend = pdir / "work" / "character_assembly_base.blend"
-        vrm_ready_blend = pdir / "work" / "character_vrm_ready.blend"
-        out_body_glb = pdir / "work" / "preview_body.glb"
-        out_head_glb = pdir / "work" / "preview_head.glb"
-        state_json = pdir / "work" / "proportion_state.json"
-        out_vrm = pdir / "exports" / "avatar_preview.vrm"
-        check_json = pdir / "work" / "vrm_preview_check.json"
-
-        targets: List[str] = []
-        if req_target == "character":
-            if not char_blend.is_file():
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "尚未找到 work/character.blend，请先组装角色模型。"})
-                return
-            targets.append("character")
-        elif req_target == "vrm":
-            if not vrm_ready_blend.is_file():
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "尚未找到 work/character_vrm_ready.blend，请先完成第 5 步绑骨物理。"})
-                return
-            targets.append("vrm")
-        else:
-            if char_blend.is_file():
-                targets.append("character")
-            if vrm_ready_blend.is_file():
-                targets.append("vrm")
-            if not targets:
-                self._send_json(
-                    HTTPStatus.BAD_REQUEST,
-                    {"error": "尚未找到 work/character.blend 或 work/character_vrm_ready.blend，无法热更新材质。"},
-                )
-                return
-
-        updated_targets: List[str] = []
-        cur_rev = expected_rev
-        updated_proj = proj
-
-        if "character" in targets:
-            proc_c = self._run_reapply_on_blend(char_blend, ms_path, groups_json, textures_dir)
-            if proc_c.returncode != 0:
-                self._send_json(
-                    HTTPStatus.INTERNAL_SERVER_ERROR,
-                    {"error": f"热更新 character.blend 材质失败 (exit {proc_c.returncode})", "detail": proc_c.stderr[-1200:]},
-                )
-                return
-            if base_blend.is_file():
-                proc_b = self._run_reapply_on_blend(base_blend, ms_path, groups_json, textures_dir)
-                if proc_b.returncode != 0:
-                    self._send_json(
-                        HTTPStatus.INTERNAL_SERVER_ERROR,
-                        {"error": f"热更新 character_assembly_base.blend 材质失败 (exit {proc_b.returncode})", "detail": proc_b.stderr[-1200:]},
-                    )
-                    return
-                cmd_exp = [
-                    *self._blender_script_command(APPLY_SCRIPT),
-                    "export-preview",
-                    "--character-blend",
-                    str(char_blend),
-                    "--base-blend",
-                    str(base_blend),
-                    "--out-body-glb",
-                    str(out_body_glb),
-                    "--out-head-glb",
-                    str(out_head_glb),
-                    "--out-state-json",
-                    str(state_json),
-                ]
-                proc_exp = subprocess.run(cmd_exp, capture_output=True, text=True, check=False)
-                if proc_exp.returncode != 0:
-                    self._send_json(
-                        HTTPStatus.INTERNAL_SERVER_ERROR,
-                        {"error": f"刷新第 4 页预览 GLB 失败 (exit {proc_exp.returncode})", "detail": proc_exp.stderr[-1200:]},
-                    )
-                    return
-            updated_targets.append("character")
-            try:
-                updated_proj = self.store.register_asset(
-                    project_id,
-                    "work_character_blend",
-                    char_blend,
-                    source_meta={"stage": "materials_reapplied", "preset": styles.get("preset")},
-                    expected_revision=cur_rev,
-                )
-                cur_rev = int(updated_proj["revision"])
-            except RevisionConflictError as exc:
-                self._send_conflict_or_bad_request(project_id, exc)
-                return
-
-        if "vrm" in targets:
-            proc_v = self._run_reapply_on_blend(
-                vrm_ready_blend,
-                ms_path,
-                groups_json,
-                textures_dir,
-                out_vrm=out_vrm,
-                out_check_json=check_json,
-            )
-            if proc_v.returncode != 0:
-                self._send_json(
-                    HTTPStatus.INTERNAL_SERVER_ERROR,
-                    {"error": f"无损热更新 VRM 材质失败 (exit {proc_v.returncode})", "detail": proc_v.stderr[-1200:]},
-                )
-                return
-            updated_targets.append("vrm")
-            try:
-                u1 = self.store.register_asset(
-                    project_id,
-                    "work_character_vrm_ready",
-                    vrm_ready_blend,
-                    source_meta={"stage": "materials_reapplied", "preset": styles.get("preset")},
-                    expected_revision=cur_rev,
-                )
-                updated_proj = self.store.register_asset(
-                    project_id,
-                    "export_avatar_preview",
-                    out_vrm,
-                    source_meta={"stage": "preview_vrm_materials_reapplied", "preset": styles.get("preset")},
-                    expected_revision=int(u1["revision"]),
-                )
-                cur_rev = int(updated_proj["revision"])
-            except RevisionConflictError as exc:
-                self._send_conflict_or_bad_request(project_id, exc)
-                return
-
-        new_assets = updated_proj.get("assets") or {}
-        new_groups = updated_proj.get("groups") or {}
-        prop_state = json.loads(state_json.read_text(encoding="utf-8")) if state_json.is_file() else {}
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "revision": updated_proj["revision"],
-                "updated_targets": updated_targets,
-                "material_styles": styles,
-                "proportion_state": prop_state,
-                "stage4_textures": self._build_stage4_textures_payload(
-                    pdir, project_id, new_assets, new_groups
-                ),
-                "stage56_vrm": self._build_stage56_payload(pdir, project_id, new_assets),
-                "files": self._build_files_payload(pdir, project_id, new_assets),
-            },
-        )
-
-    def _handle_assemble_character(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        loaded = self._load_proj_and_check_rev(project_id, body)
-        if loaded is None:
-            return
-        proj, expected_rev = loaded
-
-        pdir = self.store.project_dir(project_id)
-        classified_blend = pdir / "work" / "parts_classified.blend"
-        if not classified_blend.is_file():
-            self._send_json(
-                HTTPStatus.BAD_REQUEST,
-                {"error": "尚未找到 work/parts_classified.blend，请先在第 3 页点击「导出 5 组纹理 GLB」。"},
-            )
-            return
-
-        if isinstance(body.get("material_styles"), dict):
-            styles = self._save_material_styles(pdir, body["material_styles"])
-        else:
-            styles = self._load_material_styles(pdir)
-        ms_path = pdir / "work" / "material_styles.json"
-        if not ms_path.is_file():
-            styles = self._save_material_styles(pdir, styles)
-
-        assets = proj.get("assets") or {}
-        groups = proj.get("groups") or {}
-        stage4 = self._build_stage4_textures_payload(pdir, project_id, assets, groups)
-
-        group_args: List[str] = []
-        textured_groups: List[str] = []
-        clay_fallback_groups: List[str] = []
-        for grp, row in stage4["groups"].items():
-            if row["texture_glb"]["exists"] and row["texture_glb"]["path"]:
-                group_args.append(f"{grp}={pdir / row['texture_glb']['path']}")
-                textured_groups.append(grp)
-            elif row["group_glb"]["exists"] and row["group_glb"]["path"]:
-                group_args.append(f"{grp}={pdir / row['group_glb']['path']}")
-                clay_fallback_groups.append(grp)
-
-        if not group_args:
-            self._send_json(
-                HTTPStatus.BAD_REQUEST,
-                {"error": "尚未找到任何可用于组装的 group_*.glb 或 texture_*.glb。"},
-            )
-            return
-
-        out_blend = pdir / "work" / "character.blend"
-        base_blend = pdir / "work" / "character_assembly_base.blend"
-        out_params = pdir / "work" / "assembly_params.json"
-        out_body_glb = pdir / "work" / "preview_body.glb"
-        out_head_glb = pdir / "work" / "preview_head.glb"
-        state_json = pdir / "work" / "proportion_state.json"
-
-        cmd_asm = [
-            *self._blender_script_command(ASSEMBLE_SCRIPT),
-            "--classified-blend",
-            str(classified_blend),
-            "--material-styles-json",
-            str(ms_path),
-            "--out-blend",
-            str(out_blend),
-            "--out-params-json",
-            str(out_params),
-        ]
-        for pair in group_args:
-            cmd_asm.extend(["--group-glb", pair])
-
-        proc_asm = subprocess.run(cmd_asm, capture_output=True, text=True, check=False)
-        if proc_asm.returncode != 0:
-            self._send_json(
-                HTTPStatus.INTERNAL_SERVER_ERROR,
-                {"error": f"Blender 组装失败 (exit {proc_asm.returncode})", "detail": proc_asm.stderr[-1200:]},
-            )
-            return
-
-        cmd_exp = [
-            *self._blender_script_command(APPLY_SCRIPT),
-            "export-preview",
-            "--character-blend",
-            str(out_blend),
-            "--base-blend",
-            str(base_blend),
-            "--out-body-glb",
-            str(out_body_glb),
-            "--out-head-glb",
-            str(out_head_glb),
-            "--out-state-json",
-            str(state_json),
-            "--overwrite-base",
-        ]
-        proc_exp = subprocess.run(cmd_exp, capture_output=True, text=True, check=False)
-        if proc_exp.returncode != 0:
-            self._send_json(
-                HTTPStatus.INTERNAL_SERVER_ERROR,
-                {"error": f"Blender 导出第 4 页预览 GLB 失败 (exit {proc_exp.returncode})", "detail": proc_exp.stderr[-1200:]},
-            )
-            return
-
-        prop_state = json.loads(state_json.read_text(encoding="utf-8")) if state_json.is_file() else {}
-        saved_p = self._extract_proportion_params(prop_state.get("params") or {})
-        if self._has_custom_proportion(saved_p):
-            cmd_reapply = [
-                *self._blender_script_command(APPLY_SCRIPT),
-                "apply",
-                "--base-blend",
-                str(base_blend),
-                "--state-json",
-                str(state_json),
-                "--out-blend",
-                str(out_blend),
-                "--out-params-json",
-                str(out_params),
-            ]
-            self._append_proportion_cli_args(cmd_reapply, saved_p)
-            proc_re = subprocess.run(cmd_reapply, capture_output=True, text=True, check=False)
-            if proc_re.returncode != 0:
-                self._send_json(
-                    HTTPStatus.INTERNAL_SERVER_ERROR,
-                    {"error": f"恢复头身比例失败 (exit {proc_re.returncode})", "detail": proc_re.stderr[-1000:]},
-                )
-                return
-            prop_state = json.loads(state_json.read_text(encoding="utf-8"))
-
-        if out_params.is_file():
-            try:
-                asm_doc = json.loads(out_params.read_text(encoding="utf-8"))
-                asm_doc["textured_groups"] = textured_groups
-                asm_doc["clay_fallback_groups"] = clay_fallback_groups
-                out_params.write_text(
-                    json.dumps(asm_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-                )
-            except Exception:
-                pass
-
-        try:
-            updated = self.store.register_asset(
-                project_id,
-                "work_character_blend",
-                out_blend,
-                source_meta={
-                    "stage": "assembled_material_mixed",
-                    "preset": styles.get("preset"),
-                    "textured_groups": textured_groups,
-                    "clay_fallback_groups": clay_fallback_groups,
-                },
-                expected_revision=expected_rev,
-            )
-        except RevisionConflictError as exc:
-            self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
-            return
-
-        new_assets = updated.get("assets") or {}
-        asm = json.loads(out_params.read_text(encoding="utf-8")) if out_params.is_file() else {}
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "revision": updated["revision"],
-                "textured_groups": textured_groups,
-                "clay_fallback_groups": clay_fallback_groups,
-                "proportion_state": prop_state,
-                "assembly_params": asm,
-                "material_styles": styles,
-                "stage4_textures": self._build_stage4_textures_payload(
-                    pdir, project_id, new_assets, updated.get("groups") or {}
-                ),
-                "stage56_vrm": self._build_stage56_payload(pdir, project_id, new_assets),
-                "files": self._build_files_payload(pdir, project_id, new_assets),
-            },
-        )
+    @local_endpoint(conflict_revision=False)
+    def _handle_assemble_character(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = materials_and_assembly.assemble_character(self.store, project_id, body, self.blender_runner)
+        return self._with_project_views(project_id, result, "stage4_textures", "stage56_vrm", "files")
 
     @classmethod
     def _resolve_rig_fbx_path(cls, pdir: Path, assets: Dict[str, Any]) -> Optional[Path]:
@@ -2378,8 +919,8 @@ class StudioHandler(StudioHTTPHandler):
         pdir = self.store.project_dir(project_id)
         assets = proj.get("assets") or {}
         notes = str(body.get("notes") or "").strip()
-        profile = self._load_character_profile(pdir)
-        prof_block = self._format_profile_for_prompt(
+        profile = references.load_character_profile(pdir)
+        prof_block = references.format_profile_for_prompt(
             profile,
             focus_role="all",
             include_grouping=True,
@@ -2718,8 +1259,8 @@ class StudioHandler(StudioHTTPHandler):
         assets = proj.get("assets") or {}
         stage56 = self._build_stage56_payload(pdir, project_id, assets)
         notes = str(body.get("notes") or "").strip()
-        profile = self._load_character_profile(pdir)
-        prof_block = self._format_profile_for_prompt(
+        profile = references.load_character_profile(pdir)
+        prof_block = references.format_profile_for_prompt(
             profile,
             focus_role="head",
             include_grouping=False,
@@ -2895,31 +1436,6 @@ class StudioHandler(StudioHTTPHandler):
             manifest.replace(self.store.manifest_path(project_id))
             rollback.pop_all()
         return updated
-
-    def _handle_set_provider(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        loaded = self._load_proj_and_check_rev(project_id, body)
-        if loaded is None:
-            return
-        _, expected_rev = loaded
-        provider = str(body.get("provider") or "").strip()
-        try:
-            updated = self.store.set_default_provider(
-                project_id, provider, expected_revision=expected_rev
-            )
-        except Exception as exc:
-            self._send_conflict_or_bad_request(project_id, exc)
-            return
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "revision": updated["revision"],
-                "default_provider": updated["default_provider"],
-            },
-        )
 
     def _handle_submit_job(self, project_id: str) -> None:
         body = self._parse_json_or_400()
@@ -3097,232 +1613,21 @@ class StudioHandler(StudioHTTPHandler):
         ext = Path(urllib.parse.urlparse(remote_url).path).suffix.lower()
         return ext if ext in (".png", ".jpg", ".jpeg", ".webp") else ".png"
 
-    @staticmethod
-    def _update_ref_prompts_file(pdir: Path, updates: Dict[str, str]) -> Dict[str, str]:
-        prompts_path = pdir / "work" / "ref_prompts.json"
-        prompts_path.parent.mkdir(parents=True, exist_ok=True)
-        cur: Dict[str, str] = {}
-        if prompts_path.is_file():
-            try:
-                loaded = json.loads(prompts_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    cur = {str(k): str(v) for k, v in loaded.items() if isinstance(k, str)}
-            except Exception:
-                cur = {}
-        for k, v in updates.items():
-            if not SAFE_SLOT_RE.match(k):
-                continue
-            val = str(v or "")
-            if val.strip():
-                cur[k] = val
-            else:
-                cur.pop(k, None)
-        tmp = prompts_path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(cur, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, prompts_path)
-        return cur
+    @local_endpoint()
+    def _handle_profile_extract_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return references.profile_extract_bundle(self.store, project_id, body)
 
-    @staticmethod
-    def _load_character_profile(pdir: Path) -> Dict[str, Any]:
-        return project_views.load_character_profile(pdir)
+    @local_endpoint()
+    def _handle_save_character_profile(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return references.save_character_profile(self.store, project_id, body)
 
-    @staticmethod
-    def _save_character_profile(pdir: Path, payload: Dict[str, Any]) -> Dict[str, Any]:
-        prof_path = pdir / "work" / "character_profile.json"
-        hints_raw = payload.get("grouping_hints")
-        hints: Dict[str, str] = {}
-        if isinstance(hints_raw, dict):
-            for k in ("head", "hair", "upper_body", "lower_body", "accessories", "physics_notes"):
-                v = str(hints_raw.get(k) or "").strip()
-                if v:
-                    hints[k] = v
-        elif isinstance(hints_raw, str) and hints_raw.strip():
-            hints["physics_notes"] = hints_raw.strip()
+    @local_endpoint()
+    def _handle_save_view_prefs(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return references.save_view_prefs(self.store, project_id, body)
 
-        doc: Dict[str, Any] = {
-            "summary": str(payload.get("summary") or "").strip(),
-            "style_notes": str(payload.get("style_notes") or "").strip(),
-            "head_features": str(payload.get("head_features") or "").strip(),
-            "body_features": str(payload.get("body_features") or "").strip(),
-            "grouping_hints": hints,
-        }
-        has_any = any([doc["summary"], doc["style_notes"], doc["head_features"], doc["body_features"], hints])
-        if not has_any:
-            prof_path.unlink(missing_ok=True)
-            return {}
-        doc["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        prof_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = prof_path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, prof_path)
-        return doc
-
-    @staticmethod
-    def _format_profile_for_prompt(
-        profile: Dict[str, Any],
-        *,
-        focus_role: str = "all",
-        include_grouping: bool = False,
-        heading: str = "## 角色特征档案",
-    ) -> str:
-        if not isinstance(profile, dict) or not profile:
-            return ""
-        lines: List[str] = []
-        if profile.get("summary"):
-            lines.append(f"- 角色概述: {profile['summary']}")
-        if focus_role in ("all", "head") and profile.get("head_features"):
-            lines.append(f"- 头部与发型特征: {profile['head_features']}")
-        if focus_role in ("all", "body") and profile.get("body_features"):
-            lines.append(f"- 身体与服装特征: {profile['body_features']}")
-        if profile.get("style_notes"):
-            lines.append(f"- 画风与材质: {profile['style_notes']}")
-        if include_grouping and isinstance(profile.get("grouping_hints"), dict):
-            hints = profile["grouping_hints"]
-            for k in ("head", "hair", "upper_body", "lower_body", "accessories", "physics_notes"):
-                if hints.get(k):
-                    lines.append(f"- 分组提示 ({k}): {hints[k]}")
-        if not lines:
-            return ""
-        return heading + "\n" + "\n".join(lines) + "\n"
-
-    @staticmethod
-    def _load_view_prefs(pdir: Path) -> Dict[str, Any]:
-        return project_views.load_view_prefs(pdir)
-
-    @staticmethod
-    def _save_view_prefs(pdir: Path, payload: Dict[str, Any]) -> Dict[str, Any]:
-        try:
-            yaw = int(payload.get("model_yaw_deg", -90))
-        except (TypeError, ValueError):
-            raise ValueError("model_yaw_deg must be one of -90, 0, 90, 180")
-        if yaw not in (-90, 0, 90, 180):
-            raise ValueError("model_yaw_deg must be one of -90, 0, 90, 180")
-        doc = {
-            "model_yaw_deg": yaw,
-            "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        }
-        vp_path = pdir / "work" / "view_prefs.json"
-        vp_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = vp_path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, vp_path)
-        return {"model_yaw_deg": yaw}
-
-    def _handle_profile_extract_bundle(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        try:
-            proj = self.store.get_project(project_id)
-        except (ProjectNotFoundError, ValueError) as exc:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-            return
-
-        pdir = self.store.project_dir(project_id)
-        assets = proj.get("assets") or {}
-        found_refs: List[str] = []
-        for slot in REF_SLOTS_ORDER:
-            rel = self._find_image_rel(pdir, assets, slot)
-            if rel and (pdir / rel).is_file():
-                found_refs.append(f"- `{slot}`: `projects/{project_id}/{rel}`")
-        if not found_refs:
-            self._send_json(
-                HTTPStatus.BAD_REQUEST,
-                {"error": "请先在第 1 页上传参考图（至少上传全身三视图参考或任意视图），再生成特征提取任务包。"},
-            )
-            return
-
-        notes = str(body.get("notes") or "").strip()
-        notes_line = f"\n- 补充关注点：{notes}" if notes else ""
-        instruction = (
-            f"# Agent 角色视觉特征提取任务包 ({project_id} · rev {proj['revision']})\n"
-            f"- 输出文件: `projects/{project_id}/work/character_profile.json`{notes_line}\n\n"
-            f"## 待识别参考图（请用 `read_file` 逐张目视检查）\n"
-            + "\n".join(found_refs)
-            + "\n\n## 请提取并写入如下 JSON 结构（简明、客观描述可见视觉特征，避免臆测）\n"
-            "```json\n"
-            "{\n"
-            '  "summary": "角色整体身份/服装风格的 1-2 句概括",\n'
-            '  "style_notes": "赛璐璐平涂/渐变/材质质感说明",\n'
-            '  "head_features": "发色渐变、发型/发束/刘海、瞳色特征（含左右异色眼）、耳饰或头饰",\n'
-            '  "body_features": "上衣/外套/领饰、下装/裙裤、袜鞋与尾饰等身体可见服装配件",\n'
-            '  "grouping_hints": {\n'
-            '    "head": "第3步应归入 head 的面部部件提示",\n'
-            '    "hair": "应归入 hair 的头发及头部小发饰提示",\n'
-            '    "upper_body": "应归入 upper_body 的上装/手臂部件提示",\n'
-            '    "lower_body": "应归入 lower_body 的下装/内衬裤/腿袜鞋提示",\n'
-            '    "accessories": "应归入 accessories 的身体大件独立配饰提示",\n'
-            '    "physics_notes": "哪些柔性部件需绑物理骨（长发/裙摆/尾/飘带），哪些需保持 fixed"\n'
-            "  }\n"
-            "}\n"
-            "```\n\n"
-            "## 完成后步骤\n"
-            f"1. 将上述 JSON 写入 `projects/{project_id}/work/character_profile.json`。\n"
-            "2. 提醒用户在 Web 工作室第 1 页点击 **「↻ 刷新特征」**，之后第 1~3 页的生成提示词与任务包会自动融入这些特征！"
-        )
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "agent_workflow": True,
-                "project_id": project_id,
-                "revision": proj["revision"],
-                "agent_instruction": instruction,
-            },
-        )
-
-    def _handle_save_character_profile(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        try:
-            self.store.get_project(project_id)
-        except (ProjectNotFoundError, ValueError) as exc:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-            return
-        pdir = self.store.project_dir(project_id)
-        doc = self._save_character_profile(pdir, body)
-        self._send_json(HTTPStatus.OK, {"ok": True, "character_profile": doc})
-
-    def _handle_save_view_prefs(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        try:
-            self.store.get_project(project_id)
-        except (ProjectNotFoundError, ValueError) as exc:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-            return
-        pdir = self.store.project_dir(project_id)
-        try:
-            prefs = self._save_view_prefs(pdir, body)
-        except ValueError as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-            return
-        self._send_json(HTTPStatus.OK, {"ok": True, "view_prefs": prefs})
-
-    def _handle_save_ref_prompts(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        try:
-            self.store.get_project(project_id)
-        except (ProjectNotFoundError, ValueError) as exc:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-            return
-
-        updates: Dict[str, str] = {}
-        if isinstance(body.get("prompts"), dict):
-            updates.update({str(k): str(v or "") for k, v in body["prompts"].items()})
-        elif body.get("slot"):
-            updates[str(body["slot"]).strip()] = str(body.get("prompt") or "")
-        else:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Provide 'prompts' object or 'slot'+'prompt'"})
-            return
-
-        pdir = self.store.project_dir(project_id)
-        doc = self._update_ref_prompts_file(pdir, updates)
-        self._send_json(HTTPStatus.OK, {"ok": True, "ref_prompts": doc})
+    @local_endpoint()
+    def _handle_save_ref_prompts(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return references.save_ref_prompts(self.store, project_id, body)
 
     def _handle_generate_image(self, project_id: str) -> None:
         body = self._parse_json_or_400()
@@ -3453,7 +1758,7 @@ class StudioHandler(StudioHTTPHandler):
             return
 
         if mode != "image_to_multiview" and prompt:
-            self._update_ref_prompts_file(pdir, {target_slot: prompt})
+            references.update_ref_prompts_file(pdir, {target_slot: prompt})
 
         if provider == "manual_web":
             src_lines = "\n".join(
@@ -3486,8 +1791,8 @@ class StudioHandler(StudioHTTPHandler):
                 )
             prompt_text = "\n\n".join(filter(None, (task, prompt))) or "（请按对应视图生成正交白底参考图）"
             focus_role = "body" if target_slot.startswith("body") else ("head" if target_slot.startswith("head") else "all")
-            profile = self._load_character_profile(pdir)
-            prof_block = self._format_profile_for_prompt(profile, focus_role=focus_role, heading="## 角色特征档案（自动注入）")
+            profile = references.load_character_profile(pdir)
+            prof_block = references.format_profile_for_prompt(profile, focus_role=focus_role, heading="## 角色特征档案（自动注入）")
             instruction = (
                 f"# Agent / 手动生图任务包 ({project_id})\n"
                 f"- 目标槽位: `{target_desc}`\n"
@@ -3863,7 +2168,7 @@ class StudioHandler(StudioHTTPHandler):
         ):
             params = job.get("params") or {}
             role = str(params.get("role") or "head")
-            target_slot = str(params.get("target_slot") or self._next_candidate_slot(pdir, proj.get("assets") or {}, role))
+            target_slot = str(params.get("target_slot") or candidates.next_candidate_slot(pdir, proj.get("assets") or {}, role))
             model_url = self._extract_first_url(
                 output, ("model_url", "pbr_model", "model", "base_model", "fbx_url", "glb_url")
             )
@@ -4134,316 +2439,17 @@ class StudioHandler(StudioHTTPHandler):
         out["stage56_vrm"] = self._build_stage56_payload(pdir, project_id, assets)
         self._send_json(HTTPStatus.OK, out)
 
-    @staticmethod
-    def _extract_proportion_params(src: Dict[str, Any]) -> Dict[str, float]:
-        def _f(key: str, default: float) -> float:
-            try:
-                val = src.get(key, default)
-                return float(default if val is None else val)
-            except (TypeError, ValueError):
-                return float(default)
+    @local_endpoint()
+    def _handle_proportion_agent_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return materials_and_assembly.proportion_agent_bundle(self.store, project_id, body)
 
-        return {
-            "scale_mul": _f("scale_mul", 1.0),
-            "head_scale_width": _f("head_scale_width", 1.0),
-            "head_scale_depth": _f("head_scale_depth", 1.0),
-            "head_scale_height": _f("head_scale_height", 1.0),
-            "body_scale_mul": _f("body_scale_mul", 1.0),
-            "body_scale_width": _f("body_scale_width", 1.0),
-            "body_scale_depth": _f("body_scale_depth", 1.0),
-            "body_scale_height": _f("body_scale_height", 1.0),
-            "offset_front_m": _f("offset_front_m", 0.0),
-            "offset_up_m": _f("offset_up_m", 0.0),
-            "offset_right_m": _f("offset_right_m", 0.0),
-            "pitch_deg": _f("pitch_deg", 0.0),
-        }
+    @local_endpoint()
+    def _handle_neck_fix_agent_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return materials_and_assembly.neck_fix_agent_bundle(self.store, project_id, body)
 
-    @staticmethod
-    def _has_custom_proportion(p: Dict[str, float]) -> bool:
-        scale_keys = (
-            "scale_mul",
-            "head_scale_width",
-            "head_scale_depth",
-            "head_scale_height",
-            "body_scale_mul",
-            "body_scale_width",
-            "body_scale_depth",
-            "body_scale_height",
-        )
-        if any(abs(p.get(k, 1.0) - 1.0) > 1e-4 for k in scale_keys):
-            return True
-        if any(abs(p.get(k, 0.0)) > 1e-5 for k in ("offset_front_m", "offset_up_m", "offset_right_m")):
-            return True
-        return abs(p.get("pitch_deg", 0.0)) > 1e-3
-
-    @staticmethod
-    def _append_proportion_cli_args(cmd: List[str], p: Dict[str, float]) -> None:
-        cmd.extend(
-            [
-                "--scale-mul",
-                f"{p['scale_mul']:.5f}",
-                "--head-scale-width",
-                f"{p['head_scale_width']:.5f}",
-                "--head-scale-depth",
-                f"{p['head_scale_depth']:.5f}",
-                "--head-scale-height",
-                f"{p['head_scale_height']:.5f}",
-                "--body-scale-mul",
-                f"{p['body_scale_mul']:.5f}",
-                "--body-scale-width",
-                f"{p['body_scale_width']:.5f}",
-                "--body-scale-depth",
-                f"{p['body_scale_depth']:.5f}",
-                "--body-scale-height",
-                f"{p['body_scale_height']:.5f}",
-                "--offset-front-m",
-                f"{p['offset_front_m']:.5f}",
-                "--offset-up-m",
-                f"{p['offset_up_m']:.5f}",
-                "--offset-right-m",
-                f"{p['offset_right_m']:.5f}",
-                "--pitch-deg",
-                f"{p['pitch_deg']:.3f}",
-            ]
-        )
-
-    def _handle_proportion_agent_bundle(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        try:
-            proj = self.store.get_project(project_id)
-        except (ProjectNotFoundError, ValueError) as exc:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-            return
-
-        pdir = self.store.project_dir(project_id)
-        assets = proj.get("assets") or {}
-        concept_rel = self._find_image_rel(pdir, assets, "concept_three_view")
-        state_path = pdir / "work" / "proportion_state.json"
-        prop_state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else {}
-        cur_p = self._extract_proportion_params(prop_state.get("params") or {})
-        cur_m = prop_state.get("current_metrics") or prop_state.get("metrics") or {}
-        notes = str(body.get("notes") or "").strip()
-
-        profile = self._load_character_profile(pdir)
-        prof_block = self._format_profile_for_prompt(
-            profile,
-            focus_role="all",
-            include_grouping=False,
-            heading="## 当前角色特征档案（自动注入，来自 work/character_profile.json）",
-        )
-        notes_block = f"\n## 用户补充调节意向\n{notes}\n" if notes else ""
-        ref_line = (
-            f"- 原画全身三视图对照: `projects/{project_id}/{concept_rel}`\n"
-            if concept_rel
-            else "- 原画全身三视图: 暂未上传（请以人体比例美感与头身协调度为准）\n"
-        )
-
-        instruction = (
-            f"# Agent 视觉校准头身与三轴比例任务包 ({project_id} · rev {proj['revision']})\n\n"
-            "## 基准资产与当前数值\n"
-            f"- 基准 Blend（用于 `apply_proportion.py`）: `projects/{project_id}/work/character_assembly_base.blend`\n"
-            f"- 输出 Blend: `projects/{project_id}/work/character.blend`\n"
-            f"- 比例状态 JSON: `projects/{project_id}/work/proportion_state.json`\n"
-            f"{ref_line}"
-            f"- 当前实测指标: 头身比 `{cur_m.get('heads_tall', '?')}` · 头顶身高 `{cur_m.get('skull_total_height_m', '?')} m`\n"
-            f"- 当前参数: `{json.dumps(cur_p, ensure_ascii=False)}`\n"
-            f"{notes_block}"
-            + (f"\n{prof_block}" if prof_block else "")
-            + "\n## 执行步骤（严格基于视觉对比而非硬编码比例）\n"
-            "1. **渲染当前角色正/侧/背视图并与原画三视图比对**：\n"
-            f"   - 若有需要，运行 `blender/render_preview.py render --model projects/{project_id}/work/preview_body.glb` 或直接用 Blender 打开 `work/character.blend` 渲染正/左/背正交对比图。\n"
-            "   - 目视对比：目标角色整体头身比、头部宽度/厚度/高度是否显宽或扁、肩宽/身厚/身高比例、颈部前后/上下接缝及微仰/低头姿态。\n"
-            "2. **计算适合本角色的 12 维比例参数并应用**：\n"
-            "   - 头部倍率: `--scale-mul`, `--head-scale-width` (左右), `--head-scale-depth` (前后), `--head-scale-height` (上下)\n"
-            "   - 身体倍率: `--body-scale-mul`, `--body-scale-width` (肩胯左右), `--body-scale-depth` (前后厚度), `--body-scale-height` (纵向身高)\n"
-            "   - 颈部接缝与仰俯角: `--offset-front-m`, `--offset-up-m`, `--offset-right-m`, `--pitch-deg`\n"
-            "   - 调用示例：\n"
-            f"     `BLENDER --background --python blender/apply_proportion.py -- apply --base-blend projects/{project_id}/work/character_assembly_base.blend --state-json projects/{project_id}/work/proportion_state.json --out-blend projects/{project_id}/work/character.blend --out-params-json projects/{project_id}/work/assembly_params.json --scale-mul <v> --head-scale-width <v> --head-scale-depth <v> --head-scale-height <v> --body-scale-mul <v> --body-scale-width <v> --body-scale-depth <v> --body-scale-height <v> --offset-front-m <v> --offset-up-m <v> --offset-right-m <v> --pitch-deg <v>`\n"
-            f"   - 也可直接 `POST /api/projects/{project_id}/proportion`（带上 `expected_revision` 和上述字段）让后端自动写回并更新 revision。\n"
-            "3. **通知用户验证**：请用户在第 4 页点击 **「↻ 刷新状态」**（或刷新页面）检查最新头身比与颈部衔接效果。"
-        )
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "agent_workflow": True,
-                "project_id": project_id,
-                "revision": proj["revision"],
-                "agent_instruction": instruction,
-            },
-        )
-
-    def _handle_neck_fix_agent_bundle(self, project_id: str) -> None:
-        body = self._parse_json_or_400()
-        if body is None:
-            return
-        try:
-            proj = self.store.get_project(project_id)
-        except (ProjectNotFoundError, ValueError) as exc:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-            return
-
-        pdir = self.store.project_dir(project_id)
-        char_blend = pdir / "work" / "character.blend"
-        if not char_blend.is_file():
-            self._send_json(
-                HTTPStatus.BAD_REQUEST,
-                {"error": "尚未生成 work/character.blend，请先在第 4 页完成模型组装。"},
-            )
-            return
-
-        assets = proj.get("assets") or {}
-        concept_rel = self._find_image_rel(pdir, assets, "concept_three_view")
-        state_path = pdir / "work" / "proportion_state.json"
-        try:
-            prop_state = json.loads(state_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            prop_state = {}
-        pivot_w = prop_state.get("pivot_world") if isinstance(prop_state, dict) else None
-        if isinstance(pivot_w, list) and len(pivot_w) == 3 and all(type(coord) in (int, float) for coord in pivot_w):
-            pivot_line = f"- 现有比例状态中的颈部枢轴 `pivot_world` 为 `{json.dumps(pivot_w)}`，在模型上核对后使用。\n"
-        else:
-            pivot_line = "- 从当前模型的头颈接缝定位取景中心。\n"
-        profile = self._format_profile_for_prompt(
-            self._load_character_profile(pdir), focus_role="all", include_grouping=False,
-            heading="## 角色特征（work/character_profile.json）",
-        )
-        notes = str(body.get("notes") or "").strip()
-        notes_block = f"\n## 用户补充观察与要求\n{notes}\n" if notes else ""
-        ref_line = (
-            f"- 可对照 `projects/{project_id}/{concept_rel}` 中的下颌、颈部、衣领轮廓与材质。\n"
-            if concept_rel
-            else ""
-        )
-        revision = proj["revision"]
-
-        instruction = (
-            f"# Agent 头颈衔接缺口与几何过渡修复任务包 ({project_id} · rev {revision})\n\n"
-            "## 待修补资产与基准信息\n"
-            f"- 目标场景 Blend: `projects/{project_id}/work/character.blend`\n"
-            f"{pivot_line}"
-            f"{ref_line}"
-            f"{notes_block}{profile}\n"
-            "\n## 执行步骤\n"
-            "1. 在独立备份目录中保存 `work/character.blend`、现有的 `work/character_assembly_base.blend` "
-            "和 `work/proportion_state.json`，在工作副本上修补。\n"
-            "2. **多角度颈部特写诊断**：\n"
-            "   - 在 Blender 围绕实际头颈接缝渲染正面、两侧、背面和微仰视特写，保存为 `work/qa_neck_before.png`。"
-            "确认问题出在接缝、颈围过渡、局部错位还是衣领内露底。\n"
-            "3. **局部修补**。在工作副本中编辑 `Tex_upper_body` 与 `Tex_head` 的接缝，保持当前头身比例和其他部位的形状。\n"
-            "   - 优先延展已有颈部边界顶点，常规人形可参考向上嵌入颅底 1.5–3.0 cm，并以抬头、低头和转头约 ±25° 检查接缝。按当前角色尺度、下颌和衣领轮廓调整深度。"
-            "若颈部网格缺失，仅补建连接衣领和头部所需的过渡网格，参照邻近皮肤 UV。\n"
-            "   - 保持肤色区 UV 和法线连续，保留原有贴图、MToon/PBR 材质、`Tex_*` 集合与 `acc_texture_group` / `acc_physics_group` 属性。\n"
-            "4. **对照检查并更新预览**。以相同机位渲染 `work/qa_neck_after.png`，"
-            "对照确认缺口闭合、下巴及衣领无穿出、侧面曲线连贯。通过后核对项目仍为本包版本，再写回 `work/character.blend`。\n"
-            "   - 使用 `--overwrite-base --reset-params` 将修复后的模型设为新比例基准。"
-            "已保存的比例会保留在模型几何中，页面滑块回到默认值，避免重复应用旧比例。\n"
-            f"     `BLENDER --background --python blender/apply_proportion.py -- export-preview --character-blend projects/{project_id}/work/character.blend --base-blend projects/{project_id}/work/character_assembly_base.blend --out-body-glb projects/{project_id}/work/preview_body.glb --out-head-glb projects/{project_id}/work/preview_head.glb --out-state-json projects/{project_id}/work/proportion_state.json --overwrite-base --reset-params`\n"
-            f"   - 登记修复资产 `python3 -m server.cli asset-register --id {project_id} --slot work_character_blend --file projects/{project_id}/work/character.blend --expected-revision {revision}`。"
-            "若登记产生版本冲突，停止写入并同步最新状态。\n"
-            "5. **在第 4 页验收**。交付修复前后对照图，请用户点击 **「↻ 刷新状态」** 检查新预览。"
-            "重新执行组装会从原始分组 GLB 重建模型，覆盖本次修复。"
-        )
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "agent_workflow": True,
-                "project_id": project_id,
-                "revision": proj["revision"],
-                "agent_instruction": instruction,
-            },
-        )
-
-    def _handle_apply_proportion(self, project_id: str) -> None:
-        try:
-            body = self._read_json_body()
-            proj = self.store.get_project(project_id)
-        except (ProjectNotFoundError, ValueError) as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-            return
-
-        expected_rev = body.get("expected_revision")
-        if expected_rev is not None and int(expected_rev) != int(proj["revision"]):
-            self._send_json(
-                HTTPStatus.CONFLICT,
-                {
-                    "error": f"Revision conflict: expected {expected_rev}, current is {proj['revision']}",
-                    "current_revision": proj["revision"],
-                },
-            )
-            return
-
-        pdir = self.store.project_dir(project_id)
-        base_blend = pdir / "work" / "character_assembly_base.blend"
-        state_json = pdir / "work" / "proportion_state.json"
-        out_blend = pdir / "work" / "character.blend"
-        out_params = pdir / "work" / "assembly_params.json"
-        if not base_blend.is_file() or not state_json.is_file():
-            self._send_json(
-                HTTPStatus.BAD_REQUEST,
-                {"error": "Proportion baseline not initialized for this project"},
-            )
-            return
-
-        p = self._extract_proportion_params(body)
-
-        cmd = [
-            *self._blender_script_command(APPLY_SCRIPT),
-            "apply",
-            "--base-blend",
-            str(base_blend),
-            "--state-json",
-            str(state_json),
-            "--out-blend",
-            str(out_blend),
-            "--out-params-json",
-            str(out_params),
-        ]
-        self._append_proportion_cli_args(cmd, p)
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if proc.returncode != 0:
-            self._send_json(
-                HTTPStatus.INTERNAL_SERVER_ERROR,
-                {"error": f"Blender apply failed (exit {proc.returncode})", "detail": proc.stderr[-1200:]},
-            )
-            return
-
-        prev_meta = ((proj.get("assets") or {}).get("work_character_blend") or {}).get("source_meta") or {}
-        next_meta: Dict[str, Any] = {
-            "stage": "assembled_mtoon_user_proportioned",
-            **{k: round(v, 4 if "scale" in k else (2 if k == "pitch_deg" else 5)) for k, v in p.items()},
-        }
-        if isinstance(prev_meta.get("textured_groups"), list):
-            next_meta["textured_groups"] = prev_meta["textured_groups"]
-        if isinstance(prev_meta.get("clay_fallback_groups"), list):
-            next_meta["clay_fallback_groups"] = prev_meta["clay_fallback_groups"]
-
-        try:
-            updated = self.store.register_asset(
-                project_id,
-                "work_character_blend",
-                out_blend,
-                source_meta=next_meta,
-                expected_revision=expected_rev,
-            )
-        except RevisionConflictError as exc:
-            self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
-            return
-
-        prop_state = json.loads(state_json.read_text(encoding="utf-8"))
-        asm = json.loads(out_params.read_text(encoding="utf-8")) if out_params.is_file() else {}
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "revision": updated["revision"],
-                "proportion_state": prop_state,
-                "assembly_params": asm,
-            },
-        )
+    @local_endpoint(object_body=False, conflict_revision=False)
+    def _handle_apply_proportion(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return materials_and_assembly.apply_proportion(self.store, project_id, body, self.blender_runner)
 
 
 class ReusableThreadingServer(ThreadingHTTPServer):
@@ -4459,6 +2465,7 @@ class ReusableThreadingServer(ThreadingHTTPServer):
     ) -> None:
         self.store = store
         self.blender_bin = blender_bin
+        self.blender_runner = BlenderRunner(lambda: self.blender_bin)
         self.settings_store = settings_store or SettingsStore()
         self.openai_image_submit_lock = threading.Lock()
         self.expression_publish_lock = threading.Lock()

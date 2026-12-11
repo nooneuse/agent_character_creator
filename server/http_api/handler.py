@@ -7,8 +7,9 @@ import base64
 import io
 import json
 import mimetypes
-import re
+import tempfile
 import zipfile
+from functools import wraps
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -17,10 +18,11 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from server.http_api import project_views, routes
 from server.project_store import ProjectNotFoundError, ProjectStore, RevisionConflictError
+from server.services import SAFE_SLOT_RE, BlenderStepError, InvalidInput, MissingAsset, ProjectResult, StaleRevision
 from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
 
 
-SAFE_SLOT_RE = re.compile(r"^[a-zA-Z0-9_.-]+$")
+ALLOWED_UPLOAD_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".fbx", ".glb", ".gltf", ".obj", ".json"}
 STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
@@ -39,6 +41,37 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
 def _path_parts(path: str) -> Tuple[str, ...]:
     # Decode after splitting so encoded separators keep their original segment.
     return tuple(unquote(part) for part in path.split("/") if part)
+
+
+def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
+    """Adapt local operations to Studio's request, success and error contracts."""
+    def decorate(operation):
+        @wraps(operation)
+        def handle(self, project_id):
+            try:
+                body = self._read_json_body(require_object=object_body)
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            try:
+                fields = operation(self, project_id, body)
+            except InvalidInput as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            except (ProjectNotFoundError, MissingAsset) as exc:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+            except StaleRevision as exc:
+                self._send_json(HTTPStatus.CONFLICT, {"error": str(exc), "current_revision": exc.current_revision})
+            except RevisionConflictError as exc:
+                if conflict_revision:
+                    self._send_conflict_or_bad_request(project_id, exc)
+                else:
+                    self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
+            except BlenderStepError as exc:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc), "detail": exc.detail})
+            else:
+                self._send_json(HTTPStatus.OK, {"ok": True, **fields})
+        return handle
+    return decorate
 
 
 class StudioHTTPHandler(BaseHTTPRequestHandler):
@@ -121,19 +154,19 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
                 content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         self._send_bytes(HTTPStatus.OK, path.read_bytes(), content_type)
 
-    def _read_json_body(self) -> Dict[str, Any]:
+    def _read_json_body(self, *, require_object: bool = False) -> Any:
         length = int(self.headers.get("Content-Length", "0"))
         if length <= 0 or length > self.body_limit:
             raise ValueError("Invalid request body length")
         raw = self.rfile.read(length)
-        return json.loads(raw.decode("utf-8"))
+        body = json.loads(raw.decode("utf-8"))
+        if require_object and not isinstance(body, dict):
+            raise ValueError("JSON body must be an object")
+        return body
 
     def _parse_json_or_400(self) -> Optional[Dict[str, Any]]:
         try:
-            body = self._read_json_body()
-            if not isinstance(body, dict):
-                raise ValueError("JSON body must be an object")
-            return body
+            return self._read_json_body(require_object=True)
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return None
@@ -339,3 +372,114 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
         self._send_json(HTTPStatus.OK, {"ok": True, **self._build_settings_payload()})
+
+    def _handle_asset_upload(self, project_id: str) -> None:
+        body = self._parse_json_or_400()
+        if body is None:
+            return
+        loaded = self._load_proj_and_check_rev(project_id, body)
+        if loaded is None:
+            return
+        project, _ = loaded
+
+        slot = str(body.get("slot") or "").strip()
+        if not slot or not SAFE_SLOT_RE.match(slot):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Invalid asset slot: {slot!r}"})
+            return
+        filename = str(body.get("filename") or f"{slot}.bin").strip()
+        ext = Path(filename).suffix.lower()
+        if ext not in ALLOWED_UPLOAD_EXTS:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Unsupported file extension: {ext!r}"})
+            return
+        b64_raw = str(body.get("content_base64") or "").strip()
+        if not b64_raw:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "content_base64 is required"})
+            return
+        if "," in b64_raw and b64_raw.startswith("data:"):
+            b64_raw = b64_raw.split(",", 1)[1]
+        try:
+            raw_bytes = base64.b64decode(b64_raw, validate=True)
+        except Exception as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Invalid base64 payload: {exc}"})
+            return
+        if not raw_bytes:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Uploaded file is empty"})
+            return
+
+        pdir = self.store.project_dir(project_id)
+        tmp_dir = pdir / "work"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        tmp_path: Optional[Path] = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=tmp_dir, suffix=ext, delete=False) as tf:
+                tf.write(raw_bytes)
+                tmp_path = Path(tf.name)
+            source_meta = body.get("source_meta") if isinstance(body.get("source_meta"), dict) else {}
+            source_meta = {**source_meta, "uploaded_filename": Path(filename).name, "via": "web_upload"}
+            updated = self.store.register_asset(
+                project_id,
+                slot,
+                tmp_path,
+                source_meta=source_meta,
+                expected_revision=project["revision"],
+            )
+        except Exception as exc:
+            self._send_conflict_or_bad_request(project_id, exc)
+            return
+        finally:
+            if tmp_path is not None and tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+
+        assets = updated.get("assets") or {}
+        selected = updated.get("selected") or {}
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "revision": updated["revision"],
+                "slot": slot,
+                "asset": assets.get(slot),
+                "reference_images": project_views.build_reference_images_payload(pdir, project_id, assets),
+                "candidates": project_views.build_candidates_payload(pdir, project_id, assets, selected),
+                "files": project_views.build_files_payload(pdir, project_id, assets),
+            },
+        )
+
+    def _handle_set_provider(self, project_id: str) -> None:
+        body = self._parse_json_or_400()
+        if body is None:
+            return
+        loaded = self._load_proj_and_check_rev(project_id, body)
+        if loaded is None:
+            return
+        project, _ = loaded
+        provider = str(body.get("provider") or "").strip()
+        try:
+            updated = self.store.set_default_provider(
+                project_id, provider, expected_revision=project["revision"]
+            )
+        except Exception as exc:
+            self._send_conflict_or_bad_request(project_id, exc)
+            return
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "revision": updated["revision"],
+                "default_provider": updated["default_provider"],
+            },
+        )
+
+    def _with_project_views(self, project_id: str, result: ProjectResult, *views: str) -> Dict[str, Any]:
+        project, fields = result
+        pdir = self.store.project_dir(project_id)
+        assets = project.get("assets") or {}
+        builders = {
+            "files": lambda: project_views.build_files_payload(pdir, project_id, assets),
+            "reference_images": lambda: project_views.build_reference_images_payload(pdir, project_id, assets),
+            "candidates": lambda: project_views.build_candidates_payload(pdir, project_id, assets, project.get("selected") or {}),
+            "part_groups_exported": lambda: project_views.build_exported_part_groups(pdir, project_id),
+            "stage4_textures": lambda: project_views.build_stage4_textures_payload(pdir, project_id, assets, project.get("groups") or {}),
+            "stage56_vrm": lambda: project_views.build_stage56_payload(pdir, project_id, assets, self.donor_blend),
+        }
+        return {**fields, **{key: builders[key]() for key in views}}
