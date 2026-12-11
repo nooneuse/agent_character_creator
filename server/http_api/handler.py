@@ -16,10 +16,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlparse
 
+from server.blender_runner import BlenderRunner
 from server.http_api import project_views, routes
 from server.project_store import ProjectNotFoundError, ProjectStore, RevisionConflictError
+from server.release_service import save_release_meta
 from server.services import (
     SAFE_SLOT_RE, BlenderStepError, ImageProviderError, InvalidInput, MissingAsset, ProjectResult, StaleRevision,
+    candidates, expressions, jobs, materials_and_assembly, parts, references, rigging,
 )
 from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
 
@@ -71,7 +74,10 @@ def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
                 else:
                     self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
             except BlenderStepError as exc:
-                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc), "detail": exc.detail})
+                payload = {"error": str(exc)}
+                if exc.detail is not None:
+                    payload["detail"] = exc.detail
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, payload)
             else:
                 self._send_json(HTTPStatus.OK, {"ok": True, **fields})
         return handle
@@ -83,6 +89,10 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     body_limit = routes.DEFAULT_BODY_LIMIT
     web_root: Path
     donor_blend: Path
+
+    @property
+    def blender_runner(self) -> BlenderRunner:
+        return self.server.blender_runner  # type: ignore[attr-defined]
 
     @property
     def store(self) -> ProjectStore:
@@ -277,9 +287,6 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
             return
         self._send_file(target)
 
-    def _find_image_rel(self, pdir: Path, assets: Dict[str, Any], slot: str) -> Optional[str]:
-        return project_views.find_image_rel(pdir, assets, slot)
-
     def _handle_export_candidate_views(self, project_id: str, query_str: str) -> None:
         try:
             proj = self.store.get_project(project_id)
@@ -297,7 +304,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         slots = [f"{role}_front", f"{role}_left", f"{role}_back", f"{role}_right"]
         found: List[Tuple[str, Path]] = []
         for idx, slot in enumerate(slots, 1):
-            rel = self._find_image_rel(pdir, assets, slot)
+            rel = project_views.find_image_rel(pdir, assets, slot)
             if rel and (pdir / rel).is_file():
                 fp = pdir / rel
                 found.append((f"{idx}_{slot}{fp.suffix.lower()}", fp))
@@ -487,3 +494,210 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
             "stage56_vrm": lambda: project_views.build_stage56_payload(pdir, project_id, assets, self.donor_blend),
         }
         return {**fields, **{key: builders[key]() for key in views}}
+
+    @local_endpoint()
+    def _handle_save_ref_review(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return references.save_ref_review(self.store, project_id, body)
+
+    @local_endpoint()
+    def _handle_mirror_image(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = references.mirror_image(self.store, project_id, body, self.blender_runner)
+        return self._with_project_views(project_id, result, "reference_images", "files")
+
+    @local_endpoint()
+    def _handle_select_candidates(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = candidates.select_candidates(self.store, project_id, body)
+        return self._with_project_views(project_id, result, "candidates")
+
+    @local_endpoint()
+    def _handle_generate_candidate(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return candidates.generate_candidate(self.provider_jobs, project_id, body)
+
+    @local_endpoint()
+    def _handle_batch_upload_candidates(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = candidates.batch_upload_candidates(self.store, project_id, body)
+        return self._with_project_views(project_id, result, "candidates")
+
+    @local_endpoint()
+    def _handle_delete_candidate(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = candidates.delete_candidate(self.store, project_id, body)
+        return self._with_project_views(project_id, result, "candidates")
+
+    @local_endpoint()
+    def _handle_save_groups(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return parts.save_groups(self.store, project_id, body)
+
+    @local_endpoint()
+    def _handle_segment_parts(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return parts.segment_parts(self.provider_jobs, project_id, body)
+
+    @local_endpoint()
+    def _handle_upload_segmented_part(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = parts.upload_segmented_part(self.store, project_id, body)
+        return self._with_project_views(project_id, result, "files")
+
+    @local_endpoint()
+    def _handle_parts_group_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return parts.parts_group_bundle(self.store, project_id, body, self.blender_bin)
+
+    @local_endpoint()
+    def _handle_export_part_groups(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = parts.export_part_groups(self.store, project_id, body, self.blender_runner)
+        return self._with_project_views(project_id, result, "part_groups_exported", "files")
+
+    @local_endpoint()
+    def _handle_generate_texture_guides(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = materials_and_assembly.generate_texture_guides(self.store, project_id, body, self.blender_runner)
+        return self._with_project_views(project_id, result, "stage4_textures")
+
+    @local_endpoint()
+    def _handle_texture_agent_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return materials_and_assembly.texture_agent_bundle(self.store, project_id, body, self.settings_store)
+
+    @local_endpoint()
+    def _handle_run_texture_api(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return jobs.run_texture_api(self.provider_jobs, project_id, body)
+
+    @local_endpoint()
+    def _handle_upload_stage4_asset(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = materials_and_assembly.upload_stage4_asset(self.store, project_id, body)
+        views = ("stage4_textures", "files") if "slot" in result.fields else ("stage4_textures",)
+        return self._with_project_views(project_id, result, *views)
+
+    @local_endpoint()
+    def _handle_save_material_styles(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return materials_and_assembly.save_material_styles(self.store, project_id, body)
+
+    @local_endpoint()
+    def _handle_reapply_materials(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = materials_and_assembly.reapply_materials(self.store, project_id, body, self.blender_runner)
+        return self._with_project_views(project_id, result, "stage4_textures", "stage56_vrm", "files")
+
+    @local_endpoint(conflict_revision=False)
+    def _handle_assemble_character(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = materials_and_assembly.assemble_character(self.store, project_id, body, self.blender_runner)
+        return self._with_project_views(project_id, result, "stage4_textures", "stage56_vrm", "files")
+
+    @local_endpoint()
+    def _handle_rig_run_api(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return jobs.run_rig_api(self.provider_jobs, project_id, body)
+
+    @local_endpoint()
+    def _handle_submit_job(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return jobs.submit_job(self.provider_jobs, project_id, body)
+
+    @local_endpoint()
+    def _handle_profile_extract_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return references.profile_extract_bundle(self.store, project_id, body)
+
+    @local_endpoint()
+    def _handle_save_character_profile(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return references.save_character_profile(self.store, project_id, body)
+
+    @local_endpoint()
+    def _handle_save_view_prefs(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return references.save_view_prefs(self.store, project_id, body)
+
+    @local_endpoint()
+    def _handle_save_ref_prompts(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return references.save_ref_prompts(self.store, project_id, body)
+
+    @local_endpoint()
+    def _handle_generate_image(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = references.generate_image(
+            self.provider_jobs, project_id, body, self.server.openai_image_submit_lock,
+            **self.image_client_factories,
+        )
+        if isinstance(result, ProjectResult):
+            return self._with_project_views(project_id, result, "reference_images", "files")
+        return result
+
+    @local_endpoint()
+    def _handle_sync_job(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = jobs.sync_job(self.provider_jobs, project_id, body)
+        if isinstance(result, ProjectResult):
+            return self._with_project_views(
+                project_id, result, "reference_images", "candidates", "part_groups_exported",
+                "stage4_textures", "stage56_vrm", "files",
+            )
+        return result
+
+    @local_endpoint()
+    def _handle_proportion_agent_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return materials_and_assembly.proportion_agent_bundle(self.store, project_id, body)
+
+    @local_endpoint()
+    def _handle_neck_fix_agent_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return materials_and_assembly.neck_fix_agent_bundle(self.store, project_id, body)
+
+    @local_endpoint(object_body=False, conflict_revision=False)
+    def _handle_apply_proportion(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return materials_and_assembly.apply_proportion(self.store, project_id, body, self.blender_runner)
+
+    @local_endpoint()
+    def _handle_rig_export_input(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = rigging.export_input(self.store, project_id, self.blender_runner)
+        return self._with_project_views(project_id, result, "stage56_vrm")
+
+    @local_endpoint()
+    def _handle_rig_agent_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return rigging.agent_bundle(self.store, project_id, body)
+
+    @local_endpoint()
+    def _handle_rig_upload_fbx(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = rigging.upload_fbx(self.store, project_id, body)
+        return self._with_project_views(project_id, result, "stage56_vrm")
+
+    @local_endpoint()
+    def _handle_rig_build_vrm(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = rigging.build_vrm(self.store, project_id, body, self.blender_runner)
+        return self._with_project_views(project_id, result, "stage56_vrm", "files")
+
+    @local_endpoint()
+    def _handle_expressions_agent_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return expressions.agent_bundle(self.store, project_id, body)
+
+    @local_endpoint()
+    def _handle_expressions_build(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = expressions.build(
+            self.store, project_id, body, self.blender_runner, self.server.expression_publish_lock
+        )
+        return self._with_project_views(project_id, result, "stage56_vrm", "files")
+
+    @local_endpoint()
+    def _handle_save_release_meta(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return save_release_meta(self.store, project_id, body)
+
+    def _handle_export_release(self, project_id: str) -> None:
+        try:
+            body = self._read_json_body()
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
+        expected_rev = body.get("expected_revision")
+        try:
+            out = self.release_export(
+                self.store,
+                project_id,
+                body,
+                expected_revision=int(expected_rev) if expected_rev is not None else None,
+                blender_bin=self.blender_bin,
+            )
+        except ProjectNotFoundError as exc:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+            return
+        except RevisionConflictError as exc:
+            cur = self.store.get_project(project_id)
+            self._send_json(HTTPStatus.CONFLICT, {"error": str(exc), "current_revision": cur["revision"]})
+            return
+        except (ValueError, FileNotFoundError) as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+        except Exception as exc:
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            return
+
+        proj = self.store.get_project(project_id)
+        fields = self._with_project_views(project_id, ProjectResult(proj, out), "files", "stage56_vrm")
+        self._send_json(HTTPStatus.OK, fields)

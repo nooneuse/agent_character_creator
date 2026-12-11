@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from server.services.materials_and_assembly import inspect_texture_groups, load_material_styles
 from server.services.references import REF_SLOTS_ORDER, find_image_rel, load_character_profile, load_view_prefs
+from server.services.rigging import resolve_rig_fbx_path
 from server.settings_store import SettingsStore
 
 
@@ -272,16 +273,6 @@ def build_stage4_textures_payload(
         "textured_count": textured_count,
         "assembled_textured_count": len(assembled_textured),
     }
-
-
-def resolve_rig_fbx_path(pdir: Path, assets: Dict[str, Any]) -> Optional[Path]:
-    reg = assets.get("rig_tripo_vrm")
-    if isinstance(reg, dict) and isinstance(reg.get("path"), str):
-        fp = pdir / reg["path"]
-        if fp.is_file():
-            return fp
-    fallback = pdir / "work" / "rig_tripo_vrm.fbx"
-    return fallback if fallback.is_file() else None
 
 
 def build_stage56_payload(

@@ -7,10 +7,12 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from server.project_store import ProjectStore, RevisionConflictError
+from server.services import read_project
 from server.settings_store import SettingsStore
 
 
@@ -47,52 +49,60 @@ def _parse_str_list(raw_val: Any) -> List[str]:
     return []
 
 
-def validate_release_meta(raw: Dict[str, Any]) -> Dict[str, Any]:
-    """Validate user-supplied VRM 1.0 release metadata without inventing author/license info."""
+def _release_meta(raw: Dict[str, Any], *, draft: bool) -> Dict[str, Any]:
     name = str(raw.get("name") or "").strip()
-    if not name:
+    if not draft and not name:
         raise ValueError("模型名称（name）不能为空")
-
     authors = _parse_str_list(raw.get("authors"))
-    if not authors:
+    if not draft and not authors:
         raise ValueError("作者名（authors）不能为空，请显式填写创作者署名")
-    references = _parse_str_list(raw.get("references"))
 
-    avatar_perm = str(raw.get("avatar_permission") or "onlyAuthor")
-    if avatar_perm not in VALID_AVATAR_PERMS:
-        raise ValueError(f"Unsupported avatar_permission: {avatar_perm!r}")
-
-    commercial = str(raw.get("commercial_usage") or "personalNonProfit")
-    if commercial not in VALID_COMMERCIAL_USAGES:
-        raise ValueError(f"Unsupported commercial_usage: {commercial!r}")
-
-    credit = str(raw.get("credit_notation") or "required")
-    if credit not in VALID_CREDIT_NOTATIONS:
-        raise ValueError(f"Unsupported credit_notation: {credit!r}")
-
-    mod = str(raw.get("modification") or "prohibited")
-    if mod not in VALID_MODIFICATIONS:
-        raise ValueError(f"Unsupported modification: {mod!r}")
+    def enum_value(field: str, allowed: set[str], default: str) -> str:
+        value = str(raw.get(field) or default)
+        if draft:
+            value = value.strip()
+            return value if value in allowed else default
+        if value not in allowed:
+            raise ValueError(f"Unsupported {field}: {value!r}")
+        return value
 
     return {
         "name": name,
         "version": str(raw.get("version") or "1.0.0").strip() or "1.0.0",
         "authors": authors,
-        "references": references,
+        "references": _parse_str_list(raw.get("references")),
         "copyright_information": str(raw.get("copyright_information") or "").strip(),
         "contact_information": str(raw.get("contact_information") or "").strip(),
         "third_party_licenses": str(raw.get("third_party_licenses") or "").strip(),
         "other_license_url": str(raw.get("other_license_url") or "").strip(),
-        "avatar_permission": avatar_perm,
-        "commercial_usage": commercial,
-        "credit_notation": credit,
+        "avatar_permission": enum_value("avatar_permission", VALID_AVATAR_PERMS, "onlyAuthor"),
+        "commercial_usage": enum_value("commercial_usage", VALID_COMMERCIAL_USAGES, "personalNonProfit"),
+        "credit_notation": enum_value("credit_notation", VALID_CREDIT_NOTATIONS, "required"),
         "allow_redistribution": bool(raw.get("allow_redistribution", False)),
-        "modification": mod,
+        "modification": enum_value("modification", VALID_MODIFICATIONS, "prohibited"),
         "allow_excessively_violent_usage": bool(raw.get("allow_excessively_violent_usage", False)),
         "allow_excessively_sexual_usage": bool(raw.get("allow_excessively_sexual_usage", False)),
         "allow_political_or_religious_usage": bool(raw.get("allow_political_or_religious_usage", False)),
         "allow_antisocial_or_hate_usage": bool(raw.get("allow_antisocial_or_hate_usage", False)),
     }
+
+
+def validate_release_meta(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate the metadata for a formal release."""
+    return _release_meta(raw, draft=False)
+
+
+def save_release_meta(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    """Save an incomplete Studio draft without writing the project manifest."""
+    read_project(store, project_id)
+    meta = _release_meta(body, draft=True)
+    path = store.project_dir(project_id) / "work" / "release_meta.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        draft_path = Path(tmp) / path.name
+        draft_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        draft_path.replace(path)
+    return {"release_meta": meta}
 
 
 def run_release_export(
