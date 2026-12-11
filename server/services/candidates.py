@@ -1,16 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Manual candidate import, selection and removal."""
+"""Candidate generation, manual import, selection and removal."""
 
 from __future__ import annotations
 
+import json
+from functools import partial
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from server.project_store import ProjectStore
 from server.services import (
     SAFE_SLOT_RE, InvalidInput, ProjectResult, checked_project, decode_base64_bytes,
     project_write, register_upload,
 )
+from server.services import references
+
+if TYPE_CHECKING:
+    from server.services.jobs import ProviderJobs
 
 
 def next_candidate_indices(pdir: Path, assets: Dict[str, Any], role: str) -> int:
@@ -187,3 +193,143 @@ def delete_candidate(store: ProjectStore, project_id: str, body: Dict[str, Any])
         "revision": updated["revision"],
         "selected": new_selected,
     })
+
+
+def generate_candidate(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    proj = checked_project(jobs.store, project_id, body)
+
+    provider = str(body.get("provider") or proj.get("default_provider") or "tripo_web_cn").strip()
+    if provider not in ("tokenhub", "tripo_cn", "tripo_global", "tripo_web_cn", "tripo_web_global", "manual_web"):
+        raise InvalidInput(f"不支持的 3D 候选生成通道: {provider!r}")
+
+    role = str(body.get("role") or "head").strip().lower()
+    if role not in ("head", "body"):
+        raise InvalidInput("role 必须为 head 或 body")
+
+    default_model = "tripo3d-v3.1-fast" if provider == "tokenhub" else "P2-20260801"
+    model = str(body.get("model") or default_model).strip()
+    quad = bool(body.get("quad", True))
+    face_limit = max(1000, min(500000, int(body.get("face_limit") or 25000)))
+    texture = bool(body.get("texture", True))
+    pbr = bool(body.get("pbr", True))
+    raw_seed = body.get("model_seed")
+    model_seed = int(raw_seed) if raw_seed not in (None, "") else None
+    raw_public_urls = body.get("public_urls")
+    public_urls = (
+        [str(u).strip() for u in raw_public_urls if str(u).strip()]
+        if isinstance(raw_public_urls, list)
+        else []
+    )
+    confirmed = body.get("confirmed") is True
+
+    pdir = jobs.store.project_dir(project_id)
+    assets = proj.get("assets") or {}
+    view_paths: List[Tuple[str, Path, str]] = []
+    for view_key in ("front", "left", "back", "right"):
+        slot = f"{role}_{view_key}"
+        rel = references.find_image_rel(pdir, assets, slot)
+        if rel and (pdir / rel).is_file():
+            view_paths.append((view_key, pdir / rel, rel))
+
+    if not view_paths or view_paths[0][0] != "front":
+        raise InvalidInput(f"缺少 {role}_front 正视图，请先在第 1 页准备好正面及四视图参考图。")
+
+    target_slot = next_candidate_slot(pdir, assets, role)
+    source_slots = [f"{role}_{vk}" for vk, _, _ in view_paths]
+
+    if provider in ("tripo_web_cn", "tripo_web_global", "manual_web"):
+        site_url = "https://studio.tripo3d.ai" if provider == "tripo_web_global" else "https://studio.tripo3d.com"
+        view_lines = "\n".join(
+            f"- {vk.upper()} (`{role}_{vk}`): `projects/{project_id}/{rel}`"
+            for vk, _, rel in view_paths
+        )
+        role_zh = "头部" if role == "head" else "身体"
+        profile = references.load_character_profile(pdir)
+        prof_block = references.format_profile_for_prompt(profile, focus_role=role, heading="## 候选验收核对要点（来自角色特征档案）")
+        instruction = (
+            f"# Agent 浏览器 / Tripo 网页端 4 选 1 省积分任务包 ({project_id} · {role_zh})\n"
+            f"- 目标网址: {site_url}（{provider}）\n"
+            f"- 生成目标: {role_zh}多视图 3D 候选 4 个（建议拓扑：{'Quad 四边面' if quad else 'Tri 三角面'}，face_limit={face_limit}）\n"
+            f"- 输入四视图文件（共 {len(view_paths)} 张）：\n{view_lines}\n"
+            f"{prof_block}\n"
+            f"## 操作步骤（可由用户操作或配合 Browser Use 执行）\n"
+            f"1. 打开 {site_url}，选择「多视图生成 3D / Multiview to 3D」，按 Front/Left/Back/Right 拖入上方 {len(view_paths)} 张图。\n"
+            f"2. 发起一次 4 候选并发生成（仅扣 1 份基础积分），将满意的 1~4 个草模导出为 `.fbx` 或 `.glb`（可附带预览图）。\n"
+            f"3. 直接拖入本页面右侧「批量导入区」，自动编号写入 `projects/{project_id}/candidates/{target_slot}...`，或用命令登记：\n"
+            f"   python3 -m server.cli asset-register --id {project_id} --slot {target_slot} --file <导出模型路径>"
+        )
+        return {
+            "dry_run": False,
+            "agent_workflow": True,
+            "provider": provider,
+            "role": role,
+            "target_slot": target_slot,
+            "source_slots": source_slots,
+            "agent_instruction": instruction,
+            "revision": proj["revision"],
+        }
+
+    prov_info = jobs.settings.inspect_providers().get(provider, {})
+    params_summary: Dict[str, Any] = {
+        "role": role,
+        "target_slot": target_slot,
+        "source_slots": source_slots,
+        "quad": quad,
+        "face_limit": face_limit,
+        "texture": texture,
+        "pbr": pbr,
+    }
+    if model_seed is not None:
+        params_summary["model_seed"] = model_seed
+
+    cli_cmd = (
+        f"python3 -m server.cli job-submit --id {project_id} --stage candidates "
+        f"--provider {provider} --model {model} --params-json '{json.dumps(params_summary, ensure_ascii=False)}' --confirmed"
+    )
+    if not confirmed:
+        return {
+            **jobs.preview(proj, provider, prov_info),
+            "role": role,
+            "target_slot": target_slot,
+            "source_slots": source_slots,
+            "model": model,
+            "params": params_summary,
+            "estimated_tasks": 1,
+            "cli_command": cli_cmd,
+        }
+
+    if not prov_info.get("configured"):
+        raise InvalidInput(f"Provider {provider!r} 未配置密钥，请先在右上角「设置中心」配置密钥文件路径或环境变量。")
+
+    try:
+        client = jobs.client(provider)
+        if provider == "tokenhub":
+            if not public_urls:
+                raise ValueError(
+                    "TokenHub 接口需要公开图片 URL / 预签名 URL；如仅使用本地图片，请切换为 Tripo 官方 API (tripo_cn / tripo_global) 或 Tripo 网页端 4 选 1。"
+                )
+            submit = client.submit_generation
+            inputs = public_urls
+        else:
+            submit = client.submit_multiview
+            inputs = [{view: client.upload_file(path)} for view, path, _ in view_paths]
+
+        send = partial(
+            submit, model=model, inputs=inputs, quad=quad, face_limit=face_limit, texture=texture, pbr=pbr,
+            extra={"model_seed": model_seed} if model_seed is not None else None,
+        )
+        job, _ = jobs.submit_confirmed(
+            proj, "candidates", provider, model, params_summary, send,
+            missing_id="Provider response missing task_id: {response}",
+        )
+        updated = jobs.store.get_project(project_id)
+    except Exception as exc:
+        raise InvalidInput(str(exc)) from exc
+
+    return {
+        "dry_run": False,
+        "confirmed": True,
+        "job": job,
+        "target_slot": target_slot,
+        "revision": updated["revision"],
+    }

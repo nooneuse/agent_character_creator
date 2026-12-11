@@ -5,17 +5,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
-import tempfile
 import time
+from functools import partial
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlparse
+from typing import Any, Dict, List, Tuple
 
 from server.project_store import ProjectStore
 from server.providers.tokenhub import TokenHubClient
 from server.providers.tripo_v3 import TripoV3Client
 from server.release_service import run_release_export
+from server.services.jobs import ProviderJobs, download_to_slot
 
 
 DEFAULT_PROJECTS_ROOT = str(Path(__file__).resolve().parent.parent / "projects")
@@ -50,6 +49,10 @@ def cmd_asset_register(store: ProjectStore, args: argparse.Namespace) -> None:
     _print_json({"id": res["id"], "revision": res["revision"], "slot": args.slot, "asset": res["assets"][args.slot]})
 
 
+def _provider_jobs(store: ProjectStore) -> ProviderJobs:
+    return ProviderJobs(store, tokenhub=TokenHubClient, tripo=TripoV3Client)
+
+
 def cmd_job_submit(store: ProjectStore, args: argparse.Namespace) -> None:
     project = store.get_project(args.id)
     params: Dict[str, Any] = json.loads(args.params) if args.params else {}
@@ -71,67 +74,18 @@ def cmd_job_submit(store: ProjectStore, args: argparse.Namespace) -> None:
         _print_json(preview)
         return
 
-    if args.provider == "tokenhub":
-        client = TokenHubClient()
-        if args.stage in ("candidates", "generation"):
-            resp = client.submit_generation(model=args.model, **params)
-        elif args.stage == "retopology":
-            resp = client.submit_retopology(**params)
-        elif args.stage == "texture":
-            resp = client.submit_texture(**params)
-        elif args.stage == "format":
-            resp = client.submit_format(**params)
-        elif args.stage == "rig_check":
-            resp = client.submit_rig_check(**params)
-        elif args.stage == "rig":
-            resp = client.submit_rig(**params)
-        else:
-            raise ValueError(f"Unsupported TokenHub stage: {args.stage}")
-        task_id = str(resp.get("id") or (resp.get("data") or {}).get("task_id") or resp.get("task_id") or "")
-    elif args.provider in ("tripo_cn", "tripo_global"):
-        region = "global" if args.provider == "tripo_global" else "cn"
-        client_v3 = TripoV3Client(region=region)
-        if args.stage in ("candidates", "generation"):
-            mv_params = dict(params)
-            mv_params.setdefault("model", args.model)
-            resp = client_v3.submit_multiview(**mv_params)
-        elif args.stage == "segment":
-            seg_params = dict(params)
-            if args.model:
-                seg_params.setdefault("model", args.model)
-            resp = client_v3.submit_segment(**seg_params)
-        elif args.stage == "uv":
-            resp = client_v3.submit_uv(**params)
-        elif args.stage == "texture":
-            tex_params = dict(params)
-            if args.model:
-                tex_params.setdefault("model", args.model)
-            resp = client_v3.submit_texture(**tex_params)
-        elif args.stage == "rig_check":
-            resp = client_v3.submit_rig_check(**params)
-        elif args.stage == "rig":
-            rig_params = dict(params)
-            if args.model:
-                rig_params.setdefault("model", args.model)
-            resp = client_v3.submit_rig(**rig_params)
-        else:
-            raise ValueError(f"Unsupported Tripo v3 stage: {args.stage}")
-        task_id = str((resp.get("data") or {}).get("task_id") or resp.get("task_id") or "")
-    else:
-        raise ValueError(f"Unknown provider: {args.provider}")
-
-    if not task_id:
-        raise RuntimeError(f"Provider response missing task id: {resp}")
-
-    job = store.record_job_submitted(
-        project_id=args.id,
-        stage=args.stage,
-        provider=args.provider,
-        model=args.model,
-        provider_task_id=task_id,
-        input_revision=project["revision"],
-        params=params,
-        expected_revision=project["revision"],
+    request_params = params
+    if args.provider in ("tripo_cn", "tripo_global") and (
+        args.stage in ("candidates", "generation", "segment", "texture", "rig")
+    ):
+        request_params = dict(params)
+        if args.stage in ("candidates", "generation") or args.model:
+            request_params.setdefault("model", args.model)
+    jobs = _provider_jobs(store)
+    job, resp = jobs.submit_confirmed(
+        project, args.stage, args.provider, args.model, params,
+        partial(jobs.submit_task, args.provider, args.stage, args.model, request_params),
+        missing_id="Provider response missing task id: {response}",
     )
     _print_json({"confirmed": True, "job": job, "raw_response": resp})
 
@@ -140,27 +94,11 @@ def _sync_single_job(store: ProjectStore, project_id: str, job_id: str) -> Tuple
     project = store.get_project(project_id)
     if job_id not in project["jobs"]:
         raise SystemExit(f"Job {job_id!r} not found")
-    job = project["jobs"][job_id]
-    provider = job["provider"]
-    task_id = job["provider_task_id"]
-
-    if provider == "tokenhub":
-        client = TokenHubClient()
-        resp = client.query_task(job["model"], task_id)
-        status = str(resp.get("status") or (resp.get("data") or {}).get("status") or "unknown")
-        output = resp.get("output") or (resp.get("data") or {}).get("output") or {}
-    elif provider in ("tripo_cn", "tripo_global"):
-        region = "global" if provider == "tripo_global" else "cn"
-        client_v3 = TripoV3Client(region=region)
-        resp = client_v3.query_task(task_id)
-        data = resp.get("data") or {}
-        status = str(data.get("status") or resp.get("status") or "unknown")
-        output = data.get("output") or {}
-    else:
-        raise ValueError(f"Unknown provider: {provider}")
-
-    updated = store.update_job(project_id, job_id, status=status, output=output)
-    return updated, resp
+    remote = _provider_jobs(store).query_job(project["jobs"][job_id])
+    updated = store.update_job(
+        project_id, job_id, status=remote.status, output=remote.output, expected_revision=project["revision"],
+    )
+    return updated, remote.response
 
 
 def cmd_job_sync(store: ProjectStore, args: argparse.Namespace) -> None:
@@ -173,90 +111,6 @@ def cmd_file_upload(store: ProjectStore, args: argparse.Namespace) -> None:
     region = "global" if args.provider == "tripo_global" else "cn"
     token = TripoV3Client(region=region).upload_file(args.file)
     _print_json({"provider": args.provider, "file": args.file, "file_token": token})
-
-
-def _extract_url(output: Dict[str, Any], keys: Tuple[str, ...]) -> Optional[str]:
-    for key in keys:
-        val = output.get(key)
-        if isinstance(val, str) and val.startswith("http"):
-            return val
-        if isinstance(val, dict):
-            nested = val.get("url")
-            if isinstance(nested, str) and nested.startswith("http"):
-                return nested
-    return None
-
-
-def _detect_model_ext(downloaded_path: Path, url: str, params: Dict[str, Any]) -> str:
-    head = downloaded_path.read_bytes()[:24]
-    if head.startswith(b"Kaydara FBX Binary"):
-        return ".fbx"
-    if head.startswith(b"glTF"):
-        return ".glb"
-    url_ext = Path(urlparse(url).path).suffix.lower()
-    if url_ext in (".fbx", ".glb", ".gltf", ".obj"):
-        return url_ext
-    return ".fbx" if params.get("quad") else ".glb"
-
-
-def _download_job_outputs(
-    store: ProjectStore,
-    project_id: str,
-    job: Dict[str, Any],
-    slot: str,
-) -> Dict[str, Any]:
-    output = job.get("output") or {}
-    model_url = _extract_url(output, ("model_url", "rigged_model_url", "pbr_model", "model", "base_model", "fbx_url", "glb_url"))
-    if not model_url:
-        raise RuntimeError(f"Job {job['job_id']} succeeded but output missing model URL: {output}")
-
-    preview_url = _extract_url(output, ("rendered_image_url", "rendered_image"))
-    uv_render_url = _extract_url(output, ("uv_render_url",))
-    registered: Dict[str, Any] = {"job_id": job["job_id"], "status": job["status"]}
-
-    with tempfile.TemporaryDirectory() as tmp:
-        raw_path = Path(tmp) / "model.bin"
-        TripoV3Client.download_file(model_url, raw_path)
-        ext = _detect_model_ext(raw_path, model_url, job.get("params") or {})
-        final_tmp = Path(tmp) / f"{slot}{ext}"
-        raw_path.rename(final_tmp)
-        proj = store.register_asset(
-            project_id,
-            slot,
-            final_tmp,
-            source_meta={
-                "job_id": job["job_id"],
-                "provider_task_id": job["provider_task_id"],
-                "model_url_ext": ext,
-            },
-        )
-        registered["model_asset"] = proj["assets"][slot]
-
-        if preview_url:
-            prev_tmp = Path(tmp) / f"{slot}_preview.png"
-            TripoV3Client.download_file(preview_url, prev_tmp)
-            prev_slot = f"{slot}_tripo_preview"
-            proj2 = store.register_asset(
-                project_id,
-                prev_slot,
-                prev_tmp,
-                source_meta={"job_id": job["job_id"], "provider_task_id": job["provider_task_id"]},
-            )
-            registered["preview_asset"] = proj2["assets"][prev_slot]
-
-        if uv_render_url:
-            uv_tmp = Path(tmp) / f"{slot}_uv_atlas.png"
-            TripoV3Client.download_file(uv_render_url, uv_tmp)
-            uv_slot = f"{slot}_uv_atlas"
-            proj3 = store.register_asset(
-                project_id,
-                uv_slot,
-                uv_tmp,
-                source_meta={"job_id": job["job_id"], "provider_task_id": job["provider_task_id"]},
-            )
-            registered["uv_atlas_asset"] = proj3["assets"][uv_slot]
-
-    return registered
 
 
 def cmd_job_wait_download(store: ProjectStore, args: argparse.Namespace) -> None:
@@ -282,7 +136,7 @@ def cmd_job_wait_download(store: ProjectStore, args: argparse.Namespace) -> None
             updated, _resp = _sync_single_job(store, args.id, job_id)
             st = updated["status"].lower()
             if st == "success":
-                results[job_id] = _download_job_outputs(store, args.id, updated, slot)
+                results[job_id] = download_to_slot(_provider_jobs(store), args.id, updated, slot)
                 del pending[job_id]
             elif st in terminal_fail:
                 results[job_id] = {"job_id": job_id, "status": st, "output": updated.get("output")}

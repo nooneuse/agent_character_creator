@@ -18,7 +18,9 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from server.http_api import project_views, routes
 from server.project_store import ProjectNotFoundError, ProjectStore, RevisionConflictError
-from server.services import SAFE_SLOT_RE, BlenderStepError, InvalidInput, MissingAsset, ProjectResult, StaleRevision
+from server.services import (
+    SAFE_SLOT_RE, BlenderStepError, ImageProviderError, InvalidInput, MissingAsset, ProjectResult, StaleRevision,
+)
 from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
 
 
@@ -56,7 +58,9 @@ def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
             try:
                 fields = operation(self, project_id, body)
             except InvalidInput as exc:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc), **exc.fields})
+            except ImageProviderError as exc:
+                self._send_json(HTTPStatus.BAD_GATEWAY, {"error": str(exc), **exc.fields})
             except (ProjectNotFoundError, MissingAsset) as exc:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
             except StaleRevision as exc:

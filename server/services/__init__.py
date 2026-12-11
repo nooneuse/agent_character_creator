@@ -23,6 +23,16 @@ class ProjectResult(NamedTuple):
 class InvalidInput(ValueError):
     """The workflow cannot use the supplied input or project artifacts."""
 
+    def __init__(self, message: str, **fields: Any):
+        super().__init__(message)
+        self.fields = fields
+
+
+class ImageProviderError(RuntimeError):
+    def __init__(self, message: str, job_id: str, client_request_id: str, revision: int):
+        super().__init__(message)
+        self.fields = {"job_id": job_id, "client_request_id": client_request_id, "revision": revision}
+
 
 class MissingAsset(FileNotFoundError):
     """A requested project asset could not be found."""
