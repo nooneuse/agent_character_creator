@@ -1468,18 +1468,80 @@ class TestWebServerRelease(unittest.TestCase):
         self.assertNotIn("--migrate-legacy-eyeliner", b_eb["agent_instruction"])
 
         def _fake_expr_build(cmd, **kwargs):
-            (pdir / "work" / "vrm_preview_check.json").write_text(
+            Path(cmd[cmd.index("--blend") + 1]).write_bytes(b"BLENDER_EXPRESSIONS")
+            Path(cmd[cmd.index("--out-vrm-check-json") + 1]).write_text(
                 json.dumps({"humanoid_bone_count": 52, "bound_expression_count": 13}), encoding="utf-8"
             )
-            (pdir / "exports" / "avatar_preview.vrm").write_bytes(fake_glb)
+            Path(cmd[cmd.index("--out-vrm") + 1]).write_bytes(fake_glb)
+            Path(cmd[cmd.index("--out-qa-image") + 1]).write_bytes(b"QA")
             return mock.MagicMock(returncode=0, stdout="ok", stderr="")
 
         with mock.patch("server.web_server.subprocess.run", side_effect=_fake_expr_build):
             st_ex, b_ex = self._request_json("/api/projects/demo/expressions/build", {"expected_revision": rev})
         self.assertEqual(st_ex, 200)
-        self.assertTrue((pdir / "work" / "character_vrm_pre_expressions.blend").is_file())
+        self.assertEqual((pdir / "work" / "character_vrm_pre_expressions.blend").read_bytes(), b"BLENDER_VRM_READY")
+        self.assertEqual((pdir / "work" / "character_vrm_ready.blend").read_bytes(), b"BLENDER_EXPRESSIONS")
         self.assertTrue(b_ex["stage56_vrm"]["pre_expressions_backup_exists"])
         self.assertEqual(b_ex["stage56_vrm"]["vrm_check"]["bound_expression_count"], 13)
+        self.assertEqual(b_ex["stage56_vrm"]["vrm_check"]["vrm_path"], str(pdir / "exports" / "avatar_preview.vrm"))
+
+    def test_failed_expression_build_preserves_project_and_preview(self) -> None:
+        pdir = self.store.project_dir("demo")
+        ready = pdir / "work" / "character_vrm_ready.blend"
+        backup = pdir / "work" / "character_vrm_pre_expressions.blend"
+        preview = pdir / "exports" / "avatar_preview.vrm"
+        ready.write_bytes(b"refined eyelids")
+        preview.write_bytes(b"previous VRM")
+        (pdir / "work" / "vrm_preview_check.json").write_text('{"bound_expression_count": 13}')
+        (pdir / "work" / "expressions_13_grid.png").write_bytes(b"previous QA")
+        project = self.store.register_asset("demo", "work_character_vrm_ready", ready, expected_revision=1)
+        project = self.store.register_asset("demo", "export_avatar_preview", preview, expected_revision=project["revision"])
+
+        def snapshot():
+            return {p.relative_to(pdir): p.read_bytes() for p in pdir.rglob("*") if p.is_file()}
+
+        for failure in ("first build", "rebuild", "missing VRM", "missing report"):
+            with self.subTest(failure=failure):
+                if failure != "first build":
+                    backup.write_bytes(b"before expressions")
+                before = snapshot()
+
+                def fail_build(cmd, **kwargs):
+                    blend = Path(cmd[cmd.index("--blend") + 1])
+                    self.assertEqual(blend.read_bytes(), backup.read_bytes() if backup.exists() else ready.read_bytes())
+                    blend.write_bytes(b"partial edits")
+                    if failure != "missing VRM":
+                        Path(cmd[cmd.index("--out-vrm") + 1]).write_bytes(b"new VRM")
+                    if failure != "missing report":
+                        Path(cmd[cmd.index("--out-vrm-check-json") + 1]).write_text("{}")
+                    return mock.Mock(returncode=int(failure in ("first build", "rebuild")), stdout="", stderr="failed")
+
+                with mock.patch("server.web_server.subprocess.run", side_effect=fail_build) as run:
+                    status, _ = self._request_json(
+                        "/api/projects/demo/expressions/build", {"expected_revision": project["revision"]}
+                    )
+                self.assertEqual(status, 500)
+                cmd = run.call_args.args[0]
+                self.assertEqual(cmd[cmd.index("--python") - 2:cmd.index("--python")], ["--python-exit-code", "1"])
+                self.assertEqual(self.store.get_project("demo"), project)
+                self.assertEqual(snapshot(), before)
+
+    def test_project_preview_routes_to_newer_registered_vrm(self) -> None:
+        pdir = self.store.project_dir("demo")
+        preview = pdir / "exports" / "avatar_preview.vrm"
+        preview.write_bytes(b"previous VRM")
+        os.utime(preview, (1_700_000_000, 1_700_000_000))
+        candidate = Path(self.tmp.name) / "eyelid-polish.vrm"
+        candidate.write_bytes(b"accepted candidate")
+        registered = self.store.register_asset("demo", "export_avatar_preview", candidate, expected_revision=1)
+
+        status, payload = self._request_json("/api/projects/demo")
+        self.assertEqual(status, 200)
+        rel = registered["assets"]["export_avatar_preview"]["path"]
+        self.assertEqual(payload["files"]["vrm_filename"], Path(rel).name)
+        self.assertEqual(payload["files"]["vrm_preview"], f"/api/projects/demo/files/{rel}")
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{payload['files']['vrm_preview']}") as resp:
+            self.assertEqual(resp.read(), candidate.read_bytes())
 
     def test_material_groups_and_non_destructive_reapply(self) -> None:
         fake_glb = b"glTF\x02\x00\x00\x00\x10\x00\x00\x00JSON{}"
