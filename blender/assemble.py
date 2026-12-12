@@ -19,7 +19,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 from blender.render_preview import _render_4view_sheet, _setup_world_and_lights
-from blender.upper_body_parts import restore_upper_body
+from blender.upper_body_parts import RESTORE_WARNING, restore_upper_body
 
 SKIN_MATERIAL_GROUPS = {"head", "upper_skin", "lower_skin"}
 
@@ -483,6 +483,7 @@ def main() -> None:
 
     group_objs: Dict[str, List[bpy.types.Object]] = {}
     excluded_log: List[Dict[str, Any]] = []
+    warnings = []
     all_meshes: List[bpy.types.Object] = []
 
     for grp, path in group_paths.items():
@@ -510,6 +511,9 @@ def main() -> None:
         if restored:
             kept = restored
         else:
+            if grp == "upper_body" and len(kept) == 1 and len(parts) > 1:
+                warnings.append(RESTORE_WARNING)
+                print(f"WARNING: {RESTORE_WARNING}", file=sys.stderr)
             _assign_physics_metadata(kept, grp, parts)
 
         fallback_mat = None
@@ -709,7 +713,7 @@ def main() -> None:
         "texture_groups": tex_stats,
         "material_groups": mat_stats,
         "physics_groups": phys_stats,
-        "warnings": (
+        "warnings": warnings + (
             []
             if vrm_addon_available
             else ["VRM Add-on for Blender 未安装，MToon 分组当前使用哑光 Principled BSDF 预览占位；导出正式 VRM 前需安装 VRM Add-on。"]

@@ -8,6 +8,7 @@ import json
 import math
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -22,10 +23,14 @@ if REPO_ROOT not in sys.path:
 from blender.assemble import _extract_classified_metadata
 from blender.donor_build import VRM1_CAMEL_TO_SNAKE
 from blender.render_preview import _render_4view_sheet, _setup_world_and_lights
-from blender.upper_body_parts import restore_upper_body
+from blender.upper_body_parts import RESTORE_WARNING, restore_upper_body
 
 
 CORE_RIG_COLLECTIONS = ("Tex_head", "Tex_upper_body", "Tex_lower_body")
+FINGERTIPS = {
+    side: tuple(f"{side}{finger}Distal" for finger in ("Thumb", "Index", "Middle", "Ring", "Little"))
+    for side in ("left", "right")
+}
 
 TRIPO_J_BIP_TO_VRM1: Dict[str, str] = {
     "J_Bip_C_Hips": "hips",
@@ -1053,18 +1058,21 @@ def _restore_legacy_upper_body(meshes, reference):
         if restored:
             print(f"Restored {len(restored)} upper-body parts from Stage 3 using {group} bounds")
             return
+    print(f"WARNING: {RESTORE_WARNING}", file=sys.stderr)
 
 
 def _audit_fingertips(counts, bone_names, group_counts):
     if not group_counts.get("upper_body"):
         return
-    for side in ("left", "right"):
-        tips = [name for name in counts if name.startswith(side) and name in bone_names]
-        if len(tips) == 5 and not any(counts[name] for name in tips):
-            raise RuntimeError(
-                f"Weight audit failed: no dominant fingertip weights on {side} hand. "
-                "Check hand/sleeve separation, work/parts_classified.blend and skeleton alignment."
-            )
+    missing = []
+    for tips in FINGERTIPS.values():
+        if all(name in bone_names for name in tips):
+            missing.extend(name for name in tips if counts.get(name, 0) <= 0)
+    if missing:
+        raise RuntimeError(
+            f"Weight audit failed: no dominant vertices for fingertip bones: {', '.join(missing)}. "
+            "Check hand/sleeve separation, work/parts_classified.blend and skeleton alignment."
+        )
 
 
 def cmd_transfer(args: argparse.Namespace) -> None:
@@ -1104,12 +1112,7 @@ def cmd_transfer(args: argparse.Namespace) -> None:
     }
     per_group_counts: Dict[str, int] = {}
 
-    distal_bones = [
-        f"{side}{f}Distal"
-        for side in ("left", "right")
-        for f in ("Thumb", "Index", "Middle", "Ring", "Little")
-    ]
-    distal_counts: Dict[str, int] = {bn: 0 for bn in distal_bones}
+    distal_counts = {name: 0 for tips in FINGERTIPS.values() for name in tips}
     banned_sleeve_pats = ("hips", "spine", "chest", "upperChest", "Leg", "Foot", "Toes")
     hand_finger_pats = ("Hand", "Thumb", "Index", "Middle", "Ring", "Little")
 
@@ -1224,24 +1227,33 @@ def cmd_transfer(args: argparse.Namespace) -> None:
         "mesh_counts_by_group": per_group_counts,
         "audit": audit_totals,
     }
-    if args.out_report_json:
-        os.makedirs(os.path.dirname(os.path.abspath(args.out_report_json)), exist_ok=True)
-        with open(args.out_report_json, "w", encoding="utf-8") as f:
-            json.dump(report, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    _finish_transfer(args, report, avatar_arm, char_meshes)
 
-    if audit_totals["unweighted"] != 0:
-        raise RuntimeError(f"Weight audit failed: {audit_totals['unweighted']} unweighted vertices remain")
 
-    _audit_fingertips(distal_counts, bone_names, per_group_counts)
+def _finish_transfer(args, report, avatar_arm, char_meshes):
+    # Keep failed attempts in the Blender log, out of Studio's last successful report.
+    report_json = json.dumps(report, ensure_ascii=False, indent=2)
+    print(report_json)
+    audit = report["audit"]
+    if audit["unweighted"] != 0:
+        raise RuntimeError(f"Weight audit failed: {audit['unweighted']} unweighted vertices remain")
+    _audit_fingertips(audit["distal_finger_dominant_counts"], avatar_arm.data.bones, report["mesh_counts_by_group"])
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out_blend)), exist_ok=True)
-    bpy.ops.wm.save_as_mainfile(filepath=args.out_blend)
+    if "FINISHED" not in bpy.ops.wm.save_as_mainfile(filepath=args.out_blend):
+        raise RuntimeError(f"Failed to save rigged blend: {args.out_blend}")
     print(f"Saved rigged blend -> {args.out_blend}")
 
     if args.qa_pose_png:
         _render_pose_qa_4panel(avatar_arm, char_meshes, args.qa_pose_png)
+
+    if args.out_report_json:
+        target = Path(args.out_report_json)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=target.parent) as temp_dir:
+            pending = Path(temp_dir) / target.name
+            pending.write_text(report_json + "\n", encoding="utf-8")
+            pending.replace(target)
 
 
 def build_parser() -> argparse.ArgumentParser:

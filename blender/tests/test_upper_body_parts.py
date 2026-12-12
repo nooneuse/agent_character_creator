@@ -1,17 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Run via Blender -b --factory-startup --python-exit-code 1 --python <this file>."""
 
-from pathlib import Path
+import json
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import bpy
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from blender.rig_and_weight import (
-    _audit_fingertips, _classify_upper_body_mesh, _limit_and_audit_weights, _restore_legacy_upper_body,
+    _audit_fingertips, _classify_upper_body_mesh, _finish_transfer, _limit_and_audit_weights,
+    _restore_legacy_upper_body,
 )
 from blender.upper_body_parts import restore_upper_body
 
@@ -91,16 +95,72 @@ class UpperBodyTests(unittest.TestCase):
             self.assertEqual({g.group for g in v.groups}, {3, 4, 5, 6})
             self.assertAlmostEqual(sum(g.weight for g in v.groups), 1, places=6)
 
-    def test_zero_coverage_is_checked_per_complete_hand(self):
-        tips = {side + finger + "Distal": 1 for side in ("left", "right")
-                for finger in ("Thumb", "Index", "Middle", "Ring", "Little")}
-        _audit_fingertips(tips, tips, {"upper_body": 2})
-        for name in tips:
-            if name.startswith("left"):
-                tips[name] = 0
-        with self.assertRaisesRegex(RuntimeError, "left hand"):
-            _audit_fingertips(tips, tips, {"upper_body": 2})
-        _audit_fingertips(tips, [], {"upper_body": 2})
+
+class TransferAuditTests(unittest.TestCase):
+    def setUp(self):
+        self.tips = {
+            side + finger + "Distal": 1
+            for side in ("left", "right")
+            for finger in ("Thumb", "Index", "Middle", "Ring", "Little")
+        }
+        self.arm = SimpleNamespace(data=SimpleNamespace(bones=set(self.tips)))
+        self.groups = {"upper_body": 2}
+        self.report = {
+            "mesh_counts_by_group": self.groups,
+            "audit": {"unweighted": 0, "distal_finger_dominant_counts": self.tips},
+        }
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "rig_weight_report.json"
+        self.path.write_text("{}\n", encoding="utf-8")
+        self.args = SimpleNamespace(
+            out_report_json=str(self.path), out_blend=str(Path(tmp.name) / "rig.blend"), qa_pose_png="",
+        )
+
+    def test_only_two_index_fingers_reports_all_eight_missing_and_preserves_outputs(self):
+        for name in self.tips:
+            self.tips[name] = int("Index" in name)
+        with patch("blender.rig_and_weight.bpy") as blender, self.assertRaises(RuntimeError) as error:
+            _finish_transfer(self.args, self.report, self.arm, [])
+        for name, count in self.tips.items():
+            self.assertEqual(name in str(error.exception), count == 0, name)
+        blender.ops.wm.save_as_mainfile.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), b"{}\n")
+
+    def test_one_uncovered_tip_fails_even_if_its_count_is_absent(self):
+        self.tips["rightLittleDistal"] = 0
+        with self.assertRaisesRegex(RuntimeError, "rightLittleDistal"):
+            _audit_fingertips(self.tips, self.arm.data.bones, self.groups)
+        del self.tips["rightLittleDistal"]
+        with self.assertRaisesRegex(RuntimeError, "rightLittleDistal"):
+            _audit_fingertips(self.tips, self.arm.data.bones, self.groups)
+
+    def test_skip_when_no_upper_body_or_no_finger_bones(self):
+        self.tips["leftThumbDistal"] = 0
+        _audit_fingertips(self.tips, self.arm.data.bones, {})
+        _audit_fingertips(self.tips, [], self.groups)
+
+    def test_cancelled_save_preserves_report(self):
+        with patch("blender.rig_and_weight.bpy") as blender:
+            blender.ops.wm.save_as_mainfile.return_value = {"CANCELLED"}
+            with self.assertRaisesRegex(RuntimeError, "Failed to save"):
+                _finish_transfer(self.args, self.report, self.arm, [])
+        self.assertEqual(self.path.read_bytes(), b"{}\n")
+
+    def test_report_published_only_after_pose_qa_succeeds(self):
+        self.args.qa_pose_png = str(self.path.with_suffix(".png"))
+        with (
+            patch("blender.rig_and_weight.bpy") as blender,
+            patch("blender.rig_and_weight._render_pose_qa_4panel") as qa,
+        ):
+            blender.ops.wm.save_as_mainfile.return_value = {"FINISHED"}
+            qa.side_effect = RuntimeError("render failed")
+            with self.assertRaisesRegex(RuntimeError, "render failed"):
+                _finish_transfer(self.args, self.report, self.arm, [])
+            self.assertEqual(self.path.read_bytes(), b"{}\n")
+            qa.side_effect = None
+            _finish_transfer(self.args, self.report, self.arm, [])
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), self.report)
 
 
 if __name__ == "__main__":

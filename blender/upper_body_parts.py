@@ -9,6 +9,7 @@ from mathutils.kdtree import KDTree
 # Allow GLB round-off and small local repairs, never a wholesale remesh.
 CENTER_TOLERANCE = 2e-5
 MIN_FACE_COVERAGE = 0.98
+RESTORE_WARNING = "上身网格与阶段 3 分件无法可靠匹配，已保留合并网格。请检查面中心、拓扑变化和孤立几何。"
 
 
 def _match_faces(obj, parts, transform):
