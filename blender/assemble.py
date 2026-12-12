@@ -19,6 +19,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 from blender.render_preview import _render_4view_sheet, _setup_world_and_lights
+from blender.upper_body_parts import restore_upper_body
 
 SKIN_MATERIAL_GROUPS = {"head", "upper_skin", "lower_skin"}
 
@@ -78,6 +79,8 @@ def _extract_classified_metadata(classified_blend: str) -> Dict[str, Any]:
                     "polys": len(o.data.polygons),
                 }
             )
+            if grp == "upper_body" and len(objs) > 1:
+                parts[-1]["face_centers"] = [o.matrix_world @ f.center for f in o.data.polygons]
         meta[grp] = {"bbox_min": bmin, "bbox_max": bmax, "parts": parts}
     return meta
 
@@ -502,7 +505,12 @@ def main() -> None:
         orig_min = ref_meta[grp]["bbox_min"]
         orig_max = ref_meta[grp]["bbox_max"]
         _fit_objects_bbox(kept, t_min, t_max, orig_min, orig_max)
-        _assign_physics_metadata(kept, grp, ref_meta[grp]["parts"])
+        parts = ref_meta[grp]["parts"]
+        restored = restore_upper_body(kept, parts) if grp == "upper_body" else None
+        if restored:
+            kept = restored
+        else:
+            _assign_physics_metadata(kept, grp, parts)
 
         fallback_mat = None
         for o in kept:

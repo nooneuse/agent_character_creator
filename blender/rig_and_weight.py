@@ -8,6 +8,7 @@ import json
 import math
 import os
 import sys
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import bpy
@@ -18,8 +19,10 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
+from blender.assemble import _extract_classified_metadata
 from blender.donor_build import VRM1_CAMEL_TO_SNAKE
 from blender.render_preview import _render_4view_sheet, _setup_world_and_lights
+from blender.upper_body_parts import restore_upper_body
 
 
 CORE_RIG_COLLECTIONS = ("Tex_head", "Tex_upper_body", "Tex_lower_body")
@@ -636,7 +639,8 @@ def _classify_upper_body_mesh(
             if (p - h_h).dot(hand_dir) > 0.055:
                 if min((_point_to_segment_dist(p, a, b) for a, b in f_segs), default=99.0) < 0.015:
                     finger_hits += 1
-        if finger_hits >= 20:
+        # Small fingertip attachments can have fewer than 20 vertices in total.
+        if finger_hits >= 20 or finger_hits >= 0.8 * len(pts):
             return "hand", side
 
     # Keep bare upper-shoulder / upper-bicep meshes in 'torso' so they share continuous deltoid blending
@@ -644,6 +648,12 @@ def _classify_upper_body_mesh(
         return "torso", "center"
 
     return "sleeve", side
+
+
+def _clear_vertex_weights(obj, vertex):
+    # Removing a weight invalidates the other Blender group references on this vertex.
+    for index in [g.group for g in vertex.groups]:
+        obj.vertex_groups[index].remove([vertex.index])
 
 
 def _smooth_shoulder_zone(
@@ -694,8 +704,7 @@ def _smooth_shoulder_zone(
                 torso_w = {"upperChest": 1.0}
                 t_sum = 1.0
 
-            for g in list(v.groups):
-                obj.vertex_groups[g.group].remove([v.index])
+            _clear_vertex_weights(obj, v)
 
             if 1.0 - t_arm > 1e-4:
                 for bn, w in torso_w.items():
@@ -762,12 +771,12 @@ def _zero_groups_with_fallback(
             continue
         had_banned = False
         rem_sum = 0.0
-        for g in list(v.groups):
-            if g.group in banned_idx:
+        for index, weight in [(g.group, g.weight) for g in v.groups]:
+            if index in banned_idx:
                 had_banned = True
-                obj.vertex_groups[g.group].remove([v.index])
+                obj.vertex_groups[index].remove([v.index])
             else:
-                rem_sum += g.weight
+                rem_sum += weight
         if had_banned and rem_sum < 1e-4:
             fb_vg.add([v.index], 1.0, "REPLACE")
             fixed_cnt += 1
@@ -834,8 +843,7 @@ def _apply_local_finger_weights(
                         w_val = (1.0 - alpha) * cur.get(bn, 0.0) + alpha * raw_w.get(bn, 0.0)
                         if w_val > 1e-4:
                             blended[bn] = w_val
-                    for g in list(v.groups):
-                        obj.vertex_groups[g.group].remove([v.index])
+                    _clear_vertex_weights(obj, v)
                     for bn, w_val in blended.items():
                         (vg_map.get(bn) or obj.vertex_groups.get(bn) or obj.vertex_groups.new(name=bn)).add(
                             [v.index], float(w_val), "REPLACE"
@@ -846,11 +854,11 @@ def _apply_local_finger_weights(
         if not in_any_finger:
             # Strip any donor-transferred finger weights on sleeve cloth / torso
             removed_w = 0.0
-            for g in list(v.groups):
-                gname = obj.vertex_groups[g.group].name
+            for index, weight in [(g.group, g.weight) for g in v.groups]:
+                gname = obj.vertex_groups[index].name
                 if any(pat in gname for pat in finger_pats):
-                    removed_w += g.weight
-                    obj.vertex_groups[g.group].remove([v.index])
+                    removed_w += weight
+                    obj.vertex_groups[index].remove([v.index])
             if removed_w > 1e-4:
                 side = "left" if wco.x >= 0 else "right"
                 fb = f"{side}LowerArm"
@@ -883,8 +891,7 @@ def _limit_and_audit_weights(
         top4 = pairs[:4]
         tot = sum(w for _, _, w in top4)
 
-        for g in list(v.groups):
-            obj.vertex_groups[g.group].remove([v.index])
+        _clear_vertex_weights(obj, v)
 
         if tot > 1e-5:
             for gidx, _, w in top4:
@@ -1018,11 +1025,59 @@ def _render_pose_qa_4panel(avatar_arm: bpy.types.Object, meshes: List[bpy.types.
     print(f"Saved pose QA sheet -> {out_path}")
 
 
+def _restore_legacy_upper_body(meshes, reference):
+    """Refit the Stage 3 face map after the standard -90 degree turn and body scaling."""
+    parts = reference.get("upper_body", {}).get("parts", [])
+    upper = [o for o in meshes if o.type == "MESH" and o.get("acc_texture_group") == "upper_body"]
+    if len(upper) != 1 or len(parts) < 2:
+        return
+
+    # Neck repairs can change the upper bounds. Both groups share the same body transform.
+    for group in ("upper_body", "lower_body"):
+        anchors = [o for o in meshes if o.type == "MESH" and o.get("acc_texture_group") == group]
+        if not anchors or group not in reference:
+            continue
+        low, high = reference[group]["bbox_min"], reference[group]["bbox_max"]
+        origin = Vector((low.y, -high.x, low.z))
+        span = Vector((high.y, -low.x, high.z)) - origin
+        if min(span) <= 0:
+            continue
+        start, end = _bbox_of(anchors)
+        scale = Vector([(end[i] - start[i]) / span[i] for i in range(3)])
+
+        def transform(point):
+            offset = Vector((point.y, -point.x, point.z)) - origin
+            return start + Vector([offset[i] * scale[i] for i in range(3)])
+
+        restored = restore_upper_body(upper, parts, transform)
+        if restored:
+            print(f"Restored {len(restored)} upper-body parts from Stage 3 using {group} bounds")
+            return
+
+
+def _audit_fingertips(counts, bone_names, group_counts):
+    if not group_counts.get("upper_body"):
+        return
+    for side in ("left", "right"):
+        tips = [name for name in counts if name.startswith(side) and name in bone_names]
+        if len(tips) == 5 and not any(counts[name] for name in tips):
+            raise RuntimeError(
+                f"Weight audit failed: no dominant fingertip weights on {side} hand. "
+                "Check hand/sleeve separation, work/parts_classified.blend and skeleton alignment."
+            )
+
+
 def cmd_transfer(args: argparse.Namespace) -> None:
     bones_geom, unnorm_info = _extract_unnormalized_tripo_bones(args.rig_fbx, args.rig_meta_json)
 
     bpy.ops.wm.open_mainfile(filepath=args.character_blend)
+    classified = Path(args.character_blend).resolve().with_name("parts_classified.blend")
     char_meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    if classified.is_file() and sum(o.get("acc_texture_group") == "upper_body" for o in char_meshes) == 1:
+        reference = _extract_classified_metadata(str(classified))
+        bpy.ops.wm.open_mainfile(filepath=args.character_blend)
+        _restore_legacy_upper_body(bpy.context.scene.objects, reference)
+        char_meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
     if not char_meshes:
         raise RuntimeError(f"No meshes found in {args.character_blend}")
 
@@ -1160,11 +1215,6 @@ def cmd_transfer(args: argparse.Namespace) -> None:
     if donor_mesh and donor_mesh.users == 0:
         bpy.data.meshes.remove(donor_mesh)
 
-    # Save rigged rest-pose blend
-    os.makedirs(os.path.dirname(os.path.abspath(args.out_blend)), exist_ok=True)
-    bpy.ops.wm.save_as_mainfile(filepath=args.out_blend)
-    print(f"Saved rigged blend -> {args.out_blend}")
-
     report = {
         "out_blend": args.out_blend,
         "armature_name": avatar_arm.name,
@@ -1183,6 +1233,12 @@ def cmd_transfer(args: argparse.Namespace) -> None:
 
     if audit_totals["unweighted"] != 0:
         raise RuntimeError(f"Weight audit failed: {audit_totals['unweighted']} unweighted vertices remain")
+
+    _audit_fingertips(distal_counts, bone_names, per_group_counts)
+
+    os.makedirs(os.path.dirname(os.path.abspath(args.out_blend)), exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=args.out_blend)
+    print(f"Saved rigged blend -> {args.out_blend}")
 
     if args.qa_pose_png:
         _render_pose_qa_4panel(avatar_arm, char_meshes, args.qa_pose_png)
