@@ -23,7 +23,8 @@ if REPO_ROOT not in sys.path:
 from blender.assemble import _extract_classified_metadata
 from blender.donor_build import VRM1_CAMEL_TO_SNAKE
 from blender.render_preview import _render_4view_sheet, _setup_world_and_lights
-from blender.upper_body_parts import RESTORE_WARNING, restore_upper_body
+from blender.upper_body_parts import RESTORE_WARNING, distant_islands, restore_upper_body
+from server.rig_groups import RIG_ROLES, rig_roles_by_part
 
 
 CORE_RIG_COLLECTIONS = ("Tex_head", "Tex_upper_body", "Tex_lower_body")
@@ -602,9 +603,12 @@ def _assign_hand_weights(
 
 
 def _classify_upper_body_mesh(
-    obj: bpy.types.Object, avatar_arm: bpy.types.Object
+    obj: bpy.types.Object, avatar_arm: bpy.types.Object, role: Optional[str] = None
 ) -> Tuple[str, str]:
-    """Classify an upper_body mesh into ('hand'|'waist_chain'|'sleeve'|'torso', side)."""
+    """Use explicit roles first. Only unlabelled parts need geometric classification."""
+    if role is not None:
+        return RIG_ROLES[role]
+
     mw_arm = avatar_arm.matrix_world
     mw_obj = obj.matrix_world
     pts = [mw_obj @ v.co for v in obj.data.vertices]
@@ -1075,6 +1079,47 @@ def _audit_fingertips(counts, bone_names, group_counts):
         )
 
 
+def _resolve_rig_groups(meshes, character_blend):
+    """Prefer the current project mapping over a standalone Blend's embedded snapshot."""
+    upper = [o for o in meshes if o.get("acc_texture_group") == "upper_body"]
+    work = Path(character_blend).resolve().parent
+    path = work.parent / "parts" / "groups.json"
+    if work.name == "work" and path.is_file():
+        groups = json.loads(path.read_text(encoding="utf-8"))
+        parts = (groups.get("texture_groups", {}).get("upper_body") or {}).get("parts", [])
+        by_part = rig_roles_by_part(groups.get("rig_groups", {}), parts)
+        assignments = {}
+        matched = set()
+        for obj in upper:
+            source, original = obj.get("acc_source"), obj.get("acc_orig_name")
+            key = f"{source}__{original}" if source and original else obj.name
+            if key not in by_part:
+                continue
+            if key in matched or obj.get("acc_rig_unresolved") or (len(upper) == 1 and len(parts) > 1):
+                raise RuntimeError(f"rig_groups: ambiguous upper_body part {key}. Check Stage 3/4 assembly.")
+            assignments[obj.name] = by_part[key]
+            matched.add(key)
+        if missing := by_part.keys() - matched:
+            raise RuntimeError(f"rig_groups: missing assembled parts {sorted(missing)}. Check Stage 3/4 assembly.")
+    else:
+        assignments = {o.name: o["acc_rig_group"] for o in upper if o.get("acc_rig_group")}
+
+    if assignments:
+        low, high = _bbox_of(meshes)
+        issues = []
+        for obj in upper:
+            role = assignments.get(obj.name)
+            if not role:
+                continue
+            if role not in RIG_ROLES:
+                raise RuntimeError(f"Unknown rig role {role!r} on {obj.name}")
+            if RIG_ROLES[role][0] in ("hand", "sleeve"):
+                issues.extend(distant_islands(obj, high.z - low.z))
+        if issues:
+            raise RuntimeError("rig_groups: inspect distant islands before weighting entire parts:\n" + "\n".join(issues))
+    return assignments
+
+
 def cmd_transfer(args: argparse.Namespace) -> None:
     bones_geom, unnorm_info = _extract_unnormalized_tripo_bones(args.rig_fbx, args.rig_meta_json)
 
@@ -1089,6 +1134,7 @@ def cmd_transfer(args: argparse.Namespace) -> None:
     if not char_meshes:
         raise RuntimeError(f"No meshes found in {args.character_blend}")
 
+    rig_groups = _resolve_rig_groups(char_meshes, args.character_blend)
     avatar_arm = _build_vrm1_armature(bones_geom)
     donor_body = _append_and_fit_donor(args.donor_blend, avatar_arm)
     bone_names = list(bones_geom.keys())
@@ -1102,6 +1148,7 @@ def cmd_transfer(args: argparse.Namespace) -> None:
         "unweighted": 0,
         "finger_verts": 0,
         "shield_fixed": 0,
+        "rig_groups_by_mesh": rig_groups,
         "hand_meshes": [],
         "sleeve_meshes": [],
         "waist_chain_meshes": [],
@@ -1138,7 +1185,13 @@ def cmd_transfer(args: argparse.Namespace) -> None:
             else:
                 _assign_rigid_weight(obj, {"spine": 0.6, "hips": 0.4})
         elif tex_grp == "upper_body":
-            ub_kind, ub_side = _classify_upper_body_mesh(obj, avatar_arm)
+            # Snapshot the active mapping on the output Blend, including clears on a rerig.
+            role = rig_groups.get(obj.name)
+            if role:
+                obj["acc_rig_group"] = role
+            elif "acc_rig_group" in obj:
+                del obj["acc_rig_group"]
+            ub_kind, ub_side = _classify_upper_body_mesh(obj, avatar_arm, role)
             if ub_kind == "hand":
                 audit_totals["hand_meshes"].append(obj.name)
                 audit_totals["finger_verts"] += _assign_hand_weights(obj, avatar_arm, ub_side)

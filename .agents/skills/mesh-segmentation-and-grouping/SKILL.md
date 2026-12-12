@@ -64,12 +64,29 @@ Maintain **three completely independent groupings** (never permanently fuse swin
    - `fixed`: face, upper hair/ears/buns/hairpin, upper body/arms/legs/shoes, and flush-nudged back bow.
 4. **Geometric nudges (e.g., floating back bow)**: Apply clean small vertex offsets (`nudges` in `group_rules.json`) BEFORE saving `work/parts_classified.blend` and exporting group GLBs so accessories sit flush against the body.
 
-## 4. Visual QA & Manifest Persistence
+## 4. Optional upper-body rig assignments
+
+Use the color-ID views, textured views and part inventory to identify hands, detached fingertips and sleeves from the character's own left and right. Add a sparse `rig_groups` mapping to the same grouping draft. Use actual prefixed names from the inventory.
+
+```json
+{
+  "rig_groups": {
+    "left_hand": {"parts": ["body__palm_L", "body__nail_L"]},
+    "right_sleeve": {"parts": ["body__cuff_R"]}
+  }
+}
+```
+
+Only `upper_body` parts qualify. Assign at most one of `left_hand`, `right_hand`, `left_sleeve`, `right_sleeve`, `torso` or `waist_chain` per part. Leave uncertain parts to the Stage 5 fallback. Inspect disconnected fragments before assigning an entire mesh. A garment containing both cuffs and chest needs separate regions before it can take a sleeve label.
+
+Omitting the field preserves existing assignments for parts still in `upper_body`. An explicit mapping replaces all assignments and `{}` clears them. Recheck part identities after resegmentation. These labels do not add any texture jobs.
+
+## 5. Visual QA & Manifest Persistence
 
 1. Inspect both `qa_texture_groups_4view.png` and `qa_physics_groups_4view.png` via `read_file`.
 2. Persist `groups.json` and register all 5 exported group GLBs:
    ```bash
-   python3 -m server.cli groups-set --id <id> --file projects/<id>/parts/groups.json
-   python3 -m server.cli asset-register --id <id> --slot part_group_<name> --file projects/<id>/parts/group_<name>.glb
+   python3 -m server.cli groups-set --id <id> --file projects/<id>/work/groups_draft.json --expected-revision <revision>
+   python3 -m server.cli asset-register --id <id> --slot part_group_<name> --file projects/<id>/parts/group_<name>.glb --expected-revision <latest_revision>
    ```
 3. Present the Texture/Physics QA renders and polycounts to the user before proceeding to Stage 4 UV/texturing (`mesh/uv` + `models/texture`).

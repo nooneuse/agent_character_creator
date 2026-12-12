@@ -18,6 +18,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 from blender.render_preview import _render_4view_sheet, _setup_world_and_lights
+from server.rig_groups import rig_roles_by_part
 
 
 TEX_COLORS: Dict[str, Tuple[float, float, float]] = {
@@ -409,6 +410,7 @@ def main() -> None:
         raise RuntimeError("No MESH objects found in segmented GLB inputs")
 
     kept_part_nudges: Dict[str, List[float]] = {}
+    rig_groups = {}
     if args.from_groups_json:
         with open(args.from_groups_json, "r", encoding="utf-8") as f:
             in_groups = json.load(f)
@@ -446,6 +448,10 @@ def main() -> None:
             phys_notes,
             mat_notes,
         ) = _assign_from_groups_json(all_meshes, in_groups, args.strict_coords)
+        rig_groups = in_groups.get("rig_groups", {})
+        upper = {obj.name: obj for obj in tex_groups.get("upper_body", [])}
+        for name, role in rig_roles_by_part(rig_groups, upper).items():
+            upper[name]["acc_rig_group"] = role
     else:
         with open(args.rules_json, "r", encoding="utf-8") as f:
             rules_cfg = json.load(f)
@@ -556,6 +562,8 @@ def main() -> None:
     }
     if kept_part_nudges:
         groups_doc["part_nudges"] = kept_part_nudges
+    if rig_groups:
+        groups_doc["rig_groups"] = rig_groups
     os.makedirs(os.path.dirname(os.path.abspath(args.groups_json)), exist_ok=True)
     with open(args.groups_json, "w", encoding="utf-8") as f:
         json.dump(groups_doc, f, ensure_ascii=False, indent=2)

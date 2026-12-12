@@ -138,6 +138,32 @@ class TestLocalServices(unittest.TestCase):
         self.assertFalse(preview.exists())
         self.assertEqual(sorted(p.name for p in cand_dir.iterdir()), ["candidate_head_09.glb", "candidate_head_11.fbx"])
 
+    def test_rig_groups_survive_studio_edits_and_clear_explicitly(self):
+        roles = {"left_hand": {"parts": ["body__hand"]}, "right_sleeve": {"parts": ["body__cuff"]}}
+        groups = {"texture_groups": {"upper_body": {"parts": ["body__hand", "body__cuff", "body__top"]}},
+                  "physics_groups": {}}
+        parts.save_groups(self.store, "demo", {**groups, "expected_revision": 1, "rig_groups": roles})
+        edited = parts.save_groups(self.store, "demo", {**groups, "expected_revision": 2})
+        self.assertEqual(edited["groups"]["rig_groups"], roles)
+        groups["texture_groups"]["upper_body"]["parts"].remove("body__cuff")
+        pruned = parts.save_groups(self.store, "demo", {**groups, "expected_revision": 3})
+        self.assertEqual(pruned["groups"]["rig_groups"], {"left_hand": roles["left_hand"]})
+        cleared = parts.save_groups(self.store, "demo", {**groups, "expected_revision": 4, "rig_groups": {}})
+        self.assertNotIn("rig_groups", cleared["groups"])
+        self.assertEqual(json.loads((self.pdir / "parts/groups.json").read_text()), cleared["groups"])
+
+    def test_reject_invalid_rig_groups_before_writing(self):
+        hand = {"parts": ["body__hand"]}
+        for bad in ([], {"unknown": hand}, {"left_hand": {"parts": "body__hand"}},
+                    {"left_hand": hand, "right_hand": hand}, {"left_hand": {"parts": ["body__shoe"]}}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(InvalidInput, "rig_groups"):
+                parts.save_groups(self.store, "demo", {
+                    "expected_revision": 1, "texture_groups": {"upper_body": hand},
+                    "physics_groups": {}, "rig_groups": bad,
+                })
+        self.assertFalse((self.pdir / "parts/groups.json").exists())
+        self.assertEqual(self.store.get_project("demo")["revision"], 1)
+
     def test_groups_export_command_and_registration_order(self):
         parts_dir = self.pdir / "parts"
         head = parts_dir / "parts_head_segmented.glb"

@@ -147,8 +147,8 @@ MCP 与 CLI 共享完全一致的命令名、参数结构与返回格式，均�
    提交外部付费任务。`confirmed=false` 时仅校验参数并返回预览摘要（供应商、接口、输入版本、任务数）；`confirmed=true` 时才真正发请求，并立刻将 `provider_task_id` 写入账本。
 4. `provider_job_sync(id, job_id)`  
    查询外部任务最新状态，完成后自动下载结果并落盘登记。服务重启或超时恢复时优先调用此接口，避免重复下单。
-5. `groups_set(id, texture_groups, physics_groups, expected_revision)`  
-   保存当前模型的纹理分组与物理摆动分组（含固定部件理由）。
+5. `groups_set(id, texture_groups, physics_groups, expected_revision, material_groups?, rig_groups?)`
+   保存纹理、物理和材质分组。Agent 可为 `upper_body` 的部分零件指定绑骨用途，例如 `"rig_groups": {"left_hand": {"parts": ["body__palm"]}}`。左右以角色自身为准，每个零件至多一个用途，支持 `left_hand`、`right_hand`、`left_sleeve`、`right_sleeve`、`torso`、`waist_chain`。省略时保留仍属上身零件的标注，传入对象时整体替换，`{}` 清空。此标注不增加纹理组或外部任务。
 6. `blender_assemble(id)`  
    调用 Blender Worker 组装分件网格、恢复 UV、应用 MToon 材质并保存 `work/character.blend`。
 7. `blender_rig_and_weight(id, skeleton_fbx, donor_blend?)`  

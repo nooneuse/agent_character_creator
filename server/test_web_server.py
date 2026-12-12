@@ -897,6 +897,9 @@ class TestWebServerRelease(unittest.TestCase):
         self.assertEqual(b_gb["revision"], rev)
         self.assertIn("猫尾归入 accessories", b_gb["agent_instruction"])
         self.assertIn("groups-set --id demo", b_gb["agent_instruction"])
+        self.assertIn(f"--expected-revision {rev}", b_gb["agent_instruction"])
+        self.assertIn("rig_groups", b_gb["agent_instruction"])
+        self.assertIn("left_sleeve", b_gb["agent_instruction"])
         self.assertIn("inspect-parts", b_gb["agent_instruction"])
 
         # 5. Export groups rejects head+body coordinate collision (400)

@@ -78,6 +78,12 @@ def _split(obj, labels, parts):
             ])
         piece.name = part["name"]
         piece["acc_texture_group"] = "upper_body"
+        if "acc_rig_unresolved" in piece:
+            del piece["acc_rig_unresolved"]
+        if "acc_rig_group" in piece:
+            del piece["acc_rig_group"]
+        if part.get("rig_group"):
+            piece["acc_rig_group"] = part["rig_group"]
         for key in ("orig_name", "source", "physics_group", "material_group"):
             piece["acc_" + key] = part[key]
         for collection in obj.users_collection:
@@ -97,3 +103,42 @@ def restore_upper_body(objects, parts, transform=None):
     if labels is None:
         return None
     return _split(objects[0], labels, parts)
+
+
+def distant_islands(obj, height):
+    """Report tiny remote components before a whole-part hand/sleeve assignment."""
+    if height <= 0 or not obj.data.vertices:
+        return
+    mesh = obj.data
+    neighbours = [[] for _ in mesh.vertices]
+    for edge in mesh.edges:
+        a, b = edge.vertices
+        neighbours[a].append(b)
+        neighbours[b].append(a)
+    unseen = set(range(len(neighbours)))
+    islands = []
+    while unseen:
+        island = [unseen.pop()]
+        for i in island:
+            for j in neighbours[i]:
+                if j in unseen:
+                    unseen.remove(j)
+                    island.append(j)
+        islands.append(island)
+    if len(islands) == 1:
+        return
+
+    # Keep UV seams and nearby detached details. Never delete or reassign geometry.
+    # Use all substantial components, not just the largest UV island.
+    small = min(len(mesh.vertices) * 0.05, max(map(len, islands)) - 1)
+    core = [i for island in islands if len(island) > small for i in island]
+    tree = KDTree(len(core))
+    for i in core:
+        tree.insert(obj.matrix_world @ mesh.vertices[i].co, i)
+    tree.balance()
+    for island in islands:
+        if len(island) > small:
+            continue
+        gap = min(tree.find(obj.matrix_world @ mesh.vertices[i].co)[2] for i in island)
+        if gap > height * 0.15:
+            yield f"{obj.name}: vertices={len(island)}, gap={gap:.3f} m, example vertex={island[0]}"
