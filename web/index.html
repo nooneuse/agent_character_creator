@@ -920,13 +920,6 @@
             <div id="rigAgentPanel">
               <input id="rigAgentNotesInput" type="text" placeholder="补充绑骨或物理要求（如长发/百褶裙摆动强度，可选）" style="margin-bottom:6px;" />
               <button id="rigAgentBundleBtn" type="button" class="secondary-btn small-btn" style="width:100%;">✨ 生成 Agent 绑骨与物理任务包</button>
-              <div id="rigAgentBox" class="hidden" style="margin-top:6px;">
-                <div class="actions-row-tight">
-                  <button id="rigCopyAgentBtn" type="button" class="secondary-btn small-btn">一键复制任务包</button>
-                  <button id="rigCloseAgentBtn" type="button" class="ghost-btn small-btn">收起</button>
-                </div>
-                <pre id="rigAgentOutput" class="code-preview" style="max-height:170px; overflow-y:auto;"></pre>
-              </div>
             </div>
 
             <div id="rigApiPanel" class="hidden">
@@ -948,7 +941,6 @@
               </div>
               <pre id="rigDryRunOutput" class="code-preview hidden"></pre>
               <div id="rigJobsTable" class="jobs-ledger" style="margin-bottom:6px;"></div>
-              <button id="rigBuildVrmBtn" type="button" class="primary-btn small-btn" style="width:100%;">3) 本地权重传递 + SpringBone 生成预览 VRM</button>
             </div>
 
             <div id="rigUploadPanel" class="hidden">
@@ -957,8 +949,36 @@
                 2) 选择本地绑骨 FBX 上传 (.fbx)
                 <input type="file" id="rigUploadFbxInput" accept=".fbx" hidden />
               </label>
-              <button id="rigBuildVrmBtn2" type="button" class="primary-btn small-btn" style="width:100%;">3) 本地权重传递 + SpringBone 生成预览 VRM</button>
             </div>
+            <div id="rigInspection" class="sub-box hidden">
+              <div class="sub-box-head">
+                <strong>传权重前检查骨架</strong>
+                <button id="rigToggleBtn" type="button" class="ghost-btn small-btn hidden"></button>
+              </div>
+              <div class="actions-row-tight">
+                <button id="rigInspectBtn" type="button" class="secondary-btn small-btn">检查骨架</button>
+                <button id="rigFixBundleBtn" type="button" class="ghost-btn small-btn">Agent 校正任务包</button>
+              </div>
+              <div id="rigInspectionSummary" class="vrm-meta-summary" aria-live="polite"></div>
+              <div id="rigComparison" class="hidden">
+                <select id="rigView" aria-label="骨架检查视角">
+                  <option value="skeleton_4view">全身 · 正 / 左 / 背 / 右</option>
+                  <option value="left_hand">角色左手 · 正面 / 侧面</option>
+                  <option value="right_hand">角色右手 · 正面 / 侧面</option>
+                </select>
+                <div id="rigSheets"></div>
+                <div class="vrm-meta-summary">绿色未触发提示，橙色需复核，红色提示偏离或聚集。点击图片放大。</div>
+                <a id="rigReport" class="link-mini-btn" target="_blank" rel="noopener">查看诊断 JSON</a>
+              </div>
+            </div>
+            <div id="rigAgentBox" class="hidden" style="margin-top:6px;">
+              <div class="actions-row-tight">
+                <button id="rigCopyAgentBtn" type="button" class="secondary-btn small-btn">一键复制任务包</button>
+                <button id="rigCloseAgentBtn" type="button" class="ghost-btn small-btn">收起</button>
+              </div>
+              <pre id="rigAgentOutput" class="code-preview" style="max-height:170px; overflow-y:auto;"></pre>
+            </div>
+            <button id="rigBuildVrmBtn" type="button" class="primary-btn small-btn">3) 本地权重传递 + SpringBone 生成预览 VRM</button>
           </div>
           <div id="rigStatus" class="save-status"></div>
         </div>

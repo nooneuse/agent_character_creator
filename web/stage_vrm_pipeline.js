@@ -40,7 +40,10 @@ export function createVrmPipelineController({
   const rigJobsTable = document.getElementById("rigJobsTable");
   const rigUploadFbxInput = document.getElementById("rigUploadFbxInput");
   const rigBuildVrmBtn = document.getElementById("rigBuildVrmBtn");
-  const rigBuildVrmBtn2 = document.getElementById("rigBuildVrmBtn2");
+  const rigInspectBtn = document.getElementById("rigInspectBtn");
+  const rigToggleBtn = document.getElementById("rigToggleBtn");
+  const rigView = document.getElementById("rigView");
+  const rigFixBundleBtn = document.getElementById("rigFixBundleBtn");
   const rigStatus = document.getElementById("rigStatus");
 
   const exprStatusPills = document.getElementById("exprStatusPills");
@@ -71,6 +74,7 @@ export function createVrmPipelineController({
   function syncRigChannelVisibility() {
     const ch = rigChannelSelect?.value || "agent_bundle";
     rigAgentPanel?.classList.toggle("hidden", ch !== "agent_bundle");
+    rigBuildVrmBtn?.classList.toggle("hidden", ch === "agent_bundle");
     rigApiPanel?.classList.toggle("hidden", ch !== "tripo_api");
     rigUploadPanel?.classList.toggle("hidden", ch !== "manual_upload");
   }
@@ -90,7 +94,83 @@ export function createVrmPipelineController({
     }
   }
 
+  function renderInspection() {
+    if (!rigInspectBtn) return;
+    const info = stage56.rig_inspection || {};
+    const ready = stage56.character_blend_exists && stage56.rig_input_meta_exists && stage56.rig_fbx_exists;
+    document.getElementById("rigInspection").classList.toggle("hidden", !ready);
+    rigToggleBtn.classList.toggle("hidden", !info.saved || !!info.unreadable);
+    rigToggleBtn.textContent = info.enabled ? "停用校正" : "启用校正";
+    const summary = document.getElementById("rigInspectionSummary");
+    const status = info.unreadable ? "校正文件损坏，请重新提交" :
+      info.saved ? (info.enabled ? "已启用校正" : "已停用校正") : "使用原骨架";
+    summary.textContent = status + (info.stale ? " · 输入已变化，请重新检查。" : " · 检查不会修改当前预览。");
+    document.getElementById("rigComparison").classList.toggle("hidden", !info.counts);
+    const sheets = document.getElementById("rigSheets");
+    sheets.replaceChildren();
+    if (!info.counts) return;
+    const messages = [status];
+    if (info.correction.state === "invalid" && !info.unreadable) {
+      messages[0] = "校正无效，重建前请停用或重新校正";
+    }
+    const used = stage56.weight_report?.rig_corrections;
+    if (stage56.preview_vrm_exists && used?.edits_sha256 !== info.correction.edits_sha256) {
+      messages.push("当前预览与校正配置不同，需重新装配");
+    }
+    if (info.mesh_issues.length) messages.push(`有 ${info.mesh_issues.length} 处远离主体的碎片，需单独检查`);
+    if (!info.hand_vertices.left || !info.hand_vertices.right) messages.push("未标注的手部跳过网格距离检查");
+    summary.textContent = messages.join(" · ");
+    const base = `/api/projects/${encodeURIComponent(projectId)}/files/work/rig_`;
+    document.getElementById("rigReport").href = base + "diagnostics.json?v=" + info.stamp;
+    for (const [key, count] of Object.entries(info.counts)) {
+      const raw = key === "raw";
+      const link = document.createElement("a");
+      link.href = base + rigView.value + (raw ? "" : "_corrected") + ".png?v=" + info.stamp;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = `${raw ? "原始骨架" : "校正后"} · ${count} 根骨骼需复核`;
+      const image = document.createElement("img");
+      image.src = link.href;
+      image.alt = link.textContent + rigView.selectedOptions[0].textContent;
+      link.append(image);
+      sheets.append(link);
+    }
+  }
+
+  async function inspectRig(change = {}) {
+    const id = projectId;
+    rigBuildVrmBtn.disabled = rigToggleBtn.disabled = rigInspectBtn.disabled = true;
+    rigStatus.className = "save-status";
+    rigStatus.textContent = "正在检查骨架与本地网格，生成全身和双手对照图…";
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(id)}/rig/inspect`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expected_revision: getRevision(), ...change }),
+      });
+      const out = await res.json();
+      if (projectId !== id) return;
+      if (!res.ok) throw new Error([out.error, out.detail].filter(Boolean).join(" ") || `HTTP ${res.status}`);
+      stage56 = out.stage56_vrm;
+      onMutated(out.revision, false);
+      renderInspection();
+      rigStatus.className = "save-status ok";
+      rigStatus.textContent = "检查完成。校正将在下次本地装配时生效。";
+    } catch (err) {
+      if (projectId !== id) return;
+      rigStatus.className = "save-status err";
+      rigStatus.textContent = err.message;
+    } finally {
+      rigBuildVrmBtn.disabled = rigToggleBtn.disabled = rigInspectBtn.disabled = false;
+    }
+  }
+
+  rigView?.addEventListener("change", renderInspection);
+  rigInspectBtn?.addEventListener("click", () => inspectRig());
+  rigToggleBtn?.addEventListener("click", () => inspectRig({ enabled: !stage56.rig_inspection.enabled }));
+
   function renderStatusPills() {
+    renderInspection();
     const s = stage56 || {};
     if (rigStatusPills) {
       rigStatusPills.innerHTML = [
@@ -182,7 +262,7 @@ export function createVrmPipelineController({
       const st = out.status || "running";
       if (st === "success") {
         stopPolling();
-        rigStatus.textContent = "Tripo VRM 骨骼下载完成！请点击「3) 本地权重传递 + SpringBone 生成预览 VRM」。";
+        rigStatus.textContent = "Tripo VRM 骨骼下载完成！建议先点击「检查骨架」，再进行本地装配。";
         rigStatus.className = "save-status ok";
       } else if (st === "failed" || st === "cancelled" || st === "error") {
         stopPolling();
@@ -227,6 +307,7 @@ export function createVrmPipelineController({
 
   async function buildRigAndSprings(btn) {
     if (!projectId) return;
+    rigToggleBtn.disabled = rigInspectBtn.disabled = true;
     if (btn) btn.disabled = true;
     rigStatus.textContent = "正在执行权重传递、SpringBone 物理装配与预览 VRM 导出（约 10~25 秒）…";
     rigStatus.className = "save-status";
@@ -249,6 +330,7 @@ export function createVrmPipelineController({
       rigStatus.className = "save-status err";
     } finally {
       if (btn) btn.disabled = false;
+      rigToggleBtn.disabled = rigInspectBtn.disabled = false;
     }
   }
 
@@ -263,32 +345,37 @@ export function createVrmPipelineController({
   rigExportInputBtn?.addEventListener("click", () => exportRigInput(rigExportInputBtn));
   rigExportInputBtn2?.addEventListener("click", () => exportRigInput(rigExportInputBtn2));
   rigBuildVrmBtn?.addEventListener("click", () => buildRigAndSprings(rigBuildVrmBtn));
-  rigBuildVrmBtn2?.addEventListener("click", () => buildRigAndSprings(rigBuildVrmBtn2));
 
-  rigAgentBundleBtn?.addEventListener("click", async () => {
+  async function requestRigBundle(inspectionOnly) {
     if (!projectId) return;
-    rigAgentBundleBtn.disabled = true;
+    const id = projectId;
+    rigFixBundleBtn.disabled = rigAgentBundleBtn.disabled = true;
     if (rigAgentOutput) rigAgentOutput.textContent = "正在生成 Agent 绑骨与物理装配任务包…";
     rigAgentBox?.classList.remove("hidden");
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rig/agent-bundle`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notes: rigAgentNotesInput?.value || "" }),
+        body: JSON.stringify({ inspection_only: inspectionOnly, notes: rigAgentNotesInput?.value || "" }),
       });
       const out = await res.json();
+      if (id !== projectId) return;
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       if (rigAgentOutput) rigAgentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
-      rigStatus.textContent = "已生成 Agent 绑骨与物理任务包！完成后点「↻ 刷新预览」即可检验。";
+      rigStatus.textContent = "已生成任务包，Agent 完成后点击「刷新预览」查看最新状态。";
       rigStatus.className = "save-status ok";
     } catch (err) {
+      if (id !== projectId) return;
       if (rigAgentOutput) rigAgentOutput.textContent = `生成失败：${err.message || err}`;
       rigStatus.textContent = `生成失败：${err.message || err}`;
       rigStatus.className = "save-status err";
     } finally {
-      rigAgentBundleBtn.disabled = false;
+      rigFixBundleBtn.disabled = rigAgentBundleBtn.disabled = false;
     }
-  });
+  }
+
+  rigAgentBundleBtn?.addEventListener("click", () => requestRigBundle(false));
+  rigFixBundleBtn?.addEventListener("click", () => requestRigBundle(true));
 
   rigCopyAgentBtn?.addEventListener("click", async () => {
     try {
@@ -378,7 +465,7 @@ export function createVrmPipelineController({
       if (out.stage56_vrm) stage56 = out.stage56_vrm;
       renderStatusPills();
       onMutated(out.revision, false);
-      rigStatus.textContent = `已导入 ${out.path}，请点击「3) 本地权重传递 + SpringBone 生成预览 VRM」。`;
+      rigStatus.textContent = `已导入 ${out.path}，建议先点击「检查骨架」，再进行本地装配。`;
       rigStatus.className = "save-status ok";
     } catch (err) {
       rigStatus.textContent = `上传失败：${err.message || err}`;

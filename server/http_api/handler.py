@@ -649,6 +649,11 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         return self._with_project_views(project_id, result, "stage56_vrm")
 
     @local_endpoint()
+    def _handle_rig_inspect(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        result = rigging.inspect_rig(self.store, project_id, body, self.blender_runner)
+        return self._with_project_views(project_id, result, "stage56_vrm")
+
+    @local_endpoint()
     def _handle_rig_build_vrm(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         result = rigging.build_vrm(self.store, project_id, body, self.blender_runner)
         return self._with_project_views(project_id, result, "stage56_vrm", "files")

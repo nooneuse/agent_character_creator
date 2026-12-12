@@ -1755,3 +1755,19 @@ body {
 .vrm-stage-panel.hidden {
   display: none;
 }
+
+#rigSheets a {
+  display: block;
+  font-size: 12px;
+  color: var(--ink);
+  margin: 8px 0;
+  text-decoration: none;
+  cursor: zoom-in;
+}
+
+#rigSheets img {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  border-radius: 6px;
+}

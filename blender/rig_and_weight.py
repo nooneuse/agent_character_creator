@@ -23,6 +23,7 @@ if REPO_ROOT not in sys.path:
 from blender.assemble import _extract_classified_metadata
 from blender.donor_build import VRM1_CAMEL_TO_SNAKE
 from blender.render_preview import _render_4view_sheet, _setup_world_and_lights
+from blender.rig_diagnostics import corrected_bones, inspect_rig
 from blender.upper_body_parts import RESTORE_WARNING, distant_islands, restore_upper_body
 from server.rig_groups import RIG_ROLES, rig_roles_by_part
 
@@ -1079,7 +1080,7 @@ def _audit_fingertips(counts, bone_names, group_counts):
         )
 
 
-def _resolve_rig_groups(meshes, character_blend):
+def _resolve_rig_groups(meshes, character_blend, *, inspection_issues=None):
     """Prefer the current project mapping over a standalone Blend's embedded snapshot."""
     upper = [o for o in meshes if o.get("acc_texture_group") == "upper_body"]
     work = Path(character_blend).resolve().parent
@@ -1115,12 +1116,14 @@ def _resolve_rig_groups(meshes, character_blend):
                 raise RuntimeError(f"Unknown rig role {role!r} on {obj.name}")
             if RIG_ROLES[role][0] in ("hand", "sleeve"):
                 issues.extend(distant_islands(obj, high.z - low.z))
-        if issues:
+        if inspection_issues is not None:
+            inspection_issues.extend(issues)
+        elif issues:
             raise RuntimeError("rig_groups: inspect distant islands before weighting entire parts:\n" + "\n".join(issues))
     return assignments
 
 
-def cmd_transfer(args: argparse.Namespace) -> None:
+def _load_rig_inputs(args):
     bones_geom, unnorm_info = _extract_unnormalized_tripo_bones(args.rig_fbx, args.rig_meta_json)
 
     bpy.ops.wm.open_mainfile(filepath=args.character_blend)
@@ -1134,7 +1137,20 @@ def cmd_transfer(args: argparse.Namespace) -> None:
     if not char_meshes:
         raise RuntimeError(f"No meshes found in {args.character_blend}")
 
+    return bones_geom, unnorm_info, char_meshes
+
+
+def cmd_inspect(args: argparse.Namespace) -> None:
+    raw, _, meshes = _load_rig_inputs(args)
+    issues = []
+    groups = _resolve_rig_groups(meshes, args.character_blend, inspection_issues=issues)
+    inspect_rig(args, meshes, groups, issues, raw, VRM1_PARENTS, FINGERTIPS, _bbox_of(meshes))
+
+
+def cmd_transfer(args: argparse.Namespace) -> None:
+    raw, unnorm_info, char_meshes = _load_rig_inputs(args)
     rig_groups = _resolve_rig_groups(char_meshes, args.character_blend)
+    bones_geom, _, correction = corrected_bones(args, char_meshes, raw, VRM1_PARENTS)
     avatar_arm = _build_vrm1_armature(bones_geom)
     donor_body = _append_and_fit_donor(args.donor_blend, avatar_arm)
     bone_names = list(bones_geom.keys())
@@ -1277,6 +1293,7 @@ def cmd_transfer(args: argparse.Namespace) -> None:
         "bone_count": len(avatar_arm.data.bones),
         "vrm_spec_version": avatar_arm.data.vrm_addon_extension.spec_version,
         "tripo_unnormalize": unnorm_info,
+        "rig_corrections": correction,
         "mesh_counts_by_group": per_group_counts,
         "audit": audit_totals,
     }
@@ -1321,9 +1338,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.set_defaults(func=cmd_export_rig_input)
 
     p_tr = sub.add_parser("transfer")
-    p_tr.add_argument("--character-blend", required=True)
-    p_tr.add_argument("--rig-fbx", required=True)
-    p_tr.add_argument("--rig-meta-json", required=True)
+    p_inspect = sub.add_parser("inspect-rig")
+    p_inspect.add_argument("--out-dir", required=True)
+    p_inspect.add_argument("--corrections", help="Validate a candidate instead of the saved corrections")
+    p_inspect.set_defaults(func=cmd_inspect)
+    for command in (p_tr, p_inspect):
+        command.add_argument("--character-blend", required=True)
+        command.add_argument("--rig-fbx", required=True)
+        command.add_argument("--rig-meta-json", required=True)
     p_tr.add_argument("--donor-blend", required=True)
     p_tr.add_argument("--out-blend", required=True)
     p_tr.add_argument("--out-report-json", default="")

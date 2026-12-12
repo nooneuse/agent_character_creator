@@ -31,7 +31,7 @@ class TestRouteTable(unittest.TestCase):
             "parts/segment", "parts/upload", "parts/group-bundle", "parts/export-groups",
             "textures/guides", "textures/agent-bundle", "textures/run-api", "textures/upload",
             "material-styles", "materials/reapply", "assemble", "rig/export-input", "rig/agent-bundle",
-            "rig/run-api", "rig/upload-fbx", "rig/build-vrm", "expressions/agent-bundle",
+            "rig/run-api", "rig/upload-fbx", "rig/inspect", "rig/build-vrm", "expressions/agent-bundle",
             "expressions/build", "provider", "jobs/submit", "jobs/sync",
         })
         for route in routes.PROJECT_POST_ROUTES.values():
