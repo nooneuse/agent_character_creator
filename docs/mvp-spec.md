@@ -97,6 +97,8 @@ projects/
     parts/              # 粗分割网格与分组定义（groups.json：纹理分组 + 物理分组）
     textures/           # 部位参考图、UV 模型、4K 贴图
     work/               # 组装后可编辑工作副本（character.blend）、摆动配置（springs.json）
+    work/rig_diagnostics.json  # 传权重前的骨架检查，附全身四视图和双手正侧视图
+    work/rig_corrections.json  # 可选的局部骨架校正，绑定原始 FBX 和本地几何
     exports/            # 同版本交付物：avatar.vrm、avatar.blend、bundle.zip
 ```
 
@@ -132,6 +134,14 @@ Local Core 为「生成、重拓扑/UV、分件、贴图、绑骨」定义统一
   - 绑骨前检测与自动绑骨：`tripo-3d-rigging-check`、`tripo-3d-rigging`（`rig_type: "biped"`, `spec: "vrm"`, `out_format: "fbx"`），配合短期对象存储（如 COS）预签名链接传入输入模型。
 - **缺口自动兜底（里程碑 1 实测确认）**：
   - 里程碑 1 需重点核对 TokenHub 当前是否开放「粗分割（Segmentation）」与「按参考图重贴 4K 纹理」接口；若某一能力在 TokenHub 暂未开放，同一任务通过统一 Adapter 无缝切换到 **Tripo 官方 API** 或 **Studio 网页手动导入**完成，项目状态格式保持完全一致。
+
+### 5.3 传权重前的骨架检查
+
+第 5 页拿到 FBX 和比例元数据后，可点击「检查骨架」或生成「Agent 校正任务包」。CLI 使用 `python3 -m server.cli inspect-rig --id <id> --expected-revision <revision>`，对应 `POST /api/projects/<id>/rig/inspect`。仅检查时更新诊断文件，保持项目版本和预览不变。需要本机 Blender Workbench 渲染支持。
+
+- 从原始骨架和本地分件生成全身四视图、双手正侧视图和 JSON。按角色高度估算关节间隙和指尖聚集程度，比较相邻骨长与左右骨长。有手部标注时，额外测量腕骨及指尖骨起点到同侧手部最近顶点的距离。标记用于引导目视复核，仍需独立验收权重与动作。
+- Agent 结合参考图和本地网格测量确认错位的关节。将完整的局部修改写到独立文件，追加 `--corrections <file>` 校验并保存，或用 `--disable` / `--enable` 切换。HTTP 分别传入 `corrections` 对象或 `enabled` 布尔值。这些写入均推进版本。具体格式见 [阶段 5 技能](../.agents/skills/vrm-rigging-and-springbone/SKILL.md)。
+- 已启用的校正在下次本地装配时生效。更换 FBX、几何或归一化包围盒后，旧校正会阻止重绑，仍可查看原始骨架。停用或根据新输入重新测量后再装配。阶段 3 标注的远处碎片在检查时列入报告，在传权重时仍会被拦截。
 
 ---
 

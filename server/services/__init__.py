@@ -2,11 +2,14 @@
 """Shared project and input contracts for local production workflows."""
 
 import base64
+import json
+import os
 import re
+import shutil
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Any, Dict, NamedTuple, Optional
+from typing import Any, ContextManager, Dict, List, NamedTuple, Optional, Tuple
 
 from server.project_store import ProjectNotFoundError, ProjectStore, RevisionConflictError
 
@@ -110,3 +113,44 @@ def register_upload(
     finally:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
+
+
+def publish_outputs(
+    store: ProjectStore, project: Dict[str, Any], staging: Path, outputs: Dict[Path, Path],
+    registrations: List[Tuple[str, Path, str]], publish_lock: ContextManager,
+) -> Dict[str, Any]:
+    """Publish Blender outputs and optional asset registrations as one revision-checked batch."""
+    project_id = project["id"]
+    pdir = store.project_dir(project_id)
+    staged_store = ProjectStore(staging / "registry")
+    manifest = staged_store.manifest_path(project_id)
+    manifest.parent.mkdir()
+    manifest.write_text(json.dumps(project), encoding="utf-8")
+    updated = project
+    for slot, source, stage in registrations:
+        updated = staged_store.register_asset(
+            project_id, slot, source, source_meta={"stage": stage}, expected_revision=updated["revision"]
+        )
+        rel = updated["assets"][slot]["path"]
+        outputs[pdir / rel] = manifest.parent / rel
+
+    # Keep a rollback link to each previous file until the manifest swap succeeds.
+    with publish_lock, ExitStack() as rollback:
+        store._assert_revision(store.get_project(project_id), project["revision"])
+        for index, (dest, source) in enumerate(outputs.items()):
+            if dest.exists():
+                previous = staging / f"previous-{index}"
+                try:
+                    os.link(dest, previous)
+                except OSError:
+                    shutil.copy2(dest, previous)
+                source.replace(dest)
+                rollback.callback(previous.replace, dest)
+            else:
+                source.replace(dest)
+                rollback.callback(dest.unlink, missing_ok=True)
+        store._assert_revision(store.get_project(project_id), project["revision"])
+        if registrations:
+            manifest.replace(store.manifest_path(project_id))
+        rollback.pop_all()
+    return updated

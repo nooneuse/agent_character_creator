@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import tempfile
 from contextlib import ExitStack
@@ -13,7 +12,9 @@ from typing import Any, ContextManager, Dict
 
 from server.blender_runner import BLENDER_SCRIPTS, BlenderRunner
 from server.project_store import ProjectStore
-from server.services import BlenderStepError, InvalidInput, ProjectResult, checked_project, read_project, references
+from server.services import (
+    BlenderStepError, InvalidInput, ProjectResult, checked_project, publish_outputs, read_project, references,
+)
 
 
 def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
@@ -118,51 +119,11 @@ def build(
             outputs[qa_grid] = staging / qa_grid.name
             if not outputs[qa_grid].is_file() or not outputs[qa_grid].stat().st_size:
                 raise ValueError("Blender 未生成新的表情 QA 图")
-            updated = _publish(store, project, staging, outputs, blend, outputs[out_vrm], publish_lock)
+            updated = publish_outputs(store, project, staging, outputs, [
+                ("work_character_vrm_ready", blend, "expressions_13"),
+                ("export_avatar_preview", outputs[out_vrm], "preview_vrm_with_expressions"),
+            ], publish_lock)
     except (OSError, ValueError) as exc:
         raise BlenderStepError(f"生成或保存表情预览失败：{exc}") from exc
 
     return ProjectResult(updated, {"revision": updated["revision"], "project": updated})
-
-
-def _publish(
-    store: ProjectStore, project: Dict[str, Any], staging: Path, outputs: Dict[Path, Path],
-    blend: Path, vrm: Path, publish_lock: ContextManager,
-) -> Dict[str, Any]:
-    # Prepare both slot copies and their manifest together. Neither registration is visible on its own.
-    project_id = project["id"]
-    pdir = store.project_dir(project_id)
-    staged_store = ProjectStore(staging / "registry")
-    manifest = staged_store.manifest_path(project_id)
-    manifest.parent.mkdir()
-    manifest.write_text(json.dumps(project), encoding="utf-8")
-    updated = project
-    for slot, source, stage in (
-        ("work_character_vrm_ready", blend, "expressions_13"),
-        ("export_avatar_preview", vrm, "preview_vrm_with_expressions"),
-    ):
-        updated = staged_store.register_asset(
-            project_id, slot, source, source_meta={"stage": stage}, expected_revision=updated["revision"]
-        )
-        rel = updated["assets"][slot]["path"]
-        outputs[pdir / rel] = manifest.parent / rel
-
-    # Keep a rollback link to each previous file until the manifest swap succeeds.
-    with publish_lock, ExitStack() as rollback:
-        store._assert_revision(store.get_project(project_id), project["revision"])
-        for index, (dest, source) in enumerate(outputs.items()):
-            if dest.exists():
-                previous = staging / f"previous-{index}"
-                try:
-                    os.link(dest, previous)
-                except OSError:
-                    shutil.copy2(dest, previous)
-                source.replace(dest)
-                rollback.callback(previous.replace, dest)
-            else:
-                source.replace(dest)
-                rollback.callback(dest.unlink, missing_ok=True)
-        store._assert_revision(store.get_project(project_id), project["revision"])
-        manifest.replace(store.manifest_path(project_id))
-        rollback.pop_all()
-    return updated

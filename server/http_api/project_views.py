@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from server.services.materials_and_assembly import inspect_texture_groups, load_material_styles
 from server.services.references import REF_SLOTS_ORDER, find_image_rel, load_character_profile, load_view_prefs
-from server.services.rigging import resolve_rig_fbx_path
+from server.services.rigging import inspection_summary, resolve_rig_fbx_path
 from server.settings_store import SettingsStore
 
 
@@ -308,6 +308,7 @@ def build_stage56_payload(
         "rig_input_glb_exists": (work_dir / "rig_input_hairless.glb").is_file(),
         "rig_input_meta_exists": (work_dir / "rig_input_meta.json").is_file(),
         "rig_fbx_exists": bool(rig_fbx_fp and rig_fbx_fp.is_file()),
+        "rig_inspection": inspection_summary(work_dir, rig_fbx_fp),
         "rig_fbx_path": rig_fbx_fp.relative_to(pdir).as_posix() if rig_fbx_fp else None,
         "rigged_blend_exists": (work_dir / "character_rigged.blend").is_file(),
         "vrm_ready_blend_exists": (work_dir / "character_vrm_ready.blend").is_file(),

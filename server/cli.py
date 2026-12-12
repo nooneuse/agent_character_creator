@@ -13,7 +13,9 @@ from typing import Any, Dict, List, Tuple
 from server.project_store import ProjectStore
 from server.providers.tokenhub import TokenHubClient
 from server.providers.tripo_v3 import TripoV3Client
-from server.release_service import run_release_export
+from server.blender_runner import BlenderRunner
+from server.release_service import find_blender_bin, run_release_export
+from server.services import BlenderStepError, rigging
 from server.services.jobs import ProviderJobs, download_to_slot
 
 
@@ -177,6 +179,19 @@ def cmd_groups_set(store: ProjectStore, args: argparse.Namespace) -> None:
     _print_json({"id": res["id"], "revision": res["revision"], "groups": res["groups"]})
 
 
+def cmd_inspect_rig(store: ProjectStore, args: argparse.Namespace) -> None:
+    body = {"expected_revision": args.expected_revision}
+    if args.corrections:
+        body["corrections"] = json.loads(Path(args.corrections).read_text(encoding="utf-8"))
+    if args.enabled is not None:
+        body["enabled"] = args.enabled
+    try:
+        result = rigging.inspect_rig(store, args.id, body, BlenderRunner(lambda: find_blender_bin(args.blender)))
+    except BlenderStepError as exc:
+        raise SystemExit(f"{exc}\n{exc.detail or ''}") from exc
+    _print_json(result.fields)
+
+
 def cmd_export_release(store: ProjectStore, args: argparse.Namespace) -> None:
     if args.meta_file:
         raw_meta = json.loads(Path(args.meta_file).read_text(encoding="utf-8"))
@@ -261,6 +276,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_grp.add_argument("--file", required=True)
     p_grp.add_argument("--expected-revision", type=int, default=None)
     p_grp.set_defaults(func=cmd_groups_set)
+
+    p_inspect = sub.add_parser("inspect-rig")
+    p_inspect.add_argument("--id", required=True)
+    p_inspect.add_argument("--expected-revision", type=int, required=True)
+    p_inspect.add_argument("--blender")
+    change = p_inspect.add_mutually_exclusive_group()
+    change.add_argument("--corrections", help="Validate and save a complete replacement correction file")
+    change.add_argument("--disable", dest="enabled", action="store_false", default=None)
+    change.add_argument("--enable", dest="enabled", action="store_true", default=None)
+    p_inspect.set_defaults(func=cmd_inspect_rig)
 
     p_rel = sub.add_parser("export-release")
     p_rel.add_argument("--id", required=True)

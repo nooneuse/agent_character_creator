@@ -25,6 +25,20 @@ Never send long hair, tails, or wide waist ribbons into external auto-riggers—
    - `POST /v3/animations/rig` with `model="v3.0-20260909"`, `rig_type="biped"`, `spec="vrm"`, `out_format="fbx"`.
    - Download `work/rig_tripo_vrm.fbx` and register it. Extract **only** the 52 normalized `J_Bip_*` bone coordinates and un-normalize them via `rig_input_meta.json` (`fbx_bbox` -> `target_bbox`) onto `AvatarArmature` (`vrm_addon_extension.spec_version = "1.0"`).
 
+### Inspect the skeleton before weight transfer
+
+Reuse a matching FBX and its `work/rig_input_meta.json` if present. Never order another rig for this check. From the repository root, refresh the project revision with `python3 -m server.cli project-get --id <id>`, then run
+
+```bash
+python3 -m server.cli inspect-rig --id <id> --expected-revision <revision>
+```
+
+1. Read `work/rig_diagnostics.json`. Inspect `rig_skeleton_4view.png` (front, character left, back, character right) and `rig_left_hand.png` / `rig_right_hand.png` (front and lateral) alongside the original references and local `character.blend`. The `raw` records use the same FBX normalization and minimum tail length as transfer. Each record gives parent, head, tail, length, flags and severity. Green means no rule fired. Orange calls for checking segment length, symmetry or joint gaps. Red flags clustered distal origins or large distances to the nearest labelled hand vertex. Missing hand labels skip distance checks. Check `mesh_issues` independently. Transfer still blocks distant islands.
+2. Confirm errors from multiple angles. Check the hand labels and scale first. Measure the actual wrist and finger cross sections in Blender world meters. Use a temporary Blender script if useful. Preserve natural asymmetry, intentional branch offsets, the source FBX and local meshes. Leave a healthy skeleton alone.
+3. For a confirmed defect, create a **separate candidate JSON**. Copy `version`, `coordinate_space`, `source_fbx_sha256` and `source_geometry_sha256` from the fresh report. Add `bones` keyed by standard names. Only include changed `head` and/or `tail` arrays of three finite numbers. For a wrist adjustment, use the same measured point for `leftLowerArm.tail` and `leftHand.head`. Match adjacent finger joints too. Carry forward still-needed entries from `work/rig_corrections.json` because saving replaces the full set. Never copy coordinates from a different rig or bypass a fingerprint mismatch.
+4. Append `--corrections <candidate.json>` to the inspection command. It validates, renders and registers the patch, advancing the revision. Compare `corrected` to `raw` and the matching `*_corrected.png` sheets. Report the evidence and any remaining issues. Use `--disable` to retain the patch and return to raw coordinates, or `--enable` to revalidate and restore it. Refresh the revision after each change. When the task covers only inspection, stop here.
+5. The next `transfer` applies the enabled patch before armature creation. Check `rig_weight_report.json` → `rig_corrections` and repeat pose QA. Existing previews stay unchanged until rebuilt. A mismatch blocks transfer. Inspect the new inputs before deriving new coordinates.
+
 ## 2. CC0 Donor Weight Transfer & Mesh Isolation (`blender/rig_and_weight.py transfer`)
 
 Fit `assets/donor/donor-vrm.blend` onto `AvatarArmature`'s exact A-Pose bones before running `DATA_TRANSFER` (`POLYINTERP_NEAREST`, modifier moved to index `0` before apply). Apply these mandatory mesh-level guards:

@@ -1337,6 +1337,18 @@ class TestWebServerRelease(unittest.TestCase):
         self.assertEqual(st_cli, 200)
         self.assertFalse(b_cli["stage4_textures"]["preview_stale"])
 
+    def test_inspect_rig_requires_revision_and_has_local_task(self):
+        route = "/api/projects/demo/rig/"
+        self.assertEqual(self._request_json(route + "inspect", {})[0], 400)
+        self.assertEqual(self._request_json(route + "inspect", {"expected_revision": 0})[0], 409)
+        status, result = self._request_json(route + "agent-bundle", {"inspection_only": True})
+        self.assertEqual(status, 200)
+        instruction = result["agent_instruction"]
+        self.assertIn("inspect-rig --id demo --expected-revision", instruction)
+        self.assertIn("rig_diagnostics.json", instruction)
+        self.assertIn("--corrections", instruction)
+        self.assertNotIn("springs_and_vrm.py", instruction)
+
     def test_stage5_rig_and_stage6_expressions_pipeline(self) -> None:
         fake_glb = b"glTF\x02\x00\x00\x00\x10\x00\x00\x00JSON{}"
         pdir = self.store.project_dir("demo")
