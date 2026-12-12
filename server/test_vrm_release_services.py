@@ -72,6 +72,75 @@ class TestVrmReleaseServices(unittest.TestCase):
         (self.work / "rig_input_meta.json").write_text("{}")
         (self.work / "rig_tripo_vrm.fbx").write_bytes(b"skeleton")
 
+    def inspect_runner(self, failure=None):
+        def run(script, args, *, factory_startup):
+            self.assertTrue(factory_startup)
+            self.assertEqual(script, BLENDER_SCRIPTS / "rig_and_weight.py")
+            self.assertEqual(args[0], "inspect-rig")
+            stage = Path(args[args.index("--out-dir") + 1])
+            data = {"raw": {"leftHand": {"flags": ["off_hand"]}}, "mesh_issues": [],
+                    "hand_vertices": {"left": 1, "right": 0}, "correction": {"state": "none"}}
+            if "--corrections" in args:
+                patch_data = json.loads(Path(args[args.index("--corrections") + 1]).read_text())
+                if patch_data.get("enabled", True):
+                    data["corrected"] = {"leftHand": {"flags": []}}
+                    data["correction"]["state"] = "applied"
+                else:
+                    data["correction"]["state"] = "disabled"
+            for name in ("skeleton_4view", "left_hand", "right_hand"):
+                (stage / f"rig_{name}.png").write_bytes(b"raw")
+                if "corrected" in data and failure != "incomplete":
+                    (stage / f"rig_{name}_corrected.png").write_bytes(b"corrected")
+            (stage / "rig_diagnostics.json").write_text(json.dumps(data))
+            if failure == "race":
+                self.store.set_default_provider("demo", "tripo_cn", expected_revision=1)
+            return subprocess.CompletedProcess(args, int(failure == "blender"), "invalid joint", "")
+        return Mock(run=Mock(side_effect=run))
+
+    def test_inspection_save_toggle_and_input_change(self):
+        self.rig_inputs()
+        patch_data = {"bones": {"leftHand": {"tail": [.3, 0, .9]}}}
+        rev = 1
+        for change in ({}, {"corrections": patch_data}, {"enabled": False}, {"enabled": True}):
+            result = rigging.inspect_rig(self.store, "demo", {"expected_revision": rev, **change}, self.inspect_runner())
+            rev += int(bool(change))
+            self.assertEqual(result.project["revision"], rev)
+            info = result.fields["inspection"]
+            self.assertFalse(info["stale"])
+            self.assertEqual(info["counts"], {"raw": 1, "corrected": 0} if info.get("enabled") else {"raw": 1})
+            if change:
+                self.assertEqual(info["enabled"], change.get("enabled", True))
+                saved = json.loads((self.work / "rig_corrections.json").read_text())
+                self.assertEqual(saved["bones"], patch_data["bones"])
+        self.assertFalse(self.preview.exists())
+        fbx = self.work / "rig_tripo_vrm.fbx"
+        fbx.write_bytes(b"new rig")
+        self.assertTrue(rigging.inspection_summary(self.work, fbx)["stale"])
+
+    def test_inspection_failure_preserves_saved_patch_and_report(self):
+        self.rig_inputs()
+        body = {"expected_revision": 1, "corrections": {"bones": {"leftHand": {"tail": [.3, 0, .9]}}}}
+        for name in ("rig_diagnostics.json", "rig_corrections.json", "rig_left_hand.png"):
+            (self.work / name).write_bytes(b"previous")
+        before = self.snapshot()
+        for failure in ("blender", "incomplete"):
+            with self.assertRaises(BlenderStepError):
+                rigging.inspect_rig(self.store, "demo", body, self.inspect_runner(failure))
+            self.assertEqual(self.snapshot(), before)
+        replace = Path.replace
+
+        def fail_manifest(src, dest):
+            if dest == self.store.manifest_path("demo"):
+                raise OSError("failed to publish")
+            return replace(src, dest)
+
+        with patch.object(Path, "replace", fail_manifest), self.assertRaises(BlenderStepError):
+            rigging.inspect_rig(self.store, "demo", body, self.inspect_runner())
+        self.assertEqual(self.snapshot(), before)
+        with self.assertRaises(RevisionConflictError):
+            rigging.inspect_rig(self.store, "demo", body, self.inspect_runner("race"))
+        self.assertEqual((self.work / "rig_corrections.json").read_bytes(), b"previous")
+
     def test_rig_build_argv_and_ordered_registrations(self):
         self.rig_inputs()
         rigged = self.work / "character_rigged.blend"

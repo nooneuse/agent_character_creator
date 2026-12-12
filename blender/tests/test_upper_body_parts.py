@@ -90,6 +90,10 @@ class UpperBodyTests(unittest.TestCase):
         meshes = [self.obj, hand]
         self.assertEqual(_resolve_rig_groups(meshes, "standalone.blend"), {})
         hand["acc_rig_group"] = "left_hand"
+        issues = []
+        self.assertEqual(_resolve_rig_groups(meshes, "standalone.blend", inspection_issues=issues),
+                         {"palm": "left_hand"})
+        self.assertIn("palm: vertices=1", issues[0])
         with self.assertRaisesRegex(RuntimeError, "palm: vertices=1"):
             _resolve_rig_groups(meshes, "standalone.blend")
         mesh.vertices[20].co = (0.01, 0, 0.99)

@@ -74,6 +74,7 @@ PROJECT_POST_ROUTES = {
     "rig/agent-bundle": PostRoute("_handle_rig_agent_bundle"),
     "rig/run-api": PostRoute("_handle_rig_run_api"),
     "rig/upload-fbx": PostRoute("_handle_rig_upload_fbx", UPLOAD_BODY_LIMIT),
+    "rig/inspect": PostRoute("_handle_rig_inspect"),
     "rig/build-vrm": PostRoute("_handle_rig_build_vrm"),
     "expressions/agent-bundle": PostRoute("_handle_expressions_agent_bundle"),
     "expressions/build": PostRoute("_handle_expressions_build"),
