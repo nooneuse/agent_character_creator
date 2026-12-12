@@ -13,6 +13,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from server.rig_groups import rig_roles_by_part
+
 
 SUBDIRS = ("images", "candidates", "parts", "textures", "work", "exports")
 
@@ -194,6 +196,7 @@ class ProjectStore:
         expected_revision: Optional[int] = None,
         part_nudges: Optional[Dict[str, Any]] = None,
         material_groups: Optional[Dict[str, Any]] = None,
+        rig_groups: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         data = self.get_project(project_id)
         self._assert_revision(data, expected_revision)
@@ -215,6 +218,19 @@ class ProjectStore:
         }
         if resolved_mat_groups:
             groups_payload["material_groups"] = resolved_mat_groups
+        # Studio edits the other dimensions independently. Omission preserves labels
+        # still in upper_body, while an explicit {} clears the assignment.
+        upper = (texture_groups.get("upper_body") or {}).get("parts", [])
+        if rig_groups is None:
+            previous = (data.get("groups") or {}).get("rig_groups", {})
+            rig_groups = {}
+            for role, entry in previous.items():
+                kept = [p for p in entry["parts"] if p in upper]
+                if kept:
+                    rig_groups[role] = {**entry, "parts": kept}
+        rig_roles_by_part(rig_groups, upper)
+        if rig_groups:
+            groups_payload["rig_groups"] = rig_groups
         if cleaned_nudges:
             groups_payload["part_nudges"] = cleaned_nudges
 

@@ -74,6 +74,7 @@ def _extract_classified_metadata(classified_blend: str) -> Dict[str, Any]:
                     "source": str(o.get("acc_source", grp)),
                     "physics_group": str(o.get("acc_physics_group", "fixed")),
                     "material_group": str(o.get("acc_material_group") or _default_mat_group(grp)),
+                    "rig_group": o.get("acc_rig_group"),
                     "center": ctr,
                     "dims": dims,
                     "polys": len(o.data.polygons),
@@ -166,6 +167,8 @@ def _assign_physics_metadata(
             )
         obj["acc_texture_group"] = grp
         if rp:
+            if rp.get("rig_group") and len(objs) == len(ref_parts):
+                obj["acc_rig_group"] = rp["rig_group"]
             obj["acc_physics_group"] = rp["physics_group"]
             obj["acc_material_group"] = str(rp.get("material_group") or _default_mat_group(grp))
             obj["acc_orig_name"] = rp["orig_name"]
@@ -515,6 +518,10 @@ def main() -> None:
                 warnings.append(RESTORE_WARNING)
                 print(f"WARNING: {RESTORE_WARNING}", file=sys.stderr)
             _assign_physics_metadata(kept, grp, parts)
+            if grp == "upper_body" and len(kept) != len(parts):
+                # An approximate material match is insufficient for a whole-object rig override.
+                for obj in kept:
+                    obj["acc_rig_unresolved"] = True
 
         fallback_mat = None
         for o in kept:

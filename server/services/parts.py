@@ -57,6 +57,7 @@ def save_groups(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> D
             expected_revision=expected_rev,
             part_nudges=part_nudges,
             material_groups=mat_groups,
+            rig_groups=body.get("rig_groups"),
         )
     return {
         "revision": updated["revision"],
@@ -147,7 +148,7 @@ def parts_group_bundle(
         heading="## 当前角色特征档案（自动注入，来自 work/character_profile.json）",
     )
     instruction = (
-        f"# Agent 视觉分件与三维度分组任务包 ({project_id} · rev {proj['revision']})\n"
+        f"# Agent 视觉分件与分组任务包 ({project_id} · rev {proj['revision']})\n"
         f"- 参考 Skill: `.agents/skills/mesh-segmentation-and-grouping/SKILL.md`\n\n"
         f"## 输入资产\n"
         + "\n".join(file_lines)
@@ -179,12 +180,18 @@ def parts_group_bundle(
         "  - `swing_skirt`: 下装外层裙摆、垂片或摆动衣摆\n"
         "  - `swing_tail`: 尾饰部件（如有）\n"
         "  - `swing_ribbons`: 飘带、垂坠饰带或独立悬挂配饰（如有）\n\n"
-        "## 3. 悬浮饰品无损贴合检查（可选 `part_nudges`）\n"
-        "- 若在渲染图中观察到少数独立饰品（如发卡、挂饰、背饰）明显悬空，可在 `parts/groups.json` 增加 `\"part_nudges\": {\"head__tripo_part_X\": [dx, dy, dz]}`（单位：glTF 米，`+X` 右 / `+Y` 上 / `+Z` 前）；无需位移时省略即可。\n\n"
-        "## 4. 写入 `parts/groups.json` 并登记同步\n"
-        f"1. 将完整三维度分组结果（含 `texture_groups`、`material_groups`、`physics_groups` 及可选 `part_nudges`）写入 `projects/{project_id}/parts/groups.json`（每个零件名必须带 `head__` 或 `body__` 前缀，且 100% 覆盖上述所有 mesh）。\n"
+        "## 3. 上身绑骨标注（可选 `rig_groups`）\n"
+        "结合四视图和清单，按角色自身左右标注能确认的 upper_body 零件。可用 left_hand、right_hand"
+        "（含独立指尖）、left_sleeve、right_sleeve（含袖口）、torso、waist_chain。每件至多一个用途。"
+        "不要把含躯干的整件上衣指定为袖子。遇到远离主体的碎片请先检查，无法确认时留空走自动分类。\n"
+        '示例 `"rig_groups": {"left_hand": {"parts": ["body__实际零件名"]}}`。省略此字段会继承原标注，重新分件后请核对并完整替换，传空对象可清除旧标注。\n\n'
+        "## 4. 悬浮饰品无损贴合检查（可选 `part_nudges`）\n"
+        "- 若在渲染图中观察到少数独立饰品（如发卡、挂饰、背饰）明显悬空，可在分组草稿中增加 `\"part_nudges\": {\"head__tripo_part_X\": [dx, dy, dz]}`（单位：glTF 米，`+X` 右 / `+Y` 上 / `+Z` 前）；无需位移时省略即可。\n\n"
+        "## 5. 保存分组并登记同步\n"
+        f"1. 将三维度分组、可选 `rig_groups` 及 `part_nudges` 写入临时文件 `projects/{project_id}/work/groups_draft.json`。"
+        "纹理、材质、物理分组须覆盖所有 mesh，使用带 head__ 或 body__ 前缀的零件名。\n"
         f"2. 执行持久化同步命令：\n"
-        f"   python3 -m server.cli groups-set --id {project_id} --file projects/{project_id}/parts/groups.json\n"
+        f"   python3 -m server.cli groups-set --id {project_id} --file projects/{project_id}/work/groups_draft.json --expected-revision {proj['revision']}\n"
         f"3. 完成后提示用户在 Web 工作室第 3 页点击右上角 **「↻ 刷新分组」**，即可切换纹理/材质/物理三维着色视图核对并点击 **「导出 5 组纹理 GLB」**。"
     )
     return {
@@ -215,6 +222,7 @@ def export_part_groups(
                 expected_revision=expected_rev,
                 part_nudges=part_nudges,
                 material_groups=mat_groups,
+                rig_groups=body.get("rig_groups"),
             )
 
     pdir = store.project_dir(project_id)
@@ -276,6 +284,7 @@ def export_part_groups(
         physics_groups=out_groups.get("physics_groups") or {},
         part_nudges=out_groups.get("part_nudges") if isinstance(out_groups.get("part_nudges"), dict) else {},
         material_groups=out_groups.get("material_groups") if isinstance(out_groups.get("material_groups"), dict) else None,
+        rig_groups=out_groups.get("rig_groups"),
     )
     exported_info: List[Dict[str, Any]] = []
     warnings: List[str] = []

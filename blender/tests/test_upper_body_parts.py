@@ -15,7 +15,7 @@ from mathutils import Matrix, Vector
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from blender.rig_and_weight import (
     _audit_fingertips, _classify_upper_body_mesh, _finish_transfer, _limit_and_audit_weights,
-    _restore_legacy_upper_body,
+    _resolve_rig_groups, _restore_legacy_upper_body,
 )
 from blender.upper_body_parts import restore_upper_body
 
@@ -46,7 +46,11 @@ class UpperBodyTests(unittest.TestCase):
         mesh.normals_split_custom_set([(0, 0, 1)] * 6)
 
     def test_reordered_parts_keep_textured_corners_and_materials(self):
+        self.obj["acc_rig_group"] = "torso"
+        self.obj["acc_rig_unresolved"] = True
+        self.parts[1]["rig_group"] = "left_hand"
         hand, sleeve = restore_upper_body([self.obj], self.parts[::-1])
+        self.assertEqual(_resolve_rig_groups([hand, sleeve], "standalone.blend"), {"hand": "left_hand"})
         self.assertEqual(hand["acc_material_group"], "upper_skin")
         self.assertEqual(sleeve["acc_orig_name"], "sleeve")
         for i, obj in enumerate((sleeve, hand)):
@@ -56,6 +60,41 @@ class UpperBodyTests(unittest.TestCase):
             self.assertEqual([c.vector.x for c in mesh.uv_layers.active.uv], [(3 * i + j) / 8 for j in range(3)])
             self.assertTrue(mesh.has_custom_normals)
         self.assertIsNone(restore_upper_body([hand, sleeve], self.parts))
+
+    def test_project_overrides_cached_labels_by_original_part_name(self):
+        self.parts[1]["rig_group"] = "right_hand"
+        sleeve, hand = restore_upper_body([self.obj], self.parts)
+        hand.name = "edited"
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "work" / "character.blend"
+            groups = Path(folder) / "parts" / "groups.json"
+            groups.parent.mkdir()
+            data = {"texture_groups": {"upper_body": {"parts": ["body__hand", "body__sleeve"]}},
+                    "rig_groups": {"left_hand": {"parts": ["body__hand"]}}}
+            groups.write_text(json.dumps(data))
+            self.assertEqual(_resolve_rig_groups([hand, sleeve], path), {"edited": "left_hand"})
+            with self.assertRaisesRegex(RuntimeError, "missing assembled"):
+                _resolve_rig_groups([sleeve], path)
+            with self.assertRaisesRegex(RuntimeError, "ambiguous"):
+                _resolve_rig_groups([hand], path)
+            del data["rig_groups"]
+            groups.write_text(json.dumps(data))
+            self.assertEqual(_resolve_rig_groups([hand, sleeve], path), {})
+
+    def test_tiny_remote_island_blocks_label_but_local_detail_is_kept(self):
+        mesh = bpy.data.meshes.new("hand")
+        mesh.from_pydata([(i * 0.001, 0, 1) for i in range(20)] + [(0, 0, 0)],
+                         [(i, i + 1) for i in range(19)], [])
+        hand = bpy.data.objects.new("palm", mesh)
+        hand["acc_texture_group"] = "upper_body"
+        meshes = [self.obj, hand]
+        self.assertEqual(_resolve_rig_groups(meshes, "standalone.blend"), {})
+        hand["acc_rig_group"] = "left_hand"
+        with self.assertRaisesRegex(RuntimeError, "palm: vertices=1"):
+            _resolve_rig_groups(meshes, "standalone.blend")
+        mesh.vertices[20].co = (0.01, 0, 0.99)
+        self.assertEqual(_resolve_rig_groups(meshes, "standalone.blend"), {"palm": "left_hand"})
+        self.assertEqual(len(mesh.vertices), 21)
 
     def test_legacy_axis_change_and_nonuniform_scale(self):
         for v in self.obj.data.vertices:
@@ -82,8 +121,10 @@ class UpperBodyTests(unittest.TestCase):
         for i, v in enumerate(self.obj.data.vertices):
             v.co = (0.4 + i * 0.001, 0, 1)
         self.assertEqual(_classify_upper_body_mesh(self.obj, arm), ("hand", "left"))
+        self.assertEqual(_classify_upper_body_mesh(self.obj, arm, "left_sleeve"), ("sleeve", "left"))
         self.obj.matrix_world = Matrix.Translation((-0.12, 0, 0))
         self.assertEqual(_classify_upper_body_mesh(self.obj, arm), ("sleeve", "left"))
+        self.assertEqual(_classify_upper_body_mesh(self.obj, arm, "left_hand"), ("hand", "left"))
 
     def test_pruning_replaces_all_old_influences(self):
         bones = [SimpleNamespace(name=f"bone{i}") for i in range(7)]
