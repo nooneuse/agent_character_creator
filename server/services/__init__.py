@@ -6,7 +6,7 @@ import re
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, NamedTuple
+from typing import Any, Dict, NamedTuple, Optional
 
 from server.project_store import ProjectNotFoundError, ProjectStore, RevisionConflictError
 
@@ -39,7 +39,7 @@ class MissingAsset(FileNotFoundError):
 
 
 class BlenderStepError(RuntimeError):
-    def __init__(self, message: str, detail: str):
+    def __init__(self, message: str, detail: Optional[str] = None):
         super().__init__(message)
         self.detail = detail
 
