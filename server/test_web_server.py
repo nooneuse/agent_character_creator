@@ -1477,6 +1477,8 @@ class TestWebServerRelease(unittest.TestCase):
         for anchor in (
             "原上眼线网格和 UV", "微笑自然一点", "character_vrm_pre_eye_fix.blend",
             "character_vrm_pre_eyelid_fix.blend", "expressions_vrm.py", "eye-eyelid-polish.md",
+            "mouth-polish.md", "局部返工", "同版 VRM", "中性唇缘",
+            "关闭自动眨眼和循环口型", "`blink`", "`happy`", "0.30", "同机位",
             "work_character_vrm_ready", "export_avatar_preview", "--expected-revision",
         ):
             self.assertIn(anchor, b_eb["agent_instruction"])
