@@ -2,7 +2,7 @@
 
 # Local mouth polish
 
-Start with the [accepted pair and edit scope](../SKILL.md#1-choose-the-starting-version-and-scope). Capture neutral lips, the target expression and an accepted vowel from the front, side and slightly below. In a copy, isolate the outer lip rim, painted seam, inner walls and tongue to locate the source of the defect. Measure the actual corners, width and depth on this face.
+Start with the [accepted pair and edit scope](../SKILL.md#choose-the-starting-version). Select comparison views that reveal the defect. A side view shows lip projection and a low angle reveals the palate. In a copy, isolate the outer lip rim, painted seam, inner walls and tongue to locate the source of the defect. Measure the actual corners, width and depth on this face.
 
 ## Choose a repair
 
@@ -15,8 +15,8 @@ Start with the [accepted pair and edit scope](../SKILL.md#1-choose-the-starting-
 | A smile protrudes or reveals a pale strip from below | Inspect the profile and underside. Adjust only the offending lip segment and follow it with the adjacent cavity edge in the same key. Check the eyes in that shared key. |
 | The cavity shows stacked bands or a white palate | Check material assignment, baked shadow and exposed gaps separately. If the interior plates cannot cover the opening, try a continuous recessed lining. Keep it behind the lower rim throughout speech. Match the approved palette and protect the exterior skin. |
 
-## Verify the result
+## Example checks by affected motion
 
-1. With automatic playback off, inspect the closed poses and each of `aa / ih / ou / ee / oh` at half and full weight. Use Blender for samples unavailable on Studio sliders. Watch for a second seam, stretching at the corners, abrupt changes of depth and leaks below the lip.
-2. In the exported VRM, check the five-vowel loop and a mixed pose such as `happy ≈ 0.8` with `aa ≈ 0.4`. Confirm the expression remains recognizable, the opening stays continuous and the cavity remains inside the face.
-3. Compare neutral, unaffected vowels and eye poses against the accepted pair under the same lighting. For a lip-only edit, check the unchanged eye region even if the face shares one mesh. Finish the [export checks](../SKILL.md#verify-the-exported-candidate-after-every-pass).
+1. For a change to the lip rims, inspect closed poses and affected vowels at partial and full weight with automatic playback off. Use Blender for samples unavailable on Studio sliders. Watch for a second seam, stretching at the corners, abrupt changes of depth and leaks below the lip.
+2. For a speech interaction, check the exported vowel loop and a mixed pose such as `happy ≈ 0.8` with `aa ≈ 0.4`. Confirm the expression remains recognizable, the opening stays continuous and the cavity remains inside the face.
+3. Compare neutral, unaffected vowels and eye poses against the accepted pair under the same lighting. For a lip-only edit, check the unchanged eye region even if the face shares one mesh. Finish the [export checks](../SKILL.md#verify-the-exported-result).

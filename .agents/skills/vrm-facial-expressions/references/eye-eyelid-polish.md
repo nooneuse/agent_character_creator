@@ -2,7 +2,7 @@
 
 # Eye Sclera Leveling, Smooth Curtain Eyelids & Moving Crease Polish
 
-Reference guide for resolving the four recurring eye, eyelid, crease, and cheek-blush defects on AI-generated / Tripo 3D anime characters after (or right alongside) `blender/expressions_vrm.py` in Stage 6.
+Choose a section that matches the observed symptom. The example dimensions and views describe particular models. Adapt them to the current face. For an authored model, start with [local polish](../SKILL.md#choose-the-starting-version). Run any script on a working copy with separate outputs.
 
 ---
 
@@ -14,7 +14,7 @@ Inspect neutral from both 45° views with the same framing. In a diagnostic copy
 ### Diagnose and verify the automatic pass
 
 ```bash
-BLENDER --background --python blender/fix_eye_sclera.py -- \
+BLENDER --background --python-exit-code 1 --python blender/fix_eye_sclera.py -- \
   --blend projects/<id>/work/character_vrm_ready.blend \
   --inspect-only --out-report-json projects/<id>/work/qa_eye_depth_before.json \
   --out-qa-before projects/<id>/work/qa_eye_before.png
@@ -44,10 +44,10 @@ For a confirmed separate sclera, run on a copy of the clean input, omit `--inspe
 3. **Hidden shade-texture bleed**: Replacing `Mtoon1BaseColorTexture.Image` alone leaves `Mtoon1ShadeMultiplyTexture.Image` pointing to the uncleaned original `tripo_base_color_*` image, causing dark gray bleed in shadow areas.
 
 ### Solution & Architecture (`blender/fix_eyelid_curtain.py`)
-Run on the authored `character_vrm_ready.blend`. On a repeat pass, add `--restore-backup` to start from its matching pre-eyelid backup.
+Try a curtain on a copy if the existing lids cannot cover the eye cleanly. Use `--restore-backup` only after confirming the pre-eyelid backup belongs to this expression version.
 
 ```bash
-BLENDER --background \
+BLENDER --background --python-exit-code 1 \
   --python blender/fix_eyelid_curtain.py -- \
   --blend projects/<id>/work/character_vrm_ready.blend \
   --backup-blend projects/<id>/work/character_vrm_pre_eyelid_fix.blend \
@@ -155,15 +155,14 @@ For a local repair, work on a copy of the accepted Blend and save its paired VRM
 
 ---
 
-## 6. Mandatory 6-View QA & Live Web Studio Verification
+## 6. Example views for eyelid review
 
-Inspect `work/qa_eyelid_after.png` if generated for this pass. Follow the [Stage 6 sweep](../SKILL.md#verify-the-exported-candidate-after-every-pass) in Studio and check these details.
+Inspect `work/qa_eyelid_after.png` if generated for this pass. Pick relevant examples for the [Studio review](../SKILL.md#verify-the-exported-result).
 1. **`Basis` (`blink=0.00`, `正面特写`)**: Gentle symmetric open double-eyelid arch centered over the iris, zero faint ghost line above it, and silky smooth cheek blush directly under both eyes (zero sawtooth edge).
 2. **`Half-Blink` (`blink=0.50`, `正面特写`)**: Zero lingering crease left up high near the open socket; moving crease tracks smoothly `~2.5–3 mm` above the descending upper eyelash.
 3. **`Full-Blink` (`blink=1.00`, `正面特写` & `左 45°`)**: Smooth pure skin above, delicate moving crease hugging closed lashes, zero gray rim smear, zero eyeball poke-through or side gaps.
 4. **Happy**. Watch the opening narrow continuously from the edges. At full closure check the smile arc and both corners from the front and sides.
 5. **`Relaxed` (`relaxed=1.00`, `正面特写`)**: Smooth relaxed closed eyelid.
-6. Register `work_character_vrm_ready` and `export_avatar_preview`, and confirm `work/vrm_preview_check.json` reports intact expressions (`>= 13`), SpringBones, colliders, and MToon materials with zero browser console/HTTP errors.
 
 ---
 

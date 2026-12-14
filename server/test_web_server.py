@@ -1471,18 +1471,18 @@ class TestWebServerRelease(unittest.TestCase):
         # 6. Expressions Agent bundle & local build (creates pre_expressions backup!)
         st_eb, b_eb = self._request_json("/api/projects/demo/expressions/agent-bundle", {"notes": "微笑自然一点"})
         self.assertEqual(st_eb, 200)
-        self.assertIn("character_vrm_pre_expressions.blend", b_eb["agent_instruction"])
-        self.assertIn("Tex_head", b_eb["agent_instruction"])
-        self.assertIn("Gold visor", b_eb["agent_instruction"])
+        instruction = b_eb["agent_instruction"]
+        self.assertEqual(b_eb["revision"], rev)
         for anchor in (
-            "原上眼线网格和 UV", "微笑自然一点", "character_vrm_pre_eye_fix.blend",
-            "character_vrm_pre_eyelid_fix.blend", "expressions_vrm.py", "eye-eyelid-polish.md",
-            "mouth-polish.md", "局部返工", "同版 VRM", "中性唇缘",
-            "关闭自动眨眼和循环口型", "`blink`", "`happy`", "0.30", "同机位",
+            "projects/demo/work/character_vrm_ready.blend", "projects/demo/exports/avatar_preview.vrm",
+            ".agents/skills/vrm-facial-expressions/SKILL.md", "Gold visor", "微笑自然一点",
+            "首次制作", "局部返工", "同版 VRM", "跳过全量生成", "13 个预设绑定",
             "work_character_vrm_ready", "export_avatar_preview", "--expected-revision",
         ):
-            self.assertIn(anchor, b_eb["agent_instruction"])
-        self.assertNotIn("--migrate-legacy-eyeliner", b_eb["agent_instruction"])
+            self.assertIn(anchor, instruction)
+        # The brief is shared by first builds and local edits. Keep runnable recipes in the skill.
+        self.assertNotIn("--python", instruction)
+        self.assertNotIn("--migrate-legacy-eyeliner", instruction)
 
         def _fake_expr_build(cmd, **kwargs):
             Path(cmd[cmd.index("--blend") + 1]).write_bytes(b"BLENDER_EXPRESSIONS")
