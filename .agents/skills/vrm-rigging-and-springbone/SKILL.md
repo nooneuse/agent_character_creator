@@ -72,6 +72,7 @@ Build SpringBone chains dynamically from evaluated vertex clouds (`use_deform = 
   - Keep `CG_HeadTorso` (`head`, `neck`, `upperChest`, `spine`, `hips` spheres) and `CG_Legs` (`left/rightUpperLeg` & `LowerLeg` capsules) accurately aligned (`target_world == eval_world`).
 - **Binary GLB/VRM 1.0 Audit & Overlay Render**:
   - Parse `exports/avatar_preview.vrm` binary GLB JSON directly: confirm `VRMC_vrm.specVersion == "1.0"`, `52` humanoid bones, `VRMC_springBone` springs/colliders (`Skirt_*` `center_node == "hips"`), and all MToon materials preserved (`VRMC_materials_mtoon`).
+  - Compare the Stage 5 `work/vrm_preview_check.json` → `collider_groups` with the intended groups in `work/springs.json`. Follow each spring's group indices to the actual collider bones. A correct collider count can hide missing links. For custom rigs, check the groups intended for that character.
   - Visually inspect `stage5_qa/springbone_chains_4view.png` and register `work_character_vrm_ready` + `export_avatar_preview`.
 
 ## 4. Web Studio VRM 1.0 Physics & Pose Verification (`server/web_server.py` + `web/vrm_preview.js`)
