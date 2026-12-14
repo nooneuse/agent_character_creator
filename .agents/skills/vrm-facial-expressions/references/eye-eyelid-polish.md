@@ -2,7 +2,7 @@
 
 # Eye Sclera Leveling, Smooth Curtain Eyelids & Moving Crease Polish
 
-Reference guide for resolving the four recurring eye, eyelid, crease, and cheek-blush defects on AI-generated / Tripo 3D anime characters after (or right alongside) `blender/expressions_vrm.py` in Stage 6.
+Choose a section that matches the observed symptom. The example dimensions and views describe particular models. Adapt them to the current face. For an authored model, start with [local polish](../SKILL.md#choose-the-starting-version). Run any script on a working copy with separate outputs.
 
 ---
 
@@ -14,7 +14,7 @@ Inspect neutral from both 45° views with the same framing. In a diagnostic copy
 ### Diagnose and verify the automatic pass
 
 ```bash
-BLENDER --background --python blender/fix_eye_sclera.py -- \
+BLENDER --background --python-exit-code 1 --python blender/fix_eye_sclera.py -- \
   --blend projects/<id>/work/character_vrm_ready.blend \
   --inspect-only --out-report-json projects/<id>/work/qa_eye_depth_before.json \
   --out-qa-before projects/<id>/work/qa_eye_before.png
@@ -44,10 +44,10 @@ For a confirmed separate sclera, run on a copy of the clean input, omit `--inspe
 3. **Hidden shade-texture bleed**: Replacing `Mtoon1BaseColorTexture.Image` alone leaves `Mtoon1ShadeMultiplyTexture.Image` pointing to the uncleaned original `tripo_base_color_*` image, causing dark gray bleed in shadow areas.
 
 ### Solution & Architecture (`blender/fix_eyelid_curtain.py`)
-Run on the authored `character_vrm_ready.blend`. On a repeat pass, add `--restore-backup` to start from its matching pre-eyelid backup.
+Try a curtain on a copy if the existing lids cannot cover the eye cleanly. Use `--restore-backup` only after confirming the pre-eyelid backup belongs to this expression version.
 
 ```bash
-BLENDER --background \
+BLENDER --background --python-exit-code 1 \
   --python blender/fix_eyelid_curtain.py -- \
   --blend projects/<id>/work/character_vrm_ready.blend \
   --backup-blend projects/<id>/work/character_vrm_pre_eyelid_fix.blend \
@@ -75,7 +75,7 @@ Key engineering invariants inside `fix_eyelid_curtain.py`:
 
 ## 3. Static Crease Erasure & Cheek-Blush / Eyebrow Red-Line Protection
 
-When using continuous moving double-eyelid creases (`moving_crease`), the old static crease painted onto `skin_obj`'s UV texture must be softly erased so no ghost crease remains frozen up high during half-blink (`blink = 0.50`).
+The `moving_crease` pass softens a band of face texture. Before using it, [isolate the defect](#isolate-the-defect-before-editing) and compare the original open eye. If the band includes intentional makeup, protect those texels or use a targeted repair.
 
 ### Pitfall Avoided: Lower-Lid / Cheek Blush Sawtooth Cutoff
 - Checking only eye bounding-box `z_min` catches ~120 lower-eyelid / upper-cheek triangles, painting flat forehead skin across the upper cheek blush and carving an abrupt sawtooth line right beneath both eyes!
@@ -84,7 +84,7 @@ When using continuous moving double-eyelid creases (`moving_crease`), the old st
 1. **Strict Polygon Lower Bound**: After assigning `side_idx` (`left` / `right`), skip any polygon with `poly_z_max < z_upper(poly_x) - 0.0035` (`3.5 mm` below the eye's actual upper rim curve at that X).
 2. **Per-Pixel Lower Smooth Gate (`wz_lo`)**:
    - Compute `z_above = wz_px - z_upper(wx_px)`.
-   - Fade out downward via `tz_lo = clip((z_above + 0.0030) / 0.0020, 0, 1)` -> `wz = wz * wz_lo`. Zero cheek-blush or lower-lid pixels are ever touched.
+   - Fade out downward via `tz_lo = clip((z_above + 0.0030) / 0.0020, 0, 1)` -> `wz = wz * wz_lo`. Verify the actual edited pixels against the original blush and lower lashes.
 3. **Upper Eyebrow Guard**: Fade out upward across `z_above ∈ [7.2 mm, 10.2 mm]` and hard-clamp `wz = 0` at `wz_px >= z_brow_min - 4.5 mm`.
 4. **Column-Wise Forehead Tone Preservation**: Sample clean skin RGB per X column right above `z_upper(x) + 9.5 mm` and horizontally smooth before blending over UV triangle pixel boxes (with `+2 px` seam padding).
 
@@ -113,6 +113,14 @@ When using continuous moving double-eyelid creases (`moving_crease`), the old st
 ---
 
 ## 5. Eyelid Troubleshooting
+
+### Isolate the defect before editing
+
+Reproduce the first bad frame in a diagnostic copy. Lock the camera, lighting and expression weight. Hide the lid patch, crease, lashes and eye surfaces one at a time. Compare the same view with a uniform material. Choose the smallest repair supported by the result.
+
+- **Skin crosses the iris partway through a smile.** If neutral and ordinary blink are clean, compare `happy` around 0.30–0.65 with `blink` at a similar opening. Inspect a section through the evaluated iris, sclera, socket and lids. When the eye retreats behind socket skin too early, tune the affected key so the iris and white contract toward the smile rim while retaining depth through the transition. Recheck full coverage. Leave the accepted neutral seam alone.
+- **A dark edge near the nose survives hiding the lid and crease.** If uniform shading removes it, inspect the corresponding face UVs for baked shadow. Sample the adjacent skin in the affected pose, preserve the natural socket gradient and retouch only the confirmed area. Compare base and shade under identical lighting on both sides. For a geometric ridge, use [the contact checks](#hard-edge-where-the-eyelid-meets-the-face).
+- **A painted lower lash looks right open but leaves a ghost when closed.** Compare both neutral obliques before erasing anything. A single stroke can span independent geometry and painted skin. Preserve useful detail. If the skin cannot carry it under the lid, try isolating just that stroke on a small local layer that follows the face. Remove the duplicate only where needed. Bind the layer to blink, the corresponding wink, relaxed and happy as applicable. Check the exported transition for doubling, flicker, traces at closure and missing strokes when reopened.
 
 ### Continuous upper eyeliner through the blink
 
@@ -147,15 +155,14 @@ For a local repair, work on a copy of the accepted Blend and save its paired VRM
 
 ---
 
-## 6. Mandatory 6-View QA & Live Web Studio Verification
+## 6. Example views for eyelid review
 
-Inspect all 6 panels in `work/qa_eyelid_after.png` AND verify live in Web Studio (`http://127.0.0.1:8790/?project=<id>&tab=expressions`):
+Inspect `work/qa_eyelid_after.png` if generated for this pass. Pick relevant examples for the [Studio review](../SKILL.md#verify-the-exported-result).
 1. **`Basis` (`blink=0.00`, `正面特写`)**: Gentle symmetric open double-eyelid arch centered over the iris, zero faint ghost line above it, and silky smooth cheek blush directly under both eyes (zero sawtooth edge).
 2. **`Half-Blink` (`blink=0.50`, `正面特写`)**: Zero lingering crease left up high near the open socket; moving crease tracks smoothly `~2.5–3 mm` above the descending upper eyelash.
 3. **`Full-Blink` (`blink=1.00`, `正面特写` & `左 45°`)**: Smooth pure skin above, delicate moving crease hugging closed lashes, zero gray rim smear, zero eyeball poke-through or side gaps.
-4. **`Happy` (`happy=1.00`, `正面特写`)**: Clean unbroken `^ ^` smiling lash line, upward-curving moving crease, zero inner-corner dots.
+4. **Happy**. Watch the opening narrow continuously from the edges. At full closure check the smile arc and both corners from the front and sides.
 5. **`Relaxed` (`relaxed=1.00`, `正面特写`)**: Smooth relaxed closed eyelid.
-6. Register `work_character_vrm_ready` and `export_avatar_preview`, and confirm `work/vrm_preview_check.json` reports intact expressions (`>= 13`), SpringBones, colliders, and MToon materials with zero browser console/HTTP errors.
 
 ---
 
