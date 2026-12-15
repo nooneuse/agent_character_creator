@@ -31,7 +31,11 @@ Consult only the references relevant to the task.
 
 For a first build or requested gaze work, choose VRM 1.0 LookAt based on the actual eye surfaces. Use mapped left and right eye bones or bind the four directional presets (`lookLeft`, `lookRight`, `lookUp`, `lookDown`) with suitable range maps. Preserve existing gaze during unrelated polish. Keep gaze separate from the 13 base presets.
 
-Inspect the exported `gaze` report when available. It checks references, not visible motion. In Studio Tab 6 test the center, extremes and diagonals, then return to center. Arrows follow the front view, so the character's left points to screen right. Check iris and highlight contact with the lids during partial blinks and smiles from the front and oblique angles. Report missing directions or unsupported models.
+Use the exported `gaze` report to check references. Verify visible motion in Studio Tab 6. Arrows follow the front view, so the character's left points to screen right.
+
+- Start centered, test all four cardinal limits and all four corners with both axes at their limits, then return to center. Verify the eyes move together in the intended direction and return to the original pose.
+- Check the corners with fully open eyes and expressions that change the lid opening, including a partial blink or smile. Inspect both eyes from the front and oblique angles. The lids should hide the covered portions of the iris and highlights. Watch for details poking through the lids or disappearing behind the sclera while the eye is open.
+- Report missing directions, unsupported controls and unverified combinations. For visible defects, record the direction, expression and viewing angle.
 
 ## Verify the exported result
 
