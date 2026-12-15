@@ -1110,6 +1110,42 @@
 
           <button id="vrmResetExprBtn" class="ghost-btn" style="width: 100%; margin-top: 8px;">重置全部表情</button>
         </div>
+        <div class="card" id="gazePanel">
+          <div class="sub-box-head">
+            <div class="card-title">③ 视线试演</div>
+            <span role="status">等待加载模型</span>
+          </div>
+          <fieldset hidden disabled aria-label="视线试演">
+            <div class="gaze-controls">
+              <div class="gaze-pad" role="group" aria-label="按正面画面方向选择视线">
+                <button type="button" data-gaze="-100,100" aria-label="角色右上">↖</button>
+                <button type="button" data-gaze="0,100" aria-label="向上">↑</button>
+                <button type="button" data-gaze="100,100" aria-label="角色左上">↗</button>
+                <button type="button" data-gaze="-100,0" aria-label="角色右看">←</button>
+                <button type="button" data-gaze="0,0" aria-label="恢复正视">◎</button>
+                <button type="button" data-gaze="100,0" aria-label="角色左看">→</button>
+                <button type="button" data-gaze="-100,-100" aria-label="角色右下">↙</button>
+                <button type="button" data-gaze="0,-100" aria-label="向下">↓</button>
+                <button type="button" data-gaze="100,-100" aria-label="角色左下">↘</button>
+              </div>
+              <div class="gaze-axes">
+                <label class="expr-slider-item">
+                  <span class="expr-slider-head">水平 <output>居中</output></span>
+                  <input type="range" min="-100" max="100" value="0" aria-label="水平视线" />
+                </label>
+                <label class="expr-slider-item">
+                  <span class="expr-slider-head">垂直 <output>居中</output></span>
+                  <input type="range" min="-100" max="100" value="0" aria-label="垂直视线" />
+                </label>
+              </div>
+            </div>
+            <div class="inline-controls-row">
+              <button type="button" data-gaze-mode="scan">自动环视</button>
+              <button type="button" data-gaze-mode="pointer">跟随鼠标</button>
+              <button type="button" data-gaze="0,0">恢复正视</button>
+            </div>
+          </fieldset>
+        </div>
       </div>
 
       <div id="vrmReleasePanel" class="vrm-stage-panel hidden">

@@ -1477,6 +1477,7 @@ class TestWebServerRelease(unittest.TestCase):
             "projects/demo/work/character_vrm_ready.blend", "projects/demo/exports/avatar_preview.vrm",
             ".agents/skills/vrm-facial-expressions/SKILL.md", "Gold visor", "微笑自然一点",
             "首次制作", "局部返工", "同版 VRM", "跳过全量生成", "13 个预设绑定",
+            "四个对角极限", "完全睁眼", "半眨眼", "虹膜", "眼睑", "眼白", "回正",
             "work_character_vrm_ready", "export_avatar_preview", "--expected-revision",
         ):
             self.assertIn(anchor, instruction)

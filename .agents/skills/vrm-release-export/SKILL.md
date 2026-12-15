@@ -35,7 +35,7 @@ Both the CLI (`python3 -m server.cli export-release`) and Web Studio endpoint (`
    - Calls `bpy.ops.file.pack_all()` so `exports/avatar.blend` is self-contained when distributed.
    - Saves `exports/avatar.blend` and exports `exports/avatar.vrm` from the exact same scene state (`export_scene.vrm`).
 3. **Binary GLB audit & ZIP packaging (`exports/release_check.json`, `release_manifest.json`, `exports/bundle.zip`)**:
-   - Inspects `exports/avatar.vrm` directly: verifies `VRMC_vrm` (`specVersion == "1.0"`, `meta`, `thumbnailImage != null`, `52` humanoid bones, `13` bound expressions), `VRMC_springBone` (springs & colliders preserved), and `VRMC_materials_mtoon`.
+   - Inspects `exports/avatar.vrm` directly: verifies `VRMC_vrm` (`specVersion == "1.0"`, `meta`, `thumbnailImage != null`, the approved humanoid mapping, 13 base expressions and separate `gaze` status), `VRMC_springBone` (springs & colliders preserved), and `VRMC_materials_mtoon`.
    - Computes exact byte sizes & SHA-256 checksums for `avatar.vrm`, `avatar.blend`, `thumbnail.png`, and `bundle.zip`, bundling them with `release_check.json`, `release_manifest.json`, and `README.txt`.
 
 ## 3. Running Formal Export & Auditing Outputs
@@ -52,5 +52,5 @@ Or fill the **「正式 VRM 1.0 发布与打包导出」** form directly in Web 
 ## 4. Verification Checklist
 
 1. **Visual check (`exports/thumbnail.png`)**: Clean square framing, neutral lighting, gentle expression, no clipping.
-2. **Binary & ZIP integrity**: Read `exports/release_check.json` and `exports/release_manifest.json`, plus verify `python3 -m zipfile -t exports/bundle.zip` passes cleanly.
-3. **Live Web Studio reload**: Reload `?project=<id>&tab=vrm` and verify `#vrmMetaSummary` displays the formal model name (without `(Preview)`), `52` humanoid bones, `13` expressions, `20` springs, `9` colliders, and working download links (`avatar.vrm`, `avatar.blend`, `bundle.zip`).
+2. **Binary & ZIP integrity**: Compare `base_expression_count` and `gaze` with the approved version. Gaze is optional. Test supported directions on the release model. Read `exports/release_check.json` and `exports/release_manifest.json`, plus verify `python3 -m zipfile -t exports/bundle.zip` passes cleanly.
+3. **Live Web Studio reload**: Reload `?project=<id>&tab=vrm` and verify `#vrmMetaSummary` displays the formal model name (without `(Preview)`), the expected bone, expression, spring and collider counts for this character, and working download links (`avatar.vrm`, `avatar.blend`, `bundle.zip`).

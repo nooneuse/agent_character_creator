@@ -30,6 +30,12 @@ from collections import Counter, defaultdict
 from mathutils import Matrix, Vector
 import bpy
 
+if __package__:
+    from .vrm_gaze import inspect_gaze
+else:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from vrm_gaze import inspect_gaze
+
 
 SPRING_PRESETS = {
     "swing_hair": {
@@ -1025,6 +1031,7 @@ def _inspect_vrm_binary(vrm_path: str, spring_data: dict) -> dict:
         "meta_name": vrm_ext.get("meta", {}).get("name"),
         "meta_authors": vrm_ext.get("meta", {}).get("authors"),
         "humanoid_bone_count": len(human_bones),
+        "gaze": inspect_gaze(gltf),
         "mesh_count": len(gltf.get("meshes", [])),
         "material_count": len(gltf.get("materials", [])),
         "mtoon_material_count": mtoon_mats,
