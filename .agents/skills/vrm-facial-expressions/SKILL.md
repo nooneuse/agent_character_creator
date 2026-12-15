@@ -19,7 +19,7 @@ Back up the current scene, matching preview and any textures, reports or QA imag
 
 ## Choose a method
 
-Inspect the actual face at its current scale. Check which surfaces carry the visible eyes, lips and makeup. Features may share one mesh or span several objects. Choose tools that suit the geometry, including project-specific Blender scripts when useful. If a measurement misses the intended surface, treat it as inconclusive and check that surface directly.
+Inspect the actual face at its current scale. Check which surfaces carry the visible eyes, lips and makeup. Features may share one mesh or span several objects. Choose tools that suit the geometry, including project-specific Blender scripts when useful. For a read-only [face and mouth check](references/expression-generator.md#inspect-a-copy), use the existing eye inspector before or after authoring. If a measurement misses the intended surface, check that surface directly.
 
 Consult only the references relevant to the task.
 

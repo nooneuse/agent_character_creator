@@ -189,10 +189,19 @@ export function createVrmPipelineController({
     }
     if (exprStatusPills) {
       const exprCnt = s.vrm_check?.bound_expression_count ?? 0;
+      const mouth = s.vrm_check?.mouth_aa;
+      let mouthLabel = "";
+      if (mouth?.status === "sampled" && Number.isInteger(mouth.sampled_faces) && mouth.sampled_faces > 0
+          && Number.isInteger(mouth.stretched_faces)) {
+        mouthLabel = `aa 采样 ${mouth.sampled_faces} 面 · 疑似拉伸 ${mouth.stretched_faces} 面`;
+      } else if (mouth) {
+        mouthLabel = "aa 唇缘覆盖未确认，请复核";
+      }
       exprStatusPills.innerHTML = [
         `<span class="mat-pill${s.vrm_ready_blend_exists ? " ok" : ""}">已绑骨VRM</span>`,
         `<span class="mat-pill${s.pre_expressions_backup_exists ? " ok" : ""}">表情前备份</span>`,
         `<span class="mat-pill${exprCnt >= 13 ? " ok" : ""}">表情 ${exprCnt}/13</span>`,
+        mouthLabel ? `<span class="mat-pill">${mouthLabel}</span>` : "",
       ].join("");
     }
   }

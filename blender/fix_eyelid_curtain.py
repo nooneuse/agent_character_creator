@@ -35,6 +35,7 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
 from qa_render import render_qa_frames
+from face_geometry import audit_mouth, face_mesh, head_meshes
 from expressions_vrm import (  # noqa: E402
     CLOSED_EYELINER_THICKNESS,
     EXPRESSION_PRESETS,
@@ -83,27 +84,11 @@ def _find_armature() -> bpy.types.Object:
 
 
 def _find_head_skin_mesh() -> bpy.types.Object:
-    exact = bpy.data.objects.get("head__tripo_part_18")
-    if exact is not None and exact.type == "MESH" and exact.data.shape_keys:
-        return exact
-
-    cands: List[Tuple[int, bpy.types.Object]] = []
-    for obj in bpy.data.objects:
-        if obj.type != "MESH" or not obj.data.shape_keys:
-            continue
-        in_head = any(c.name == "Tex_head" for c in obj.users_collection) or obj.get("acc_texture_group") == "head"
-        if not in_head:
-            continue
-        sk_names = {k.name for k in obj.data.shape_keys.key_blocks}
-        if not {"blink", "blinkLeft", "blinkRight"}.issubset(sk_names):
-            continue
-        xs = [(obj.matrix_world @ v.co).x for v in obj.data.vertices]
-        if xs and min(xs) < -0.02 and max(xs) > 0.02:
-            cands.append((len(obj.data.vertices), obj))
-    if not cands:
-        raise RuntimeError("Could not locate face skin mesh with blink/blinkLeft/blinkRight shape keys")
-    cands.sort(key=lambda item: -item[0])
-    return cands[0][1]
+    skin = face_mesh(head_meshes())
+    required = {"blink", "blinkLeft", "blinkRight"}
+    if skin is None or not skin.data.shape_keys or not required.issubset(skin.data.shape_keys.key_blocks.keys()):
+        raise RuntimeError("Could not locate a unique face skin mesh with blink/blinkLeft/blinkRight shape keys")
+    return skin
 
 
 def _remove_eye_addons(arm: bpy.types.Object, target_names: tuple[str, ...]) -> None:
@@ -1867,6 +1852,7 @@ def main() -> None:
         print(f"Exported VRM 1.0 -> {vrm_abs} (result={res})")
         if args.out_vrm_check_json:
             vrm_check = _inspect_vrm_binary(vrm_abs)
+            vrm_check["mouth_aa"] = audit_mouth(skin_obj)
             chk_abs = os.path.abspath(args.out_vrm_check_json)
             os.makedirs(os.path.dirname(chk_abs), exist_ok=True)
             with open(chk_abs, "w", encoding="utf-8") as f:
