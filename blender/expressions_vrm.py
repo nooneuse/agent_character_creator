@@ -31,10 +31,12 @@ import bpy
 
 if __package__:
     from .qa_render import render_qa_frames
+    from .vrm_gaze import bind_count, inspect_gaze
     from .face_geometry import audit_mouth, face_mesh, head_meshes
 else:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from qa_render import render_qa_frames
+    from vrm_gaze import bind_count, inspect_gaze
     from face_geometry import audit_mouth, face_mesh, head_meshes
 
 
@@ -897,7 +899,7 @@ def _inspect_vrm_binary(vrm_path: str) -> dict:
     expr_preset = vrm_ext.get("expressions", {}).get("preset", {})
     expr_summary = {
         k: {
-            "bind_count": len(v.get("morphTargetBinds", [])),
+            "bind_count": bind_count(gltf, v),
             "override_blink": v.get("overrideBlink", "none"),
         }
         for k, v in expr_preset.items()
@@ -949,6 +951,10 @@ def _inspect_vrm_binary(vrm_path: str) -> dict:
         "humanoid_bone_count": len(human_bones),
         "expression_count": len(expr_summary),
         "bound_expression_count": sum(info["bind_count"] > 0 for info in expr_summary.values()),
+        "base_expression_count": sum(
+            expr_summary.get(key, {}).get("bind_count", 0) > 0 for key, _, _ in EXPRESSION_PRESETS
+        ),
+        "gaze": inspect_gaze(gltf),
         "expressions": expr_summary,
         "mesh_count": len(gltf.get("meshes", [])),
         "material_count": len(gltf.get("materials", [])),

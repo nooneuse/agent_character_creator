@@ -65,3 +65,13 @@ test("Stage 6 distinguishes unverified mouth coverage from sampled zero stretch"
     assert.ok(html.includes(`aa 采样 42 面 · 疑似拉伸 ${count} 面`));
   }
 });
+
+test("directional bindings cannot fill a missing base expression", () => {
+  const pills = {};
+  globalThis.document = { getElementById: (id) => id === "exprStatusPills" ? pills : null };
+  const controller = createVrmPipelineController({});
+  const vrm_check = { bound_expression_count: 16, base_expression_count: 12 };
+  controller.loadProjectData({ project: { id: "demo" }, stage56_vrm: { vrm_check } });
+  assert.match(pills.innerHTML, /表情 12\/13/);
+  assert.doesNotMatch(pills.innerHTML, /16\/13/);
+});

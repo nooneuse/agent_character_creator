@@ -27,6 +27,12 @@ Consult only the references relevant to the task.
 - [Eye and eyelid troubleshooting](references/eye-eyelid-polish.md) for iris depth, lash contact, crease artifacts and legacy eyeliner.
 - [Mouth troubleshooting](references/mouth-polish.md) for lip seams, stretching, vowel contours and oral cavity shading.
 
+## Gaze
+
+For a first build or requested gaze work, choose VRM 1.0 LookAt based on the actual eye surfaces. Use mapped left and right eye bones or bind the four directional presets (`lookLeft`, `lookRight`, `lookUp`, `lookDown`) with suitable range maps. Preserve existing gaze during unrelated polish. Keep gaze separate from the 13 base presets.
+
+Inspect the exported `gaze` report when available. It checks references, not visible motion. In Studio Tab 6 test the center, extremes and diagonals, then return to center. Arrows follow the front view, so the character's left points to screen right. Check iris and highlight contact with the lids during partial blinks and smiles from the front and oblique angles. Report missing directions or unsupported models.
+
 ## Verify the exported result
 
 Keep `work/vrm_preview_check.json` and the expression sheet at `work/expressions_13_grid.png` in sync with the exported preview, including for custom scripts. Refresh Studio Tab 6 and confirm it loaded the candidate VRM. Choose angles and intermediate weights that reveal the affected motion. Isolate expressions as needed, then check relevant combinations. Restore any playback settings you changed.

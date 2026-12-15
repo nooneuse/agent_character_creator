@@ -19,7 +19,10 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from blender.expressions_vrm import audit_vrm_gltf_uv_normals, sanitize_vrm_materials_and_uvs  # noqa: E402
+from blender.expressions_vrm import (  # noqa: E402
+    EXPRESSION_PRESETS, audit_vrm_gltf_uv_normals, sanitize_vrm_materials_and_uvs,
+)
+from blender.vrm_gaze import bind_count, inspect_gaze  # noqa: E402
 
 
 VALID_AVATAR_PERMS = {"onlyAuthor", "onlySeparatelyLicensedPerson", "everyone"}
@@ -246,7 +249,7 @@ def _inspect_release_vrm(vrm_path: str) -> dict:
     meta = vrm_ext.get("meta", {})
     expr_preset = vrm_ext.get("expressions", {}).get("preset", {})
     bound_exprs = sorted(
-        k for k, v in expr_preset.items() if len(v.get("morphTargetBinds", [])) > 0
+        k for k, v in expr_preset.items() if bind_count(gltf, v)
     )
     mtoon_count = sum(
         1 for m in gltf.get("materials", [])
@@ -265,6 +268,8 @@ def _inspect_release_vrm(vrm_path: str) -> dict:
         "expression_preset_count": len(expr_preset),
         "bound_expression_count": len(bound_exprs),
         "bound_expressions": bound_exprs,
+        "base_expression_count": sum(key in bound_exprs for key, _, _ in EXPRESSION_PRESETS),
+        "gaze": inspect_gaze(gltf),
         "mesh_count": len(gltf.get("meshes", [])),
         "material_count": len(gltf.get("materials", [])),
         "mtoon_material_count": mtoon_count,

@@ -516,6 +516,26 @@ body {
   flex: 1;
 }
 
+#gazePanel [role="status"] { font-size: 11.5px; color: var(--muted); }
+#gazePanel fieldset { margin: 8px 0 0; padding: 0; min-width: 0; border: 0; }
+.gaze-controls { display: grid; grid-template-columns: auto 1fr; gap: 16px; }
+.gaze-pad { display: grid; grid-template-columns: repeat(3, 32px); gap: 4px; }
+.gaze-axes { display: grid; align-items: center; min-width: 0; }
+.gaze-axes output { color: var(--accent-hover); font-variant-numeric: tabular-nums; }
+#gazePanel button {
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-height: 30px;
+  font-size: 12px;
+  cursor: pointer;
+}
+#gazePanel .gaze-pad button { font-size: 17px; }
+#gazePanel button:disabled { opacity: .35; cursor: default; }
+#gazePanel button:enabled:hover { border-color: var(--accent); }
+#gazePanel button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-hover); border-color: var(--accent); }
+
 .expr-toggles {
   display: flex;
   flex-direction: column;

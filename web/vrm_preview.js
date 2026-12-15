@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createGazePanel } from "./gaze.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -117,6 +118,7 @@ export function createVrmPreviewController(els) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
   container.appendChild(renderer.domElement);
+  const gaze = createGazePanel(document.getElementById("gazePanel"), renderer.domElement);
 
   try {
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -443,6 +445,7 @@ export function createVrmPreviewController(els) {
   }
 
   function disposeCurrentVrm() {
+    gaze.load(null);
     stopExternalVrma();
     if (currentVrm) {
       vrmRoot.remove(currentVrm.scene);
@@ -609,6 +612,7 @@ export function createVrmPreviewController(els) {
 
       disposeCurrentVrm();
       currentVrm = vrm;
+      gaze.load(vrm, gltf.parser.json.extensions?.VRMC_vrm?.lookAt);
       currentVrmUrl = vrmUrl;
       vrmRoot.add(vrm.scene);
 
@@ -732,6 +736,7 @@ export function createVrmPreviewController(els) {
       }
       stopExternalVrma();
       resetAllHumanoidBones();
+      gaze.reset();
       const clip = createVRMAnimationClip(vrmAnim, currentVrm);
       vrmaMixer = new THREE.AnimationMixer(currentVrm.scene);
       vrmaAction = vrmaMixer.clipAction(clip);
@@ -890,6 +895,7 @@ export function createVrmPreviewController(els) {
   });
 
   resetExprBtn?.addEventListener("click", () => {
+    gaze.reset();
     activeExprPreset = "neutral";
     clearManualExpressions();
     if (autoTalkToggle) {
@@ -1034,10 +1040,12 @@ export function createVrmPreviewController(els) {
         applyProceduralMotion(animTime);
       }
       applyExpressions(dt);
+      if (viewMode === "expressions") gaze.update(dt);
       if (physicsEnabled) {
         currentVrm.update(dt);
       } else {
         currentVrm.humanoid?.update();
+        currentVrm.lookAt?.update(dt);
         currentVrm.expressionManager?.update();
         currentVrm.nodeConstraintManager?.update();
         currentVrm.springBoneManager?.reset();
@@ -1053,6 +1061,7 @@ export function createVrmPreviewController(els) {
   }
 
   function setMode(nextMode) {
+    if (nextMode !== "expressions") gaze.reset();
     viewMode = nextMode === "expressions" || nextMode === "vrm" ? nextMode : "rig";
     rigPanel?.classList.toggle("hidden", viewMode !== "rig");
     exprPanel?.classList.toggle("hidden", viewMode !== "expressions");
@@ -1075,6 +1084,7 @@ export function createVrmPreviewController(els) {
   }
 
   function setActive(nextActive) {
+    if (!nextActive) gaze.reset();
     active = Boolean(nextActive);
     if (active) {
       resize();
