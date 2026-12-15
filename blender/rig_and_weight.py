@@ -1080,7 +1080,7 @@ def _audit_fingertips(counts, bone_names, group_counts):
         )
 
 
-def _resolve_rig_groups(meshes, character_blend, *, inspection_issues=None):
+def _resolve_rig_groups(meshes, character_blend, *, inspection_issues=None, coverage=None):
     """Prefer the current project mapping over a standalone Blend's embedded snapshot."""
     upper = [o for o in meshes if o.get("acc_texture_group") == "upper_body"]
     work = Path(character_blend).resolve().parent
@@ -1089,19 +1089,33 @@ def _resolve_rig_groups(meshes, character_blend, *, inspection_issues=None):
         groups = json.loads(path.read_text(encoding="utf-8"))
         parts = (groups.get("texture_groups", {}).get("upper_body") or {}).get("parts", [])
         by_part = rig_roles_by_part(groups.get("rig_groups", {}), parts)
-        assignments = {}
-        matched = set()
+        candidates = {}
         for obj in upper:
             source, original = obj.get("acc_source"), obj.get("acc_orig_name")
             key = f"{source}__{original}" if source and original else obj.name
-            if key not in by_part:
-                continue
-            if key in matched or obj.get("acc_rig_unresolved") or (len(upper) == 1 and len(parts) > 1):
-                raise RuntimeError(f"rig_groups: ambiguous upper_body part {key}. Check Stage 3/4 assembly.")
-            assignments[obj.name] = by_part[key]
-            matched.add(key)
-        if missing := by_part.keys() - matched:
-            raise RuntimeError(f"rig_groups: missing assembled parts {sorted(missing)}. Check Stage 3/4 assembly.")
+            if key in by_part:
+                candidates.setdefault(key, []).append(obj)
+
+        # Count original annotated parts, never the number of output objects.
+        matched = {}
+        ambiguous = []
+        for key, objects in candidates.items():
+            if (len(objects) != 1 or objects[0].get("acc_rig_unresolved")
+                    or (len(upper) == 1 and len(parts) > 1)):
+                ambiguous.append(key)
+            else:
+                matched[key] = objects[0].name
+        missing = sorted(by_part.keys() - candidates.keys())
+        ambiguous.sort()
+        if coverage is not None:
+            coverage.update(requested=len(by_part), matched=len(matched), mesh_by_part=matched,
+                            missing=missing, ambiguous=ambiguous)
+        if inspection_issues is None and (missing or ambiguous):
+            raise RuntimeError(
+                f"rig_groups: matched {len(matched)}/{len(by_part)}, missing assembled parts {missing}, "
+                f"ambiguous upper_body parts {ambiguous}. Check Stage 3/4 assembly."
+            )
+        assignments = {mesh: by_part[key] for key, mesh in matched.items()}
     else:
         assignments = {o.name: o["acc_rig_group"] for o in upper if o.get("acc_rig_group")}
 
@@ -1143,13 +1157,15 @@ def _load_rig_inputs(args):
 def cmd_inspect(args: argparse.Namespace) -> None:
     raw, _, meshes = _load_rig_inputs(args)
     issues = []
-    groups = _resolve_rig_groups(meshes, args.character_blend, inspection_issues=issues)
-    inspect_rig(args, meshes, groups, issues, raw, VRM1_PARENTS, FINGERTIPS, _bbox_of(meshes))
+    coverage = {}
+    groups = _resolve_rig_groups(meshes, args.character_blend, inspection_issues=issues, coverage=coverage)
+    inspect_rig(args, meshes, groups, issues, raw, VRM1_PARENTS, FINGERTIPS, _bbox_of(meshes), coverage)
 
 
 def cmd_transfer(args: argparse.Namespace) -> None:
     raw, unnorm_info, char_meshes = _load_rig_inputs(args)
-    rig_groups = _resolve_rig_groups(char_meshes, args.character_blend)
+    coverage = {}
+    rig_groups = _resolve_rig_groups(char_meshes, args.character_blend, coverage=coverage)
     bones_geom, _, correction = corrected_bones(args, char_meshes, raw, VRM1_PARENTS)
     avatar_arm = _build_vrm1_armature(bones_geom)
     donor_body = _append_and_fit_donor(args.donor_blend, avatar_arm)
@@ -1165,6 +1181,7 @@ def cmd_transfer(args: argparse.Namespace) -> None:
         "finger_verts": 0,
         "shield_fixed": 0,
         "rig_groups_by_mesh": rig_groups,
+        "rig_group_coverage": coverage or None,
         "hand_meshes": [],
         "sleeve_meshes": [],
         "waist_chain_meshes": [],

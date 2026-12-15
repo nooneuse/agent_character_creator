@@ -81,7 +81,11 @@ def _extract_classified_metadata(classified_blend: str) -> Dict[str, Any]:
                 }
             )
             if grp == "upper_body" and len(objs) > 1:
-                parts[-1]["face_centers"] = [o.matrix_world @ f.center for f in o.data.polygons]
+                # Match the same triangles GLB exports, without changing the source polygons.
+                points = [o.matrix_world @ v.co for v in o.data.vertices]
+                triangles = [tuple(points[i] for i in t.vertices) for t in o.data.loop_triangles]
+                parts[-1]["face_centers"] = [(a + b + c) / 3 for a, b, c in triangles]
+                parts[-1]["face_triangles"] = triangles
         meta[grp] = {"bbox_min": bmin, "bbox_max": bmax, "parts": parts}
     return meta
 

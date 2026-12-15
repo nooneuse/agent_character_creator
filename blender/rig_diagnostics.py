@@ -146,7 +146,7 @@ def diagnose(bones, parents, fingertips, hands, height):
     return records
 
 
-def inspect_rig(args, meshes, groups, issues, raw, parents, fingertips, bounds):
+def inspect_rig(args, meshes, groups, issues, raw, parents, fingertips, bounds, coverage):
     current, identity, correction = corrected_bones(args, meshes, raw, parents, inspect=True)
     hands = {
         side: [obj.matrix_world @ v.co for obj in meshes if groups.get(obj.name) == side + "_hand"
@@ -158,6 +158,7 @@ def inspect_rig(args, meshes, groups, issues, raw, parents, fingertips, bounds):
     height = bounds[1].z - bounds[0].z
     report = {
         **identity, "correction": correction, "height_m": height, "rig_groups": groups,
+        "rig_group_coverage": coverage or None,
         "hand_vertices": {side: len(points) for side, points in hands.items()}, "mesh_issues": issues,
         "raw": diagnose(raw, parents, fingertips, hands, height),
     }

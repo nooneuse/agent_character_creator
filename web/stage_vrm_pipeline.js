@@ -117,8 +117,15 @@ export function createVrmPipelineController({
     if (stage56.preview_vrm_exists && used?.edits_sha256 !== info.correction.edits_sha256) {
       messages.push("当前预览与校正配置不同，需重新装配");
     }
+    const coverage = info.rig_group_coverage;
+    if (coverage?.requested) {
+      messages.push(`阶段 3 上身标注匹配 ${coverage.matched}/${coverage.requested}`);
+      if (coverage.matched !== coverage.requested) {
+        messages.push(`缺失 ${coverage.missing.length} 件，归属不明 ${coverage.ambiguous.length} 件，请查看诊断 JSON 并在传权重前修正`);
+      }
+    }
     if (info.mesh_issues.length) messages.push(`有 ${info.mesh_issues.length} 处远离主体的碎片，需单独检查`);
-    if (!info.hand_vertices.left || !info.hand_vertices.right) messages.push("未标注的手部跳过网格距离检查");
+    if (!info.hand_vertices.left || !info.hand_vertices.right) messages.push("手部缺少可用标注时跳过该侧网格距离检查");
     summary.textContent = messages.join(" · ");
     const base = `/api/projects/${encodeURIComponent(projectId)}/files/work/rig_`;
     document.getElementById("rigReport").href = base + "diagnostics.json?v=" + info.stamp;

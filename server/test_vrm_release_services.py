@@ -80,6 +80,7 @@ class TestVrmReleaseServices(unittest.TestCase):
             stage = Path(args[args.index("--out-dir") + 1])
             data = {"raw": {"leftHand": {"flags": ["off_hand"]}}, "mesh_issues": [],
                     "hand_vertices": {"left": 1, "right": 0}, "correction": {"state": "none"}}
+            data["rig_group_coverage"] = {"requested": 2, "matched": 1, "missing": ["cuff"], "ambiguous": []}
             if "--corrections" in args:
                 patch_data = json.loads(Path(args[args.index("--corrections") + 1]).read_text())
                 if patch_data.get("enabled", True):
@@ -107,6 +108,7 @@ class TestVrmReleaseServices(unittest.TestCase):
             self.assertEqual(result.project["revision"], rev)
             info = result.fields["inspection"]
             self.assertFalse(info["stale"])
+            self.assertEqual(info["rig_group_coverage"]["missing"], ["cuff"])
             self.assertEqual(info["counts"], {"raw": 1, "corrected": 0} if info.get("enabled") else {"raw": 1})
             if change:
                 self.assertEqual(info["enabled"], change.get("enabled", True))

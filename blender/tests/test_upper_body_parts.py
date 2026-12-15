@@ -61,6 +61,83 @@ class UpperBodyTests(unittest.TestCase):
             self.assertTrue(mesh.has_custom_normals)
         self.assertIsNone(restore_upper_body([hand, sleeve], self.parts))
 
+    def test_nearby_centers_use_all_corners_even_with_reversed_winding(self):
+        mesh = self.obj.data
+        # Both target centers are closest to the sleeve center. Their outlines differ.
+        for i, v in enumerate(mesh.vertices):
+            x, y = ((0, 0), (1, 0), (0, 1), (-1, 0), (2, 0), (0, 1))[i]
+            v.co = (x, y, 0)
+        mesh.update()
+        for i, part in enumerate(self.parts):
+            shift = Vector((0, 0, i * 0.000005))
+            part["face_centers"] = [mesh.polygons[i].center + shift]
+            part["face_triangles"] = [tuple(mesh.vertices[j].co + shift
+                                           for j in reversed(mesh.polygons[i].vertices[:]))]
+        hand, sleeve = restore_upper_body([self.obj], self.parts[::-1])
+        self.assertEqual(hand.data.polygons[0].material_index, 1)
+        self.assertEqual(sleeve.data.polygons[0].material_index, 0)
+
+    def test_coincident_faces_are_not_resolved_by_order(self):
+        mesh = self.obj.data
+        for i in range(3):
+            mesh.vertices[i + 3].co = mesh.vertices[i].co
+        mesh.update()
+        for part in self.parts:
+            part["face_centers"] = [mesh.polygons[0].center.copy()]
+            part["face_triangles"] = [tuple(v.co.copy() for v in list(mesh.vertices)[:3])]
+        self.assertIsNone(restore_upper_body([self.obj], self.parts))
+        self.assertEqual(len(self.obj.data.polygons), 2)
+
+    def test_quad_reference_survives_glb_triangulation(self):
+        # Build the reference from two quads, then export the joined textured mesh.
+        from blender.assemble import _extract_classified_metadata, _import_glb_baked
+        collection = bpy.data.collections.new("Tex_upper_body")
+        bpy.context.scene.collection.children.link(collection)
+        for i, name in enumerate(("sleeve", "hand")):
+            mesh = bpy.data.meshes.new(name)
+            mesh.from_pydata([(x, y, i) for x, y in ((0, 0), (1, 0), (1, 1), (0, 1))],
+                             [], [(0, 1, 2, 3)])
+            piece = bpy.data.objects.new(name, mesh)
+            collection.objects.link(piece)
+            piece.select_set(True)
+        bpy.context.view_layer.objects.active = piece
+        with tempfile.TemporaryDirectory() as folder:
+            blend = str(Path(folder) / "parts.blend")
+            glb = str(Path(folder) / "joined.glb")
+            bpy.ops.wm.save_as_mainfile(filepath=blend)
+            bpy.ops.object.join()
+            bpy.ops.export_scene.gltf(filepath=glb, export_format="GLB", use_selection=True)
+            parts = _extract_classified_metadata(blend)["upper_body"]["parts"]
+            bpy.ops.wm.read_factory_settings(use_empty=True)
+            objects = _import_glb_baked(glb)
+        self.assertEqual(len(objects), 1)
+        self.assertEqual(len(objects[0].data.polygons), 4)
+        pieces = restore_upper_body(objects, parts)
+        self.assertEqual({o.name: len(o.data.polygons) for o in pieces}, {"hand": 2, "sleeve": 2})
+        for obj in pieces:
+            self.assertEqual({round(v.co.z) for v in obj.data.vertices}, {int(obj.name == "hand")})
+
+    def test_inspection_lists_missing_and_ambiguous_labels_but_transfer_refuses(self):
+        sleeve, hand = restore_upper_body([self.obj], self.parts)
+        duplicate = hand.copy()
+        bpy.context.scene.collection.objects.link(duplicate)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "work" / "character.blend"
+            groups = Path(folder) / "parts" / "groups.json"
+            groups.parent.mkdir()
+            data = {"texture_groups": {"upper_body": {"parts": ["body__hand", "body__sleeve", "lost"]}},
+                    "rig_groups": {"left_hand": {"parts": ["body__hand", "lost"]},
+                                   "left_sleeve": {"parts": ["body__sleeve"]}}}
+            groups.write_text(json.dumps(data))
+            coverage = {}
+            objects = [hand, sleeve, duplicate]
+            assignments = _resolve_rig_groups(objects, path, inspection_issues=[], coverage=coverage)
+            self.assertEqual(assignments, {"sleeve": "left_sleeve"})
+            self.assertEqual(coverage, {"requested": 3, "matched": 1, "missing": ["lost"],
+                                        "ambiguous": ["body__hand"], "mesh_by_part": {"body__sleeve": "sleeve"}})
+            with self.assertRaisesRegex(RuntimeError, "1/3.*lost.*body__hand"):
+                _resolve_rig_groups(objects, path)
+
     def test_project_overrides_cached_labels_by_original_part_name(self):
         self.parts[1]["rig_group"] = "right_hand"
         sleeve, hand = restore_upper_body([self.obj], self.parts)
@@ -72,7 +149,10 @@ class UpperBodyTests(unittest.TestCase):
             data = {"texture_groups": {"upper_body": {"parts": ["body__hand", "body__sleeve"]}},
                     "rig_groups": {"left_hand": {"parts": ["body__hand"]}}}
             groups.write_text(json.dumps(data))
-            self.assertEqual(_resolve_rig_groups([hand, sleeve], path), {"edited": "left_hand"})
+            coverage = {}
+            self.assertEqual(_resolve_rig_groups([hand, sleeve], path, coverage=coverage), {"edited": "left_hand"})
+            self.assertEqual(coverage["mesh_by_part"], {"body__hand": "edited"})
+            self.assertEqual(coverage["requested"], 1)
             with self.assertRaisesRegex(RuntimeError, "missing assembled"):
                 _resolve_rig_groups([sleeve], path)
             with self.assertRaisesRegex(RuntimeError, "ambiguous"):
