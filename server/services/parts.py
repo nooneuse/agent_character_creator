@@ -4,17 +4,20 @@
 from __future__ import annotations
 
 import json
+import shutil
 import struct
+import tempfile
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List
 
 from server.blender_runner import BLENDER_SCRIPTS, BlenderRunner
-from server.project_store import ProjectStore
+from server.project_store import ProjectStore, _sha256_file
 from server.services import (
-    BlenderStepError, InvalidInput, ProjectResult, checked_project, decode_base64_bytes,
+    BlenderStepError, InvalidInput, ProjectResult, StaleRevision, checked_project, decode_base64_bytes,
     project_write, read_project, register_upload,
 )
+from server.services.candidate_checks import segment_input
 from server.services.references import find_image_rel, format_profile_for_prompt, load_character_profile
 
 if TYPE_CHECKING:
@@ -347,50 +350,34 @@ def segment_parts(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> 
     if granularity not in ("simple", "balanced", "detailed"):
         granularity = "balanced"
     split_by_connectivity = bool(body.get("split_by_connectivity", True))
-    req_input_mode = str(body.get("input_mode") or "auto").strip().lower()
-    if req_input_mode not in ("auto", "upload_file", "task_id"):
-        req_input_mode = "auto"
-    confirmed = body.get("confirmed") is True
-
     pdir = jobs.store.project_dir(project_id)
-    assets = proj.get("assets") or {}
-    selected = proj.get("selected") or {}
-    selected_slot = str(selected.get(role) or "").strip()
-    cand_meta = assets.get(selected_slot) if selected_slot else None
-    cand_rel = (cand_meta or {}).get("path") if isinstance(cand_meta, dict) else None
-    if not cand_rel and selected_slot:
-        for ext in (".fbx", ".glb", ".gltf", ".obj"):
-            rel_try = f"candidates/{selected_slot}{ext}"
-            if (pdir / rel_try).is_file():
-                cand_rel = rel_try
-                break
-    cand_path = (pdir / cand_rel) if isinstance(cand_rel, str) and (pdir / cand_rel).is_file() else None
-    src_meta = (cand_meta or {}).get("source_meta") if isinstance(cand_meta, dict) else {}
-    cand_task_id = str((src_meta or {}).get("provider_task_id") or "").strip()
-    cand_provider = str((src_meta or {}).get("provider") or "").strip()
+    cand_path, source = segment_input(pdir, proj, role, provider, body)
+    selected_slot = source["slot"]
+    effective_input_mode = source["mode"]
     target_slot = f"parts_{role}_segmented"
-
-    if not selected_slot or (cand_path is None and not cand_task_id):
-        raise InvalidInput(f"请先在第 2 页选定 {role} 定稿候选模型，再发起拆件。")
 
     if provider in ("tripo_web_cn", "tripo_web_global", "manual_web"):
         site_url = "https://studio.tripo3d.ai" if provider == "tripo_web_global" else "https://studio.tripo3d.com"
         role_zh = "头部" if role == "head" else "身体"
-        src_desc = f"`projects/{project_id}/{cand_rel}`" if cand_rel else selected_slot
-        tid_line = f"\n- 原候选 Task ID: `{cand_task_id}`（来源 `{cand_provider or 'unknown'}`）" if cand_task_id else ""
+        src_desc = f"`projects/{project_id}/{source['input']}`"
+        task = source["provider_task_id"] or source.get("source_task_id")
+        tid_line = f"\n- 原任务 {task} 仅供追溯。" if task else ""
+        copy_line = (f"\n- 已回读的纯几何 FBX，转换模式 {source['copy_mode']}，排除 {source['excluded']} 个三角面。"
+                     if source.get("copy_id") else "")
         profile = load_character_profile(pdir)
         prof_block = format_profile_for_prompt(profile, focus_role=role, heading="## 角色外观核对要点（来自角色特征档案）")
         instruction = (
             f"# Agent 浏览器 / Tripo 网页端智能拆件任务包 ({project_id} · {role_zh})\n"
             f"- 目标网址: {site_url}（{provider}）\n"
-            f"- 定稿候选: `{selected_slot}` ({src_desc}){tid_line}\n"
+            f"- 定稿候选: `{selected_slot}` （rev {proj['revision']}）{tid_line}{copy_line}\n"
+            f"- 上传文件 {src_desc}，SHA-256 `{source['input_sha256']}`。{source['reason']}。\n"
             f"- 拆件建议参数: model=`{model}`, granularity=`{granularity}`, split_by_connectivity=`{split_by_connectivity}`, 导出格式 `.glb`\n"
             f"{prof_block}\n"
             f"## 操作步骤（可手动或由 Browser Use 执行）\n"
-            f"1. 在 {site_url} 打开该候选模型或上传 {src_desc}。\n"
+            f"1. 核对上述文件指纹与项目版本，变化时重新预检。经用户确认后，在 {site_url} 上传此文件。\n"
             f"2. 执行「智能拆件 / Segment Mesh」（建议粒度 `{granularity}`，保持离散连通部件拆分）。\n"
             f"3. 将拆件结果导出为 `.glb` 文件，直接拖入本页「上传已拆件 GLB」区域（自动保存为 `parts/{target_slot}.glb`），或运行命令登记：\n"
-            f"   python3 -m server.cli asset-register --id {project_id} --slot {target_slot} --file <导出GLB路径>"
+            f"   python3 -m server.cli asset-register --id {project_id} --slot {target_slot} --file <导出GLB路径> --expected-revision <最新版本>"
         )
         return {
             "dry_run": False,
@@ -401,24 +388,9 @@ def segment_parts(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> 
             "target_slot": target_slot,
             "web_url": site_url,
             "agent_instruction": instruction,
+            "input_check": source,
             "revision": proj["revision"],
         }
-
-    if req_input_mode == "task_id":
-        if not cand_task_id:
-            raise InvalidInput(f"{selected_slot} 缺少 provider_task_id，无法使用 task_id 直传，请改为上传本地候选文件。")
-        effective_input_mode = "task_id"
-    elif req_input_mode == "upload_file":
-        if cand_path is None:
-            raise InvalidInput(f"{selected_slot} 缺少本地候选文件，无法上传。")
-        effective_input_mode = "upload_file"
-    else:
-        if cand_task_id and cand_provider == provider:
-            effective_input_mode = "task_id"
-        elif cand_path is not None:
-            effective_input_mode = "upload_file"
-        else:
-            effective_input_mode = "task_id"
 
     prov_info = jobs.settings.inspect_providers().get(provider, {})
     params_summary: Dict[str, Any] = {
@@ -426,15 +398,17 @@ def segment_parts(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> 
         "selected_slot": selected_slot,
         "target_slot": target_slot,
         "input_mode": effective_input_mode,
+        "input_check": source,
         "segmentation_granularity": granularity,
         "split_by_connectivity": split_by_connectivity,
     }
-    if not confirmed:
+    if body.get("confirmed") is not True:
         return {
             **jobs.preview(proj, provider, prov_info),
             "role": role,
             "selected_slot": selected_slot,
             "resolved_input_mode": effective_input_mode,
+            "input_check": source,
             "target_slot": target_slot,
             "model": model,
             "segmentation_granularity": granularity,
@@ -442,17 +416,26 @@ def segment_parts(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> 
             "estimated_tasks": 1,
         }
 
+    if body.get("expected_revision") is None or not body.get("expected_input"):
+        raise InvalidInput("请先预检并携带当前版本与 input_check 结果确认拆件。")
     if not prov_info.get("configured"):
         raise InvalidInput(f"Provider {provider!r} 未配置密钥，请先在右上角「设置中心」配置密钥后再正式提交。")
 
     try:
         v3 = jobs.client(provider)
         if effective_input_mode == "task_id":
-            input_source: Any = cand_task_id
+            input_source: Any = source["input"]
         else:
-            if cand_path is None:
-                raise FileNotFoundError(f"找不到候选文件: {selected_slot}")
-            input_source = v3.upload_file(cand_path)
+            # Upload exactly the bytes reviewed, even if the source is edited during I/O.
+            with tempfile.TemporaryDirectory() as tmp:
+                snapshot = Path(tmp) / cand_path.name
+                shutil.copyfile(cand_path, snapshot)
+                if _sha256_file(snapshot) != source["input_sha256"]:
+                    raise InvalidInput("上传前文件发生变化，请重新预检。")
+                input_source = v3.upload_file(snapshot)
+        current = checked_project(jobs.store, project_id, {"expected_revision": proj["revision"]})
+        # A long upload can overlap an unregistered edit, even at the same revision.
+        segment_input(pdir, current, role, provider, body)
         send = partial(
             v3.submit_segment,
             input=input_source,
@@ -465,6 +448,8 @@ def segment_parts(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> 
             missing_id="Tripo v3 segment response missing task_id: {response}",
         )
         updated = jobs.store.get_project(project_id)
+    except (StaleRevision, InvalidInput):
+        raise
     except Exception as exc:
         raise InvalidInput(str(exc)) from exc
 

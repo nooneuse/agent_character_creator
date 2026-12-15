@@ -27,7 +27,7 @@ class TestRouteTable(unittest.TestCase):
             "proportion", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
             "release-meta", "ref-review", "ref-prompts", "profile/extract-bundle", "profile",
             "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
-            "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
+            "candidates/inspect", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
             "parts/segment", "parts/upload", "parts/group-bundle", "parts/export-groups",
             "textures/guides", "textures/agent-bundle", "textures/run-api", "textures/upload",
             "material-styles", "materials/reapply", "assemble", "rig/export-input", "rig/agent-bundle",

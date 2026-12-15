@@ -68,8 +68,9 @@ python3 -m server.cli job-wait-download --id <id> \
 3. Visually inspect every rendered 4-view sheet + Tripo preview via `read_file`. Report honest observations:
    - Geometry (arm/skirt separation, hair penetration behind chin, detached bows/accessories nudgable later, thin ribbon tips).
    - Note clearly that glossy default PBR lighting will be replaced (or tuned per-part) with MToon during Blender assembly.
+   - For thin surfaces, attachments or unclear seams, optionally run `python3 -m server.cli inspect-candidate --id <id> --slot <slot> --expected-revision <revision>`. Compare double-sided and culled rows, oblique views and marked single-vertex contacts against the design. Treat counts as inspection clues. See [local checks](../../../docs/candidate-preflight.md).
 4. **Never choose winners on behalf of the user.** Present the renders + stats and let the user select which head and body to adopt, then persist their decision:
    ```bash
    python3 -m server.cli candidate-select --id <id> \
-     --head <chosen_head_slot> --body <chosen_body_slot>
+     --head <chosen_head_slot> --body <chosen_body_slot> --expected-revision <revision>
    ```

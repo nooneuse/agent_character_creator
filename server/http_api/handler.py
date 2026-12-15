@@ -22,7 +22,7 @@ from server.project_store import ProjectNotFoundError, ProjectStore, RevisionCon
 from server.release_service import save_release_meta
 from server.services import (
     SAFE_SLOT_RE, BlenderStepError, ImageProviderError, InvalidInput, MissingAsset, ProjectResult, StaleRevision,
-    candidates, expressions, jobs, materials_and_assembly, parts, references, rigging,
+    candidate_checks, candidates, expressions, jobs, materials_and_assembly, parts, references, rigging,
 )
 from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
 
@@ -518,6 +518,10 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     def _handle_batch_upload_candidates(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         result = candidates.batch_upload_candidates(self.store, project_id, body)
         return self._with_project_views(project_id, result, "candidates")
+
+    @local_endpoint()
+    def _handle_inspect_candidate(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return candidate_checks.inspect_candidate(self.store, project_id, body, self.blender_runner)
 
     @local_endpoint()
     def _handle_delete_candidate(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

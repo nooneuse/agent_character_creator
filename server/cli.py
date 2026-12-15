@@ -15,7 +15,8 @@ from server.providers.tokenhub import TokenHubClient
 from server.providers.tripo_v3 import TripoV3Client
 from server.blender_runner import BlenderRunner
 from server.release_service import find_blender_bin, run_release_export
-from server.services import BlenderStepError, rigging
+from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, parts, rigging
+from server.settings_store import SettingsStore
 from server.services.jobs import ProviderJobs, download_to_slot
 
 
@@ -179,6 +180,35 @@ def cmd_groups_set(store: ProjectStore, args: argparse.Namespace) -> None:
     _print_json({"id": res["id"], "revision": res["revision"], "groups": res["groups"]})
 
 
+def cmd_inspect_candidate(store: ProjectStore, args: argparse.Namespace) -> None:
+    try:
+        result = candidate_checks.inspect_candidate(
+            store, args.id, vars(args), BlenderRunner(lambda: find_blender_bin(args.blender)),
+        )
+    except BlenderStepError as exc:
+        raise SystemExit(f"{exc}\n{exc.detail or ''}") from exc
+    except (InvalidInput, StaleRevision) as exc:
+        raise SystemExit(str(exc)) from exc
+    _print_json(result)
+
+
+def cmd_segment_candidate(store: ProjectStore, args: argparse.Namespace) -> None:
+    body = vars(args).copy()
+    if args.confirmed:
+        if not args.preflight:
+            raise SystemExit("Use --preflight with the saved dry-run JSON before submitting.")
+        preview = json.loads(Path(args.preflight).read_text(encoding="utf-8"))
+        if (not preview.get("dry_run") or preview.get("revision") != args.expected_revision
+                or preview.get("project_id") != args.id or preview.get("role") != args.role
+                or preview.get("provider") != args.provider or not preview.get("input_check")):
+            raise SystemExit("Preflight does not match this project, revision, role or provider.")
+        body["expected_input"] = preview["input_check"]
+    try:
+        _print_json(parts.segment_parts(ProviderJobs(store, SettingsStore()), args.id, body))
+    except (InvalidInput, StaleRevision) as exc:
+        raise SystemExit(str(exc)) from exc
+
+
 def cmd_inspect_rig(store: ProjectStore, args: argparse.Namespace) -> None:
     body = {"expected_revision": args.expected_revision}
     if args.corrections:
@@ -276,6 +306,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_grp.add_argument("--file", required=True)
     p_grp.add_argument("--expected-revision", type=int, default=None)
     p_grp.set_defaults(func=cmd_groups_set)
+
+    p_check = sub.add_parser("inspect-candidate")
+    p_check.add_argument("--id", required=True)
+    p_check.add_argument("--expected-revision", type=int, required=True)
+    p_check.add_argument("--slot", required=True)
+    p_check.add_argument("--blender")
+    p_check.add_argument("--copy", choices=("triangulated", "joined", "single"))
+    p_check.set_defaults(func=cmd_inspect_candidate)
+
+    p_segment = sub.add_parser("segment-candidate")
+    p_segment.add_argument("--id", required=True)
+    p_segment.add_argument("--expected-revision", type=int, required=True)
+    p_segment.add_argument("--role", choices=("head", "body"), required=True)
+    p_segment.add_argument("--provider", required=True)
+    p_segment.add_argument("--input-mode", choices=("auto", "task_id", "upload_file"), default="auto")
+    p_segment.add_argument("--copy-id")
+    p_segment.add_argument("--preflight")
+    p_segment.add_argument("--confirmed", action="store_true")
+    p_segment.set_defaults(func=cmd_segment_candidate)
 
     p_inspect = sub.add_parser("inspect-rig")
     p_inspect.add_argument("--id", required=True)

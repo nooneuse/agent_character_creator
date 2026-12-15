@@ -1,0 +1,157 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Offline contracts for Stage 2 reports and Stage 3 source selection."""
+
+from hashlib import sha256
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock
+
+from server.project_store import ProjectStore
+from server.services import BlenderStepError, InvalidInput, StaleRevision
+from server.services.candidate_checks import inspect_candidate
+from server.services.jobs import ProviderJobs, download_to_slot
+from server.services.parts import segment_parts
+
+
+class InputTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = ProjectStore(Path(tmp.name))
+        self.store.create_project("test")
+        self.project = self.store.project_dir("test")
+        self.slot = "candidate_head_01"
+        self.path = self.project / "candidates" / (self.slot + ".fbx")
+        self.payload = {"provider": "tripo_cn", "role": "head", "expected_revision": 3}
+        settings = Mock()
+        settings.inspect_providers.return_value = {"tripo_cn": {"configured": True}}
+        self.client = Mock()
+        self.jobs = ProviderJobs(self.store, settings, tripo=self.client)
+        self.client.download_file.side_effect = lambda url, path: path.write_bytes(b"Kaydara FBX Binary")
+        download_to_slot(self.jobs, "test", dict(stage="generation", status="success", provider="tripo_cn", job_id="job",
+                         provider_task_id="task", output={"model_url": "https://example.test/model.fbx"}), self.slot)
+        self.store.select_candidates("test", {"head": self.slot}, expected_revision=2)
+        self.client.reset_mock()
+
+    def segment(self, **kwargs):
+        return segment_parts(self.jobs, "test", {**self.payload, **kwargs})
+
+    def inspect(self, runner, **kwargs):
+        return inspect_candidate(self.store, "test", {**self.payload, "slot": self.slot, **kwargs}, runner)
+
+    def test_reuse_requires_matching_download_and_channel(self):
+        out = self.segment()["input_check"]
+        self.assertEqual(out["input"], "task")
+        self.assertEqual(out["download_sha256"], sha256(self.path.read_bytes()).hexdigest())
+        for provider in ("tripo_global", "tripo_web_cn"):
+            self.assertEqual(self.segment(provider=provider)["input_check"]["mode"], "upload_file")
+        with self.assertRaises(InvalidInput):
+            self.segment(provider="tripo_global", input_mode="task_id", confirmed=True)
+        self.path.write_bytes(b"edited after preview")
+        self.assertEqual(self.segment()["resolved_input_mode"], "upload_file")
+        with self.assertRaises(InvalidInput):
+            self.segment(confirmed=True, expected_input=out)
+        with self.assertRaises(InvalidInput):
+            self.segment(input_mode="task_id", confirmed=True)
+        self.path.unlink()
+        with self.assertRaises(InvalidInput):
+            self.segment(confirmed=True)
+        self.assertFalse(self.client.mock_calls)
+
+    def test_reregistering_a_repair_with_old_metadata_does_not_revive_task(self):
+        meta = self.store.get_project("test")["assets"][self.slot]["source_meta"]
+        self.path.write_bytes(b"repair")
+        self.store.register_asset("test", self.slot, self.path, meta, expected_revision=3)
+        self.assertEqual(self.segment(expected_revision=4)["resolved_input_mode"], "upload_file")
+        self.assertFalse(self.client.mock_calls)
+
+    def test_copy_is_bound_to_slot_source_and_verified_bytes(self):
+        def build(_, args, **kw):
+            dest = Path(args[args.index("--out") + 1])
+            (dest / "upload.fbx").write_bytes(b"single")
+            (dest / "report.json").write_text(json.dumps({"copy": {
+                "winding_verified": True, "mode": "single", "excluded": []}}))
+            return SimpleNamespace(returncode=0)
+
+        runner = Mock()
+        runner.run.side_effect = build
+        out = self.inspect(runner, copy="single")
+        copy_id = out["copy_id"]
+        self.assertEqual(self.store.get_project("test")["revision"], 3)
+        src = self.segment(copy_id=copy_id)["input_check"]
+        self.assertEqual(src["mode"], "upload_file")
+        bundle = self.segment(copy_id=copy_id, provider="manual_web")["agent_instruction"]
+        self.assertIn(src["input_sha256"], bundle)
+        self.assertIn(src["input"], bundle)
+        with self.assertRaises(InvalidInput):
+            self.segment(copy_id=copy_id, input_mode="task_id")
+        original = self.path.read_bytes()
+        self.path.write_bytes(b"changed")
+        with self.assertRaises(InvalidInput):
+            self.segment(copy_id=copy_id)
+        self.path.write_bytes(original)
+        (self.project / src["input"]).write_bytes(b"bad")
+        with self.assertRaises(InvalidInput):
+            self.segment(copy_id=copy_id, confirmed=True)
+        self.assertFalse(self.client.mock_calls)
+
+    def test_changed_bytes_and_missing_confirmation_never_upload(self):
+        self.path.write_bytes(b"locally edited")
+        with self.assertRaises(InvalidInput):
+            self.segment(confirmed=True)
+        self.assertFalse(self.client.mock_calls)
+        check = self.segment()["input_check"]
+        api = self.client.return_value
+        api.upload_file.side_effect = lambda snapshot: snapshot.read_bytes().decode()
+        api.submit_segment.return_value = {"task_id": "segment_result"}
+        result = self.segment(confirmed=True, expected_input=check)
+        self.assertEqual(api.submit_segment.call_args.kwargs["input"], "locally edited")
+        self.assertEqual(result["job"]["params"]["input_check"], check)
+
+    def test_edit_during_upload_cancels_paid_request(self):
+        api = self.client.return_value
+        check = self.segment(input_mode="upload_file")["input_check"]
+        api.upload_file.side_effect = lambda _: self.path.write_bytes(b"edited")
+        with self.assertRaises(InvalidInput):
+            self.segment(input_mode="upload_file", confirmed=True, expected_input=check)
+        api.submit_segment.assert_not_called()
+
+    def test_new_selection_during_upload_preserves_revision_conflict(self):
+        api = self.client.return_value
+        check = self.segment(input_mode="upload_file")["input_check"]
+        api.upload_file.side_effect = lambda _: self.store.select_candidates(
+            "test", {"head": self.slot}, expected_revision=3,
+        )
+        with self.assertRaises(StaleRevision):
+            self.segment(input_mode="upload_file", confirmed=True, expected_input=check)
+        api.submit_segment.assert_not_called()
+
+    def test_revision_change_during_inspection_discards_result(self):
+        def build(_, args, **kw):
+            dest = Path(args[args.index("--out") + 1])
+            (dest / "report.json").write_text('{"objects":[{}], "polygons":1}')
+            for name in ("culling", "oblique", "components"):
+                (dest / (name + ".png")).write_bytes(b"image")
+            self.store.select_candidates("test", {"head": self.slot}, expected_revision=3)
+            return SimpleNamespace(returncode=0)
+
+        runner = Mock()
+        runner.run.side_effect = build
+        with self.assertRaises(StaleRevision):
+            self.inspect(runner)
+        self.assertFalse(list((self.project / "work/candidate_checks").iterdir()))
+
+    def test_stale_failed_or_unknown_input_never_publishes(self):
+        runner = Mock()
+        with self.assertRaises(StaleRevision):
+            self.inspect(runner, expected_revision=2)
+        with self.assertRaises(InvalidInput):
+            self.inspect(runner, slot="../head")
+        runner.run.assert_not_called()
+        runner.run.return_value = SimpleNamespace(returncode=1, stderr="invalid", stdout="")
+        with self.assertRaises(BlenderStepError):
+            self.inspect(runner)
+        self.assertFalse(list((self.project / "work/candidate_checks").iterdir()))
