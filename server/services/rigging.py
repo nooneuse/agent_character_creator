@@ -81,7 +81,8 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
         f"在 `{root}/` 对照 images/ 原画、work/character.blend、parts/groups.json 的 rig_groups、"
         f"{fbx_path}、work/rig_input_meta.json 和已有的 work/rig_corrections.json。\n"
         f"刷新项目版本后运行 `python3 -m server.cli inspect-rig --id {project_id} --expected-revision <最新版本>`。"
-        "核对 work/rig_diagnostics.json 的 raw 骨骼坐标、层级与标记，查看 work/rig_skeleton_4view.png、"
+        "核对 work/rig_diagnostics.json 中 rig_group_coverage 的缺失和歧义零件、raw 骨骼坐标、层级与标记，"
+        "查看 work/rig_skeleton_4view.png、"
         "rig_left_hand.png 和 rig_right_hand.png。区分骨骼错位、分组错误和远处碎片。\n"
         "仅在目视和测量确认错位后，按本地网格截面定位关节。可用临时 Blender 脚本。保留原始 FBX 和网格。"
         "将完整校正方案写到独立临时 JSON，沿用报告的 version、coordinate_space、source_fbx_sha256、"
@@ -190,7 +191,7 @@ def inspection_summary(work, fbx):
                   for key in ("raw", "corrected") if key in data}
         return {**state, "stale": False, "stamp": str(report.stat().st_mtime_ns), "counts": counts,
                 "mesh_issues": data["mesh_issues"], "hand_vertices": data["hand_vertices"],
-                "correction": data["correction"]}
+                "rig_group_coverage": data.get("rig_group_coverage"), "correction": data["correction"]}
     except (ValueError, OSError, AttributeError, KeyError, TypeError):
         return state
 
