@@ -25,7 +25,8 @@ import math
 import os
 import struct
 import sys
-from collections import defaultdict
+import tempfile
+from collections import Counter, defaultdict
 from mathutils import Matrix, Vector
 import bpy
 
@@ -729,6 +730,27 @@ def _fixed_geom_center(
     return Vector((cx, cy, ref_world.z)), r_med
 
 
+# The default setup creates exactly one collider on each of these humanoid bones.
+COLLIDER_GROUP_BONES = {
+    "CG_HeadTorso": ("head", "neck", "upperChest", "spine", "hips"),
+    "CG_Legs": ("leftUpperLeg", "leftLowerLeg", "rightUpperLeg", "rightLowerLeg"),
+}
+
+
+def _link_collider_groups(sb) -> dict[str, str]:
+    # Appending to a Blender collection can invalidate earlier RNA handles.
+    # Read the finished collection and only carry UUID strings across appends.
+    collider_ids = {c.node.bone_name: c.uuid for c in sb.colliders}
+    group_ids = {}
+    for name, bones in COLLIDER_GROUP_BONES.items():
+        group = sb.add_collider_group()
+        group.vrm_name = name
+        for bone in bones:
+            group.add_collider().collider_uuid = collider_ids[bone]
+        group_ids[name] = group.uuid
+    return group_ids
+
+
 def _setup_colliders_and_springs(
     arm: bpy.types.Object,
     groups: dict[str, list[bpy.types.Object]],
@@ -750,7 +772,7 @@ def _setup_colliders_and_springs(
 
     collider_records: list[dict] = []
 
-    def add_sphere_collider(bname: str, world_center: Vector, radius: float, tag: str) -> object:
+    def add_sphere_collider(bname: str, world_center: Vector, radius: float, tag: str) -> None:
         col = sb.add_collider(bpy.context, arm)
         col.node.bone_name = bname
         col.shape_type = "Sphere"
@@ -767,7 +789,6 @@ def _setup_colliders_and_springs(
             "target_world": [round(float(v), 4) for v in world_center],
             "eval_world": [round(float(v), 4) for v in eval_pos],
         })
-        return col
 
     def add_capsule_collider(
         bname: str,
@@ -775,7 +796,7 @@ def _setup_colliders_and_springs(
         world_tail: Vector,
         radius: float,
         tag: str,
-    ) -> object:
+    ) -> None:
         col = sb.add_collider(bpy.context, arm)
         col.node.bone_name = bname
         col.shape_type = "Capsule"
@@ -795,40 +816,29 @@ def _setup_colliders_and_springs(
             "target_tail_world": [round(float(v), 4) for v in world_tail],
             "eval_world": [round(float(v), 4) for v in eval_pos],
         })
-        return col
 
     # --- CG_HeadTorso colliders (conservative inner skin fit to avoid rest-pose push) ---
-    cg_ht = sb.add_collider_group()
-    cg_ht.vrm_name = "CG_HeadTorso"
-
     h_head, _, _ = _bone_pts("head")
     hc, hr = _fixed_geom_center(fixed_pts, Vector((h_head.x, h_head.y, h_head.z + 0.06)), z_band=0.045)
-    c_head = add_sphere_collider("head", Vector((hc.x, hc.y, h_head.z + 0.065)), min(0.072, hr * 0.92), "HeadSphere")
+    add_sphere_collider("head", Vector((hc.x, hc.y, h_head.z + 0.065)), min(0.072, hr * 0.92), "HeadSphere")
 
     _, _, m_neck = _bone_pts("neck")
     nc, nr = _fixed_geom_center(fixed_pts, m_neck, z_band=0.03)
-    c_neck = add_sphere_collider("neck", nc, min(0.044, nr * 0.85), "NeckSphere")
+    add_sphere_collider("neck", nc, min(0.044, nr * 0.85), "NeckSphere")
 
     _, _, m_uch = _bone_pts("upperChest")
     uc, ur = _fixed_geom_center(fixed_pts, m_uch, z_band=0.04)
-    c_uch = add_sphere_collider("upperChest", uc, min(0.095, ur * 0.86), "UpperChestSphere")
+    add_sphere_collider("upperChest", uc, min(0.095, ur * 0.86), "UpperChestSphere")
 
     _, _, m_sp = _bone_pts("spine")
     sc, sr = _fixed_geom_center(fixed_pts, m_sp, z_band=0.04)
-    c_sp = add_sphere_collider("spine", sc, min(0.074, sr * 0.90), "SpineSphere")
+    add_sphere_collider("spine", sc, min(0.074, sr * 0.90), "SpineSphere")
 
     h_hips, _, _ = _bone_pts("hips")
     ipc, ipr = _fixed_geom_center(fixed_pts, h_hips, z_band=0.04)
-    c_hips = add_sphere_collider("hips", ipc, min(0.092, ipr * 0.88), "HipsSphere")
-
-    for col in (c_head, c_neck, c_uch, c_sp, c_hips):
-        ref = cg_ht.add_collider()
-        ref.collider_uuid = col.uuid
+    add_sphere_collider("hips", ipc, min(0.092, ipr * 0.88), "HipsSphere")
 
     # --- CG_Legs colliders (capsules along UpperLeg & LowerLeg L/R) ---
-    cg_legs = sb.add_collider_group()
-    cg_legs.vrm_name = "CG_Legs"
-
     for side, ul_name, ll_name in (
         ("L", "leftUpperLeg", "leftLowerLeg"),
         ("R", "rightUpperLeg", "rightLowerLeg"),
@@ -840,19 +850,16 @@ def _setup_colliders_and_springs(
         # Keep thigh collider centered along actual bone axis blended slightly toward mesh center
         ul_p0 = ul_h.lerp(c_ul_top, 0.4)
         ul_p1 = ul_t
-        col_ul = add_capsule_collider(
+        add_capsule_collider(
             ul_name, ul_p0, ul_p1, min(0.062, max(0.045, ul_r_mid * 0.90)), f"UpperLeg_{side}"
         )
 
         _, ll_r_mid = _fixed_geom_center(fixed_pts, (ll_h + ll_t) * 0.5, z_band=0.05, max_xy=0.09)
-        col_ll = add_capsule_collider(
+        add_capsule_collider(
             ll_name, ll_h, ll_t, min(0.046, max(0.036, ll_r_mid * 0.88)), f"LowerLeg_{side}"
         )
-        for col in (col_ul, col_ll):
-            ref = cg_legs.add_collider()
-            ref.collider_uuid = col.uuid
 
-    cg_by_name = {"CG_HeadTorso": cg_ht, "CG_Legs": cg_legs}
+    group_ids = _link_collider_groups(sb)
 
     # --- Create SpringBone chains ---
     spring_records: list[dict] = []
@@ -861,7 +868,6 @@ def _setup_colliders_and_springs(
             continue
         preset = SPRING_PRESETS[pg]
         bnames_list = created_bones[pg]
-        cg = cg_by_name[preset["collider_group"]]
         for ch, bnames in zip(chains, bnames_list):
             sp = sb.add_spring()
             sp.vrm_name = ch["name"]
@@ -876,7 +882,7 @@ def _setup_colliders_and_springs(
                 j.gravity_dir = (0.0, 0.0, -1.0)
                 j.hit_radius = float(preset["hit_radius"])
             cg_ref = sp.add_collider_group()
-            cg_ref.collider_group_uuid = cg.uuid
+            cg_ref.collider_group_uuid = group_ids[preset["collider_group"]]
             spring_records.append({
                 "name": ch["name"],
                 "group": pg,
@@ -894,6 +900,7 @@ def _setup_colliders_and_springs(
     sb.fixup()
     return {
         "colliders": collider_records,
+        "collider_groups": COLLIDER_GROUP_BONES,
         "springs": spring_records,
     }
 
@@ -914,7 +921,50 @@ def _set_preview_metadata(arm: bpy.types.Object, name: str, version: str, author
     meta.modification = "prohibited"
 
 
-def _inspect_vrm_binary(vrm_path: str) -> dict:
+def _check_collider_links(sb: dict, human_bones: dict, expected: dict) -> list[dict]:
+    """Resolve exported indices against humanoid nodes and the requested spring layout."""
+    def indices(owner, refs, size):
+        if not isinstance(refs, list) or any(type(i) is not int or not 0 <= i < size for i in refs):
+            raise RuntimeError(f"{owner}: invalid collider references {refs}")
+        if len(set(refs)) != len(refs):
+            raise RuntimeError(f"{owner}: duplicate collider references {refs}")
+        return refs
+
+    colliders = sb.get("colliders", [])
+    bone_by_node = {v["node"]: name for name, v in human_bones.items()}
+    groups = []
+    by_name = {}
+    for group in sb.get("colliderGroups", []):
+        name = group.get("name")
+        if not name or name in by_name:
+            raise RuntimeError(f"Missing or duplicate collider group name: {name!r}")
+        ids = indices(name, group.get("colliders", []), len(colliders))
+        bones = [bone_by_node.get(colliders[i].get("node")) for i in ids]
+        by_name[name] = bones
+        groups.append({"name": name, "colliders": ids, "bones": bones})
+
+    for name, bones in expected["collider_groups"].items():
+        actual = by_name.get(name, [])
+        if Counter(actual) != Counter(bones):
+            raise RuntimeError(f"{name}: expected collider bones {list(bones)}, exported {actual}")
+
+    pending = {s["name"]: s for s in expected["springs"]}
+    for spring in sb.get("springs", []):
+        name = spring.get("name")
+        plan = pending.pop(name, None)
+        if plan is None:
+            raise RuntimeError(f"Unexpected or duplicate spring: {name!r}")
+        ids = indices(name, spring.get("colliderGroups", []), len(groups))
+        actual = [groups[i]["name"] for i in ids]
+        wanted = plan.get("collider_groups") or [plan["collider_group"]]
+        if Counter(actual) != Counter(wanted):
+            raise RuntimeError(f"{name}: expected collider groups {wanted}, exported {actual}")
+    if pending:
+        raise RuntimeError(f"Missing exported springs: {list(pending)}")
+    return groups
+
+
+def _inspect_vrm_binary(vrm_path: str, spring_data: dict) -> dict:
     with open(vrm_path, "rb") as f:
         data = f.read()
     magic, gltf_version, total_len = struct.unpack_from("<III", data, 0)
@@ -931,6 +981,7 @@ def _inspect_vrm_binary(vrm_path: str) -> dict:
     sb_ext = exts.get("VRMC_springBone", {})
 
     human_bones = vrm_ext.get("humanoid", {}).get("humanBones", {})
+    collider_groups = _check_collider_links(sb_ext, human_bones, spring_data)
     springs_summary = []
     for sp in sb_ext.get("springs", []):
         center_idx = sp.get("center")
@@ -980,7 +1031,8 @@ def _inspect_vrm_binary(vrm_path: str) -> dict:
         "spring_spec_version": sb_ext.get("specVersion"),
         "spring_count": len(springs_summary),
         "collider_count": len(colliders_summary),
-        "collider_group_count": len(sb_ext.get("colliderGroups", [])),
+        "collider_group_count": len(collider_groups),
+        "collider_groups": collider_groups,
         "springs": springs_summary,
         "colliders": colliders_summary,
     }
@@ -1192,6 +1244,26 @@ def main() -> None:
     spring_data = _setup_colliders_and_springs(arm, groups, chain_specs, created_bones)
     _set_preview_metadata(arm, args.vrm_name, args.vrm_version, args.vrm_author)
 
+    # A failed export or reference check must leave the previous preview and scene intact.
+    out_vrm = os.path.abspath(args.out_vrm)
+    os.makedirs(os.path.dirname(out_vrm), exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(out_vrm)) as tmp:
+        candidate = os.path.join(tmp, "preview.vrm")
+        res = bpy.ops.export_scene.vrm(
+            filepath=candidate,
+            export_invisibles=False,
+            export_only_selections=False,
+            armature_object_name=arm.name,
+            ignore_warning=True,
+        )
+        if "FINISHED" not in res:
+            raise RuntimeError(f"VRM export failed: {res}")
+        vrm_check = _inspect_vrm_binary(candidate, spring_data)
+        vrm_check["vrm_path"] = out_vrm
+        os.makedirs(os.path.dirname(os.path.abspath(args.out_blend)), exist_ok=True)
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(args.out_blend))
+        os.replace(candidate, out_vrm)
+
     # Save work/springs.json
     springs_json_payload = {
         "armature": arm.name,
@@ -1203,23 +1275,6 @@ def main() -> None:
     with open(args.out_springs_json, "w", encoding="utf-8") as f:
         json.dump(springs_json_payload, f, indent=2, ensure_ascii=False)
 
-    # Save work/character_vrm_ready.blend
-    os.makedirs(os.path.dirname(os.path.abspath(args.out_blend)), exist_ok=True)
-    bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(args.out_blend))
-
-    # Export VRM 1.0
-    os.makedirs(os.path.dirname(os.path.abspath(args.out_vrm)), exist_ok=True)
-    res = bpy.ops.export_scene.vrm(
-        filepath=os.path.abspath(args.out_vrm),
-        export_invisibles=False,
-        export_only_selections=False,
-        armature_object_name=arm.name,
-        ignore_warning=True,
-    )
-    print(f"export_scene.vrm result: {res}")
-
-    # Binary VRM 1.0 audit
-    vrm_check = _inspect_vrm_binary(os.path.abspath(args.out_vrm))
     os.makedirs(os.path.dirname(os.path.abspath(args.out_vrm_check_json)), exist_ok=True)
     with open(args.out_vrm_check_json, "w", encoding="utf-8") as f:
         json.dump(vrm_check, f, indent=2, ensure_ascii=False)
