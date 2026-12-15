@@ -31,9 +31,11 @@ import bpy
 
 if __package__:
     from .qa_render import render_qa_frames
+    from .face_geometry import audit_mouth, face_mesh, head_meshes
 else:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from qa_render import render_qa_frames
+    from face_geometry import audit_mouth, face_mesh, head_meshes
 
 
 # Map Shape Key name -> (VRM Blender Add-on preset attr, override_blink)
@@ -80,18 +82,16 @@ def _smoothstep(t: float) -> float:
     return t * t * (3.0 - 2.0 * t)
 
 
+class FaceReviewRequired(RuntimeError):
+    """The built-in template cannot reliably target this head."""
+
+
 def _classify_head_meshes() -> dict[str, list[bpy.types.Object]]:
     """Classify all `head` meshes dynamically by world bounding boxes."""
-    head_objs = sorted(
-        [o for o in bpy.data.objects if o.type == "MESH" and o.get("acc_texture_group") == "head"],
-        key=lambda o: o.name,
-    )
-    if not head_objs:
-        raise RuntimeError("No head meshes found with acc_texture_group == 'head'")
-
-    # Exclude skull back cap from main face skin selection
-    skin_candidates = [o for o in head_objs if "cap" not in o.name.lower()]
-    skin_obj = max(skin_candidates, key=lambda o: len(o.data.vertices))
+    head_objs = sorted(head_meshes(), key=lambda o: o.name)
+    skin_obj = face_mesh(head_objs)
+    if skin_obj is None:
+        raise FaceReviewRequired("无法唯一定位面部网格，请检查头部可见对象或交给 Agent 制作。")
 
     buckets: dict[str, list[bpy.types.Object]] = defaultdict(list)
     buckets["skin"].append(skin_obj)
@@ -493,7 +493,10 @@ def _measure_face_landmarks(buckets: dict[str, list[bpy.types.Object]]) -> dict:
     eye_defs: dict = {}
     for side in ("l", "r"):
         if not all(buckets.get(f"{role}_{side}") for role in ("upper_lash", "eye", "brow")):
-            raise RuntimeError(f"Cannot identify the upper eyeliner, iris and brow on side {side}.")
+            raise FaceReviewRequired(
+                f"无法单独识别{'左' if side == 'l' else '右'}侧上眼线、虹膜和眉毛。"
+                "请用 fix_eye_sclera.py --inspect-only 检查合并网格，或交给 Agent 制作。"
+            )
         ey_min, ey_max, ey_c = bbox_of(buckets[f"eye_{side}"])
         br_min, br_max, br_c = bbox_of(buckets[f"brow_{side}"])
 
@@ -1067,6 +1070,16 @@ def _render_expressions_grid(buckets: dict[str, list[bpy.types.Object]], out_png
     bpy.data.cameras.remove(cam_data)
 
 
+def _check_generated_mouth(skin):
+    mouth = audit_mouth(skin)
+    print("Mouth aa audit:", mouth)
+    if mouth["status"] != "sampled":
+        reason = ("最大纵向位移落在嘴部区域外" if mouth["status"] == "inconclusive"
+                  else "未采到嘴部纵向运动")
+        raise FaceReviewRequired(f"生成的 aa 口型{reason}，已停止写回。请核对唇缘位置，或交给 Agent 制作。")
+    return mouth
+
+
 def main() -> None:
     args = _parse_args(sys.argv)
     blend_path = os.path.abspath(args.blend)
@@ -1088,21 +1101,7 @@ def main() -> None:
     binds_summary = _author_shape_keys_and_bind(arm, buckets, lm)
     print("Expression binds:", {k: len(v) for k, v in binds_summary.items()})
 
-    # Audit front mouth polygons for vertical stretching in aa=1.0
-    skin_obj = buckets["skin"][0]
-    omw = skin_obj.matrix_world
-    basis_kb = skin_obj.data.shape_keys.key_blocks["Basis"]
-    aa_kb = skin_obj.data.shape_keys.key_blocks["aa"]
-    stretched_mouth_faces = 0
-    for poly in skin_obj.data.polygons:
-        b_pts = [omw @ basis_kb.data[vi].co for vi in poly.vertices]
-        if min(p.y for p in b_pts) < -0.125 and max(abs(p.x) for p in b_pts) < 0.025 and 1.305 < max(p.z for p in b_pts) and min(p.z for p in b_pts) < 1.330:
-            a_pts = [omw @ aa_kb.data[vi].co for vi in poly.vertices]
-            b_dz = max(p.z for p in b_pts) - min(p.z for p in b_pts)
-            a_dz = max(p.z for p in a_pts) - min(p.z for p in a_pts)
-            if a_dz > max(0.006, b_dz * 2.5):
-                stretched_mouth_faces += 1
-    print(f"Mouth stretched faces (aa=1.0): {stretched_mouth_faces}")
+    mouth = _check_generated_mouth(buckets["skin"][0])
 
     # Save updated work/character_vrm_ready.blend with all 13 Shape Keys & VRM binds
     sanitize_vrm_materials_and_uvs()
@@ -1121,6 +1120,7 @@ def main() -> None:
     print(f"export_scene.vrm result: {res}")
 
     vrm_check = _inspect_vrm_binary(out_vrm)
+    vrm_check["mouth_aa"] = mouth
     os.makedirs(os.path.dirname(os.path.abspath(args.out_vrm_check_json)), exist_ok=True)
     with open(args.out_vrm_check_json, "w", encoding="utf-8") as f:
         json.dump(vrm_check, f, indent=2, ensure_ascii=False)
@@ -1134,4 +1134,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except FaceReviewRequired as exc:
+        print(f"ACC_FACE_REVIEW: {exc}", file=sys.stderr)
+        sys.exit(2)

@@ -89,6 +89,9 @@ def build(
                 "--out-qa-image", str(staging / qa_grid.name),
             ])
             if proc.returncode:
+                for line in (proc.stderr or "").splitlines():
+                    if line.startswith("ACC_FACE_REVIEW: "):
+                        raise BlenderStepError(line.removeprefix("ACC_FACE_REVIEW: "))
                 raise BlenderStepError(
                     f"Blender 生成 13 套表情失败 (exit {proc.returncode})", (proc.stderr or proc.stdout or "")[-1200:]
                 )

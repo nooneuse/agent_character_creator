@@ -12,7 +12,7 @@ import shutil
 import sys
 from tempfile import TemporaryDirectory
 from pathlib import Path
-from typing import List, Tuple
+from typing import List
 
 import bpy
 import numpy as np
@@ -21,59 +21,67 @@ from mathutils.bvhtree import BVHTree
 
 if __package__:
     from .qa_render import render_qa_frames
+    from .face_geometry import audit_mouth, face_components, face_mesh, head_meshes, world_bbox
 else:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from qa_render import render_qa_frames
+    from face_geometry import audit_mouth, face_components, face_mesh, head_meshes, world_bbox
 
 
-def _find_head_meshes() -> List[bpy.types.Object]:
-    out: List[bpy.types.Object] = []
-    for obj in bpy.data.objects:
-        if obj.type != "MESH" or obj.hide_render or not obj.data.polygons:
-            continue
-        in_head_col = any(c.name == "Tex_head" for c in obj.users_collection)
-        if obj.get("acc_texture_group") == "head" or in_head_col:
-            out.append(obj)
-    return out
-
-
-def _world_bbox(obj: bpy.types.Object) -> Tuple[Vector, Vector]:
-    mw = obj.matrix_world
-    pts = [mw @ v.co for v in obj.data.vertices]
-    pmin = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
-    pmax = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
-    return pmin, pmax
+def _iris_score(lo, hi, count, head_min, head_max, sign):
+    height = max(head_max[2] - head_min[2], 1e-6)
+    depth = max(head_max[1] - head_min[1], 1e-6)
+    center_x = (head_min[0] + head_max[0]) / 2
+    center = (lo + hi) / 2
+    dims = (hi - lo) / height
+    offset = sign * (center.x - center_x) / height
+    if (
+        40 <= count <= 250
+        and 0.05 < offset < 0.32
+        and 0.055 < dims.x < 0.25
+        and 0.08 < dims.z < 0.29
+        and 0.30 <= (center.z - head_min[2]) / height <= 0.73
+        and (center.y - head_min[1]) / depth < 0.55
+    ):
+        return dims.z - 0.5 * abs(offset - 0.18)
+    return None
 
 
 def _detect_irises(head_meshes):
-    """Find iris candidates on either side of the head. Visual QA verifies their roles."""
-    bounds = [(obj, *_world_bbox(obj)) for obj in head_meshes]
+    """Find separate iris objects eligible for the existing depth probe."""
+    bounds = [(obj, *world_bbox(obj)) for obj in head_meshes]
     if not bounds:
         return {}
     head_min = [min(lo[i] for _, lo, _ in bounds) for i in range(3)]
     head_max = [max(hi[i] for _, _, hi in bounds) for i in range(3)]
-    height = max(head_max[2] - head_min[2], 1e-6)
-    depth = max(head_max[1] - head_min[1], 1e-6)
-    center_x = (head_min[0] + head_max[0]) / 2
     irises = {}
     for side, sign in (("left", 1), ("right", -1)):
         candidates = []
         for obj, lo, hi in bounds:
-            center = (lo + hi) / 2
-            dims = (hi - lo) / height
-            offset = sign * (center.x - center_x) / height
-            if (
-                40 <= len(obj.data.vertices) <= 250
-                and 0.05 < offset < 0.32
-                and 0.055 < dims.x < 0.25
-                and 0.08 < dims.z < 0.29
-                and 0.30 <= (center.z - head_min[2]) / height <= 0.73
-                and (center.y - head_min[1]) / depth < 0.55
-            ):
-                candidates.append((dims.z - 0.5 * abs(offset - 0.18), obj.name, obj))
+            score = _iris_score(lo, hi, len(obj.data.vertices), head_min, head_max, sign)
+            if score is not None:
+                candidates.append((score, obj.name, obj))
         if candidates:
             irises[side] = max(candidates)[2]
     return irises
+
+
+def _report_merged_irises(face, results):
+    """Give the Agent locations to inspect. Never send a shared mesh to the repair path."""
+    missing = [r for r in results if r.get("reason") == "iris_not_found"]
+    if face is None or not missing:
+        return
+    head_min, head_max = world_bbox(face)
+    for indices, lo, hi in face_components(face):
+        for result in missing:
+            sign = 1 if result["side"] == "left" else -1
+            if _iris_score(lo, hi, len(indices), head_min, head_max, sign) is None:
+                continue
+            result["reason"] = "possible_iris_in_shared_mesh"
+            result.setdefault("iris_candidates", []).append({
+                "mesh": face.name, "seed_vertex": min(indices), "vertex_count": len(indices),
+                "bounds_m": [list(lo), list(hi)],
+            })
 
 
 def _surface(obj):
@@ -90,7 +98,7 @@ def _ray(surface, x, z, front_y):
 
 def _probe_eye(iris, surfaces, sclera=None):
     """Sample either side of the iris edge and check that sclera stays behind the iris."""
-    lo, hi = _world_bbox(iris)
+    lo, hi = world_bbox(iris)
     width = hi.x - lo.x
     iris_surface = surfaces[iris.name]
     front_y = lo.y - max(width * 4, 0.05)
@@ -142,7 +150,7 @@ def _probe_eye(iris, surfaces, sclera=None):
 
 def _level_eye_sclera(eye_obj, iris_obj, clearance_mm):
     """Move front-facing vertices on a separate sclera along depth, keeping UV seams welded."""
-    lo, hi = _world_bbox(iris_obj)
+    lo, hi = world_bbox(iris_obj)
     mid = (lo + hi) / 2
     half_width = (hi.x - lo.x) / 2
     half_height = (hi.z - lo.z) / 2
@@ -217,7 +225,7 @@ def _resolve_mesh(name, meshes):
 def _inspect_eye(side, iris, meshes, surfaces, explicit_sclera, target_p90):
     if iris is None:
         return {"side": side, "status": "manual_required", "reason": "iris_not_found"}
-    lo, hi = _world_bbox(iris)
+    lo, hi = world_bbox(iris)
     if min(hi.x - lo.x, hi.z - lo.z) < 1e-6:
         return {"side": side, "iris_mesh": iris.name, "status": "manual_required", "reason": "invalid_iris_bounds"}
     before = _probe_eye(iris, surfaces)
@@ -242,7 +250,7 @@ def _inspect_eye(side, iris, meshes, surfaces, explicit_sclera, target_p90):
         result.update(status="manual_required", reason="ambiguous_visible_surface")
     else:
         eye_obj = meshes[sclera]
-        eye_lo, eye_hi = _world_bbox(eye_obj)
+        eye_lo, eye_hi = world_bbox(eye_obj)
         spans_face = (
             eye_hi.x - eye_lo.x > (hi.x - lo.x) * 4
             and eye_hi.z - eye_lo.z > (hi.z - lo.z) * 2.1
@@ -329,7 +337,7 @@ def _render_eye_closeup_qa(
 
     def frame_paths():
         for side_label, iris_obj in irises.items():
-            bmin, bmax = _world_bbox(iris_obj)
+            bmin, bmax = world_bbox(iris_obj)
             ctr = 0.5 * (bmin + bmax)
             # 3/4 oblique view matching the user's inspection angle
             span = max(bmax.x - bmin.x, bmax.z - bmin.z)
@@ -420,7 +428,7 @@ def main() -> None:
         parser.error("--restore-backup requires an existing --backup-blend")
     bpy.ops.wm.open_mainfile(filepath=str(backup if args.restore_backup else blend))
     bpy.context.view_layer.update()
-    head_objs = _find_head_meshes()
+    head_objs = head_meshes()
     meshes = {obj.name: obj for obj in head_objs}
     irises = _detect_irises(head_objs)
     explicit_scleras = {}
@@ -441,6 +449,8 @@ def main() -> None:
         _inspect_eye(side, irises.get(side), meshes, surfaces, explicit_scleras.get(side), target_p90)
         for side in ("left", "right")
     ]
+    face = face_mesh(head_objs)
+    _report_merged_irises(face, results)
     candidates = [result for result in results if result["status"] == "auto_candidate"]
     if candidates and results[0].get("sclera_mesh") == results[1].get("sclera_mesh"):
         for result in candidates:
@@ -457,6 +467,7 @@ def main() -> None:
         "target_p90_gap_mm": target_p90,
         "saved_blend": False,
         "eyes": results,
+        "mouth_aa": audit_mouth(face),
     }
 
     if saved:
@@ -466,6 +477,7 @@ def main() -> None:
         bpy.ops.wm.save_as_mainfile(filepath=str(blend))
         report["saved_blend"] = True
 
+    print("Mouth aa audit:", report["mouth_aa"])
     for result in results:
         print(json.dumps(result, ensure_ascii=False))
     if args.out_report_json:

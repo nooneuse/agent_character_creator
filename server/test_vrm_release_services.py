@@ -256,6 +256,15 @@ class TestVrmReleaseServices(unittest.TestCase):
         self.store.register_asset("demo", "work_character_vrm_ready", self.ready, expected_revision=1)
         self.store.register_asset("demo", "export_avatar_preview", self.preview, expected_revision=2)
 
+    def test_face_review_message_reaches_studio_without_publishing(self):
+        self.existing_expression_project()
+        before = self.snapshot()
+        proc = subprocess.CompletedProcess([], 2, "", "warning\nACC_FACE_REVIEW: 请核对嘴部位置\n")
+        runner = Mock(run=Mock(return_value=proc))
+        with self.assertRaisesRegex(BlenderStepError, "请核对嘴部位置"):
+            expressions.build(self.store, "demo", {"expected_revision": 3}, runner, self.lock)
+        self.assertEqual(before, self.snapshot())
+
     def test_failed_expression_build_preserves_every_file(self):
         self.existing_expression_project()
         for failure in ("blender", "missing vrm", "missing report", "invalid report", "missing grid", "empty blend"):
