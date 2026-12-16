@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { guardedFetch } from "./impact.js";
 import { walkPose } from "./skirt_motion.js";
 import { createSkirtDynamics } from "./skirt_dynamics.js";
 import { createSkirtInspection } from "./skirt_weights.js";
@@ -961,11 +962,15 @@ export function createVrmPreviewController(els) {
         ...metaForm,
       };
 
-      const res = await fetch(`/api/projects/${encodeURIComponent(activeProjectId)}/export-release`, {
+      const res = await guardedFetch(`/api/projects/${encodeURIComponent(activeProjectId)}/export-release`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      if (!res) {
+        if (exportStatus) exportStatus.textContent = "已取消，未执行本次操作。";
+        return;
+      }
       const out = await res.json();
       if (!res.ok) {
         throw new Error(out.error || `HTTP ${res.status}`);

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { guardedFetch } from "./impact.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -1747,7 +1748,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
     saveStatus.className = "save-status";
     const payload = buildGroupsPayloadFromPartMap();
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/parts/export-groups`, {
+      const res = await guardedFetch(`/api/projects/${encodeURIComponent(projectId)}/parts/export-groups`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1756,6 +1757,10 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
           ...payload,
         }),
       });
+      if (!res) {
+        if (saveStatus) saveStatus.textContent = "已取消，未执行本次操作。";
+        return;
+      }
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       rawGroups = out.groups;

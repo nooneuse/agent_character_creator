@@ -1992,3 +1992,37 @@ body {
   .topbar-right .small-btn { padding-inline: 7px; }
   .topbar .tab-btn { padding-inline: 7px; }
 }
+
+/* Production dependencies and overwrite confirmation */
+#impactOpen { border: 0; cursor: pointer; white-space: nowrap; }
+.impact-dialog {
+  border: 0; border-radius: 16px; padding: 0; width: min(970px, 95vw); max-width: 95vw;
+  max-height: 92vh; color: var(--ink); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere;
+}
+.impact-dialog::backdrop { background: rgb(20 24 46 / 55%); }
+.impact-dialog .hist-head { font-size: 18px; }
+.impact-dialog small { font-size: 12px; color: var(--muted); }
+#impactProject { margin-right: auto; }
+.impact-dialog :is(button, select) { margin: 0; width: auto; font-size: 13px; }
+.impact-dialog select { border: 1px solid var(--border); background: white; padding: 5px 8px; border-radius: 8px; }
+.impact-grid { display: grid; grid-template-columns: 1fr 1fr; }
+.impact-dialog section { min-width: 0; padding: 18px 22px; max-height: 70vh; overflow-y: auto; }
+.impact-grid section + section { border-left: 1px solid var(--border); background: #f8f9fd; }
+.impact-grid section > .hist-row { min-height: 32px; font-size: 15px; }
+.impact-dialog p { margin: 4px 0 14px; color: var(--muted); }
+.impact-step { padding: 9px 0; border-bottom: 1px solid var(--border); }
+.impact-step span { border-radius: 7px; background: #f0f2f7; padding: 2px 8px; font-size: 12px; color: var(--muted); }
+.impact-step :is(.impact-reviewed, .impact-built), .impact-safe { color: #08745b; background: #dff7ef; }
+.impact-safe { display: block; padding: 8px 12px; border-radius: 8px; }
+.impact-step .impact-review, .impact-risk { color: #924416; background: #fff0de; }
+.impact-reason { color: #924416; margin-top: 4px; }
+.impact-risk { padding: 10px 13px; margin: 12px 0; border-radius: 9px; }
+.impact-dialog summary { color: var(--accent); cursor: pointer; font-size: 12px; }
+.impact-dialog details { margin-top: 4px; }
+.impact-dialog .impact-recent { padding: 7px 10px; background: #f5f3ff; border-radius: 7px; }
+.impact-dialog details[open] { margin-bottom: 10px; }
+.impact-path { font-size: 12px; margin: 3px 0; color: var(--muted); }
+.impact-dialog footer, #impactConfirm form { border-top: 1px solid var(--border); padding: 12px 20px; color: var(--muted); }
+#impactConfirm { width: min(555px, 95vw); }
+#impactConfirm form { display: flex; justify-content: flex-end; gap: 10px; }
+@media (max-width: 750px) { .impact-grid { display: block; } }

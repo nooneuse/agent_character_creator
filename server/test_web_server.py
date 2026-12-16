@@ -63,6 +63,16 @@ class TestWebServerRelease(unittest.TestCase):
         except urllib.error.HTTPError as exc:
             return exc.code, json.loads(exc.read().decode("utf-8"))
 
+    def _confirmed_build(self, path, payload):
+        revision = payload["expected_revision"]
+        options = {k: v for k, v in payload.items() if k != "expected_revision"}
+        status, result = self._request_json("/api/projects/demo/impact", {
+            "action": "preview", "operation": path.split("/demo/")[1],
+            "expected_revision": revision, "options": options,
+        })
+        self.assertEqual(status, 200, result)
+        return self._request_json(path, dict(payload, impact_token=result["impact"]["token"]))
+
     def test_validate_release_meta_requires_name_and_authors(self) -> None:
         with self.assertRaises(ValueError):
             validate_release_meta({"name": "", "authors": ["Alice"]})
@@ -905,7 +915,7 @@ class TestWebServerRelease(unittest.TestCase):
         self.assertIn("inspect-parts", b_gb["agent_instruction"])
 
         # 5. Export groups rejects head+body coordinate collision (400)
-        st_col, b_col = self._request_json(
+        st_col, b_col = self._confirmed_build(
             "/api/projects/demo/parts/export-groups",
             {
                 "expected_revision": rev,
@@ -941,7 +951,7 @@ class TestWebServerRelease(unittest.TestCase):
             return mock.MagicMock(returncode=0, stdout="ok", stderr="")
 
         with mock.patch("server.web_server.subprocess.run", side_effect=_fake_blender_run):
-            st_exp, b_exp = self._request_json(
+            st_exp, b_exp = self._confirmed_build(
                 "/api/projects/demo/parts/export-groups",
                 {
                     "expected_revision": rev,
@@ -1250,7 +1260,7 @@ class TestWebServerRelease(unittest.TestCase):
             return mock.MagicMock(returncode=0, stdout="ok", stderr="")
 
         with mock.patch("server.web_server.subprocess.run", side_effect=_fake_asm_run):
-            st_asm, b_asm = self._request_json(
+            st_asm, b_asm = self._confirmed_build(
                 "/api/projects/demo/assemble",
                 {"expected_revision": rev, "material_styles": b_ms["material_styles"]},
             )
@@ -1279,7 +1289,7 @@ class TestWebServerRelease(unittest.TestCase):
             return mock.MagicMock(returncode=0, stdout="ok", stderr="")
 
         with mock.patch("server.web_server.subprocess.run", side_effect=_fake_prop_apply):
-            st_prop, b_prop = self._request_json(
+            st_prop, b_prop = self._confirmed_build(
                 "/api/projects/demo/proportion",
                 {
                     "expected_revision": b_asm["revision"],
@@ -1376,7 +1386,7 @@ class TestWebServerRelease(unittest.TestCase):
             return mock.MagicMock(returncode=0, stdout="ok", stderr="")
 
         with mock.patch("server.web_server.subprocess.run", side_effect=_fake_export_rig_input):
-            st_exp, b_exp = self._request_json("/api/projects/demo/rig/export-input", {})
+            st_exp, b_exp = self._request_json("/api/projects/demo/rig/export-input", {"expected_revision": b_get["project"]["revision"]})
         self.assertEqual(st_exp, 200)
         self.assertTrue(b_exp["stage56_vrm"]["rig_input_glb_exists"])
 
@@ -1462,7 +1472,7 @@ class TestWebServerRelease(unittest.TestCase):
             return mock.MagicMock(returncode=0, stdout="ok", stderr="")
 
         with mock.patch("server.web_server.subprocess.run", side_effect=_fake_build_vrm):
-            st_bv, b_bv = self._request_json("/api/projects/demo/rig/build-vrm", {"expected_revision": rev})
+            st_bv, b_bv = self._confirmed_build("/api/projects/demo/rig/build-vrm", {"expected_revision": rev})
         self.assertEqual(st_bv, 200)
         self.assertEqual(len(rig_cmds), 2)
         self.assertTrue(b_bv["stage56_vrm"]["vrm_ready_blend_exists"])
@@ -1497,7 +1507,7 @@ class TestWebServerRelease(unittest.TestCase):
             return mock.MagicMock(returncode=0, stdout="ok", stderr="")
 
         with mock.patch("server.web_server.subprocess.run", side_effect=_fake_expr_build):
-            st_ex, b_ex = self._request_json("/api/projects/demo/expressions/build", {"expected_revision": rev})
+            st_ex, b_ex = self._confirmed_build("/api/projects/demo/expressions/build", {"expected_revision": rev})
         self.assertEqual(st_ex, 200)
         self.assertEqual((pdir / "work" / "character_vrm_pre_expressions.blend").read_bytes(), b"BLENDER_VRM_READY")
         self.assertEqual((pdir / "work" / "character_vrm_ready.blend").read_bytes(), b"BLENDER_EXPRESSIONS")
@@ -1518,7 +1528,7 @@ class TestWebServerRelease(unittest.TestCase):
         project = self.store.register_asset("demo", "export_avatar_preview", preview, expected_revision=project["revision"])
 
         def snapshot():
-            return {p.relative_to(pdir): p.read_bytes() for p in pdir.rglob("*") if p.is_file()}
+            return {p.relative_to(pdir): p.read_bytes() for p in pdir.rglob("*") if p.is_file() and ".history" not in p.parts}
 
         for failure in ("first build", "rebuild", "missing VRM", "missing report"):
             with self.subTest(failure=failure):
@@ -1537,7 +1547,7 @@ class TestWebServerRelease(unittest.TestCase):
                     return mock.Mock(returncode=int(failure in ("first build", "rebuild")), stdout="", stderr="failed")
 
                 with mock.patch("server.web_server.subprocess.run", side_effect=fail_build) as run:
-                    status, _ = self._request_json(
+                    status, _ = self._confirmed_build(
                         "/api/projects/demo/expressions/build", {"expected_revision": project["revision"]}
                     )
                 self.assertEqual(status, 500)
@@ -1545,6 +1555,7 @@ class TestWebServerRelease(unittest.TestCase):
                 self.assertEqual(cmd[cmd.index("--python") - 2:cmd.index("--python")], ["--python-exit-code", "1"])
                 self.assertEqual(self.store.get_project("demo"), project)
                 self.assertEqual(snapshot(), before)
+                self.assertTrue(list((pdir / ".history/snapshots").glob("*.json")))
 
     def test_project_preview_routes_to_newer_registered_vrm(self) -> None:
         pdir = self.store.project_dir("demo")
@@ -1646,7 +1657,7 @@ class TestWebServerRelease(unittest.TestCase):
             return mock.MagicMock(returncode=0, stdout="ok", stderr="")
 
         with mock.patch("server.web_server.subprocess.run", side_effect=_fake_reapply):
-            st_re, b_re = self._request_json(
+            st_re, b_re = self._confirmed_build(
                 "/api/projects/demo/materials/reapply",
                 {
                     "expected_revision": rev,

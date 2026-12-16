@@ -6,7 +6,7 @@
 
 ## history
 
-目前提供一个版本管理工具 `history`，与 Studio、CLI 共用 Local Core 的[定稿服务](../server/services/history.py)。支持 [MCP stdio](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)，仅使用 Python 标准库，不需要先启动 Studio。
+提供版本管理工具 `history` 和[输入依赖与覆盖保护工具 `impact`](../docs/stage-impact.md)，与 Studio、CLI 共用 Local Core 的[定稿服务](../server/services/history.py)。支持 [MCP stdio](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)，仅使用 Python 标准库，不需要先启动 Studio。
 
 将以下示例中的路径替换成项目绝对路径。自定义项目目录时，在 args 末尾追加 `"--projects-root", "/absolute/path/to/projects"`。
 

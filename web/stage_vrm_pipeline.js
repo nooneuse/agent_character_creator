@@ -10,6 +10,7 @@ function readFileAsBase64(file) {
 }
 
 export function createVrmPipelineController({
+  guardedFetch,
   getRevision,
   onMutated,
   openSettings,
@@ -305,11 +306,15 @@ export function createVrmPipelineController({
     rigStatus.textContent = "正在调用 Blender 导出无发/无饰绑骨体 rig_input_hairless.glb…";
     rigStatus.className = "save-status";
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rig/export-input`, {
+      const res = await guardedFetch(`/api/projects/${encodeURIComponent(projectId)}/rig/export-input`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ expected_revision: getRevision() }),
       });
+      if (!res) {
+        if (rigStatus) rigStatus.textContent = "已取消，未执行本次操作。";
+        return;
+      }
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       if (out.stage56_vrm) stage56 = out.stage56_vrm;
@@ -331,11 +336,15 @@ export function createVrmPipelineController({
     rigStatus.textContent = "正在执行权重传递、SpringBone 物理装配与预览 VRM 导出（约 10~25 秒）…";
     rigStatus.className = "save-status";
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rig/build-vrm`, {
+      const res = await guardedFetch(`/api/projects/${encodeURIComponent(projectId)}/rig/build-vrm`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ expected_revision: getRevision() }),
       });
+      if (!res) {
+        if (rigStatus) rigStatus.textContent = "已取消，未执行本次操作。";
+        return;
+      }
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       if (out.stage56_vrm) stage56 = out.stage56_vrm;
@@ -532,22 +541,19 @@ export function createVrmPipelineController({
 
   exprBuildLocalBtn?.addEventListener("click", async () => {
     if (!projectId) return;
-    const hasBackupOrPreview =
-      stage56.pre_expressions_backup_exists || stage56.preview_vrm_exists || projectData?.files?.vrm_preview;
-    if (hasBackupOrPreview && !window.confirm(
-      "将从表情前备份重做基础 13 套表情，会覆盖当前的眼睑/眼线精修；如果只需查看最新模型，请点击「刷新预览」。确定继续？"
-    )) {
-      return;
-    }
     exprBuildLocalBtn.disabled = true;
     exprStatus.textContent = "正在备份并调用 Blender 生成 13 套 VRM 1.0 面部表情（约 10~20 秒）…";
     exprStatus.className = "save-status";
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/expressions/build`, {
+      const res = await guardedFetch(`/api/projects/${encodeURIComponent(projectId)}/expressions/build`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ expected_revision: getRevision() }),
       });
+      if (!res) {
+        if (exprStatus) exprStatus.textContent = "已取消，未执行本次操作。";
+        return;
+      }
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       if (out.stage56_vrm) stage56 = out.stage56_vrm;

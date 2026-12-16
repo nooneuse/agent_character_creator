@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from server.project_store import ProjectStore, RevisionConflictError
-from server.services import InvalidInput, history
+from server.services import InvalidInput, history, impact
 
 
 TOOL = {
@@ -33,6 +33,28 @@ TOOL = {
 }
 
 
+IMPACT = {
+    "name": "impact",
+    "description": ("Read status, preview a local operation with its exact options, protect before manual edits, "
+                    "or acknowledge a checked step using its current review token. Never runs a build."),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"},
+            "action": {"type": "string", "enum": ["status", "preview", "protect", "review"]},
+            "expected_revision": {"type": "integer"},
+            "operation": {"type": "string", "enum": list(impact.OPERATIONS)},
+            "options": {"type": "object"},
+            "stage": {"type": "string", "enum": list(history.STAGES)},
+            "step": {"type": "string", "enum": list(impact.STEPS)},
+            "token": {"type": "string"},
+        },
+        "required": ["id", "action", "expected_revision"],
+        "additionalProperties": False,
+    },
+}
+
+
 def dispatch(store, request):
     method = request.get("method")
     if method == "initialize":
@@ -41,15 +63,16 @@ def dispatch(store, request):
     if method == "ping":
         return {"result": {}}
     if method == "tools/list":
-        return {"result": {"tools": [TOOL]}}
+        return {"result": {"tools": [TOOL, IMPACT]}}
     if method != "tools/call":
         return {"error": {"code": -32601, "message": "Method not found"}}
     params = request.get("params")
     args = params.get("arguments") if isinstance(params, dict) else None
-    if not isinstance(args, dict) or params.get("name") != TOOL["name"] or not isinstance(args.get("id"), str):
-        return {"error": {"code": -32602, "message": "Invalid history tool call"}}
+    if not isinstance(args, dict) or params.get("name") not in ("history", "impact") or not isinstance(args.get("id"), str):
+        return {"error": {"code": -32602, "message": "Invalid tool call"}}
     try:
-        data = history.execute(store, args["id"], args)
+        service = impact if params["name"] == "impact" else history
+        data = service.execute(store, args["id"], args)
     except (InvalidInput, RevisionConflictError, FileNotFoundError) as exc:
         return {"result": {"isError": True, "content": [{"type": "text", "text": str(exc)}]}}
     return {"result": {"content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}]}}

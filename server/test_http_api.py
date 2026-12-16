@@ -24,7 +24,7 @@ class TestRouteTable(unittest.TestCase):
             "api/projects", "api/settings", "api/settings/import-key-file", "api/settings/clear-key",
         })
         self.assertEqual(set(routes.PROJECT_POST_ROUTES), {
-            "history", "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
+            "history", "impact", "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
             "release-meta", "ref-review", "ref-prompts", "profile/extract-bundle", "profile",
             "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
             "candidates/inspect", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
@@ -108,6 +108,27 @@ class TestHTTPBoundary(unittest.TestCase):
         status, _, proportion = self.request("POST", "/api/projects/missing/proportion", b"{}")
         self.assertEqual(status, 400)
         self.assertEqual(json.loads(proportion), json.loads(detail))
+
+    def test_release_overwrite_requires_current_preview_and_protection(self):
+        release = self.project_dir / "exports/avatar.vrm"
+        release.write_bytes(b"previous release")
+        url = "/api/projects/demo/export-release"
+        with patch("server.web_server.run_release_export", return_value={"ok": True}) as export:
+            status, _, raw = self.request("POST", url, b'{"expected_revision":1}')
+            self.assertEqual(status, 400)
+            plan = json.loads(raw)["impact"]
+            self.assertEqual(plan["overwrite"], ["exports/avatar.vrm"])
+            self.assertFalse((self.project_dir / ".history").exists())
+            release.write_bytes(b"edited")
+            body = dict(expected_revision=1, impact_token=plan["token"])
+            status, _, raw = self.request("POST", url, json.dumps(body).encode())
+            self.assertEqual(status, 400)
+            export.assert_not_called()
+            body["impact_token"] = json.loads(raw)["impact"]["token"]
+            status, _, raw = self.request("POST", url, json.dumps(body).encode())
+            self.assertEqual(status, 200)
+            self.assertEqual(len(json.loads(raw)["protection"]), 1)
+            export.assert_called_once()
 
     def test_stage_history_conflicts_and_restore_preview(self):
         target = self.project_dir / "work/character.blend"

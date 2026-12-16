@@ -16,7 +16,7 @@ from server.providers.tokenhub import TokenHubClient
 from server.providers.tripo_v3 import TripoV3Client
 from server.blender_runner import BlenderRunner
 from server.release_service import find_blender_bin, run_release_export
-from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, history, parts, rigging, skirt_weights
+from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, history, impact, parts, rigging, skirt_weights
 from server.settings_store import SettingsStore
 from server.services.jobs import ProviderJobs, download_to_slot
 
@@ -238,14 +238,24 @@ def cmd_export_release(store: ProjectStore, args: argparse.Namespace) -> None:
         raw_meta = json.loads(args.meta)
     else:
         raise SystemExit("Provide --meta-file JSON_PATH or --meta JSON_STRING")
-    res = run_release_export(
-        store,
-        args.id,
-        raw_meta,
-        expected_revision=args.expected_revision,
-        blender_bin=args.blender or None,
-    )
-    _print_json(res)
+    body = dict(raw_meta, expected_revision=args.expected_revision)
+    if args.impact_token:
+        body["impact_token"] = args.impact_token
+    try:
+        _print_json(impact.run(store, args.id, body, "export-release", lambda: run_release_export(
+            store, args.id, raw_meta, expected_revision=args.expected_revision, blender_bin=args.blender or None)))
+    except InvalidInput as exc:
+        _print_json({"error": str(exc), **exc.fields})
+        raise SystemExit(1) from exc
+    except (RevisionConflictError, FileNotFoundError) as exc:
+        raise SystemExit(str(exc)) from exc
+
+
+def cmd_impact(store: ProjectStore, args: argparse.Namespace) -> None:
+    try:
+        _print_json(impact.execute(store, args.id, vars(args)))
+    except (InvalidInput, RevisionConflictError, FileNotFoundError) as exc:
+        raise SystemExit(str(exc)) from exc
 
 
 def cmd_history(store: ProjectStore, args: argparse.Namespace) -> None:
@@ -272,6 +282,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_get = sub.add_parser("project-get")
     p_get.add_argument("--id", required=True)
     p_get.set_defaults(func=cmd_project_get)
+
+    p_impact = sub.add_parser("impact", help="Check dependencies or preview a local build")
+    p_impact.add_argument("action", choices=("status", "preview", "protect", "review"))
+    p_impact.add_argument("--id", required=True)
+    p_impact.add_argument("--expected-revision", type=int, required=True)
+    p_impact.add_argument("--operation", choices=impact.OPERATIONS)
+    p_impact.add_argument("--options", type=json.loads, default={})
+    p_impact.add_argument("--step", choices=impact.STEPS)
+    p_impact.add_argument("--stage", choices=history.STAGES)
+    p_impact.add_argument("--token")
+    p_impact.set_defaults(func=cmd_impact)
 
     p_history = sub.add_parser("history", help="Stage checkpoints and previewed restores")
     p_history.add_argument("action", choices=("list", "save", "compare", "restore"))
@@ -373,7 +394,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_rel.add_argument("--meta-file", default="")
     p_rel.add_argument("--meta", default="")
     p_rel.add_argument("--blender", default="")
-    p_rel.add_argument("--expected-revision", type=int, default=None)
+    p_rel.add_argument("--expected-revision", type=int, required=True)
+    p_rel.add_argument("--impact-token")
     p_rel.set_defaults(func=cmd_export_release)
 
     return parser
@@ -383,7 +405,7 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
     store = ProjectStore(args.projects_root)
-    project_id = None if args.func is cmd_history else getattr(args, "id", None)
+    project_id = None if args.func in (cmd_history, cmd_impact, cmd_export_release) else getattr(args, "id", None)
     with project_access(store, project_id):
         args.func(store, args)
 
