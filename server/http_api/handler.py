@@ -23,7 +23,7 @@ from server.project_store import ProjectNotFoundError, ProjectStore, RevisionCon
 from server.release_service import save_release_meta
 from server.services import (
     SAFE_SLOT_RE, BlenderStepError, ImageProviderError, InvalidInput, MissingAsset, ProjectResult, StaleRevision,
-    candidate_checks, candidates, expressions, history, jobs, materials_and_assembly, parts, references, rigging, skirt_weights,
+    candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, parts, references, rigging, skirt_weights,
 )
 from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
 
@@ -33,6 +33,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+    "/impact.js": ("impact.js", "application/javascript; charset=utf-8"),
     "/history.js": ("history.js", "application/javascript; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
     "/assembly_inspection.js": ("assembly_inspection.js", "application/javascript; charset=utf-8"),
@@ -59,6 +60,9 @@ def _path_parts(path: str) -> Tuple[str, ...]:
     return tuple(unquote(part) for part in path.split("/") if part)
 
 
+BUILD_ROUTES = {routes.PROJECT_POST_ROUTES[path].method: path for path in impact.OPERATIONS}
+
+
 def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
     """Adapt local operations to Studio's request, success and error contracts."""
     def decorate(operation):
@@ -70,7 +74,14 @@ def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
             try:
-                fields = operation(self, project_id, body)
+                route = BUILD_ROUTES.get(operation.__name__)
+                if route in impact.OPERATIONS:
+                    fields = impact.run(self.store, project_id, body, route, lambda: operation(self, project_id, body))
+                else:
+                    fields = operation(self, project_id, body)
+                if ("agent_instruction" in fields and
+                        operation.__name__ not in ("_handle_profile_extract_bundle", "_handle_segment_parts")):
+                    fields["agent_instruction"] += impact.agent_note(self.store, project_id)
             except InvalidInput as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc), **exc.fields})
             except ImageProviderError as exc:
@@ -137,8 +148,10 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
         parts = _path_parts(path)
-        # History takes its own exclusive lock inside the shared service.
-        if parts[:2] == ("api", "projects") and len(parts) >= 4 and parts[3:] != ("history",):
+        # Checkpoint and build services hold an exclusive lock through publication.
+        route = "/".join(parts[3:])
+        if (parts[:2] == ("api", "projects") and len(parts) >= 4
+                and route not in ("history", "impact") and route not in impact.OPERATIONS):
             with project_access(getattr(self, "store", None), parts[2]):
                 routes.dispatch_post(self, path, parts)
         else:
@@ -658,7 +671,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     def _handle_neck_fix_agent_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         return materials_and_assembly.neck_fix_agent_bundle(self.store, project_id, body)
 
-    @local_endpoint(object_body=False, conflict_revision=False)
+    @local_endpoint(conflict_revision=False)
     def _handle_apply_proportion(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         return materials_and_assembly.apply_proportion(self.store, project_id, body, self.blender_runner)
 
@@ -675,6 +688,10 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     def _handle_rig_upload_fbx(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         result = rigging.upload_fbx(self.store, project_id, body)
         return self._with_project_views(project_id, result, "stage56_vrm")
+
+    @local_endpoint()
+    def _handle_impact(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return impact.execute(self.store, project_id, body)
 
     @local_endpoint()
     def _handle_history(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
@@ -713,36 +730,14 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     def _handle_save_release_meta(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         return save_release_meta(self.store, project_id, body)
 
-    def _handle_export_release(self, project_id: str) -> None:
+    @local_endpoint()
+    def _handle_export_release(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         try:
-            body = self._read_json_body()
-        except ValueError as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-            return
-
-        expected_rev = body.get("expected_revision")
-        try:
-            out = self.release_export(
-                self.store,
-                project_id,
-                body,
-                expected_revision=int(expected_rev) if expected_rev is not None else None,
-                blender_bin=self.blender_bin,
-            )
-        except ProjectNotFoundError as exc:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-            return
-        except RevisionConflictError as exc:
-            cur = self.store.get_project(project_id)
-            self._send_json(HTTPStatus.CONFLICT, {"error": str(exc), "current_revision": cur["revision"]})
-            return
+            out = self.release_export(self.store, project_id, body, expected_revision=body["expected_revision"],
+                                      blender_bin=self.blender_bin)
         except (ValueError, FileNotFoundError) as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-            return
-        except Exception as exc:
-            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
-            return
-
-        proj = self.store.get_project(project_id)
-        fields = self._with_project_views(project_id, ProjectResult(proj, out), "files", "stage56_vrm")
-        self._send_json(HTTPStatus.OK, fields)
+            raise InvalidInput(str(exc)) from exc
+        except RuntimeError as exc:
+            raise BlenderStepError(str(exc)) from exc
+        project = self.store.get_project(project_id)
+        return self._with_project_views(project_id, ProjectResult(project, out), "files", "stage56_vrm")

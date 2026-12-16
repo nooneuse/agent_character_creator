@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { guardedFetch, setupImpact } from "./impact.js";
 import { createAssemblyInspection } from "/assembly_inspection.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -639,7 +640,7 @@ saveBtn.addEventListener("click", async () => {
 
   try {
     const p = readParams();
-    const res = await fetch(`/api/projects/${encodeURIComponent(currentProjectId)}/proportion`, {
+    const res = await guardedFetch(`/api/projects/${encodeURIComponent(currentProjectId)}/proportion`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -647,6 +648,10 @@ saveBtn.addEventListener("click", async () => {
         ...p,
       }),
     });
+    if (!res) {
+      if (saveStatus) saveStatus.textContent = "已取消，未执行本次操作。";
+      return;
+    }
     const out = await res.json();
     if (!res.ok) {
       throw new Error(out.error || `HTTP ${res.status}`);
@@ -783,7 +788,7 @@ vrmSyncMaterialsBtn?.addEventListener("click", async () => {
     vrmSyncMaterialsStatus.className = "save-status";
   }
   try {
-    const res = await fetch(`/api/projects/${encodeURIComponent(currentProjectId)}/materials/reapply`, {
+    const res = await guardedFetch(`/api/projects/${encodeURIComponent(currentProjectId)}/materials/reapply`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -791,6 +796,10 @@ vrmSyncMaterialsBtn?.addEventListener("click", async () => {
         target: "vrm",
       }),
     });
+    if (!res) {
+      if (vrmSyncMaterialsStatus) vrmSyncMaterialsStatus.textContent = "已取消，未执行本次操作。";
+      return;
+    }
     const out = await res.json();
     if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
     if (typeof out.revision === "number") handleRevisionUpdate(out.revision, false);
@@ -824,6 +833,7 @@ vrmSyncMaterialsBtn?.addEventListener("click", async () => {
 });
 
 const vrmPipelineController = createVrmPipelineController({
+  guardedFetch,
   getRevision: () => currentRevision,
   onMutated: handleRevisionUpdate,
   openSettings: () => settingsController.open(),
@@ -837,6 +847,7 @@ const vrmPipelineController = createVrmPipelineController({
   },
 });
 
+setupImpact(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
 setupHistory(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
 
 settingsBtn?.addEventListener("click", () => settingsController.open());
@@ -969,7 +980,7 @@ async function saveAllProjectState() {
     const curPropJson = propState?.pivot_three ? JSON.stringify(readParams()) : null;
     if (propState?.pivot_three && lastSavedPropJson && curPropJson !== lastSavedPropJson) {
       const p = readParams();
-      const res = await fetch(`/api/projects/${encodeURIComponent(currentProjectId)}/proportion`, {
+      const res = await guardedFetch(`/api/projects/${encodeURIComponent(currentProjectId)}/proportion`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -977,6 +988,11 @@ async function saveAllProjectState() {
           ...p,
         }),
       });
+      if (!res) {
+        saveProjectBtn.textContent = "💾 保存项目";
+        saveStatus.textContent = "已取消应用比例，其他配置已保存。";
+        return;
+      }
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `保存头身比例失败 (HTTP ${res.status})`);
       currentRevision = out.revision;

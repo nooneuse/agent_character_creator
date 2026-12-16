@@ -234,13 +234,32 @@ def _apply(store, project, root, scope, current, target, changes, staging):
     return updated["revision"]
 
 
+def checked_root(store, project_id):
+    root = store.project_dir(project_id)
+    for name in ("", "objects", "snapshots", "operations"):
+        if root.is_symlink() or (root / ".history" / name).is_symlink():
+            raise InvalidInput("历史目录不能是符号链接。")
+    return root
+
+
+def protect(store, project, stage, operation, label):
+    """Caller holds the exclusive project lock. Reuse only verified snapshots."""
+    root = checked_root(store, project["id"])
+    current = _state(root, project, _scope(stage))
+    records, matching = _records(root, stage, current)
+    if matching:
+        for digest in {f["sha256"] for f in current["files"].values()}:
+            _check(_object(root, digest), digest)
+        return next(r for r in records if r["id"] in matching)
+    return _archive(store, root, project, stage, current, records,
+                    label + "前自动保护", before="operation:" + operation)
+
+
 def _run(store, project_id, body):
     if type(body.get("expected_revision")) is not int:
         raise InvalidInput("请提供当前项目的 expected_revision。")
     project = checked_project(store, project_id, body)
-    root = store.project_dir(project_id)
-    if root.is_symlink() or any((root / p).is_symlink() for p in (".history", ".history/objects", ".history/snapshots")):
-        raise InvalidInput("历史目录不能是符号链接。")
+    root = checked_root(store, project_id)
     action, stage = body.get("action"), body.get("stage")
     if stage not in STAGES:
         raise InvalidInput("请选择有效的制作阶段。")

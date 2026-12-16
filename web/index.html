@@ -41,7 +41,7 @@
       <button id="saveProjectBtn" class="ghost-btn small-btn" title="保存当前项目全部配置（参考图审校、特征档案、分组、比例与 VRM 元信息）">💾 保存项目</button>
       <button id="histOpen" class="ghost-btn small-btn" title="保存、比较或恢复已写入磁盘的阶段成果">定稿与历史</button>
       <button id="settingsBtn" class="ghost-btn small-btn" title="全局 API 密钥文件与本地工具设置"><span id="settingsDot" class="status-dot"></span>⚙ 设置</button>
-      <span id="revisionBadge" class="badge">rev -</span>
+      <button id="impactOpen" class="badge" title="检查输入变化与重建范围">制作状态 · <span id="revisionBadge">rev -</span></button>
     </div>
   </header>
 
@@ -938,6 +938,32 @@
   </main>
 
   <div id="histNotice" role="status" hidden></div>
+  <dialog id="impactDialog" class="impact-dialog" aria-labelledby="impactTitle">
+    <div class="hist-head">
+      <strong id="impactTitle">制作状态</strong><small id="impactProject"></small>
+      <form method="dialog"><button class="ghost-btn small-btn">关闭</button></form>
+    </div>
+    <div class="impact-grid">
+      <section>
+        <div class="hist-row"><strong>阶段依赖</strong><small id="impactMessage"></small></div>
+        <div id="impactSteps"></div>
+      </section>
+      <section>
+        <div class="hist-row"><strong>影响预览</strong><select id="impactChoice" aria-label="预览操作"></select></div>
+        <p>按磁盘现状预览。正式执行前会再核对本次参数。</p>
+        <div id="impactPreview"></div>
+      </section>
+    </div>
+    <footer>依赖未知表示缺少制作记录。文件一致仍需目视验收。这里不会启动 Blender 或提交付费任务。</footer>
+  </dialog>
+  <dialog id="impactConfirm" class="impact-dialog" aria-labelledby="impactAction">
+    <div class="hist-head"><strong id="impactAction"></strong><small></small></div>
+    <section></section>
+    <form method="dialog">
+      <button class="ghost-btn small-btn" value="no" autofocus>取消</button>
+      <button class="primary-btn small-btn" value="yes">保护并继续</button>
+    </form>
+  </dialog>
   <dialog id="historyDialog" aria-labelledby="histTitle">
     <header class="hist-head">
       <strong id="histTitle">定稿与历史</strong><span id="histProject"></span>

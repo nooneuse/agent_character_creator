@@ -7,45 +7,36 @@ import test from "node:test";
 const source = await readFile(new URL("../web/stage_vrm_pipeline.js", import.meta.url));
 const { createVrmPipelineController } = await import("data:text/javascript;base64," + source.toString("base64"));
 
-test("first build submits directly, existing backups and previews require confirmation", async () => {
-  let build;
-  const button = { addEventListener(event, listener) { if (event === "click") build = listener; } };
-  const elements = { exprBuildLocalBtn: button, exprStatus: {} };
+const guard = await readFile(new URL("../web/impact.js", import.meta.url));
+const { guardedFetch } = await import("data:text/javascript;base64," + guard.toString("base64"));
+
+test("expression build only sends the confirmed operation, revision and preview token", async () => {
+  let build, approve = false, asks = 0, needs = true;
+  const elements = { exprBuildLocalBtn: { addEventListener(event, fn) { build = fn; } }, exprStatus: {} };
   globalThis.document = { getElementById: (id) => elements[id] };
-  const controller = createVrmPipelineController({ getRevision: () => 9, onMutated() {} });
   const requests = [];
-  let confirmations = 0;
-  let approve = false;
-  globalThis.window = { confirm() { confirmations++; return approve; } };
-  globalThis.fetch = async (url, options) => {
-    requests.push([url, options.method, JSON.parse(options.body)]);
-    return { ok: true, json: async () => ({ revision: 11 }) };
+  globalThis.fetch = async (url, init) => {
+    requests.push([url, JSON.parse(init.body)]);
+    return { ok: true, json: async () => ({ revision: 11, impact: { token: "abc", needs_confirmation: needs } }) };
   };
-  const expected = [["/api/projects/demo/expressions/build", "POST", { expected_revision: 9 }]];
-
+  const controller = createVrmPipelineController({
+    getRevision: () => 9, onMutated() {},
+    guardedFetch: (url, init) => guardedFetch(url, init, () => { asks++; return approve; }),
+  });
   controller.loadProjectData({ project: { id: "demo" } });
+  const preview = ["/api/projects/demo/impact", {
+    action: "preview", expected_revision: 9, operation: "expressions/build", options: {},
+  }];
+  const submit = ["/api/projects/demo/expressions/build", { expected_revision: 9, impact_token: "abc" }];
   await build();
-  assert.equal(confirmations, 0);
-  assert.deepEqual(requests, expected);
-
-  for (const preview of [
-    { stage56_vrm: { pre_expressions_backup_exists: true } },
-    { stage56_vrm: { preview_vrm_exists: true } },
-    { files: { vrm_preview: "/api/projects/demo/files/exports/registered.vrm" } },
-  ]) {
-    controller.loadProjectData({ project: { id: "demo" }, ...preview });
-    confirmations = 0;
-    requests.length = 0;
-    approve = false;
-    await build();
-    assert.equal(confirmations, 1);
-    assert.deepEqual(requests, []);
-
-    approve = true;
-    await build();
-    assert.equal(confirmations, 2);
-    assert.deepEqual(requests, expected);
-  }
+  assert.deepEqual(requests.splice(0), [preview]);
+  approve = true;
+  await build();
+  assert.deepEqual(requests.splice(0), [preview, submit]);
+  needs = false;
+  await build();
+  assert.deepEqual(requests, [preview, submit]);
+  assert.equal(asks, 2);
 });
 
 test("Stage 6 distinguishes unverified mouth coverage from sampled zero stretch", () => {

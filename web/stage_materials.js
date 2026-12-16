@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { guardedFetch } from "./impact.js";
 
 const GROUP_LABELS = {
   head: "head 头部 / 脸部",
@@ -713,7 +714,7 @@ export function createMaterialsController({
       statusEl.className = "save-status";
     }
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/assemble`, {
+      const res = await guardedFetch(`/api/projects/${encodeURIComponent(projectId)}/assemble`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -721,6 +722,10 @@ export function createMaterialsController({
           material_styles: materialStyles,
         }),
       });
+      if (!res) {
+        if (statusEl) statusEl.textContent = "已取消，未执行本次操作。";
+        return;
+      }
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       if (out.material_styles) materialStyles = out.material_styles;
@@ -764,7 +769,7 @@ export function createMaterialsController({
       statusEl.className = "save-status";
     }
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/materials/reapply`, {
+      const res = await guardedFetch(`/api/projects/${encodeURIComponent(projectId)}/materials/reapply`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -773,6 +778,10 @@ export function createMaterialsController({
           target,
         }),
       });
+      if (!res) {
+        if (statusEl) statusEl.textContent = "已取消，未执行本次操作。";
+        return;
+      }
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       if (out.material_styles) materialStyles = out.material_styles;
