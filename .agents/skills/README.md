@@ -4,10 +4,27 @@ Codex 与 Antigravity 共享的工程化 Skill 目录，按阶段组织工作流
 
 ## 已上线 Skills
 
-- [character-multiview-refs/SKILL.md](character-multiview-refs/SKILL.md) — 阶段 1：原画分析、8 视图参考图生成（含防“水母罩”/“僵尸手”规则、限流降级、镜像修图）、对齐拼图与资产登记
-- [tripo-multiview-candidates/SKILL.md](tripo-multiview-candidates/SKILL.md) — 阶段 2：Tripo v3 / TokenHub `P2-20260801`（`quad=true`）多视图 3D 生成、防重扣费与 5 分钟 URL 过期落盘、Blender 4 视图质检与候选采用
-- [mesh-segmentation-and-grouping/SKILL.md](mesh-segmentation-and-grouping/SKILL.md) — 阶段 3：`mesh/segment`（`v2.0-20260430`）粗分割、彩色部件 ID 质检、悬空配饰贴合微调、纹理/物理双独立分组与 `groups.json` 持久化
+- [阶段 1 · 参考图](character-multiview-refs/SKILL.md) — 原画、单图返修、头身四视图一致性与登记
+- [阶段 2 · 候选模型](tripo-multiview-candidates/SKILL.md) — 导入、按需生成、任务找回、几何检查与用户选模
+- [阶段 3 · 拆件与分组](mesh-segmentation-and-grouping/SKILL.md) — 拆件输入核对、纹理 / 材质 / 物理分组、可选绑骨标注与导出交接
 - [uv-texture-and-mtoon-assembly/SKILL.md](uv-texture-and-mtoon-assembly/SKILL.md) — 阶段 4：白底 3D 原位底稿防串色、双视角 `mesh/uv` + 4K `models/texture`、MToon 1.0 拼装、交互式头身比例调节台与腰腹/颅内质检补洞
 - [vrm-rigging-and-springbone/SKILL.md](vrm-rigging-and-springbone/SKILL.md) — 阶段 5：无发绑骨输入与只读骨骼回填、CC0 素体权重隔离（手/指尖、振袖、腿环、肩头平滑）、VRM 1.0 SpringBone 与广袖重力垂坠、Web Studio 在线物理与姿态验收
 - [vrm-facial-expressions/SKILL.md](vrm-facial-expressions/SKILL.md) — 阶段 6：眼球眼白阶梯拉平、拓扑 Laplace 嘴唇与干净内口腔/草莓舌 MToon 替换、防拉伸平滑眼睑帘片 + 全程跟随双眼皮折线与腮红保护（`references/eye-eyelid-polish.md`）、13 预设导出及 Web Studio 6 视角/仰视实机验收
 - [vrm-release-export/SKILL.md](vrm-release-export/SKILL.md) — 阶段 7：用户显式署名与 VRM 1.0 许可元信息校验、512×512 头像渲染与 Shape Keys 归零、全贴图打包与同版本 `avatar.vrm` / `avatar.blend` / `bundle.zip` 导出与二进制校验
+
+## 按需经验参考
+
+进入阶段时读取对应的 `SKILL.md`。任务包提供本轮输入、版本、用户要求和工具命令。仅当遇到具体问题或需要某种交付格式时，沿主流程里的链接打开相应参考。
+
+| 阶段 | 遇到的问题 | 执行与交付 |
+| --- | --- | --- |
+| 参考图 | [侧发、手臂投影、左右不对称、重复部件](character-multiview-refs/references/view-consistency.md) | [对齐总览、局部清理与限流恢复](character-multiview-refs/references/reference-delivery.md) |
+| 候选 | [薄片消失、单点相连、修复复查](tripo-multiview-candidates/references/geometry-review.md) | [网页导入、API 输入、下载与任务找回](tripo-multiview-candidates/references/candidate-delivery.md) |
+| 拆件分组 | [运动边界、共享网格导出错误、饰品贴合](mesh-segmentation-and-grouping/references/motion-boundaries.md) | [分组格式、继承与清除、覆盖和导出核对](mesh-segmentation-and-grouping/references/group-draft.md) |
+
+### 维护约定
+
+- 主流程保留输入输出、需要用户决定的事项、付费与版本保护、验收标准。工具已有的详细说明直接链接到项目文档。
+- 经验按可观察的现象组织，说明适用条件、如何区分可能的原因、可选处理和复查方式。用相同视角或报告核对修改影响，明确未验证项。
+- 将个案数据标为示例并注明出处。保留有意的不对称和运动设计。项目专用脚本、资产、绝对路径及凭据留在本地。
+- 新参考从所属阶段的 `SKILL.md` 直接链接，说明何时需要。修改格式或命令时，用临时项目核对任务包与实际工具，避免两处维护同一套操作细节。

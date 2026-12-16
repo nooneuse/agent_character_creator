@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
@@ -247,16 +248,17 @@ def generate_candidate(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]
         profile = references.load_character_profile(pdir)
         prof_block = references.format_profile_for_prompt(profile, focus_role=role, heading="## 候选验收核对要点（来自角色特征档案）")
         instruction = (
-            f"# Agent 浏览器 / Tripo 网页端 4 选 1 省积分任务包 ({project_id} · {role_zh})\n"
-            f"- 目标网址: {site_url}（{provider}）\n"
-            f"- 生成目标: {role_zh}多视图 3D 候选 4 个（建议拓扑：{'Quad 四边面' if quad else 'Tri 三角面'}，face_limit={face_limit}）\n"
-            f"- 输入四视图文件（共 {len(view_paths)} 张）：\n{view_lines}\n"
+            f"# Tripo 网页候选任务包 ({project_id} · rev {proj['revision']} · {role_zh})\n"
+            "按 `.agents/skills/tripo-multiview-candidates/SKILL.md` 复核和交接。\n"
+            f"- 多视图生成 3D · {provider} · {site_url}\n"
+            f"- 建议拓扑 {'Quad 四边面' if quad else 'Tri 三角面'} · face_limit={face_limit}\n"
+            f"- 实际输入 {len(view_paths)} 张，按视角标签上传，缺图时核对是否符合计划。\n{view_lines}\n"
             f"{prof_block}\n"
-            f"## 操作步骤（可由用户操作或配合 Browser Use 执行）\n"
-            f"1. 打开 {site_url}，选择「多视图生成 3D / Multiview to 3D」，按 Front/Left/Back/Right 拖入上方 {len(view_paths)} 张图。\n"
-            f"2. 发起一次 4 候选并发生成（仅扣 1 份基础积分），将满意的 1~4 个草模导出为 `.fbx` 或 `.glb`（可附带预览图）。\n"
-            f"3. 直接拖入本页面右侧「批量导入区」，自动编号写入 `projects/{project_id}/candidates/{target_slot}...`，或用命令登记：\n"
-            f"   python3 -m server.cli asset-register --id {project_id} --slot {target_slot} --file <导出模型路径>"
+            "核对版本和已有网页任务，向用户说明站点、输入、参数、实际任务数和页面计费，获准后才上传、生成。"
+            "记录任务号，中断时先找回原任务。导出 FBX 或 GLB，逐个比较，由用户选择定稿。\n"
+            "可用第 2 页批量导入。用 CLI 时以下为首个模型，后续逐个使用新槽位和返回的 revision，冲突时停止并同步。\n"
+            f'python3 -m server.cli asset-register --id {shlex.quote(project_id)} --slot {target_slot} '
+            f'--file "<导出模型路径>" --expected-revision {proj["revision"]}'
         )
         return {
             "dry_run": False,
@@ -282,11 +284,14 @@ def generate_candidate(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]
     if model_seed is not None:
         params_summary["model_seed"] = model_seed
 
-    cli_cmd = (
-        f"python3 -m server.cli job-submit --id {project_id} --stage candidates "
-        f"--provider {provider} --model {model} --params-json '{json.dumps(params_summary, ensure_ascii=False)}' --confirmed"
-    )
     if not confirmed:
+        # The generic CLI can replay the parameter preview. Only the candidate
+        # route resolves local view slots and uploads them for a paid request.
+        cli_cmd = shlex.join([
+            "python3", "-m", "server.cli", "job-submit", "--id", project_id, "--stage", "candidates",
+            "--provider", provider, "--model", model, "--expected-revision", str(proj["revision"]),
+            "--params", json.dumps(params_summary, ensure_ascii=False),
+        ])
         return {
             **jobs.preview(proj, provider, prov_info),
             "role": role,

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import tempfile
 import time
 import urllib.error
@@ -259,23 +260,24 @@ def profile_extract_bundle(store: ProjectStore, project_id: str, body: Dict[str,
     notes_line = f"\n- 补充关注点：{notes}" if notes else ""
     instruction = (
         f"# Agent 角色视觉特征提取任务包 ({project_id} · rev {proj['revision']})\n"
+        "按 `.agents/skills/character-multiview-refs/SKILL.md` 提取特征，只更新档案。\n"
         f"- 输出文件: `projects/{project_id}/work/character_profile.json`{notes_line}\n\n"
-        f"## 待识别参考图（请用 `read_file` 逐张目视检查）\n"
+        "## 逐张核对参考图，按角色自身左右记录不对称细节，注明视图冲突\n"
         + "\n".join(found_refs)
         + "\n\n## 请提取并写入如下 JSON 结构（简明、客观描述可见视觉特征，避免臆测）\n"
         "```json\n"
         "{\n"
         '  "summary": "角色整体身份/服装风格的 1-2 句概括",\n'
         '  "style_notes": "赛璐璐平涂/渐变/材质质感说明",\n'
-        '  "head_features": "发色渐变、发型/发束/刘海、瞳色特征（含左右异色眼）、耳饰或头饰",\n'
-        '  "body_features": "上衣/外套/领饰、下装/裙裤、袜鞋与尾饰等身体可见服装配件",\n'
+        '  "head_features": "头部轮廓、发型、眼睛与装饰",\n'
+        '  "body_features": "身体、衣着与配件的数量、位置和连接关系",\n'
         '  "grouping_hints": {\n'
         '    "head": "第3步应归入 head 的面部部件提示",\n'
         '    "hair": "应归入 hair 的头发及头部小发饰提示",\n'
         '    "upper_body": "应归入 upper_body 的上装/手臂部件提示",\n'
-        '    "lower_body": "应归入 lower_body 的下装/内衬裤/腿袜鞋提示",\n'
+        '    "lower_body": "应归入 lower_body 的下装与腿足部件提示",\n'
         '    "accessories": "应归入 accessories 的身体大件独立配饰提示",\n'
-        '    "physics_notes": "哪些柔性部件需绑物理骨（长发/裙摆/尾/飘带），哪些需保持 fixed"\n'
+        '    "physics_notes": "预期运动关系，注明不确定处"\n'
         "  }\n"
         "}\n"
         "```\n\n"
@@ -534,29 +536,26 @@ def _manual_image_bundle(
             f"分别保存为独立图片，按正面、左侧、背面、右侧对应 {slot_labels}。"
             "左右以角色自身为准。"
         )
-        commands = "\n".join(
-            f'python3 -m server.cli asset-register --id {project_id} --slot {slot} '
-            f'--file "<{slot} 生成图路径>" --expected-revision <当前版本号>'
-            for slot in slots
-        )
-        reg_hint = (
-            f"首次登记前读取项目当前版本号，确认与任务包的 rev {proj['revision']} 一致。"
-            "每登记一张后使用返回的 revision 作为下一张的版本号。"
-            "遇到版本冲突时停止写入并同步最新状态。\n\n"
-            f"```sh\n{commands}\n```"
-        )
     else:
+        slots = [target_slot]
         task = ""
-        reg_hint = (
-            f"python3 -m server.cli asset-register --id {project_id} "
-            f"--slot {target_slot} --file <生成图路径>"
-        )
+    commands = "\n".join(
+        f'python3 -m server.cli asset-register --id {shlex.quote(project_id)} --slot {slot} '
+        f'--file "<{slot} 生成图路径>" --expected-revision {proj["revision"] if i == 0 else "<上次登记返回的版本号>"}'
+        for i, slot in enumerate(slots)
+    )
+    reg_hint = (
+        "核对任务包版本并替换占位符。逐张登记时使用上次返回的 revision，冲突时停止写入并同步。"
+        f"\n\n```sh\n{commands}\n```"
+    )
     prompt_text = "\n\n".join(filter(None, (task, prompt))) or "（请按对应视图生成正交白底参考图）"
     focus_role = "body" if target_slot.startswith("body") else ("head" if target_slot.startswith("head") else "all")
     profile = load_character_profile(pdir)
     prof_block = format_profile_for_prompt(profile, focus_role=focus_role, heading="## 角色特征档案（自动注入）")
     instruction = (
-        f"# Agent / 手动生图任务包 ({project_id})\n"
+        f"# Agent / 手动生图任务包 ({project_id} · rev {proj['revision']})\n"
+        "按 `.agents/skills/character-multiview-refs/SKILL.md` 仅处理目标槽位。"
+        "核对方向、姿势和不对称细节，保留其他已确认视图。不得自行改用付费通道。\n"
         f"- 目标槽位: `{target_desc}`\n"
         f"- 生图模式: `{mode}`\n"
         f"- 参考底图:\n{src_lines}\n"
