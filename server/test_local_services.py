@@ -238,6 +238,10 @@ class TestLocalServices(unittest.TestCase):
         self.assertEqual((folder / "views.png").read_bytes(), base64.b64decode(png))
         self.assertEqual(json.loads((folder / "settings.json").read_text())["settings"], settings)
         self.assertIn(first["directory"] + "/views.png", first["agent_instruction"])
+        for sheet in (first, second):
+            self.assertIn(materials.ASSEMBLY_SKILL, sheet["agent_instruction"])
+            self.assertIn("settings.json", sheet["agent_instruction"])
+            self.assertIn("只报告观察结果", sheet["agent_instruction"])
         self.assertEqual(self.store.get_project("demo")["revision"], 1)
         self.assertFalse((self.work / "proportion_state.json").exists())
 
@@ -372,8 +376,56 @@ class TestLocalServices(unittest.TestCase):
         bundle = materials.texture_agent_bundle(self.store, "demo", {"uv_provider": "tripo_web_cn"}, settings)
         self.assertEqual(bundle["pending_uv_groups"], ["hair"])
         self.assertIn("`projects/demo/parts/group_hair.glb` → `uv_hair_01`", bundle["agent_instruction"])
-        (self.work / "character.blend").touch()
-        for op, command in [(materials.proportion_agent_bundle, "-- apply --base-blend projects/demo/work/character_assembly_base.blend"),
-                            (materials.neck_fix_agent_bundle, "--overwrite-base --reset-params")]:
-            self.assertIn(command, op(self.store, "demo", {})["agent_instruction"])
+        self.assertIn(materials.ASSEMBLY_SKILL, bundle["agent_instruction"])
+        self.assertEqual(self.store.get_project("demo")["revision"], 1)
+
+    def test_texture_bundle_distinguishes_partial_views_and_reuses_imported_uv(self):
+        (self.pdir / "parts/group_hair.glb").touch()
+        for path in ("guides/guide_hair_front.png", "refs/ref_hair_back.jpg"):
+            image = self.pdir / "textures" / path
+            image.parent.mkdir(exist_ok=True)
+            image.touch()
+        uv = self.pdir / "textures/uv_hair_01.glb"
+        uv.write_bytes(b"imported")
+        project = self.store.register_asset("demo", "uv_hair_01", uv, expected_revision=1)
+        settings = SettingsStore(self.pdir.parent / "config.json")
+        for route in ("tripo_cn", "tripo_web_global"):
+            bundle = materials.texture_agent_bundle(
+                self.store, "demo", {"uv_provider": route, "notes": "保留白色挑染"}, settings,
+            )
+            self.assertEqual(bundle["pending_uv_groups"], [])
+            prompt = bundle["agent_instruction"]
+            for item in ("引导图 正 · 参考图 背", "textures/uv_hair_01.glb", "保留白色挑染",
+                         "confirmed=false", "confirmed=true", "provider_task_id", "impact_token",
+                         "clay_fallback_groups", "assembly_params.warnings", "require_uv=true"):
+                self.assertIn(item, prompt)
+            for item in ("stage=uv", "上传 UV 结果", "group_head.glb", "--overwrite-base"):
+                self.assertNotIn(item, prompt)
+        self.assertEqual(self.store.get_project("demo")["revision"], project["revision"])
+
+    def test_proportion_bundle_does_not_present_defaults_as_a_saved_state(self):
+        prompt = materials.proportion_agent_bundle(self.store, "demo", {})["agent_instruction"]
+        self.assertIn("暂停写入", prompt)
+        self.assertNotIn("scale_mul", prompt)
+        self.assertFalse((self.work / "proportion_state.json").exists())
+
+    def test_proportion_and_neck_bundles_keep_saved_values_and_work_on_copies(self):
+        saved = materials.extract_proportion_params({"offset_up_m": 0.015, "pitch_deg": -3, "head_scale_width": 0.95})
+        files = {
+            "character.blend": b"custom edits", "character_assembly_base.blend": b"baseline",
+            "proportion_state.json": json.dumps({"params": saved, "pivot_world": [0, 0, 1.21]}).encode(),
+        }
+        for name, content in files.items():
+            (self.work / name).write_bytes(content)
+        prop = materials.proportion_agent_bundle(self.store, "demo", {})["agent_instruction"]
+        encoded = next(line.split("`")[1] for line in prop.splitlines() if "已保存参数" in line)
+        self.assertEqual(json.loads(encoded), saved)
+        self.assertEqual(len(saved), 12)
+        neck = materials.neck_fix_agent_bundle(self.store, "demo", {})["agent_instruction"]
+        self.assertIn("[0, 0, 1.21]", neck)
+        for prompt in (prop, neck):
+            self.assertIn(materials.ASSEMBLY_SKILL, prompt)
+            self.assertIn("局部视觉检查", prompt)
+            self.assertNotIn("--overwrite-base", prompt)
+        self.assertEqual({name: (self.work / name).read_bytes() for name in files}, files)
         self.assertEqual(self.store.get_project("demo")["revision"], 1)

@@ -1278,8 +1278,9 @@ class TestWebServerRelease(unittest.TestCase):
         )
         self.assertEqual(st_pb, 200)
         self.assertTrue(b_pb["agent_workflow"])
-        self.assertIn("--head-scale-width", b_pb["agent_instruction"])
-        self.assertIn("--body-scale-mul", b_pb["agent_instruction"])
+        for item in ("head_scale_width", "body_scale_mul", "头略宽可稍微收窄", "expected_revision",
+                     "impact_token", "POST /api/projects/demo/proportion"):
+            self.assertIn(item, b_pb["agent_instruction"])
         self.assertIn("Silver armored valkyrie", b_pb["agent_instruction"])
 
         captured_cmds = []
@@ -1329,15 +1330,11 @@ class TestWebServerRelease(unittest.TestCase):
         instruction = b_nf["agent_instruction"]
         for filename in ("work/character.blend", "work/character_assembly_base.blend", "work/proportion_state.json"):
             self.assertIn(filename, instruction)
-        for anchor in ("Silver armored valkyrie", "Chrome cuirass", "±25°", "1.5–3.0 cm"):
+        for anchor in ("Silver armored valkyrie", "Chrome cuirass", "脖子正面有大约 1cm 小缝",
+                       f"rev {b_nf['revision']}", "docs/rework.md", "scratch/", "同机位", "返工副本"):
             self.assertIn(anchor, instruction)
-        self.assertIn("qa_neck_before.png", instruction)
-        self.assertIn("qa_neck_after.png", instruction)
-        self.assertIn("--overwrite-base --reset-params", instruction)
-        self.assertIn("页面滑块回到默认值", instruction)
-        self.assertIn(f"--expected-revision {b_nf['revision']}`", instruction)
-        self.assertIn("脖子正面有大约 1cm 小缝", instruction)
-        self.assertIn("在第 4 页验收", instruction)
+        for command in ("--reset-params", "asset-register", "1.5–3.0 cm", "±25°"):
+            self.assertNotIn(command, instruction)
         self.assertIn("覆盖本次修复", instruction)
         for unrelated in ("丸子头", "VRM 验收发布", "实拍特写"):
             self.assertNotIn(unrelated, instruction)

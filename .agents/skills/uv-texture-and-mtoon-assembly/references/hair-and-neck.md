@@ -1,0 +1,20 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Hair silhouette and visible gaps
+
+Use the Stage 4 hair and neck sheets. Compare the approved design or the user's annotated line with the same angle. Record the character's side, camera and visible layers. If reviewing a sheet, stop after reporting evidence, options and missing views.
+
+## The hairline looks high or the silhouette feels wrong
+
+- Trace the root, main arc, fork and tip from front, profile, above and rear oblique. Check whether light or transparent texture makes a solid strand look absent. Restore outer locks before judging the final outline.
+- If moving a root would disturb a good tip or accessory, try a localized curve adjustment on a copy. If the silhouette is right but the scalp shows through from the side, examine the existing inner layer. A small extension under the outer locks can cover the opening. Evaluate shell thickness, scalp clearance and the folded edge independently. Keep ear and horn cutouts and space for moving hair.
+- For a white interior, inspect the actual UV sample, face orientation and inner surface. Check pale fur, highlights and shared pixels before any color correction. Verify from below and at normal distance.
+
+## Background appears under the ear or behind the jaw
+
+Compare saved and proposed proportions on the same mesh. Inspect both ears, jaw, nape and collar with occluders restored, then isolate parts to locate the exposed edge. A hole visible only with outer hair hidden may be harmless in this pose. Recheck moving occluders later.
+
+- If the opening tracks head offset or pitch, evaluate alignment first. If only the neck ends too soon, try extending its existing boundary into the head while preserving the silhouette. Check UV continuity, normals and collar clearance.
+- In the [Astra case](../../../../docs/astra-retrospective.md), a broad patch flattened wispy hair. Extending only the neck kept the tips distinct. For an actual missing back surface or exposed waist cavity, inspect the intended opening from underneath before considering a fitted inner surface. Do not apply character-specific mesh IDs or dimensions to another model.
+
+For an authorized repair follow [proportions and rework](proportions.md). Preserve material assignments, `Tex_*` collections and `acc_texture_group` / `acc_physics_group` attributes. Compare before and after at matched framing with all parts visible. Recheck turns, nods, hair motion and high collars on the rigged result.
