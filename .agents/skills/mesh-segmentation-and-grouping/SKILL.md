@@ -16,7 +16,7 @@ Route external API calls and keys through Local Core. Preview with `confirmed=fa
 
 ## Decide and verify assignments
 
-Compare color-ID and textured views, the part inventory and approved design. Inspect seams, attachments and intended motion. For mixed regions, loose pieces, shared mesh export errors or uncertain attachments, see [motion boundaries](references/motion-boundaries.md).
+Compare color-ID and textured views, the part inventory and approved design. Inspect seams, attachments and intended motion. For mixed regions, loose pieces, shared mesh instances or uncertain attachments, see [motion boundaries](references/motion-boundaries.md).
 
 Give every mesh one texture, one material and one physics assignment. Keep head and body in separate texture groups until aligned. Shared textures allow independent shaders and motion. Add optional `rig_groups` only for unambiguous `upper_body` parts. Check the character's own left/right. Recheck old labels and offsets after a new split.
 

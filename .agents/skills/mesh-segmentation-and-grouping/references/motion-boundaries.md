@@ -2,11 +2,11 @@
 
 # When segmentation and intended motion disagree
 
-## Blender stops with “Cannot apply to a multi user”
+## Several named parts share one mesh
 
-If inspection shows two separate objects but group export stops while applying transforms, check whether multiple nodes reference the same mesh data. In a local test two named nodes referencing one mesh produced an inventory and both views, then failed on export. With separate mesh data the same two assignments exported successfully.
+Repeated ornaments can have different positions and motion while referencing the same glTF mesh. Use each node's inventory name and bounds. The color-ID renderer, group exporter and assembly importer isolate shared mesh data in memory before editing it. Keep the original GLB and assign each part independently.
 
-Keep the accepted input. On an editable copy, make the affected mesh data single-user if appropriate. Preserve transforms and names, then recheck the inventory, assignments and exported coverage. Merging the objects could destroy the movement boundary.
+If two parts still look identical, check the visible angles and their individual bounds. Verify that an offset moves only its intended part and that both names survive in the classified scene. For an older export that failed with “Cannot apply to a multi user”, retry with the updated scripts and the original input after checking overwrite impact.
 
 ## One mesh crosses a motion boundary
 
