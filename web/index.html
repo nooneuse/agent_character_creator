@@ -965,6 +965,42 @@
       <button class="primary-btn small-btn" value="yes">保护并继续</button>
     </form>
   </dialog>
+  <dialog id="rwDiffDialog" class="impact-dialog" aria-label="模型差异">
+    <div class="hist-head">
+      <strong>模型差异</strong><small id="rwDiffGoal"></small>
+      <button id="rwExport" class="ghost-btn">导出 JSON</button>
+      <button id="rwBack" class="ghost-btn">返回</button>
+    </div>
+    <section>
+      <div id="rwDiffKeep"></div>
+      <div id="rwSources"></div>
+      <div id="rwReport"></div>
+    </section>
+    <footer>
+      <span id="rwChecks"></span>
+      <div>按类别分别计数，新增部件的权重和材质槽也会单列。仅比较可读取的数据，外观与跟随效果需目视复核。</div>
+    </footer>
+  </dialog>
+  <dialog id="rgDialog" class="impact-dialog" aria-label="同帧对照">
+    <div class="hist-head">
+      <strong>同帧对照</strong><small id="rgTitle"></small>
+      <button class="ghost-btn" id="rgSave">导出对照图</button>
+      <button class="ghost-btn" id="rgJson">导出记录</button>
+      <button class="ghost-btn" id="rgClose">关闭</button>
+    </div>
+    <section>
+      <div id="rgOptions">
+        <select id="rgMode" aria-label="验收项目"></select>
+        <select id="rgAngle" aria-label="机位"></select>
+        <select id="rgFrame" aria-label="画面"></select>
+        <input type="range" id="rgSeek" min="0" value="0" aria-label="同帧定位">
+      </div>
+      <p id="rgMessage" role="status"></p>
+      <canvas id="rgSheet"></canvas>
+      <div id="rgStats"></div>
+    </section>
+    <footer>同一机位与输入。点击接触记录中的帧号可同时定位两版。负间距表示求解时检测到接触，穿模与跟随请看实际网格。</footer>
+  </dialog>
   <dialog id="rwDialog" class="impact-dialog" aria-labelledby="rwTitle">
     <div class="hist-head">
       <strong id="rwTitle">局部返工</strong><small id="rwProject"></small>
@@ -984,6 +1020,10 @@
             <strong>允许编辑的文件</strong>
             <p>仅复制勾选的工作文件。未选择的文件和正式发布包保持原样。</p>
             <div id="rwFiles"></div>
+            <details><summary>预期模型变化（可选）</summary>
+              <p>按类别填对象全名，多个用英文逗号分隔，* 表示整类。填写后其他变化会标注为范围外。留空可逐项人工核对。</p>
+              <div id="rwExpected"></div>
+            </details>
             <div class="rw-actions"><button id="rwCreate" class="primary-btn">创建副本与 Agent 任务包</button></div>
           </div>
           <div id="rwReview" hidden>
@@ -994,6 +1034,11 @@
             <div class="hist-row"><strong>工作副本</strong><a id="rwView" target="_blank" rel="noopener">打开只读验收 ↗</a></div>
             <div id="rwChanges"></div>
             <p id="rwSync"></p>
+            <div id="rwDiffActions">
+              <button id="rwDiff" class="secondary-btn">模型差异</button>
+              <label><input type="checkbox" id="rwBlend"> 补查可信 Blender 场景</label>
+              <small id="rwDiffHint"></small>
+            </div>
             <div class="hist-row">
               <button id="rwCopy" class="secondary-btn">复制 Agent 任务包</button>
               <button id="rwPath" class="ghost-btn">复制工作区路径</button>

@@ -21,6 +21,117 @@ async function request(session, action, args = {}) {
   return data;
 }
 
+const groups = { mesh: "网格", skin: "蒙皮", skeleton: "骨架", physics: "物理",
+  expression: "表情", gaze: "视线", material: "材质" };
+const checks = { head: "头发与头颈", hands: "手部与袖口", face: "表情口型",
+  gaze: "八向视线", walk: "自然行走", drag: "静止横拖", stop: "停步回落" };
+
+function scopeInputs() {
+  const list = ui("Expected");
+  list.replaceChildren();
+  for (const [key, name] of Object.entries(groups)) {
+    const label = el("label", name), input = el("input", "");
+    input.name = key;
+    input.placeholder = "对象名称或 *";
+    label.append(input);
+    list.append(label);
+  }
+}
+
+function describe(change) {
+  const row = el("details", "");
+  const scope = { expected: "预期内", unexpected: "范围外", undeclared: "待核对" }[change.scope];
+  const verb = { added: "新增", removed: "移除", changed: "修改" }[change.state];
+  let info = change.note || "";
+  if (change.changed_rows != null) {
+    const bones = Object.keys(change.bones).sort((a, b) => change.bones[b] - change.bones[a]);
+    info = change.changed_rows + " / " + change.total_rows + " 顶点行 · " + bones.slice(0, 3).join("、") +
+      (bones.length > 3 ? " 等 " + bones.length + " 根骨骼" : "");
+  } else if (change.state === "changed") info = change.fields.slice(0, 3).join("、");
+  else if ((change.after || change.before)?.primitives) {
+    const parts = (change.after || change.before).primitives;
+    info = parts.reduce((n, p) => n + p.vertices, 0) + " 顶点 · " +
+      parts.reduce((n, p) => n + p.triangles, 0) + " 三角面";
+  }
+  row.append(el("summary", [scope, verb + " " + change.name, info].filter(Boolean).join(" · "), change.scope),
+    el("pre", JSON.stringify(change, null, 2)));
+  return row;
+}
+
+function showDiff(data) {
+  const diff = data.diff;
+  if (!diff) throw Error("差异已失效，请重新检查。");
+  ui("DiffGoal").textContent = data.task.goal;
+  ui("DiffKeep").textContent = "必须保留 · " + data.task.preserve;
+  if (Object.keys(diff.expected).length) ui("DiffKeep").append(el("div", "预期变化 · " +
+    Object.entries(diff.expected).map(([key, names]) => groups[key] + " " +
+      (names.includes("*") ? "全部" : names.join("、"))).join("　")));
+  const list = ui("Sources"), body = ui("Report"), routes = ui("Checks");
+  list.replaceChildren();
+  routes.replaceChildren();
+  function select(source) {
+    body.replaceChildren();
+    [...list.children].forEach((b, i) => b.setAttribute("aria-pressed", diff.sources[i] === source));
+    const changes = source.groups.flatMap(g => g.changes);
+    const extra = changes.filter(c => c.scope === "unexpected").length;
+    const count = state => changes.filter(c => c.state === state).length;
+    const scope = Object.keys(diff.expected).length ? "范围外 " + extra : "未声明预期范围 · 请逐项核对";
+    body.append(el("div", "新增 " + count("added") + " 项　修改 " + count("changed") +
+      " 项　移除 " + count("removed") + " 项　•　" + scope, extra ? "rd-alert" : "rd-stats"),
+      el("p", source.path + "　SHA-256　" + source.original.slice(0, 12) + " → " + source.preview.slice(0, 12)));
+    for (const issue of source.issues) body.append(el("p", issue));
+    for (const g of source.groups) {
+      const row = el("div", "", "rd-group");
+      const status = { same: "未见变化", changed: g.changes.length + " 项变化", unknown: "待核实", missing: "两版均缺失" };
+      const title = el("div", "", "rd-title");
+      title.append(el("strong", g.label), el("small", g.before + " → " + g.after + " 条记录"),
+        el("span", status[g.status], g.status));
+      row.append(title);
+      const sorted = [...g.changes].sort((a, b) => Number(b.scope === "unexpected") - Number(a.scope === "unexpected"));
+      row.append(...sorted.slice(0, 3).map(describe));
+      if (sorted.length > 3) {
+        const more = el("details", "");
+        more.append(el("summary", "另有 " + (sorted.length - 3) + " 项变化"));
+        more.ontoggle = () => {
+          if (more.open && more.childElementCount === 1) more.append(...sorted.slice(3).map(describe));
+        };
+        row.append(more);
+      }
+      const unique = new Set(g.issues.map(s => s.replace(/^(原件|副本) · /, "")));
+      for (const text of unique) {
+        const sides = g.issues.filter(s => s.endsWith(" · " + text)).map(s => s.split(" · ")[0]);
+        row.append(el("div", (sides.length === 2 ? "两版" : sides.join("、")) + " · " + text, "rd-note"));
+      }
+      body.append(row);
+    }
+    if (diff.other_files.length) body.append(el("small", "仅核对文件摘要 · " + diff.other_files.join("、")));
+  }
+  for (const source of diff.sources) {
+    const label = source.path.endsWith(".vrm") ? "预览 VRM" : source.path.split("/").pop();
+    const button = el("button", label + (source.issues.length ? " · 未检查" : ""), "ghost-btn");
+    button.onclick = () => select(source);
+    list.append(button);
+  }
+  select(diff.sources[0]);
+  if (diff.checks.length) routes.append(el("strong", "同帧对照"));
+  for (const key of diff.checks) {
+    const link = el("a", checks[key]);
+    link.href = ui("View").href + "&compare=" + key;
+    link.target = "_blank";
+    link.rel = "noopener";
+    routes.append(link);
+  }
+  ui("Export").onclick = () => {
+    const a = el("a", "");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(diff, null, 2)], { type: "application/json" }));
+    a.download = "diff-" + diff.workspace.slice(0, 8) + ".json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  ui("DiffDialog").showModal();
+  ui("DiffDialog").querySelector("section").scrollTop = 0;
+}
+
 export function setupRework(getProject) {
   let session, current, tasks;
   const dialog = ui("Dialog");
@@ -59,6 +170,7 @@ export function setupRework(getProject) {
     current = null;
     ui("Review").hidden = true;
     ui("Form").hidden = false;
+    scopeInputs();
     const files = ui("Files");
     files.replaceChildren();
     const paired = pair.every(path => choices.includes(path));
@@ -86,6 +198,7 @@ export function setupRework(getProject) {
   function review(data) {
     if (data.task.workspace !== current?.task.workspace) {
       ui("Details").open = false;
+      ui("Blend").checked = false;
       ui("Feedback").value = "";
     }
     current = data;
@@ -109,20 +222,22 @@ export function setupRework(getProject) {
     const copies = Object.keys(data.mirrors);
     ui("Sync").textContent = copies.length ? "接受时同步登记副本 · " + copies.join("、") : "只接回已变化的选定文件。";
     ui("View").hidden = !data.preview;
-    if (data.preview) {
-      const params = new URLSearchParams({ project: session.id, rework: task.workspace, revision: session.revision,
-        sha: data.preview, original: data.original, tab: task.stage });
-      ui("View").href = "/?" + params;
-    }
+    if (data.preview) ui("View").href = data.viewer;
+    ui("Blend").parentElement.hidden = !task.paths.some(p => p.endsWith(".blend"));
+    ui("DiffActions").hidden = !task.paths.some(p => p.endsWith(".blend") || p === pair[1]);
+    ui("Diff").disabled = !!data.problems.length;
+    ui("DiffHint").textContent = data.diff_stale ? "旧报告已失效，请重新比较" : data.diff ?
+      (Object.keys(data.diff.expected).length ? "各文件合计 · " + (data.diff.counts.unexpected || 0) +
+        " 条范围外记录" : "已有本轮报告 · 待核对") : "只读检查，结果保存在工作区";
     ui("Text").textContent = data.agent_instruction;
     ui("Accept").disabled = !data.can_accept;
-    message("接受前请逐项验收保护要求。系统核对文件范围与内容摘要，无法判断模型内部细节。");
+    message("接受前请核对变化范围，并通过只读验收逐项复查实际效果。");
   }
 
-  async function run(action, args = {}, autoOpen = false) {
+  async function run(action, args = {}, autoOpen = false, openReport = false) {
     if (ui("Controls").disabled) return;
     ui("Controls").disabled = ui("Close").disabled = true;
-    message("正在检查工作文件…");
+    message(action === "diff" ? "正在比较模型，请稍候…" : "正在检查工作文件…");
     try {
       const data = await request(session, action, args);
       if (action === "list") {
@@ -143,6 +258,7 @@ export function setupRework(getProject) {
         message("已放弃，原项目未改动。副本保留在 .rework 目录。");
       } else {
         review(data);
+        if (openReport) showDiff(data);
         if (action === "continue") {
           ui("Feedback").value = "";
           message("已补充要求，复制最新任务包即可在同一副本上继续。");
@@ -151,7 +267,7 @@ export function setupRework(getProject) {
       renderList();
       ui("Main").scrollTop = 0;
     } catch (err) {
-      ui("Accept").disabled = true;
+      if (!openReport || action === "inspect") ui("Accept").disabled = true;
       message(err.message, true);
     } finally {
       ui("Controls").disabled = ui("Close").disabled = false;
@@ -180,9 +296,17 @@ export function setupRework(getProject) {
   ui("Stage").onchange = () => run("list", { stage: ui("Stage").value });
   ui("Create").onclick = () => run("create", {
     stage: ui("Stage").value, goal: ui("Goal").value, preserve: ui("Preserve").value,
+    expected: Object.fromEntries([...ui("Expected").querySelectorAll("input")].map(input =>
+      [input.name, input.value.split(",").map(x => x.trim()).filter(Boolean)]).filter(([, names]) => names.length)),
     paths: [...ui("Files").querySelectorAll(":checked")].map(node => node.value),
   });
   const selected = () => ({ workspace: current.task.workspace, token: current.token });
+  ui("Back").onclick = () => ui("DiffDialog").close();
+  ui("Diff").onclick = () => {
+    const blend = ui("Blend").checked;
+    const cached = current.diff && (!blend || current.diff.sources.every(s => s.groups.length));
+    run(cached ? "inspect" : "diff", { ...selected(), blend }, false, true);
+  };
   ui("Refresh").onclick = () => run("inspect", selected());
   ui("Continue").onclick = () => run("continue", { ...selected(), feedback: ui("Feedback").value });
   ui("Accept").onclick = () => {
@@ -228,7 +352,9 @@ export async function viewRework(params, controller, setTab, setSource) {
     const hash = el("small", "");
     const buttons = ["项目原件", "返工副本"].map(text => el("button", text, "ghost-btn"));
     const tabs = ["动作与物理", "表情与眼神"].map(text => el("button", text, "ghost-btn"));
-    bar.replaceChildren(title, hash, ...buttons, ...tabs);
+    const compare = el("button", "同帧对照", "secondary-btn");
+    bar.replaceChildren(title, hash, ...buttons, ...tabs, compare);
+    compare.onclick = () => controller.compare(links, params.get("compare"), session.id);
     const mark = (group, index) => group.forEach((btn, i) => btn.setAttribute("aria-pressed", i === index));
     async function load(index) {
       mark(buttons, index);
@@ -242,6 +368,7 @@ export async function viewRework(params, controller, setTab, setSource) {
     tabs.forEach((btn, i) => { btn.onclick = () => { mark(tabs, i); setTab(i ? "expressions" : "rig", false); }; });
     mark(tabs, mode === "rig" ? 0 : 1);
     await load(1);
+    if (Object.hasOwn(checks, params.get("compare"))) compare.click();
   } catch (err) {
     bar.textContent = "只读验收 · " + err.message;
     document.getElementById("vrmLoadingBanner").textContent = err.message;

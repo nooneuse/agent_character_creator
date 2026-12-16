@@ -49,7 +49,7 @@ def _accessor(doc, binary, index, shape, types, weights=False):
         raise InvalidInput(f"不支持的 VRM 顶点格式，accessor {index}。")
     view = _at(doc["bufferViews"], acc["bufferView"])
     fmt = {5121: "B", 5123: "H", 5125: "I", 5126: "f"}[dtype]
-    item = struct.Struct("<" + fmt * {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[shape])
+    item = struct.Struct("<" + fmt * {"SCALAR": 1, "VEC2": 2, "MAT4": 16, "VEC3": 3, "VEC4": 4}[shape])
     offset, start = view.get("byteOffset", 0), acc.get("byteOffset", 0)
     stride, count = view.get("byteStride", item.size), acc["count"]
     if (view["buffer"] != 0 or "EXT_meshopt_compression" in view.get("extensions", {})

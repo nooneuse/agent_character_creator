@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: Apache-2.0
+import * as THREE from "three";
+import { loadSimulation } from "./skirt_simulation.js";
+import { scenarios, pairedChains } from "./skirt_motion.js";
+
+const ui = suffix => document.getElementById("rg" + suffix);
+const stills = {
+  head: ["头发与头颈", ["侧面", "斜前", "正面", "斜后", "背面"].map((label, i) =>
+    ({ label, angle: [-90, -45, 0, -135, 180][i] }))],
+  face: ["表情与口型", ["", "blink", "blinkLeft", "blinkRight", "aa", "ih", "ou", "ee", "oh",
+    "happy", "relaxed", "surprised", "angry", "sad"].map(expression => ({ label: expression || "默认", expression }))],
+  gaze: ["八向视线", [[1,1], [0,1], [-1,1], [-1,0], [-1,-1], [0,-1], [1,-1], [1,0]].map((gaze, i) =>
+    ({ label: "角色" + ["左上","上","右上","右","右下","下","左下","左"][i], gaze }))],
+  hands: ["手部与袖口", ["leftHand", "rightHand"].flatMap((hand, i) => [null, 0, 1].map((fist, j) =>
+    ({ label: ["左手", "右手"][i] + " · " + ["T-Pose", "张手", "握拳"][j], hand, fist })))],
+};
+
+function element(tag, text = "") {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  return el;
+}
+
+function contacts(reports, seek) {
+  const box = ui("Stats");
+  box.replaceChildren();
+  if (!reports.length) return;
+  const table = element("table"), head = table.insertRow();
+  for (const text of ["裙链", "原件 · 接触帧 / 最小间距", "副本 · 接触帧 / 最小间距"]) head.append(element("th", text));
+  const rows = pairedChains(reports);
+  for (const { name, sides } of rows) {
+    const row = table.insertRow();
+    row.insertCell().textContent = name;
+    for (const { chain, issue } of sides) {
+      const cell = row.insertCell();
+      if (issue) cell.textContent = issue;
+      else if (chain.minMm === null) cell.textContent = "无检测记录";
+      else {
+        cell.textContent = chain.hitFrames.length + " 帧 / " + chain.minMm.toFixed(2) + " mm";
+        const jump = element("button", "F" + chain.closestFrame);
+        jump.className = "ghost-btn";
+        jump.onclick = () => seek(chain.closestFrame);
+        cell.append(jump);
+      }
+    }
+  }
+  box.append(rows.length ? table : element("p", "没有可识别的裙链，仍可对照网格。"));
+}
+
+function download(url, name) {
+  const a = element("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// Two private VRMs and a single shared camera, pinned to the verified blobs.
+export async function showRegression(renderer, lighting, links, initial, project) {
+  const dialog = ui("Dialog"), mode = ui("Mode"), angle = ui("Angle"), frame = ui("Frame");
+  const slider = ui("Seek"), canvas = ui("Sheet"), message = ui("Message");
+  const abort = new AbortController(), sims = [];
+  const size = 680, header = 60;
+  canvas.width = 2 * size;
+  canvas.height = size + header;
+  canvas.hidden = true;
+  const ctx = canvas.getContext("2d");
+  let takes = [], record, items;
+  const controls = [mode, angle, frame, slider, ui("Save"), ui("Json")];
+  controls.forEach(el => { el.disabled = true; });
+  ui("Title").textContent = project + " · 原件与返工副本";
+  ui("Stats").replaceChildren();
+  message.textContent = "正在读取两个固定版本…";
+  dialog.showModal();
+  ui("Close").onclick = () => dialog.close();
+  dialog.onclose = () => {
+    abort.abort();
+    for (const sim of sims) sim.dispose();
+    sims.length = takes.length = 0;
+    for (const el of controls) el.onclick = el.onchange = el.oninput = null;
+    ui("Stats").replaceChildren();
+  };
+
+  function draw() {
+    const id = mode.value, f = Number(slider.value), view = { angle: Number(angle.value) };
+    const shot = items?.[f], label = shot?.label || "F" + f;
+    const original = renderer.getSize(new THREE.Vector2()), ratio = renderer.getPixelRatio();
+    const warnings = [];
+    let camera;
+    try {
+      renderer.setDrawingBufferSize(size, size, 1);
+      for (const [i, sim] of sims.entries()) {
+        const x = i * size, side = i ? "副本" : "原件";
+        ctx.fillStyle = i ? "#e0f6ef" : "#eef0fc";
+        ctx.fillRect(x, 0, size, header);
+        ctx.fillStyle = i ? "#086855" : "#30376c";
+        ctx.font = "bold 22px system-ui";
+        ctx.fillText(side + " · " + mode.selectedOptions[0].text + " · " + label, x + 18, 38);
+        ctx.font = "18px monospace";
+        ctx.fillText(view.angle + "° · " + sim.sha256.slice(0, 12), x + size - 229, 37);
+        if (shot) {
+          const result = sim.still(ctx, { ...shot, closeup: id !== "head", angle: view.angle },
+            x, header, size, renderer, camera);
+          if (result.warning) {
+            warnings.push(side + " · " + result.warning);
+            ctx.fillStyle = "#763700";
+            ctx.font = "bold 20px system-ui";
+            ctx.fillText(result.warning, x + 16, header + 34);
+          }
+          camera = result.camera;
+        } else {
+          camera = sim.draw(ctx, takes[i], f, 1, x, header, size, { ...view, camera }, renderer);
+        }
+      }
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(size - 1, 0, 2, canvas.height);
+      record = { project, mode: id, angle: view.angle, shot: shot ? { ...shot, angle: view.angle } : null, frame: shot ? null : f, warnings,
+        sources: sims.map((sim, i) => ({ side: i ? "copy" : "original", sha256: sim.sha256, report: takes[i]?.report })) };
+      message.textContent = warnings.join("　") || (shot ? "同机位 · 静置姿态 · " + label :
+        "物理开启 · 60 帧/秒 · " + label + " / " + slider.max);
+      canvas.hidden = false;
+    } finally {
+      renderer.setDrawingBufferSize(original.x, original.y, ratio);
+    }
+  }
+
+  function seek(f) {
+    slider.value = f;
+    frame.value = String(f);
+    if (!frame.value) frame.value = "-1";
+    if (items?.[f].angle != null) angle.value = items[f].angle;
+    draw();
+  }
+
+  function update() {
+    const id = mode.value;
+    items = stills[id]?.[1];
+    takes = items ? [] : sims.map(sim => sim.simulate(id));
+    const choices = items ? items.map(s => s.label) : scenarios[id][2];
+    frame.replaceChildren();
+    for (const [key, label] of Object.entries(choices)) frame.add(new Option(items ? label : label + " · F" + key, key));
+    if (!items) frame.add(new Option("自选帧", "-1", false, false));
+    slider.max = items ? items.length - 1 : scenarios[id][1];
+    angle.value = items ? 0 : 135;
+    contacts(takes.map(t => t.report), seek);
+    seek(Number(frame.value));
+  }
+
+  try {
+    for (const link of links) {
+      const sim = await loadSimulation(link.url, lighting, abort.signal);
+      if (abort.signal.aborted) { sim.dispose(); return; }
+      sims.push(sim);
+    }
+    mode.replaceChildren();
+    for (const [key, [label]] of Object.entries({ ...stills, ...scenarios })) mode.add(new Option(label, key));
+    mode.value = Object.hasOwn(stills, initial) || Object.hasOwn(scenarios, initial) ? initial : "head";
+    angle.replaceChildren();
+    for (const n of [0, 45, 90, 135, 180, -135, -90, -45]) angle.add(new Option("机位 " + n + "°", n));
+    mode.onchange = update;
+    frame.onchange = () => seek(frame.value === "-1" ? Number(slider.value) : Number(frame.value));
+    slider.oninput = () => seek(Number(slider.value));
+    angle.onchange = draw;
+    const name = () => [project, record.mode, record.shot?.label || "F" + record.frame, record.angle].join("-");
+    ui("Save").onclick = () => download(canvas.toDataURL(), name() + ".png");
+    ui("Json").onclick = () => download(URL.createObjectURL(new Blob([JSON.stringify(record, null, 2)],
+      { type: "application/json" })), name() + ".json");
+    update();
+    controls.forEach(el => { el.disabled = false; });
+  } catch (err) {
+    if (!abort.signal.aborted) message.textContent = "无法生成对照 · " + err.message;
+  }
+}

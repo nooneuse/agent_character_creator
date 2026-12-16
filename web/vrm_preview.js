@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { guardedFetch } from "./impact.js";
-import { walkPose } from "./skirt_motion.js";
+import { showRegression } from "./regression.js";
+import { walkPose, handPose } from "./skirt_motion.js";
 import { createSkirtDynamics } from "./skirt_dynamics.js";
 import { createSkirtInspection } from "./skirt_weights.js";
 import { createGazePanel } from "./gaze.js";
@@ -252,33 +253,7 @@ export function createVrmPreviewController(els) {
     }
 
     if (activeMotion === "hand_check") {
-      // Bring forearms forward (-ry on left, +ry on right) and supinate palms (+rx) toward camera
-      setRot("leftUpperArm", 0.15, -0.30, -0.95);
-      setRot("rightUpperArm", 0.15, 0.30, 0.95);
-      setRot("leftLowerArm", 0.0, -0.55, 0.10);
-      setRot("rightLowerArm", 0.0, 0.55, -0.10);
-      setRot("leftHand", 0.75, 0.0, 0.0);
-      setRot("rightHand", 0.75, 0.0, 0.0);
-
-      // Smooth Open-Palm <-> Full-Fist cycle
-      const fist = Math.pow(0.5 - 0.5 * Math.cos(t * 2.2), 1.25);
-      const curlAngles = [1.35, 1.50, 1.15];
-
-      ["Index", "Middle", "Ring", "Little"].forEach((finger) => {
-        ["Proximal", "Intermediate", "Distal"].forEach((seg, sIdx) => {
-          const ang = fist * curlAngles[sIdx];
-          setRot(`left${finger}${seg}`, 0.0, 0.0, -ang);
-          setRot(`right${finger}${seg}`, 0.0, 0.0, ang);
-        });
-      });
-
-      // Sweep thumb across (+X) and toward (-Z) over curled index & middle fingers
-      setRot("leftThumbMetacarpal", 0.58 * fist, 0.72 * fist, -0.20 * fist);
-      setRot("leftThumbProximal", 0.25 * fist, 0.48 * fist, -0.32 * fist);
-      setRot("leftThumbDistal", 0.15 * fist, 0.38 * fist, -0.42 * fist);
-      setRot("rightThumbMetacarpal", 0.58 * fist, -0.72 * fist, 0.20 * fist);
-      setRot("rightThumbProximal", 0.25 * fist, -0.48 * fist, 0.32 * fist);
-      setRot("rightThumbDistal", 0.15 * fist, -0.38 * fist, 0.42 * fist);
+      handPose(setRot, Math.pow(0.5 - 0.5 * Math.cos(t * 2.2), 1.25));
       return;
     }
 
@@ -1088,6 +1063,7 @@ export function createVrmPreviewController(els) {
   }
 
   return {
+    compare: (links, mode, id) => showRegression(renderer, scene, links, mode, id),
     setActive,
     setMode,
     loadProjectData,

@@ -8,16 +8,17 @@ import shutil
 import struct
 import tempfile
 import uuid
+from urllib.parse import urlencode
 from pathlib import Path
 
 from server.project_store import _now_iso, _sha256_file
-from server.services import InvalidInput, history, impact, skirt_weights
+from server.services import InvalidInput, history, impact, rework_diff, skirt_weights
 
 STAGES = {
     "refs": "参考图", "candidates": "候选模型", "groups": "分件分组",
     "proportion": "贴图与比例", "rig": "绑骨物理", "expressions": "表情制作",
 }
-ACTIONS = ("list", "create", "inspect", "continue", "accept", "discard")
+ACTIONS = ("list", "create", "inspect", "diff", "continue", "accept", "discard")
 PREVIEW = "exports/avatar_preview.vrm"
 PAIR = {impact.READY, PREVIEW}
 # Studio reads the working path and also maintains registered copies. The
@@ -100,7 +101,7 @@ def _create(root, base, project, body):
     task = dict(project=project["id"], workspace=key, stage=stage, status="open",
                 goal=_require_text(body, "goal"), preserve=_require_text(body, "preserve"),
                 created_at=_now_iso(), base_revision=project["revision"], feedback=[],
-                paths=sorted(set(paths)), origin=origin)
+                paths=sorted(set(paths)), origin=origin, expected=rework_diff.scope(body.get("expected", {})))
     base.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=base) as tmp:
         pending = Path(tmp) / key
@@ -126,7 +127,8 @@ def _instruction(task, directory, revision):
             "登记资产、提交付费任务或自行接受、放弃。必要时先检查 Blender 外部依赖。\n"
             "如含角色场景与预览 VRM，请从同一场景导出并核对动作、物理与表情。"
             "涉及裙摆时复查行走与静止左右横拖。逐条说明保护要求的验证结果与未验证项。\n"
-            "完成后用 rework inspect 查看文件变化并交由用户验收。命令见 docs/rework.md。")
+            "完成后用 rework inspect 核对文件。含 VRM 或场景时运行 rework diff，复查范围外变化、缺失和未验证项。"
+            "在只读验收中做同帧对照，记录两版摘要、机位、动作、帧号和观察结果，交由用户验收。见 docs/rework.md。")
 
 
 def _scan(directory, paths):
@@ -195,6 +197,9 @@ def _inspect(root, project, task, directory):
     if PREVIEW in files and PREVIEW in state["files"]:
         report["preview"] = files[PREVIEW]["sha256"]
         report["original"] = state["files"][PREVIEW]["sha256"]
+        report["viewer"] = "/?" + urlencode(dict(project=project["id"], rework=task["workspace"],
+            revision=project["revision"], sha=report["preview"], original=report["original"], tab=task["stage"]))
+        report["agent_instruction"] += "\n当前只读验收（相对 Studio，副本更新后重新 inspect） · " + report["viewer"]
     return state, files, report
 
 
@@ -251,7 +256,47 @@ def _summary(task):
     return {k: v for k, v in task.items() if k != "origin"}
 
 
-def execute(store, pid, body):
+def _comparison(root, project, task, directory, report, body, runner):
+    if report["problems"]:
+        raise InvalidInput("请先处理文件检查问题，再比较模型。")
+    expected = task.get("expected") or {}
+    if "expected" in body and body["expected"] != expected:
+        raise InvalidInput("预期范围在创建时声明，本轮不能改写。")
+    diff = rework_diff.build(root, directory, task, report, expected,
+                             body.get("blend") is True, runner, PREVIEW)
+    latest = _read(directory.parent, task["workspace"], project["id"])
+    if _inspect(root, project, latest, directory)[2]["token"] != report["token"]:
+        raise InvalidInput("比较期间文件已变化，请重新检查。")
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        path = Path(tmp) / "result"
+        path.write_bytes(history._encode(dict(diff=diff, digest=history._hash(diff))))
+        path.replace(history._path(directory, "diff.json"))
+
+
+def _attach_diff(directory, task, report):
+    if task.get("expected"):
+        report["agent_instruction"] += "\n预期修改范围 · " + json.dumps(task["expected"], ensure_ascii=False)
+    path = directory / "diff.json"
+    if not path.exists():
+        return
+    report["diff_stale"] = True
+    try:
+        record = json.loads(history._path(directory, "diff.json").read_bytes())
+        diff = record["diff"]
+        if (diff["version"] != 1 or record["digest"] != history._hash(diff)
+                or diff["token"] != report["token"]):
+            return
+    except (ValueError, KeyError, OSError, TypeError):
+        return
+    report.update(diff=diff, diff_stale=False)
+    scope = (f"各文件合计范围外 {diff['counts'].get('unexpected', 0)} 条记录"
+             if diff["expected"] else "未声明预期范围，请逐项核对")
+    report["agent_instruction"] += f"\n本轮差异 · {path} · {scope}"
+    if diff["checks"]:
+        report["agent_instruction"] += "\n建议复查（验收链接追加 &compare=项目名） · " + " → ".join(diff["checks"])
+
+
+def execute(store, pid, body, runner=None):
     with impact._locked(store, pid, body) as (root, project):
         base = root / ".rework"
         if base.is_symlink():
@@ -277,7 +322,9 @@ def execute(store, pid, body):
                 raise InvalidInput("此返工已经结束。")
         directory = base / task["workspace"]
         state, files, report = _inspect(root, project, task, directory)
-        if action not in ("create", "inspect"):
+        if action == "diff":
+            _comparison(root, project, task, directory, report, body, runner)
+        elif action not in ("create", "inspect"):
             if body.get("token") != report["token"]:
                 raise InvalidInput("工作区或原件已变化，请刷新并重新检查。")
             if action == "accept":
@@ -289,4 +336,5 @@ def execute(store, pid, body):
             task = dict(task, feedback=[*task["feedback"], _require_text(body, "feedback")])
             _save(directory, task)
             _, _, report = _inspect(root, project, task, directory)
+        _attach_diff(directory, task, report)
         return dict(revision=revision, task=_summary(task), **report)

@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const source = await readFile(new URL("../web/skirt_motion.js", import.meta.url));
-const { scenarios, poseAt, sheetFrames, observeContacts, contactStats, record } =
+const { pairedChains, handPose, scenarios, poseAt, sheetFrames, observeContacts, contactStats, record } =
   await import("data:text/javascript;base64," + source.toString("base64"));
 
 function pose(action, frame) {
@@ -82,4 +82,25 @@ test("minimum clearance includes misses, counts distinct negative frames and ret
   record(stats, 2, "b", 3, -0.003);
   record(stats, 5, "a", 1, -0.002);
   assert.deepEqual(stats, { minMm: -3, closestFrame: 2, closestJoint: "b", closestCollider: 3, hitFrames: [2, 5] });
+});
+
+test("paired review aligns peaks by name and never counts duplicate or absent chains as zero", () => {
+  const rows = pairedChains([
+    { chains: [{ name: "a", closestFrame: 0 }, { name: "b" }, { name: "b" }] },
+    { chains: [{ name: "b" }, { name: "a", closestFrame: 13 }, { name: "c" }] },
+  ]);
+  assert.deepEqual(rows[0].sides.map(side => side.chain.closestFrame), [0, 13]);
+  assert.match(rows[1].sides[0].issue, /重名/);
+  assert.match(rows[2].sides[0].issue, /缺失/);
+});
+
+test("hand comparison uses the live preview endpoints for both hands", () => {
+  const pose = {};
+  const apply = (key, ...angles) => { pose[key] = angles; };
+  handPose(apply, 1);
+  assert.equal(pose.leftIndexDistal[2], -pose.rightIndexDistal[2]);
+  assert.ok(pose.rightThumbProximal[2] > 0);
+  handPose(apply, 0);
+  assert.ok(pose.leftLittleDistal.every(angle => angle === 0));
+  assert.ok(pose.rightThumbProximal.every(angle => angle === 0));
 });

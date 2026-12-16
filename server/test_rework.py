@@ -216,3 +216,53 @@ class ReworkTests(unittest.TestCase):
         out = subprocess.check_output([sys.executable, "mcp/history_stdio.py", *args], cwd=repo,
                                       input=json.dumps(request) + "\n", text=True)
         self.assertEqual(json.loads(json.loads(out)["result"]["content"][0]["text"]), json.loads(raw))
+
+        request["params"]["arguments"]["action"] = "diff"
+        out = subprocess.check_output([sys.executable, "mcp/history_stdio.py", *args], cwd=repo,
+                                      input=json.dumps(request) + "\n", text=True)
+        mcp = json.loads(json.loads(out)["result"]["content"][0]["text"])
+        cli = subprocess.check_output([sys.executable, "-m", "server.cli", *args, "rework", "diff",
+            "--id", "demo", "--expected-revision", "1", "--workspace", workspace], cwd=repo)
+        self.assertEqual(mcp["diff"], json.loads(cli)["diff"])
+        self.assertIn("original=", mcp["viewer"])
+
+    def test_comparison_lifetime_and_scope(self):
+        self.start(expected={"mesh": ["*"]})
+        token = self.inspect()["token"]
+        result = self.call("diff", workspace=self.key)
+        self.assertEqual(result["token"], token)
+        self.assertEqual(result["diff"]["expected"], {"mesh": ["*"]})
+        self.assertEqual(self.inspect()["diff"], result["diff"])
+        with self.assertRaises(InvalidInput):
+            self.call("diff", workspace=self.key, expected={"physics": ["*"]})
+        self.assertTrue(self.change()["diff_stale"])
+        report = self.call("diff", workspace=self.key)
+        self.assertFalse(report["diff_stale"])
+        next_round = self.call("continue", workspace=self.key, token=report["token"], feedback="再试")
+        self.assertTrue(next_round["diff_stale"])
+        self.assertNotIn("diff", next_round)
+        self.call("diff", workspace=self.key)
+        self.scene.write_bytes(b"BLENDER later")
+        self.assertTrue(self.inspect()["diff_stale"])
+        with self.assertRaises(InvalidInput):
+            self.call("diff", workspace=self.key)
+
+    def test_changes_during_blender_check_do_not_publish(self):
+        self.start()
+        def during_check(*args):
+            (self.files / impact.READY).write_bytes(b"BLENDER new")
+            return []
+        with patch("server.services.rework_diff.compare_blend", side_effect=during_check), self.assertRaises(InvalidInput):
+            self.call("diff", workspace=self.key, blend=True)
+        self.assertFalse((self.path / "diff.json").exists())
+
+    def test_blender_optional_and_bad_cache_not_trusted(self):
+        self.start()
+        with patch("server.services.rework_diff.compare_blend", side_effect=FileNotFoundError()) as check:
+            self.call("diff", workspace=self.key)
+            check.assert_not_called()
+            result = self.call("diff", workspace=self.key, blend=True)
+            self.assertIn("场景未能检查", result["diff"]["sources"][1]["issues"][0])
+        (self.path / "diff.json").write_text("invalid")
+        self.assertTrue(self.inspect()["diff_stale"])
+        self.assertNotIn("diff", self.inspect())

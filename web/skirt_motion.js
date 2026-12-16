@@ -139,3 +139,43 @@ export function record(stats, frame, joint, collider, metres) {
   }
   if (mm < 0 && stats.hitFrames.at(-1) !== frame) stats.hitFrames.push(frame);
 }
+
+// Match by unique names. A missing or ambiguous chain has no numeric baseline.
+export function pairedChains(reports) {
+  const names = new Set(reports.flatMap(report => report.chains.map(c => c.name)));
+  return [...names].map(name => ({
+    name,
+    sides: reports.map(report => {
+      const matches = report.chains.filter(c => c.name === name);
+      return matches.length === 1 ? { chain: matches[0] } : { issue: matches.length ? "重名 · 无法配对" : "缺失" };
+    }),
+  }));
+}
+
+export function handPose(setRot, fist) {
+  // Bring forearms forward (-ry on left, +ry on right) and supinate palms (+rx) toward camera
+  setRot("leftUpperArm", 0.15, -0.30, -0.95);
+  setRot("rightUpperArm", 0.15, 0.30, 0.95);
+  setRot("leftLowerArm", 0.0, -0.55, 0.10);
+  setRot("rightLowerArm", 0.0, 0.55, -0.10);
+  setRot("leftHand", 0.75, 0.0, 0.0);
+  setRot("rightHand", 0.75, 0.0, 0.0);
+
+  const curlAngles = [1.35, 1.50, 1.15];
+
+  ["Index", "Middle", "Ring", "Little"].forEach((finger) => {
+    ["Proximal", "Intermediate", "Distal"].forEach((seg, sIdx) => {
+      const ang = fist * curlAngles[sIdx];
+      setRot(`left${finger}${seg}`, 0.0, 0.0, -ang);
+      setRot(`right${finger}${seg}`, 0.0, 0.0, ang);
+    });
+  });
+
+  // Sweep thumb across (+X) and toward (-Z) over curled index & middle fingers
+  setRot("leftThumbMetacarpal", 0.58 * fist, 0.72 * fist, -0.20 * fist);
+  setRot("leftThumbProximal", 0.25 * fist, 0.48 * fist, -0.32 * fist);
+  setRot("leftThumbDistal", 0.15 * fist, 0.38 * fist, -0.42 * fist);
+  setRot("rightThumbMetacarpal", 0.58 * fist, -0.72 * fist, 0.20 * fist);
+  setRot("rightThumbProximal", 0.25 * fist, -0.48 * fist, 0.32 * fist);
+  setRot("rightThumbDistal", 0.15 * fist, -0.38 * fist, 0.42 * fist);
+}
