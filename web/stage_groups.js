@@ -1146,7 +1146,9 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
     invalidateInput();
     uploadCopy = null;
     copyStatus.replaceChildren();
+    document.getElementById("grpCopyHint").textContent = copyMode.selectedOptions[0].dataset.hint;
     document.getElementById("grpCopyBox").hidden = !copyMode.value;
+    document.getElementById("grpTriangulationNote").hidden = !["triangulated", "single"].includes(copyMode.value);
     inputModeSelect.value = copyMode.value ? "upload_file" : "auto";
     inputModeSelect.disabled = Boolean(copyMode.value);
   }

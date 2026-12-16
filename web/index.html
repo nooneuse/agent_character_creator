@@ -396,15 +396,16 @@
 
             <label class="release-field">
               拆件用上传副本（可选）
-              <select id="grpCopyMode">
-                <option value="">使用定稿，保留原文件格式</option>
-                <option value="triangulated">三角化，保留多个对象</option>
-                <option value="joined">仅合并为单对象</option>
-                <option value="single">三角化并合并为单对象</option>
+              <select id="grpCopyMode" aria-describedby="grpCopyHint">
+                <option value="" data-hint="不确定时先选这项。拆件平台能直接使用定稿时，无需生成副本。">使用定稿，保留原文件格式</option>
+                <option value="triangulated" data-hint="平台只接受三角面，但允许多个对象时选这项。保留原有的对象划分。">三角化，保留对象划分</option>
+                <option value="joined" data-hint="平台要求单个对象，或把多个对象误判为已拆件时选这项。只合并对象，不改变原有的面。">仅合并为单对象</option>
+                <option value="single" data-hint="平台既要求三角面，又要求单个对象时选这项。一次完成三角化和合并。">三角化并合并为单对象</option>
               </select>
             </label>
+            <div id="grpCopyHint" class="vrm-meta-summary" aria-live="polite"></div>
             <div id="grpCopyBox" hidden>
-              <p class="vrm-meta-summary">仅输出静态几何 FBX，保留原件。不会焊接顶点或上传文件。三角化会排除零面积与同向重复三角面。</p>
+              <p class="vrm-meta-summary">仅在本地生成纯几何 FBX，保留原件，不焊接顶点，不自动上传。<span id="grpTriangulationNote" hidden>三角化会排除零面积与同向重复三角面。</span></p>
               <button id="grpBuildCopy" type="button" class="ghost-btn small-btn">本地生成并回读</button>
               <div id="grpCopyStatus" class="vrm-meta-summary" role="status"></div>
             </div>
