@@ -22,6 +22,9 @@ from server.services.references import find_image_rel, format_profile_for_prompt
 from server.settings_store import SettingsStore
 
 
+ASSEMBLY_SKILL = ".agents/skills/uv-texture-and-mtoon-assembly/SKILL.md"
+
+
 def default_material_styles() -> Dict[str, Any]:
     return {
         "preset": "all_mtoon",
@@ -422,10 +425,14 @@ def texture_agent_bundle(
     for r in existing:
         g = r["group"]
         polys = r["polygons"] or "?"
-        gd_str = "已导出引导图" if r["guide_front"] else "待导出引导图"
+        guides = [label for side, label in (("front", "正"), ("back", "背")) if r[f"guide_{side}"]]
+        refs = [label for side, label in (("front", "正"), ("back", "背")) if r[f"ref_{side}_path"]]
         uv_str = f"已有 UV (`{r['uv_glb']['path']}`)" if r["uv_glb"]["exists"] else "待 UV"
         tx_str = f"已有贴图 (`{r['texture_glb']['path']}`)" if r["texture_glb"]["exists"] else "待贴图"
-        lines.append(f"- `{g}`: `{r['group_glb']['path']}` (polys={polys}) · {gd_str} · {uv_str} · {tx_str}")
+        lines.append(
+            f"- `{g}`: `{r['group_glb']['path']}` (polys={polys}) · 引导图 {''.join(guides) or '无'}"
+            f" · 参考图 {''.join(refs) or '无'} · {uv_str} · {tx_str}"
+        )
     if concept_rel:
         lines.append(f"- 原画三视图参考: `projects/{project_id}/{concept_rel}`")
 
@@ -436,54 +443,44 @@ def texture_agent_bundle(
         for row in pending_uv
     )
     texture_api = f"/api/projects/{project_id}/textures/run-api"
-    uv_steps = (
-        "   - 复用各组当前登记的可用 UV。检查 UV 图层，避免拿旧任务替代已导入文件。\n"
-    )
-    if not pending_uv:
-        uv_steps += "   - 任务包生成时，各组均已有 UV 文件。\n"
-    elif studio_url:
-        uv_steps += (
-            f"   - 以下分组等待导入。打开 {studio_url}，逐组上传源 GLB，在 UV 模块使用 Smart UV 并导出带 UV 的 GLB。\n"
+    uv_steps = "各组已有 UV 文件，核对来源和 UV 图层后复用。\n"
+    if pending_uv and studio_url:
+        uv_steps = (
+            f"确认站点、输入版本、组数与积分后，在 {studio_url} 逐组展开 Smart UV。\n"
             f"{pending_steps}\n"
-            "   - 在第四页当前 Agent 面板选择对应纹理组和「上传 UV 结果 (.glb)」，逐组导入。"
-            "对照第 3 页分组检查 UV 图层、网格和朝向。如果超出 80,000 三角面或 40,000 四边面上限，先确认如何处理网格。\n"
-            "   - 网页端「生成」可能消耗积分，执行前确认输入版本和待展开组数。"
-            "有缺失时等待导入并刷新项目状态，禁止改走 API 自动补跑 UV。\n"
+            "在第 4 页按组「上传 UV 结果 (.glb)」，检查网格、朝向与 UV 图层。缺失时等候导入，禁止自动改走 API。\n"
         )
-    else:
-        uv_steps += (
-            f"   - 待展开分组如下。逐组核对面数和输入文件，通过 `POST {texture_api}` "
-            f"指定 `stage=uv`、`provider={uv_provider}`、`group` 和当前 `expected_revision`。\n"
+    elif pending_uv:
+        uv_steps = (
+            f"待展开组使用 `POST {texture_api}`，指定 `stage=uv`、`provider={uv_provider}` 和 `group`。\n"
             f"{pending_steps}\n"
-            "   - 先以 `confirmed=false` 预检，展示站点、接口、输入版本与任务数。用户确认后再提交，"
-            "用返回的任务 ID 同步结果直至 UV GLB 入库。恢复中断任务时先同步账本。\n"
         )
 
     notes_block = f"\n## 用户补充要求\n{notes}\n" if notes else ""
     instruction = (
-        f"# Agent 分组 Smart UV 与零串色 4K 贴图重绘任务包 ({project_id} · rev {proj['revision']})\n"
-        f"- UV 生成通道: {uv_label} (`{uv_provider}`)\n"
-        f"- 4K 贴图重绘通道: {uv_routes[texture_provider][0]} (`{texture_provider}`)\n"
-        "- 参考 Skill: `.agents/skills/uv-texture-and-mtoon-assembly/SKILL.md`，UV 执行以本任务包选择的通道为准。\n\n"
-        f"## 现有分组资产\n"
+        f"# Agent 分组 Smart UV 与 4K 贴图 ({project_id} · rev {proj['revision']})\n"
+        f"- UV 通道 {uv_label} (`{uv_provider}`)\n"
+        f"- 贴图通道 {uv_routes[texture_provider][0]} (`{texture_provider}`)\n"
+        f"- 按 `{ASSEMBLY_SKILL}` 执行，导入与任务恢复见其中的 texture-delivery.md。\n\n"
+        "## 现有分组资产\n"
         + "\n".join(lines)
         + notes_block
         + (f"\n{prof_block}" if prof_block else "")
-        + "\n## 执行规范（严格防串色）\n"
-        "1. **确保灰模纯白背景引导图**：若尚未导出，先调用 `blender/render_preview.py guides --front-axis +X --size 1024 --mode auto`（未贴图模型会自动用带立体明暗的中性灰陶材质渲染，背景严格 `#FFFFFF`）为每组导出 `textures/guides/guide_<group>_{front,back}.png`。\n"
-        "2. **生成零串色参考图**（`textures/refs/ref_<group>_{front,back}.png`，100% 保持对应组轮廓、位置与纯白 `#FFFFFF` 背景）：\n"
-        "   - `head`: **无发光头**正面皮肤/五官参考图（避免额头鬓角产生头发印）。\n"
-        "   - `hair` / `upper_body` / `lower_body`: 前后正交参考图，仅填充本组区域材质与色彩，其余遮挡或非本组区域留 `#FFFFFF`。\n"
-        "   - `accessories`: 前后参考图，保持该组内各独立配饰在原引导图上的精确相对空间位置，切勿重新排版拼图。\n"
-        f"3. **Smart UV · {uv_label}**\n"
+        + "\n\n## 本轮范围与费用\n"
+        "核对版本和实际分组，复用匹配的结果，只处理需要更新的组。核对面数与引导图，参考图保持原位、白底，排除邻组串色。要重绘的组需有正面参考图。\n"
+        "先同步已有任务。API 经 Local Core，带当前 `expected_revision` 和 `confirmed=false` 预检。"
+        "展示站点、接口、输入版本、参数、警告与任务数，经用户确认后才用 `confirmed=true` 提交。"
+        "核对 `provider_task_id` 并同步下载，每步刷新版本。\n"
+        "\n## Smart UV\n"
+        "已有可用贴图且无需重绘的组跳过 UV。\n"
         + uv_steps
-        + "4. **4K 零串色重绘**\n"
-        f"   - 通过 `POST {texture_api}` 指定 `stage=texture`、`provider={texture_provider}`、`group`、"
-        "`require_uv=true`、`texture_quality=detailed` 和当前 `expected_revision`。预检确认 `resolved_input` 指向当前 UV 的本地文件或其同站点任务 ID。"
-        "网页端导入的 UV 使用本地 GLB。展示任务数并经用户确认后提交，再同步登记 `texture_<group>_01`。\n"
-        "5. **组装并刷新第 4 页全彩 3D 预览**\n"
-        f"   - 全部贴图登记完毕后，直接调用 `POST /api/projects/{project_id}/assemble`（或依次运行 `blender/assemble.py` 与 `blender/apply_proportion.py export-preview --overwrite-base`）把贴图装配进 `work/character.blend` 并刷新 `work/preview_head.glb` / `work/preview_body.glb`。\n"
-        "   - 完成后提示用户在 Web 工作室第 4 页点击 **「↻ 刷新状态」** 即可直接预览全彩贴图效果，再继续调比例和 MToon × PBR 材质混搭。"
+        + "\n## 贴图与组装\n"
+        f"用 `POST {texture_api}`，指定 `stage=texture`、`provider={texture_provider}`、`group`、"
+        "`require_uv=true`、`texture_quality=detailed`。核对 `resolved_input` 为当前 UV 文件或对应的同站点任务 ID，"
+        "网页导入使用本地 GLB。检查实际参考图，head 仅用正面，其他组核对背面缺失提示。\n"
+        "需要组装时先按 `docs/stage-impact.md` 预览覆盖范围，确认后带 `impact_token` 调用 "
+        f"`POST /api/projects/{project_id}/assemble`。报告缺组、`clay_fallback_groups` 和 `assembly_params.warnings`。"
+        "在第 4 页刷新并做局部视觉检查。"
     )
     return {
         "agent_workflow": True,
@@ -857,6 +854,7 @@ def inspection_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]
     path = f"projects/{project_id}/{directory}"
     instruction = (
         f"# 阶段 4 局部视觉检查 · {project_id} · rev {revision}\n"
+        f"参考 `{ASSEMBLY_SKILL}` 的局部视觉检查，`docs/assembly-inspection.md` 说明了视图限制。\n"
         f"查看 `{path}/views.png` 和同目录 `settings.json`，核实取景、比例参数及隐藏项。\n"
         "这是 Studio 静态预览，可能含未保存调整。请先核实项目版本，再与项目 images 下的原画对照。\n"
         f"{prompts[settings['area']]} 按视角说明可见现象、可能原因和不确定处。"
@@ -873,7 +871,11 @@ def proportion_agent_bundle(store: ProjectStore, project_id: str, body: Dict[str
     concept_rel = find_image_rel(pdir, assets, "concept_three_view")
     state_path = pdir / "work" / "proportion_state.json"
     prop_state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else {}
-    cur_p = extract_proportion_params(prop_state.get("params") or {})
+    saved = prop_state.get("params")
+    params_line = (
+        f"- 已保存参数（缺项显示默认值，不含未保存的滑杆调整） `{json.dumps(extract_proportion_params(saved))}`\n"
+        if isinstance(saved, dict) and saved else "- 未找到已保存参数，请先核对比例状态，暂停写入。\n"
+    )
     cur_m = prop_state.get("current_metrics") or prop_state.get("metrics") or {}
     notes = str(body.get("notes") or "").strip()
 
@@ -888,32 +890,28 @@ def proportion_agent_bundle(store: ProjectStore, project_id: str, body: Dict[str
     ref_line = (
         f"- 原画全身三视图对照: `projects/{project_id}/{concept_rel}`\n"
         if concept_rel
-        else "- 原画全身三视图: 暂未上传（请以人体比例美感与头身协调度为准）\n"
+        else "- 原画全身三视图: 暂未上传（请核对用户目标，说明缺少的对照）\n"
     )
 
     instruction = (
         f"# Agent 视觉校准头身与三轴比例任务包 ({project_id} · rev {proj['revision']})\n\n"
         "## 基准资产与当前数值\n"
-        f"- 基准 Blend（用于 `apply_proportion.py`）: `projects/{project_id}/work/character_assembly_base.blend`\n"
+        f"按 `{ASSEMBLY_SKILL}` 执行，保存前查看其中的 proportions.md。\n"
+        f"- 基准 Blend: `projects/{project_id}/work/character_assembly_base.blend`\n"
         f"- 输出 Blend: `projects/{project_id}/work/character.blend`\n"
         f"- 比例状态 JSON: `projects/{project_id}/work/proportion_state.json`\n"
         f"{ref_line}"
-        f"- 当前实测指标: 头身比 `{cur_m.get('heads_tall', '?')}` · 头顶身高 `{cur_m.get('skull_total_height_m', '?')} m`\n"
-        f"- 当前参数: `{json.dumps(cur_p, ensure_ascii=False)}`\n"
+        f"- 状态文件记录的指标: 头身比 `{cur_m.get('heads_tall', '?')}` · 头顶身高 `{cur_m.get('skull_total_height_m', '?')} m`\n"
+        f"{params_line}"
         f"{notes_block}"
         + (f"\n{prof_block}" if prof_block else "")
-        + "\n## 执行步骤（严格基于视觉对比而非硬编码比例）\n"
-        "1. **渲染当前角色正/侧/背视图并与原画三视图比对**：\n"
-        f"   - 若有需要，运行 `blender/render_preview.py render --model projects/{project_id}/work/preview_body.glb` 或直接用 Blender 打开 `work/character.blend` 渲染正/左/背正交对比图。\n"
-        "   - 目视对比：目标角色整体头身比、头部宽度/厚度/高度是否显宽或扁、肩宽/身厚/身高比例、颈部前后/上下接缝及微仰/低头姿态。\n"
-        "2. **计算适合本角色的 12 维比例参数并应用**：\n"
-        "   - 头部倍率: `--scale-mul`, `--head-scale-width` (左右), `--head-scale-depth` (前后), `--head-scale-height` (上下)\n"
-        "   - 身体倍率: `--body-scale-mul`, `--body-scale-width` (肩胯左右), `--body-scale-depth` (前后厚度), `--body-scale-height` (纵向身高)\n"
-        "   - 颈部接缝与仰俯角: `--offset-front-m`, `--offset-up-m`, `--offset-right-m`, `--pitch-deg`\n"
-        "   - 调用示例：\n"
-        f"     `BLENDER --background --python blender/apply_proportion.py -- apply --base-blend projects/{project_id}/work/character_assembly_base.blend --state-json projects/{project_id}/work/proportion_state.json --out-blend projects/{project_id}/work/character.blend --out-params-json projects/{project_id}/work/assembly_params.json --scale-mul <v> --head-scale-width <v> --head-scale-depth <v> --head-scale-height <v> --body-scale-mul <v> --body-scale-width <v> --body-scale-depth <v> --body-scale-height <v> --offset-front-m <v> --offset-up-m <v> --offset-right-m <v> --pitch-deg <v>`\n"
-        f"   - 也可直接 `POST /api/projects/{project_id}/proportion`（带上 `expected_revision` 和上述字段）让后端自动写回并更新 revision。\n"
-        "3. **通知用户验证**：请用户在第 4 页点击 **「↻ 刷新状态」**（或刷新页面）检查最新头身比与颈部衔接效果。"
+        + "\n## 对照与交付\n"
+        "对照正、侧、背面和原画，说明目标部位与应保留的特征。用第 4 页「局部视觉检查」对比已保存与当前比例，"
+        "复查面部、发型、耳下、后颈和领口。只请求评估时停在建议。\n"
+        "保存会从基准重建当前场景。先核实基准、比例状态和未回写的局部修补。基准或状态缺失时停止保存。"
+        "将改动合入最新保存的全部 12 个参数，漏项会恢复默认值。按 `docs/stage-impact.md` 预览影响。"
+        f"确认后向 `POST /api/projects/{project_id}/proportion` 提交相同的顶层参数、当前 `expected_revision` 和 `impact_token`。"
+        "刷新并对照保存结果，说明变化和待复核项。"
     )
     return {
         "agent_workflow": True,
@@ -958,30 +956,16 @@ def neck_fix_agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, 
 
     instruction = (
         f"# Agent 头颈衔接缺口与几何过渡修复任务包 ({project_id} · rev {revision})\n\n"
-        "## 待修补资产与基准信息\n"
-        f"- 目标场景 Blend: `projects/{project_id}/work/character.blend`\n"
-        f"{pivot_line}"
-        f"{ref_line}"
-        f"{notes_block}{profile}\n"
-        "\n## 执行步骤\n"
-        "1. 在独立备份目录中保存 `work/character.blend`、现有的 `work/character_assembly_base.blend` "
-        "和 `work/proportion_state.json`，在工作副本上修补。\n"
-        "2. **多角度颈部特写诊断**：\n"
-        "   - 在 Blender 围绕实际头颈接缝渲染正面、两侧、背面和微仰视特写，保存为 `work/qa_neck_before.png`。"
-        "确认问题出在接缝、颈围过渡、局部错位还是衣领内露底。\n"
-        "3. **局部修补**。在工作副本中编辑 `Tex_upper_body` 与 `Tex_head` 的接缝，保持当前头身比例和其他部位的形状。\n"
-        "   - 优先延展已有颈部边界顶点，常规人形可参考向上嵌入颅底 1.5–3.0 cm，并以抬头、低头和转头约 ±25° 检查接缝。按当前角色尺度、下颌和衣领轮廓调整深度。"
-        "若颈部网格缺失，仅补建连接衣领和头部所需的过渡网格，参照邻近皮肤 UV。\n"
-        "   - 保持肤色区 UV 和法线连续，保留原有贴图、MToon/PBR 材质、`Tex_*` 集合与 `acc_texture_group` / `acc_physics_group` 属性。\n"
-        "4. **对照检查并更新预览**。以相同机位渲染 `work/qa_neck_after.png`，"
-        "对照确认缺口闭合、下巴及衣领无穿出、侧面曲线连贯。通过后核对项目仍为本包版本，再写回 `work/character.blend`。\n"
-        "   - 使用 `--overwrite-base --reset-params` 将修复后的模型设为新比例基准。"
-        "已保存的比例会保留在模型几何中，页面滑块回到默认值，避免重复应用旧比例。\n"
-        f"     `BLENDER --background --python blender/apply_proportion.py -- export-preview --character-blend projects/{project_id}/work/character.blend --base-blend projects/{project_id}/work/character_assembly_base.blend --out-body-glb projects/{project_id}/work/preview_body.glb --out-head-glb projects/{project_id}/work/preview_head.glb --out-state-json projects/{project_id}/work/proportion_state.json --overwrite-base --reset-params`\n"
-        f"   - 登记修复资产 `python3 -m server.cli asset-register --id {project_id} --slot work_character_blend --file projects/{project_id}/work/character.blend --expected-revision {revision}`。"
-        "若登记产生版本冲突，停止写入并同步最新状态。\n"
-        "5. **在第 4 页验收**。交付修复前后对照图，请用户点击 **「↻ 刷新状态」** 检查新预览。"
-        "重新执行组装会从原始分组 GLB 重建模型，覆盖本次修复。"
+        f"按 `{ASSEMBLY_SKILL}` 执行，按需参考 hair-and-neck.md 和 proportions.md。\n"
+        f"- 核对 `projects/{project_id}/work/character.blend`、`work/character_assembly_base.blend` 与 `work/proportion_state.json`。\n"
+        f"{pivot_line}{ref_line}{notes_block}{profile}\n"
+        "\n## 诊断与局部返工\n"
+        "先用第 4 页「局部视觉检查」对照两侧耳下、下颌、后颈和领口。核对比例和隐藏项，恢复遮挡后再判断是否真有开缝。"
+        "报告可见证据与拟修改范围，未确认修法时停在建议。\n"
+        "确认后按 `docs/rework.md` 在 `proportion` 返工副本中局部修补。保留已验收的比例、发丝轮廓、材质和分组。"
+        "核对基准与当前场景的差异，避免下次保存丢失修补。未经同意不重设基准或重置滑杆。\n"
+        "在 `scratch/` 交付同机位前后对照，复查预览、重复应用比例后的接缝与变化文件，等待用户验收。"
+        "重新组装可能覆盖本次修复，转头和抬头时的表现留待实机复查。"
     )
     return {
         "agent_workflow": True,
