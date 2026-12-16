@@ -1931,3 +1931,64 @@ body {
 #atStats th:last-child { width: 35%; }
 #atStats td { overflow: auto; }
 #atHint { color: var(--accent); }
+
+/* Stage checkpoints */
+#historyDialog {
+  width: min(980px, 95vw); max-width: 95vw; max-height: 92vh; padding: 0;
+  border: none; border-radius: 16px; color: var(--ink); font-size: 13px; line-height: 1.55;
+}
+#historyDialog::backdrop { background: rgb(20 24 46 / 55%); }
+#historyDialog [hidden] { display: none; }
+#historyDialog button { width: auto; margin: 0; font-size: 13px; }
+.hist-head, .hist-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.hist-head { padding: 16px 20px; border-bottom: 1px solid var(--border); }
+#histTitle { font-size: 18px; }
+#histProject { margin-right: auto; overflow-wrap: anywhere; }
+#historyDialog :is(p, small, footer), #histProject, #histCount { color: var(--muted); }
+#histControls { padding: 0; margin: 0; min-width: 0; border: 0; }
+#histStages { display: flex; padding: 12px 18px; gap: 5px; overflow: auto; background: #f6f7fc; }
+#histStages button { background: transparent; padding: 8px; border-radius: 8px; flex: 1; border: 0; color: #434965; white-space: nowrap; cursor: pointer; }
+#histStages small { margin-left: 6px; font-size: 11px; }
+#histStages button[aria-pressed=true], #histStages button:hover { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.hist-main { display: grid; grid-template-columns: 36% 1fr; min-height: 375px; }
+.hist-main section { min-width: 0; padding: 18px 22px; }
+.hist-main section:first-child { border-right: 1px solid var(--border); background: #fafbfe; }
+.hist-row strong { font-size: 15px; }
+#histList { max-height: 52vh; overflow-y: auto; margin-top: 12px; }
+#histList .hist-entry {
+  display: grid; width: 100%; gap: 5px; grid-template-columns: 1fr auto;
+  border: 1px solid var(--border); border-radius: 10px; background: white;
+  color: var(--ink); text-align: left; padding: 12px; margin-bottom: 8px; cursor: pointer;
+}
+#histList .hist-entry:is(:hover, [aria-pressed=true]) { border-color: var(--accent); background: #f4f2ff; }
+#histList .hist-entry strong { color: var(--accent); }
+.hist-entry span, .hist-entry small:last-child { grid-column: 1 / -1; overflow-wrap: anywhere; }
+#histNote { width: 100%; border-radius: 8px; border: 1px solid var(--border); padding: 10px; font: inherit; margin-top: 6px; resize: vertical; }
+#histNoteView { overflow-wrap: anywhere; margin-bottom: 12px; }
+#histFiles { margin-top: 15px; }
+#histFiles summary { color: var(--accent); cursor: pointer; }
+#histDiff, #histNames { background: #f6f7fc; border-radius: 8px; overflow: auto; max-height: 24vh; padding: 10px; overflow-wrap: anywhere; }
+#histDiff div, #histNames div { padding: 3px 0; }
+#histDiff b { color: #7554ca; margin-right: 10px; }
+#histDiff [data-action=remove] b { color: #af3a37; }
+#histConfirm { background: #fff6e7; padding: 14px; border-radius: 10px; }
+#histConfirm .hist-row { margin-top: 8px; justify-content: end; }
+#histMessage:not(:empty) { padding: 8px 20px; color: #077962; background: #ebfaf5; }
+#histMessage.error:not(:empty) { color: #9b3830; background: #fff0ee; }
+#historyDialog footer { border-top: 1px solid var(--border); padding: 10px 20px; }
+#histSize { float: right; }
+@media (max-width: 740px) {
+  .hist-main { grid-template-columns: minmax(0, 1fr); }
+  #histList { max-height: 22vh; }
+  .topbar-right { flex-wrap: wrap; }
+}
+#histNotice {
+  position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+  color: white; background: #176c5a; border-radius: 10px; padding: 12px 18px;
+  z-index: 120; font-size: 14px; pointer-events: none;
+}
+@media (min-width: 1200px) and (max-width: 1550px) {
+  .topbar-right { gap: 6px; }
+  .topbar-right .small-btn { padding-inline: 7px; }
+  .topbar .tab-btn { padding-inline: 7px; }
+}

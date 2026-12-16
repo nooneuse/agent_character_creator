@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { setupHistory } from "/history.js";
 import { createVrmPreviewController } from "/vrm_preview.js";
 import { createRefsController } from "/stage_refs.js";
 import { createCandidatesController } from "/stage_candidates.js";
@@ -836,6 +837,8 @@ const vrmPipelineController = createVrmPipelineController({
   },
 });
 
+setupHistory(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
+
 settingsBtn?.addEventListener("click", () => settingsController.open());
 
 async function refreshProjectList(selectedId = null) {
@@ -872,6 +875,17 @@ async function bootstrap() {
   if (initial) {
     projectSelect.value = initial;
     await loadProject(initial);
+    let restored;
+    try {
+      restored = JSON.parse(sessionStorage.getItem("stageRestore"));
+      sessionStorage.removeItem("stageRestore");
+    } catch { /* Storage may be disabled. */ }
+    if (restored?.id === initial && restored.revision === currentRevision) {
+      const notice = document.getElementById("histNotice");
+      notice.textContent = "已恢复 · 可在定稿与历史中通过自动保存 #" + restored.backup + " 撤回";
+      notice.hidden = false;
+      setTimeout(() => { notice.hidden = true; }, 8000);
+    }
   } else {
     showError("当前没有找到角色项目。");
     loadingBanner.classList.add("hidden");
@@ -990,7 +1004,7 @@ saveProjectBtn?.addEventListener("click", saveAllProjectState);
 window.addEventListener("keydown", (ev) => {
   if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "s") {
     ev.preventDefault();
-    saveAllProjectState();
+    if (!document.getElementById("historyDialog").open) saveAllProjectState();
   }
 });
 

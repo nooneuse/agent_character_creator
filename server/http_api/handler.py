@@ -18,11 +18,12 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from server.blender_runner import BlenderRunner
 from server.http_api import project_views, routes
+from server.project_access import project_access
 from server.project_store import ProjectNotFoundError, ProjectStore, RevisionConflictError
 from server.release_service import save_release_meta
 from server.services import (
     SAFE_SLOT_RE, BlenderStepError, ImageProviderError, InvalidInput, MissingAsset, ProjectResult, StaleRevision,
-    candidate_checks, candidates, expressions, jobs, materials_and_assembly, parts, references, rigging, skirt_weights,
+    candidate_checks, candidates, expressions, history, jobs, materials_and_assembly, parts, references, rigging, skirt_weights,
 )
 from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
 
@@ -32,6 +33,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+    "/history.js": ("history.js", "application/javascript; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
     "/assembly_inspection.js": ("assembly_inspection.js", "application/javascript; charset=utf-8"),
     "/gaze.js": ("gaze.js", "application/javascript; charset=utf-8"),
@@ -127,11 +129,20 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
             rel, content_type = static
             self._send_file(self.web_root / rel, content_type)
             return
-        routes.dispatch_get(self, url.path, _path_parts(url.path), url.query)
+        parts = _path_parts(url.path)
+        project_id = parts[2] if parts[:2] == ("api", "projects") and len(parts) >= 3 else None
+        with project_access(getattr(self, "store", None), project_id):
+            routes.dispatch_get(self, url.path, parts, url.query)
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
-        routes.dispatch_post(self, path, _path_parts(path))
+        parts = _path_parts(path)
+        # History takes its own exclusive lock inside the shared service.
+        if parts[:2] == ("api", "projects") and len(parts) >= 4 and parts[3:] != ("history",):
+            with project_access(getattr(self, "store", None), parts[2]):
+                routes.dispatch_post(self, path, parts)
+        else:
+            routes.dispatch_post(self, path, parts)
 
     def _send_bytes(
         self, status: int, data: bytes, content_type: str, *, filename: Optional[str] = None
@@ -664,6 +675,10 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     def _handle_rig_upload_fbx(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         result = rigging.upload_fbx(self.store, project_id, body)
         return self._with_project_views(project_id, result, "stage56_vrm")
+
+    @local_endpoint()
+    def _handle_history(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return history.execute(self.store, project_id, body)
 
     @local_endpoint()
     def _handle_skirt_dynamics(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
