@@ -1,0 +1,25 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Weight reports and pose checks
+
+Use the matching `work/rig_weight_report.json` and `work/rig_pose_qa_4panel.png`. Check the transfer log on failure. A rejected fingertip audit can leave the last successful report in place. Review the final VRM separately because spring setup can change skinning after transfer.
+
+## Read the transfer audit
+
+- Compare `rig_corrections` to the inspected skeleton. Check `audit.rig_group_coverage.mesh_by_part` and `audit.rig_groups_by_mesh` against the [Stage 3 assignments](../../mesh-segmentation-and-grouping/references/group-draft.md). Projects use the current mapping by original part identity. Standalone scenes can carry embedded labels. Unlabelled upper-body meshes use fallback classification. Verify its actual hand, sleeve, torso and waist decisions.
+- Check `audit.unweighted` and `audit.zero_fixed` separately. Aim for zero in both. Investigate fallback weights even when all vertices now have influences. Verify normalization and at most four influences per vertex after editing.
+- For a complete pair of hands check **each of the ten** `audit.distal_finger_dominant_counts` entries for a positive count. Report uncovered or missing bones by side and finger. A partial skeleton or missing upper body can skip automatic checks. Confirm that the dominant vertices actually belong to the right fingertips.
+- Expect `audit.sleeve_non_arm_verts` and `audit.sleeve_hand_or_finger_verts` to be zero for arm-bound sleeves. Verify the intended pieces appear in `sleeve_meshes`. Empty selections can give reassuring zeros.
+
+## Reproduce the symptom
+
+Start with physics off. Compare rest, T-pose, stride and both hand close-ups. Repeat with physics on. Identify the first pose and affected vertices before choosing a repair.
+
+| Symptom | Evidence and possible response |
+| --- | --- |
+| Fingertips stretch or fingers move together | Compare joint alignment, hand boundaries, palm transition and neighboring finger influences. For correct bones and a stray weight, localize the blend to the intended chain and recheck thumb opposition. |
+| A cuff twists with the fist or sticks to the torso | Check whether a shared mesh or wrong label assigned wrist, finger, spine or leg influence. Separate fitted fabric from a loose hem. Compare the forearm and cuff through rotation before tuning any spring. |
+| Raising the arm pulls the chest or leaves a shoulder ridge | Inspect both sides of the seam, nearby torso weights and the shoulder-to-arm transition. Compare the rest pose with normalized T-pose. Check custom motion axes before changing otherwise good weights. |
+| A shoe follows the opposite leg or a band follows the skirt | Check both leg chains during opposite strides. Compare `thigh_fixed_meshes` with the design. A belt detail, a thigh strap and a sewn ornament have different mounts. |
+
+In the [Astra review](../../../../docs/astra-retrospective.md), a static skeleton check missed opposite-leg influence and chest movement. After a local repair compare untouched regions, weights, materials and expressions as well as the original failing pose.

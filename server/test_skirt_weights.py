@@ -131,6 +131,8 @@ class TestSkirtWeights(unittest.TestCase):
         first, second = self.check(**args), self.check(**args)
         self.assertNotEqual(first["directory"], second["directory"])
         dest = self.root / first["directory"]
+        self.assertIn(str(dest.resolve()), first["agent_instruction"])
+        self.assertIn("docs/skirt-weights.md", first["agent_instruction"])
         self.assertEqual((dest / "weights.png").read_bytes(), base64.b64decode(png))
         self.assertEqual(json.loads((dest / "report.json").read_text())["view"], args["view"])
         self.file.write_bytes(fixture(chain="Cape"))
@@ -157,6 +159,8 @@ class TestSkirtWeights(unittest.TestCase):
         first, second = save(), save()
         self.assertNotEqual(first["directory"], second["directory"])
         dest = self.root / first["directory"]
+        self.assertIn(str(dest.resolve()), first["agent_instruction"])
+        self.assertIn("docs/skirt-dynamics.md", first["agent_instruction"])
         self.assertEqual((dest / "frames.png").read_bytes(), base64.b64decode(body["png"]))
         archived = json.loads((dest / "report.json").read_text())
         self.assertEqual(archived["view"], report["view"])
@@ -187,6 +191,7 @@ class TestSkirtWeights(unittest.TestCase):
                 save(**override)
         result = save()
         self.assertIn("饰品跟随", result["agent_instruction"])
+        self.assertIn("docs/attachment-tracking.md", result["agent_instruction"])
         doc = json.loads((self.root / result["directory"] / "report.json").read_text())
         self.assertEqual(doc["attachment"], data)
         self.assertIn("饰品跟随", save(b=dict(a, vertex=1))["agent_instruction"])

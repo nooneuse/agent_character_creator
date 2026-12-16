@@ -3,7 +3,10 @@
 
 import base64
 import json
+import runpy
+import shlex
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -14,7 +17,7 @@ from unittest.mock import Mock, patch
 from server.blender_runner import BLENDER_SCRIPTS, DONOR_VRM_BLEND, BlenderRunner
 from server.project_store import ProjectStore, RevisionConflictError
 from server.release_service import save_release_meta, validate_release_meta
-from server.services import BlenderStepError, InvalidInput, expressions, rigging
+from server.services import BlenderStepError, InvalidInput, StaleRevision, expressions, rigging
 
 
 class TestVrmReleaseServices(unittest.TestCase):
@@ -97,6 +100,46 @@ class TestVrmReleaseServices(unittest.TestCase):
                 self.store.set_default_provider("demo", "tripo_cn", expected_revision=1)
             return subprocess.CompletedProcess(args, int(failure == "blender"), "invalid joint", "")
         return Mock(run=Mock(side_effect=run))
+
+    def test_local_bundle_command_uses_actual_root_revision_and_no_transfer(self):
+        store = ProjectStore(self.project / "other projects")
+        store.create_project("sample")
+        project = store.project_dir("sample")
+        for name in ("character.blend", "rig_input_meta.json", "rig_tripo_vrm.fbx"):
+            (project / "work" / name).touch()
+        store.set_default_provider("sample", "tripo_cn", expected_revision=1)
+        bundle = rigging.agent_bundle(store, "sample", {"inspection_only": True, "notes": "复核右手"})
+        prompt = bundle["agent_instruction"]
+        self.assertIn("复核右手", prompt)
+        self.assertNotIn("rig/build-vrm", prompt)
+        self.assertNotIn("rig/run-api", prompt)
+        command, = [shlex.split(s) for s in prompt.split("`") if s.startswith("python3 ")]
+        self.assertEqual(command[:3], ["python3", "-m", "server.cli"])
+        runner = self.inspect_runner()
+        with patch("server.blender_runner.BlenderRunner", return_value=runner), \
+             patch.object(sys, "argv", command[2:]), patch("sys.stdout"):
+            runpy.run_module("server.cli", run_name="__main__")
+            self.assertTrue((project / "work/rig_diagnostics.json").is_file())
+            self.assertFalse((project / "work/rig_corrections.json").exists())
+            self.assertFalse((project / "exports/avatar_preview.vrm").exists())
+            store.set_default_provider("sample", "tripo_global", expected_revision=2)
+            with self.assertRaises(StaleRevision):
+                runpy.run_module("server.cli", run_name="__main__")
+        runner.run.assert_called_once()
+
+    def test_full_bundle_distinguishes_active_release_from_working_pair(self):
+        self.rig_inputs()
+        self.ready.write_bytes(b"accepted")
+        self.backup.write_bytes(b"older rig")
+        self.preview.write_bytes(b"working preview")
+        self.preview.with_name("avatar.vrm").write_bytes(b"release")
+        before = self.snapshot()
+        prompt = rigging.agent_bundle(self.store, "demo", {})["agent_instruction"]
+        for path in ("exports/avatar.vrm", "exports/avatar_preview.vrm", "work/character_vrm_ready.blend",
+                     "work/character_vrm_pre_expressions.blend"):
+            self.assertIn(path, prompt)
+        self.assertIn("inspect-rig --id demo --expected-revision 1", prompt)
+        self.assertEqual(self.snapshot(), before)
 
     def test_inspection_save_toggle_and_input_change(self):
         self.rig_inputs()
