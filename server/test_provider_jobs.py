@@ -372,6 +372,29 @@ class ProviderJobTests(unittest.TestCase):
         self.assertEqual(self.project()["jobs"], {})
         self.tripo.assert_not_called()
 
+    def test_tripo_web_bundle_compares_batch_credits_before_generation(self):
+        self.prepare_stage_inputs()
+        for provider in ("tripo_web_cn", "tripo_web_global", "manual_web"):
+            with self.subTest(provider=provider):
+                bundle = candidates.generate_candidate(self.jobs, "demo", dict(
+                    provider=provider, role="head", face_limit=18000, expected_revision=3, confirmed=True))
+                prompt = bundle["agent_instruction"]
+                self.assertIn("face_limit=18000", prompt)
+                self.assertIn("整批总积分", prompt)
+                self.assertIn("与单个候选同价", prompt)
+                self.assertIn("最大数量（通常为 4 个）", prompt)
+                self.assertIn("只提交一批", prompt)
+                self.assertIn("实际任务数、候选数量和总积分", prompt)
+                self.assertIn("获准后才上传、生成", prompt)
+                self.assertIn("生成前复核数量、每个模型的设置和总积分", prompt)
+                self.assertIn("报价不明时停止生成", prompt)
+                self.assertIn("停止并重新确认", prompt)
+                self.assertNotIn("仅扣 1 份", prompt)
+        self.assertEqual(self.project()["revision"], 3)
+        self.assertEqual(self.project()["jobs"], {})
+        self.tripo.assert_not_called()
+        self.tokenhub.assert_not_called()
+
     def test_manual_handoff_commands_register_only_requested_slots_and_reject_replay(self):
         self.prepare_stage_inputs()
         request = dict(provider="tripo_web_global", role="head", expected_revision=3, confirmed=True)

@@ -11,7 +11,8 @@ Read the current revision, selected slots, assets and job ledger via Local Core.
 ## Acquire only what is needed
 
 - Follow the user's choice of import, web or API. Keep revisions in distinct unused slots such as `candidate_body_02`. Preserve accepted models. See [routes, download and recovery](references/candidate-delivery.md) for route-specific steps.
-- Keep API calls and credentials in Local Core. Preview with `confirmed=false`. Show provider, endpoint, model, parameters, inputs, revision and exact task count. Submit only after explicit approval with `confirmed=true`. Check the recorded `provider_task_id` after each submission. Download promptly. On interruption sync first, including before requesting extra candidates. Check web costs and approval before pressing Generate.
+- **Tripo Studio web** (CN and global). Compare the live total credits for one candidate and each batch size with identical settings. Unless the user specifies a count, recommend the largest batch their plan allows at the single-candidate price (often 4). Get approval before uploading or generating. Recheck the count, each model's settings and the total immediately before Generate. Stop if pricing is unclear or the approved terms change.
+- **API**. Keep calls and credentials in Local Core. Preview with `confirmed=false`. Show provider, endpoint, model, parameters, inputs, revision and exact task count. Submit only after explicit approval with `confirmed=true`. Check the recorded `provider_task_id` after each submission. Download promptly. On interruption sync first, including before requesting extra candidates.
 - Use the latest `expected_revision` on writes. A stale task or uncertain submission requires reconciliation before continuing.
 
 ## Compare and hand off

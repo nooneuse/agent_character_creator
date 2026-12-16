@@ -220,7 +220,7 @@ def submit_job(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> Dic
         }
 
     if provider in ("manual_web", "tripo_web_cn", "tripo_web_global"):
-        raise InvalidInput(f"{provider} 模式（Tripo 网页端 4 选 1 省积分 / 手动工作流）无需远端 API 扣费，请在生成后拖入批量导入区。")
+        raise InvalidInput(f"{provider} 模式（网页端 / 手动工作流）不通过 API 提交，请在生成后拖入批量导入区。")
     if not prov_info["configured"]:
         raise InvalidInput(f"Provider {provider!r} 缺少凭据，请配置环境变量 {prov_info['env_var']} 后再真实提交。")
 

@@ -254,8 +254,12 @@ def generate_candidate(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]
             f"- 建议拓扑 {'Quad 四边面' if quad else 'Tri 三角面'} · face_limit={face_limit}\n"
             f"- 实际输入 {len(view_paths)} 张，按视角标签上传，缺图时核对是否符合计划。\n{view_lines}\n"
             f"{prof_block}\n"
-            "核对版本和已有网页任务，向用户说明站点、输入、参数、实际任务数和页面计费，获准后才上传、生成。"
-            "记录任务号，中断时先找回原任务。导出 FBX 或 GLB，逐个比较，由用户选择定稿。\n"
+            "核对版本和已有网页任务。逐个核对模型、拓扑和面数设置，在相同参数下比较单个候选与各档的整批总积分。"
+            "用户未指定数量时，在与单个候选同价的选项中，推荐当前订阅允许的最大数量（通常为 4 个）。只提交一批。\n"
+            "向用户说明站点、输入、参数、实际任务数、候选数量和总积分，获准后才上传、生成。"
+            "若需上传才能查价，先单独征得上传许可。生成前复核数量、每个模型的设置和总积分。"
+            "报价不明时停止生成。若总积分增加或方案有变，停止并重新确认。\n"
+            "记录各任务号，中断时先找回原任务。导出 FBX 或 GLB，逐个比较，由用户选择定稿。\n"
             "可用第 2 页批量导入。用 CLI 时以下为首个模型，后续逐个使用新槽位和返回的 revision，冲突时停止并同步。\n"
             f'python3 -m server.cli asset-register --id {shlex.quote(project_id)} --slot {target_slot} '
             f'--file "<导出模型路径>" --expected-revision {proj["revision"]}'
@@ -311,7 +315,7 @@ def generate_candidate(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]
         if provider == "tokenhub":
             if not public_urls:
                 raise ValueError(
-                    "TokenHub 接口需要公开图片 URL / 预签名 URL；如仅使用本地图片，请切换为 Tripo 官方 API (tripo_cn / tripo_global) 或 Tripo 网页端 4 选 1。"
+                    "TokenHub 接口需要公开图片 URL / 预签名 URL；如仅使用本地图片，请切换为 Tripo 官方 API (tripo_cn / tripo_global) 或 Tripo 网页端多候选。"
                 )
             submit = client.submit_generation
             inputs = public_urls

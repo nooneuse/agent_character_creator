@@ -233,8 +233,8 @@
             <label class="release-field">
               3D 生成通道
               <select id="candProviderSelect">
-                <option value="tripo_web_cn">Tripo 网页端 国内站 (4选1)</option>
-                <option value="tripo_web_global">Tripo 网页端 国际站 (4选1)</option>
+                <option value="tripo_web_cn">Tripo 网页端 国内站（多候选）</option>
+                <option value="tripo_web_global">Tripo 网页端 国际站（多候选）</option>
                 <option value="tripo_cn">Tripo 官方 API 国内站</option>
                 <option value="tripo_global">Tripo 官方 API 国际站</option>
                 <option value="tokenhub">腾讯云 TokenHub API</option>
@@ -253,8 +253,9 @@
 
         <div id="candWebPanel" class="sub-box" style="margin-top:10px;">
           <div class="sub-box-head">
-            <strong>网页端 4 选 1 与批量导入</strong>
+            <strong>网页端多候选与批量导入</strong>
           </div>
+          <p class="hint-text" style="margin:0 0 6px;">相同设置下，比较各档的整批总积分。优先选与单个模型同价的最大批次（通常为 4 个），生成前再核对报价。</p>
           <div class="preset-chips-row">
             <button id="candExportViewsBtn" type="button" class="ghost-btn small-btn">下载四视图 ZIP</button>
             <a id="candTripoWebLink" class="ghost-btn small-btn" href="https://studio.tripo3d.com" target="_blank" rel="noopener" style="text-decoration:none;">打开 Tripo 网页端 ↗</a>
@@ -1743,8 +1744,8 @@
                 <option value="tokenhub">腾讯云 TokenHub (tokenhub)</option>
                 <option value="tripo_cn">Tripo 官方 v3 国内站 (tripo_cn)</option>
                 <option value="tripo_global">Tripo 官方 v3 国际站 (tripo_global)</option>
-                <option value="tripo_web_cn">Tripo 网页端 国内站 4选1 (tripo_web_cn)</option>
-                <option value="tripo_web_global">Tripo 网页端 国际站 4选1 (tripo_web_global)</option>
+                <option value="tripo_web_cn">Tripo 网页端 国内站 (tripo_web_cn)</option>
+                <option value="tripo_web_global">Tripo 网页端 国际站 (tripo_web_global)</option>
                 <option value="manual_web">手动 / Agent 工作流 (manual_web)</option>
               </select>
             </label>
