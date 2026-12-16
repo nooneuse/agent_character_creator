@@ -315,7 +315,7 @@ def generate_candidate(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]
         if provider == "tokenhub":
             if not public_urls:
                 raise ValueError(
-                    "TokenHub 接口需要公开图片 URL / 预签名 URL；如仅使用本地图片，请切换为 Tripo 官方 API (tripo_cn / tripo_global) 或 Tripo 网页端 4 选 1。"
+                    "TokenHub 接口需要公开图片 URL / 预签名 URL；如仅使用本地图片，请切换为 Tripo 官方 API (tripo_cn / tripo_global) 或 Tripo 网页端多候选。"
                 )
             submit = client.submit_generation
             inputs = public_urls

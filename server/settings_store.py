@@ -62,7 +62,7 @@ PROVIDER_SPECS: Dict[str, Dict[str, Any]] = {
         "builtin": True,
     },
     "tripo_web_cn": {
-        "label": "Tripo 网页端 国内站 (4选1省积分)",
+        "label": "Tripo 网页端 国内站（多候选）",
         "env_vars": (),
         "file_env_vars": (),
         "capabilities": ["3d"],
@@ -70,7 +70,7 @@ PROVIDER_SPECS: Dict[str, Dict[str, Any]] = {
         "builtin": True,
     },
     "tripo_web_global": {
-        "label": "Tripo 网页端 国际站 (4选1省积分)",
+        "label": "Tripo 网页端 国际站（多候选）",
         "env_vars": (),
         "file_env_vars": (),
         "capabilities": ["3d"],

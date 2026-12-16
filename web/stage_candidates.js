@@ -435,7 +435,7 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
 
     if (!cand) {
       clearGroup(singleScene?.userData?.root);
-      loadingBanner.textContent = "当前暂无候选 3D 文件，请在右侧选择网页端 4 选 1 拖入，或直接调用 API 生成";
+      loadingBanner.textContent = "当前暂无候选 3D 文件，请在右侧拖入网页导出的模型，或直接调用 API 生成";
       loadingBanner.classList.remove("hidden");
       previewDrawerImg.src = "";
       previewDrawer.classList.add("hidden");
@@ -924,7 +924,7 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
     if (!projectId) return;
     agentBundleBtn.disabled = true;
     agentOutput.classList.remove("hidden");
-    agentOutput.textContent = "正在组装 Agent / Tripo 网页端 4 选 1 任务包…";
+    agentOutput.textContent = "正在组装 Agent / Tripo 网页端多候选任务包…";
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/candidates/generate`, {
         method: "POST",
@@ -935,7 +935,7 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       agentOutput.textContent = out.agent_instruction || "";
       copyAgentBtn?.classList.remove("hidden");
-      selectStatus.textContent = "已生成网页端 4 选 1 任务包，可点击「一键复制指令」交给 Agent 或对照操作。";
+      selectStatus.textContent = "已生成网页端多候选任务包，可点击「一键复制指令」交给 Agent 或对照操作。";
       selectStatus.className = "save-status ok";
     } catch (err) {
       agentOutput.textContent = `生成任务包失败：${err.message || err}`;
