@@ -10,14 +10,11 @@ Use this skill after the user has selected the winning head and body candidates 
 
 ## 1. Coarse Segmentation via Tripo API v3 (`POST /v3/mesh/segment`)
 
-1. **Direct `task_id` input**: Tripo Official API v3 `POST /v3/mesh/segment` accepts the `provider_task_id` of the adopted `P2-20260801` generation task directly—no manual triangulation or re-upload needed.
-2. **Recommended model & parameters**:
-   - `model`: `"v2.0-20260430"` (semantic segmentation with part splits)
-   - `segmentation_granularity`: `"balanced"` (recommended over `"simple"` so face/hair/hairpin and skirt/legs/bow/tail cleanly separate; confirm with user before calling `--confirmed`)
-   - `split_by_connectivity`: `true` (separates disconnected floating accessories like back bows, chains, and hair locks)
-3. **Submit head first, check `provider_task_id`, then submit body** using `server.cli job-submit --stage segment --confirmed`, and download both immediately via `job-wait-download` using slots `parts_head_segmented` and `parts_body_segmented` (`parts/*.glb`).
+1. **Check the actual input** in Studio or run `python3 -m server.cli segment-candidate --id <id> --expected-revision <revision> --role head --provider tripo_cn > preview.json`. Review `input_check`. Auto mode only reuses a same-provider task when download, registration and current file hashes agree. For local revisions and unverified originals, check the upload path and hash. Web tasks use the local file.
+2. **Prepare a copy only if needed** for the target channel. Choose triangulation, joining, or both. Check the [FBX readback and any exclusions](../../../docs/candidate-preflight.md) and pass `--copy-id <id>` on both preview and submission. Keep the original for UVs and materials.
+3. **Show the provider, endpoint, input version, parameters and task count** (defaults `v2.0-20260430`, `balanced`, split by connectivity). Only after explicit approval, repeat the preview command without redirection and with `--preflight preview.json --confirmed`. Verify the head task ID before previewing the body at the new revision. Download promptly with `job-wait-download` into `parts_head_segmented` and `parts_body_segmented`. Resume interrupted tasks with `job-sync`.
 4. **What `mesh/segment` outputs (observed reality)**:
-   - Returns `.glb` triangular meshes (quad topology from P2 is triangulated internally during segmentation), while **preserving existing `UVMap` and PBR textures**.
+   - Returns `.glb` triangular meshes (quad topology from P2 is triangulated internally during segmentation), and may preserve existing UVs and PBR textures when present in the input.
    - With `split_by_connectivity: true`, ornate anime characters often yield ~100–220 individual parts (many `<100`-poly tiny charms/chain links/hair wisps). That is expected and easy to merge deterministically per group in Blender.
 
 ## 2. Visual Part Inspection (`blender/render_preview.py inspect-parts`)

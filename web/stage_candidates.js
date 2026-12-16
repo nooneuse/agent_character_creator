@@ -525,7 +525,80 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
     refreshActiveViewport();
   }
 
+  const inspectBtn = document.getElementById("candInspectBtn");
+  const checkStatus = document.getElementById("candCheckStatus");
+  const dialog = document.getElementById("candCheckDialog");
+  const sheetButtons = dialog.querySelectorAll("[data-sheet]");
+  const sheetHint = {
+    culling: "上排双面显示，下排开启背面剔除。对照薄片、裙摆和接缝是否消失。",
+    oblique: "从四个斜角略微俯视，检查附着点和遮挡。",
+    components: "按共边连通片着色，颜色可重复。红圈标出最多 10 处单点连接，优先展示两侧面数都较多的位置。请结合设计判断。",
+  };
+  function showSheet(key) {
+    for (const button of sheetButtons) {
+      button.className = (button.dataset.sheet === key ? "primary-btn" : "ghost-btn") + " small-btn";
+      button.setAttribute("aria-pressed", String(button.dataset.sheet === key));
+    }
+    const link = document.getElementById("candCheckFull");
+    link.href = dialog.dataset.base + key + ".png";
+    link.querySelector("img").src = link.href;
+    document.getElementById("candCheckHint").textContent = sheetHint[key] + " 点击查看原图。";
+  }
+  sheetButtons.forEach(btn => btn.addEventListener("click", () => showSheet(btn.dataset.sheet)));
+
+  function showInspection(out) {
+    dialog.dataset.base = `/api/projects/${encodeURIComponent(projectId)}/files/${out.directory}/`;
+    document.getElementById("candCheckTitle").textContent = `${out.slot} · ${out.source_sha256.slice(0, 10)}`;
+    document.getElementById("candCheckReport").href = dialog.dataset.base + "report.json";
+    const stats = document.getElementById("candCheckStats");
+    stats.replaceChildren();
+    for (const [label, count] of [
+      ["网格对象", out.mesh_objects], ["顶点", out.vertices], ["多边形", out.polygons],
+      ["连通片", out.components], ["单点连接", out.single_vertex_links],
+      ["边界边", out.boundary_edges], ["多面共边 (>2)", out.nonmanifold_edges], ["含退化三角形的面", out.degenerate_faces],
+    ]) {
+      const item = document.createElement("span");
+      const number = document.createElement("b");
+      number.textContent = count.toLocaleString();
+      item.append(label, number);
+      stats.append(item);
+    }
+    showSheet("culling");
+    dialog.showModal();
+  }
+
+  let checking = false;
+  let checkedSlot = null;
+  inspectBtn.addEventListener("click", async () => {
+    checking = true;
+    checkedSlot = currentSlot;
+    const slot = currentSlot, id = projectId, revision = getRevision();
+    inspectBtn.disabled = true;
+    checkStatus.textContent = "Blender 正在检查网格并渲染视图…";
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(id)}/candidates/inspect`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slot, expected_revision: revision }),
+      });
+      const out = await res.json();
+      if (slot !== currentSlot || id !== projectId || revision !== getRevision()) {
+        checkStatus.textContent = "";
+        return;
+      }
+      if (!res.ok) throw new Error([out.error, out.detail].filter(Boolean).join("\n"));
+      checkStatus.textContent = "";
+      showInspection(out);
+    } catch (err) {
+      if (slot === currentSlot && id === projectId) checkStatus.textContent = err.message;
+    } finally {
+      checking = false;
+      updateAdoptBtn();
+    }
+  });
+
   function updateAdoptBtn() {
+    inspectBtn.disabled = checking || !currentSlot;
+    if (currentSlot !== checkedSlot) checkStatus.textContent = "";
     const cand = candidates.find((c) => c.slot === currentSlot);
     if (!cand) {
       adoptBtn.disabled = true;

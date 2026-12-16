@@ -812,7 +812,7 @@ class TestWebServerRelease(unittest.TestCase):
         )["revision"]
         rev = self.store.select_candidates("demo", {"head": "candidate_head_01", "body": "candidate_body_01"}, expected_revision=rev)["revision"]
 
-        # 1. Dry-run auto mode: head comes from tripo_web_cn -> chooses upload_file when targeting tripo_cn; body from tripo_cn -> chooses task_id!
+        # 1. Dry-run auto mode: head comes from tripo_web_cn -> chooses upload_file when targeting tripo_cn; legacy task without a download hash -> local upload.
         st_dh, b_dh = self._request_json(
             "/api/projects/demo/parts/segment",
             {"expected_revision": rev, "provider": "tripo_cn", "role": "head", "confirmed": False},
@@ -826,7 +826,8 @@ class TestWebServerRelease(unittest.TestCase):
             {"expected_revision": rev, "provider": "tripo_cn", "role": "body", "confirmed": False},
         )
         self.assertEqual(st_db, 200)
-        self.assertEqual(b_db["resolved_input_mode"], "task_id")
+        self.assertEqual(b_db["resolved_input_mode"], "upload_file")
+        self.assertIn("缺少原任务下载指纹", b_db["input_check"]["reason"])
 
         # 2. Agent workflow task bundle for tripo_web_cn
         st_web, b_web = self._request_json(
@@ -862,7 +863,8 @@ class TestWebServerRelease(unittest.TestCase):
             cls_mock.download_file.side_effect = _dl
             st_sub, b_sub = self._request_json(
                 "/api/projects/demo/parts/segment",
-                {"expected_revision": rev, "provider": "tripo_cn", "role": "head", "confirmed": True},
+                {"expected_revision": rev, "provider": "tripo_cn", "role": "head", "confirmed": True,
+                 "expected_input": b_dh["input_check"]},
             )
             self.assertEqual(st_sub, 200)
             self.assertEqual(b_sub["job"]["stage"], "segment")

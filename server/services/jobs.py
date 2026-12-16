@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple, Union
 from urllib.parse import urlparse
 
-from server.project_store import ProjectStore, RevisionConflictError
+from server.project_store import ProjectStore, RevisionConflictError, _sha256_file
 from server.providers.tokenhub import TokenHubClient
 from server.providers.tripo_v3 import TripoV3Client
 from server.services import SAFE_SLOT_RE, InvalidInput, MissingAsset, ProjectResult, checked_project, read_project
@@ -531,6 +531,8 @@ def _download_stage_outputs(
     if not url or not SAFE_SLOT_RE.match(slot):
         return {}, revision
     with jobs.downloaded_file(url, suffix, directory=work) as path:
+        if stage in ("candidates", "generation"):
+            meta["download_sha256"] = _sha256_file(path)
         updated = jobs.store.register_asset(project_id, slot, path, source_meta=meta, expected_revision=revision)
     if preview_url:
         cand_dir = pdir / "candidates"
@@ -557,6 +559,8 @@ def download_to_slot(jobs: ProviderJobs, project_id: str, job: Dict[str, Any], s
 
     revision = jobs.store.get_project(project_id)["revision"]
     with jobs.downloaded_file(model_url, model_suffix, stem=slot) as path:
+        if job.get("stage") in ("candidates", "generation"):
+            meta.update(provider=job["provider"], download_sha256=_sha256_file(path))
         proj = jobs.store.register_asset(
             project_id, slot, path, source_meta={**meta, "model_url_ext": path.suffix}, expected_revision=revision,
         )

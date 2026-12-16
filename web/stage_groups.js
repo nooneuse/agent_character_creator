@@ -1128,17 +1128,119 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
     return { texture_groups: nextTex, material_groups: nextMat, physics_groups: nextPhy, part_nudges: nudgesObj };
   }
 
-  function buildSegmentPayload(confirmed) {
+  const copyMode = document.getElementById("grpCopyMode");
+  const buildCopy = document.getElementById("grpBuildCopy");
+  const copyStatus = document.getElementById("grpCopyStatus");
+  let uploadCopy = null;
+  let inputVersion = 0;
+
+  function invalidateInput() {
+    inputVersion++;
+    acquireStatus.textContent = "";
+    dryRunOutput.classList.add("hidden");
+    agentOutput.classList.add("hidden");
+    copyAgentBtn.classList.add("hidden");
+  }
+
+  function resetCopy() {
+    invalidateInput();
+    uploadCopy = null;
+    copyStatus.replaceChildren();
+    document.getElementById("grpCopyHint").textContent = copyMode.selectedOptions[0].dataset.hint;
+    document.getElementById("grpCopyBox").hidden = !copyMode.value;
+    document.getElementById("grpTriangulationNote").hidden = !["triangulated", "single"].includes(copyMode.value);
+    inputModeSelect.value = copyMode.value ? "upload_file" : "auto";
+    inputModeSelect.disabled = Boolean(copyMode.value);
+  }
+  copyMode.addEventListener("change", resetCopy);
+  roleSelect.addEventListener("change", resetCopy);
+  for (const control of [inputModeSelect, splitConnCheck, granularitySelect, providerSelect]) {
+    control.addEventListener("change", () => {
+      invalidateInput();
+      if (buildCopy.disabled && !uploadCopy) copyStatus.textContent = "";
+    });
+  }
+
+  buildCopy.addEventListener("click", async () => {
+    resetCopy();
+    const slot = projectData?.project?.selected?.[roleSelect.value];
+    if (!slot) {
+      copyStatus.textContent = "请先在第 2 页选定该部位的候选。";
+      return;
+    }
+    const revision = getRevision(), version = inputVersion;
+    buildCopy.disabled = true;
+    copyStatus.textContent = "正在转换并重新导入 FBX…";
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/candidates/inspect`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slot, copy: copyMode.value, expected_revision: revision }),
+      });
+      const out = await res.json();
+      if (version !== inputVersion || revision !== getRevision()) {
+        copyStatus.textContent = "";
+        return;
+      }
+      if (!res.ok) throw new Error([out.error, out.detail].filter(Boolean).join("\n"));
+      uploadCopy = out.copy_id;
+      const c = out.copy;
+      copyStatus.textContent = `回读通过 · ${out.slot}\n${c.source.mesh_objects} → ${c.mesh_objects} 个对象 · ${c.vertices} 顶点\n` +
+        `${c.source.polygons} → ${c.polygons} 面 · 排除 ${c.excluded.length} 面\n` +
+        `最大偏移 ${c.max_vertex_delta.toExponential(2)} m · 绕序一致\n`;
+      for (const [file, label] of [["upload.fbx", "下载 FBX"], ["report.json", "回读报告"]]) {
+        const link = document.createElement("a");
+        link.href = `/api/projects/${encodeURIComponent(projectId)}/files/${out.directory}/${file}`;
+        link.textContent = label;
+        link.target = "_blank";
+        if (file === "upload.fbx") link.download = file;
+        copyStatus.append(link, "　");
+      }
+    } catch (err) {
+      if (version === inputVersion) copyStatus.textContent = err.message;
+    } finally {
+      buildCopy.disabled = false;
+    }
+  });
+
+  function buildSegmentPayload() {
+    if (copyMode.value && !uploadCopy) throw new Error("请先生成并回读当前副本。");
+    const provider = providerSelect.value;
     return {
       expected_revision: getRevision(),
-      provider: providerSelect?.value || "tripo_cn",
-      role: roleSelect?.value || "head",
+      provider,
+      role: roleSelect.value,
       model: "v2.0-20260430",
-      segmentation_granularity: granularitySelect?.value || "balanced",
-      input_mode: inputModeSelect?.value || "auto",
-      split_by_connectivity: Boolean(splitConnCheck?.checked ?? true),
-      confirmed,
+      segmentation_granularity: granularitySelect.value,
+      input_mode: API_PROVIDERS.has(provider) ? inputModeSelect.value : "upload_file",
+      copy_id: uploadCopy,
+      split_by_connectivity: splitConnCheck.checked,
+      confirmed: false,
     };
+  }
+
+  async function requestSegment(payload) {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/parts/segment`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+    return out;
+  }
+
+  function describeInput(out) {
+    const src = out.input_check;
+    const mode = src.mode === "task_id" ? "复用同源任务" : src.copy_id ? "上传已验证副本" : "上传本地定稿";
+    return [
+      `${out.provider} · mesh/segment · ${out.estimated_tasks} 个任务 · rev ${out.revision}`,
+      `${out.model} · ${out.segmentation_granularity} · ${out.split_by_connectivity ? "按连通性拆分" : "保留连通分组"}`,
+      `定稿　${src.slot} · ${src.local_sha256.slice(0, 10)}`,
+      `来源　${src.source_slot || src.provider || "本地"} · ${src.provider_task_id || src.source_task_id || "无任务 ID"}`,
+      `登记　${!src.registered_sha256 ? "未登记" : src.registered_sha256 === src.local_sha256 ? "文件与登记一致" : "登记后有改动"}`,
+      `判断　${src.reason}`,
+      `${mode}　${src.input}`,
+      `SHA-256　${src.input_sha256}`,
+    ].join("\n");
   }
 
   async function pollSegmentJob(jobId) {
@@ -1517,14 +1619,9 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
     dryRunOutput.textContent = "正在参数预检…";
     dryRunOutput.classList.remove("hidden");
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/parts/segment`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildSegmentPayload(false)),
-      });
-      const out = await res.json();
-      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
-      dryRunOutput.textContent = JSON.stringify(out, null, 2);
+      const version = inputVersion;
+      const out = await requestSegment(buildSegmentPayload());
+      if (version === inputVersion) dryRunOutput.textContent = describeInput(out);
     } catch (err) {
       dryRunOutput.textContent = `预检提示：${err.message || err}`;
     }
@@ -1533,16 +1630,25 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   segmentBtn?.addEventListener("click", async () => {
     if (!projectId) return;
     segmentBtn.disabled = true;
-    acquireStatus.textContent = "正在向 Tripo v3 提交智能拆件任务…";
+    acquireStatus.textContent = "正在核对拆件输入…";
     acquireStatus.className = "save-status";
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/parts/segment`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildSegmentPayload(true)),
-      });
-      const out = await res.json();
-      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      const payload = buildSegmentPayload();
+      const version = inputVersion;
+      const preview = await requestSegment(payload);
+      if (version !== inputVersion || payload.expected_revision !== getRevision()) {
+        throw new Error("输入已变化，请重新预检。");
+      }
+      const message = describeInput(preview);
+      dryRunOutput.textContent = message;
+      dryRunOutput.classList.remove("hidden");
+      if (!preview.provider_configured) throw new Error("请先配置当前通道的密钥。");
+      if (!window.confirm(message + "\n\n确认提交这项付费拆件任务？")) {
+        acquireStatus.textContent = "已取消，未提交任务。";
+        return;
+      }
+      acquireStatus.textContent = "正在向 Tripo v3 提交智能拆件任务…";
+      const out = await requestSegment({ ...payload, confirmed: true, expected_input: preview.input_check });
       onMutated(out.revision, false);
       if (out.job && projectData?.project?.jobs) {
         projectData.project.jobs[out.job.job_id] = out.job;
@@ -1564,13 +1670,9 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
     agentOutput.classList.remove("hidden");
     copyAgentBtn?.classList.add("hidden");
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/parts/segment`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildSegmentPayload(true)),
-      });
-      const out = await res.json();
-      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      const version = inputVersion;
+      const out = await requestSegment(buildSegmentPayload());
+      if (version !== inputVersion) return;
       agentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
       copyAgentBtn?.classList.remove("hidden");
       acquireStatus.textContent = "已生成拆件任务包，完成导出后直接把 .glb 拖入下方上传区即可。";
@@ -1678,6 +1780,8 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       stopPolling();
       projectData = data;
       projectId = data.project.id;
+      copyMode.value = "";
+      resetCopy();
       projectFiles = data.files || {};
       rawGroups = data.groups || { texture_groups: {}, physics_groups: {} };
       loadPartNudgesFromGroups(rawGroups);

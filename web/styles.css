@@ -1791,3 +1791,27 @@ body {
   margin-top: 4px;
   border-radius: 6px;
 }
+
+#candCheckDialog {
+  width: min(1160px, 95vw);
+  max-height: 94vh;
+  padding: 20px;
+  border: 0;
+  border-radius: 16px;
+  color: var(--ink);
+}
+#candCheckDialog::backdrop { background: rgb(20 24 46 / 52%); }
+.check-header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+#candCheckTitle { margin-right: auto; overflow-wrap: anywhere; }
+#candCheckDialog a, #grpCopyStatus a { color: var(--accent); font-size: 13px; }
+#candCheckStats {
+  margin: 14px 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(114px, 1fr));
+  gap: 6px;
+}
+#candCheckStats span { padding: 9px 12px; border-radius: 8px; background: var(--bg); color: var(--muted); font-size: 12px; }
+#candCheckStats b { display: block; color: var(--ink); font-size: 19px; }
+#candCheckDialog [data-sheet] { width: auto; margin-top: 0; }
+#candCheckFull img { display: block; width: 100%; border-radius: 8px; }
+#grpCopyStatus, #candCheckStatus { overflow-wrap: anywhere; white-space: pre-line; }

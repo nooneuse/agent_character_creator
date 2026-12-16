@@ -201,6 +201,23 @@
         <div class="card-title">候选 3D 生成、导入与定稿</div>
         <div id="candSelectedSummary" class="vrm-meta-summary">加载中…</div>
         <button id="candAdoptBtn" class="primary-btn" style="margin-top:8px;" disabled>采纳当前预览候选为定稿</button>
+        <button id="candInspectBtn" type="button" class="ghost-btn link-btn" disabled>本地深度检查</button>
+        <div id="candCheckStatus" class="vrm-meta-summary" role="status"></div>
+        <dialog id="candCheckDialog" aria-labelledby="candCheckTitle">
+          <div class="check-header">
+            <strong id="candCheckTitle"></strong>
+            <a id="candCheckReport" target="_blank" rel="noopener">完整报告 ↗</a>
+            <form method="dialog"><button class="ghost-btn small-btn">关闭</button></form>
+          </div>
+          <div id="candCheckStats"></div>
+          <div class="preset-chips-row">
+            <button type="button" data-sheet="culling">背面剔除对照</button>
+            <button type="button" data-sheet="oblique">斜角观察</button>
+            <button type="button" data-sheet="components">连通片与单点连接</button>
+          </div>
+          <p class="vrm-meta-summary" id="candCheckHint"></p>
+          <a id="candCheckFull" target="_blank" rel="noopener" title="打开原图"><img alt="候选几何检查图" /></a>
+        </dialog>
 
         <div class="sub-box" style="margin-top:10px;">
           <div class="release-two-col">
@@ -377,6 +394,21 @@
               <button id="grpOpenSettingsBtn" class="link-mini-btn" type="button">⚙ 设置密钥</button>
             </div>
 
+            <label class="release-field">
+              拆件用上传副本（可选）
+              <select id="grpCopyMode" aria-describedby="grpCopyHint">
+                <option value="" data-hint="不确定时先选这项。拆件平台能直接使用定稿时，无需生成副本。">使用定稿，保留原文件格式</option>
+                <option value="triangulated" data-hint="平台只接受三角面，但允许多个对象时选这项。保留原有的对象划分。">三角化，保留对象划分</option>
+                <option value="joined" data-hint="平台要求单个对象，或把多个对象误判为已拆件时选这项。只合并对象，不改变原有的面。">仅合并为单对象</option>
+                <option value="single" data-hint="平台既要求三角面，又要求单个对象时选这项。一次完成三角化和合并。">三角化并合并为单对象</option>
+              </select>
+            </label>
+            <div id="grpCopyHint" class="vrm-meta-summary" aria-live="polite"></div>
+            <div id="grpCopyBox" hidden>
+              <p class="vrm-meta-summary">仅在本地生成纯几何 FBX，保留原件，不焊接顶点，不自动上传。<span id="grpTriangulationNote" hidden>三角化会排除零面积与同向重复三角面。</span></p>
+              <button id="grpBuildCopy" type="button" class="ghost-btn small-btn">本地生成并回读</button>
+              <div id="grpCopyStatus" class="vrm-meta-summary" role="status"></div>
+            </div>
             <div id="grpApiPanel" class="sub-box">
               <div class="release-two-col">
                 <label class="release-field">
@@ -390,9 +422,9 @@
                 <label class="release-field">
                   输入来源
                   <select id="grpInputModeSelect">
-                    <option value="auto">自动（同源传 TaskID，跨通道传文件）</option>
-                    <option value="upload_file">上传本地定稿模型文件</option>
-                    <option value="task_id">仅复用原 Task ID</option>
+                    <option value="auto">自动核对</option>
+                    <option value="upload_file">本地上传</option>
+                    <option value="task_id">仅用原任务 ID</option>
                   </select>
                 </label>
               </div>

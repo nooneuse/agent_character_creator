@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Offline contracts for provider billing, task recovery and the public CLI."""
 
+import hashlib
 import io
 import json
 import runpy
@@ -57,7 +58,8 @@ class ProviderJobTests(unittest.TestCase):
             self.file(f"images/head_{side}.png")
         candidate = self.file("candidates/candidate_head_01.fbx")
         self.store.register_asset(
-            "demo", candidate.stem, candidate, {"provider": "tripo_cn", "provider_task_id": "chosen"},
+            "demo", candidate.stem, candidate, {"provider": "tripo_cn", "provider_task_id": "chosen",
+                                     "download_sha256": hashlib.sha256(candidate.read_bytes()).hexdigest()},
             expected_revision=1,
         )
         self.store.select_candidates("demo", {"head": candidate.stem}, expected_revision=2)
@@ -114,7 +116,10 @@ class ProviderJobTests(unittest.TestCase):
                                   quad=True, face_limit=25000, texture=True, pbr=True, extra={"model_seed": 0}),
         ])
         self.assertEqual(cand["job"]["params"]["target_slot"], "candidate_head_02")
-        seg = parts.segment_parts(self.jobs, "demo", {"confirmed": True})
+        preview = parts.segment_parts(self.jobs, "demo", {})
+        seg = parts.segment_parts(self.jobs, "demo", {
+            "confirmed": True, "expected_input": preview["input_check"], "expected_revision": preview["revision"],
+        })
         self.client.submit_segment.assert_called_once_with(
             input="chosen", model="v2.0-20260430", segmentation_granularity="balanced", split_by_connectivity=True,
         )
@@ -147,7 +152,8 @@ class ProviderJobTests(unittest.TestCase):
         for operation, body, method, error in (
             (jobs.submit_job, {}, "submit_multiview", InvalidInput),
             (candidates.generate_candidate, {}, "submit_multiview", InvalidInput),
-            (parts.segment_parts, {}, "submit_segment", InvalidInput),
+            (parts.segment_parts, {"expected_input": parts.segment_parts(self.jobs, "demo", {})["input_check"]},
+             "submit_segment", InvalidInput),
             (jobs.run_texture_api, {"group": "hair"}, "submit_uv", InvalidInput),
             (jobs.run_rig_api, {}, "submit_rig", RevisionConflictError),
         ):
@@ -191,6 +197,8 @@ class ProviderJobTests(unittest.TestCase):
                 self.assertEqual(result["revision"], 1 + 3 * idx)
                 asset = self.project()["assets"][slot]
                 self.assertEqual(asset["source_meta"]["provider_task_id"], f"old-{stage}")
+                if stage == "generation":
+                    self.assertEqual(asset["source_meta"]["download_sha256"], asset["sha256"])
                 self.assertTrue((self.dir / rel).is_file())
                 self.assertEqual(self.client.method_calls[-1], call.query_task(f"old-{stage}"))
         self.assertEqual(len(self.client.method_calls), len(stages))

@@ -54,6 +54,7 @@ PROJECT_POST_ROUTES = {
     "assets/upload": PostRoute("_handle_asset_upload"),
     "images/mirror": PostRoute("_handle_mirror_image"),
     "images/generate": PostRoute("_handle_generate_image"),
+    "candidates/inspect": PostRoute("_handle_inspect_candidate"),
     "candidates/select": PostRoute("_handle_select_candidates"),
     "candidates/generate": PostRoute("_handle_generate_candidate"),
     "candidates/batch-upload": PostRoute("_handle_batch_upload_candidates", UPLOAD_BODY_LIMIT),
