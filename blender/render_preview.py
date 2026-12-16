@@ -34,6 +34,36 @@ def _import_model(path: str) -> None:
         raise ValueError(f"Unsupported model extension: {ext}")
 
 
+def _ensure_single_user_mesh(obj: bpy.types.Object) -> None:
+    # glTF nodes can share geometry and material slots but need independent edits.
+    if obj.data.users > 1:
+        obj.data = obj.data.copy()
+
+
+def _import_glb_baked(glb_path: str) -> List[bpy.types.Object]:
+    """Bake each imported node independently for grouping and assembly."""
+    before = set(bpy.data.objects.keys())
+    bpy.ops.import_scene.gltf(filepath=glb_path)
+    imported = [bpy.data.objects[name] for name in bpy.data.objects.keys() if name not in before]
+    # The importer may leave every node selected. Transform operators act on the selection.
+    bpy.ops.object.select_all(action="DESELECT")
+    meshes: List[bpy.types.Object] = []
+    for obj in imported:
+        if obj.type != "MESH":
+            continue
+        _ensure_single_user_mesh(obj)
+        bpy.context.view_layer.objects.active = obj
+        obj.select_set(True)
+        bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM")
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+        obj.select_set(False)
+        meshes.append(obj)
+    for obj in imported:
+        if obj.type != "MESH" and obj.name in bpy.data.objects:
+            bpy.data.objects.remove(obj, do_unlink=True)
+    return meshes
+
+
 def _collect_stats() -> Tuple[Dict[str, Any], Vector, Vector]:
     meshes = [obj for obj in bpy.context.scene.objects if obj.type == "MESH"]
     total_verts = 0
@@ -275,6 +305,7 @@ def cmd_inspect_parts(args: argparse.Namespace) -> None:
 
     # Apply vibrant matte color-ID materials to each mesh object for visual part inspection
     for idx, obj in enumerate(meshes):
+        _ensure_single_user_mesh(obj)
         r, g, b = _part_color_rgb(idx)
         mat = bpy.data.materials.new(name=f"PartID_{idx:02d}")
         mat.use_nodes = True

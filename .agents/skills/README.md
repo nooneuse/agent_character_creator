@@ -20,7 +20,7 @@ Codex 与 Antigravity 共享的工程化 Skill 目录，按阶段组织工作流
 | --- | --- | --- |
 | 参考图 | [侧发、手臂投影、左右不对称、重复部件](character-multiview-refs/references/view-consistency.md) | [对齐总览、局部清理与限流恢复](character-multiview-refs/references/reference-delivery.md) |
 | 候选 | [薄片消失、单点相连、修复复查](tripo-multiview-candidates/references/geometry-review.md) | [网页导入、API 输入、下载与任务找回](tripo-multiview-candidates/references/candidate-delivery.md) |
-| 拆件分组 | [运动边界、共享网格导出错误、饰品贴合](mesh-segmentation-and-grouping/references/motion-boundaries.md) | [分组格式、继承与清除、覆盖和导出核对](mesh-segmentation-and-grouping/references/group-draft.md) |
+| 拆件分组 | [运动边界、共享网格实例、饰品贴合](mesh-segmentation-and-grouping/references/motion-boundaries.md) | [分组格式、继承与清除、覆盖和导出核对](mesh-segmentation-and-grouping/references/group-draft.md) |
 | 贴图组装 | [邻组串色、眼缘与唇影、材质更新](uv-texture-and-mtoon-assembly/references/surface-review.md) | [引导图、网页 UV 导入、API 预检与任务找回](uv-texture-and-mtoon-assembly/references/texture-delivery.md) |
 | 比例调节 | [发型轮廓、内层露白、耳下与领口缺口](uv-texture-and-mtoon-assembly/references/hair-and-neck.md) | [保存比例、保留局部修补与返工验收](uv-texture-and-mtoon-assembly/references/proportions.md) |
 | 绑骨与权重 | [骨架错位、缺少标注与校正](vrm-rigging-and-springbone/references/skeleton-checks.md)、[手指、袖口、肩部与跨腿牵扯](vrm-rigging-and-springbone/references/deformation.md) | [绑骨输入、任务恢复与表情交接](vrm-rigging-and-springbone/references/rig-delivery.md) |

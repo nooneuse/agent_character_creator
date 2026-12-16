@@ -17,7 +17,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from blender.render_preview import _render_4view_sheet, _setup_world_and_lights
+from blender.render_preview import _import_glb_baked, _render_4view_sheet, _setup_world_and_lights
 from server.rig_groups import rig_roles_by_part
 
 
@@ -65,29 +65,12 @@ def _clear_scene() -> None:
 
 
 def _import_tagged(glb_path: str, prefix: str) -> List[bpy.types.Object]:
-    before = set(bpy.data.objects.keys())
-    bpy.ops.import_scene.gltf(filepath=glb_path)
-    imported = [bpy.data.objects[name] for name in bpy.data.objects.keys() if name not in before]
-    meshes: List[bpy.types.Object] = []
-    for obj in imported:
+    meshes = _import_glb_baked(glb_path)
+    for obj in meshes:
         orig_name = obj.name
-        if obj.type != "MESH":
-            # Keep parent hierarchy transforms baked into children before removing empties
-            continue
-        # Bake world transform into mesh vertices & reset object transform cleanly
-        bpy.context.view_layer.objects.active = obj
-        obj.select_set(True)
-        bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM")
-        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-        obj.select_set(False)
         obj["acc_source"] = prefix
         obj["acc_orig_name"] = orig_name
         obj.name = f"{prefix}__{orig_name}"
-        meshes.append(obj)
-
-    for obj in imported:
-        if obj.type != "MESH" and obj.name in bpy.data.objects:
-            bpy.data.objects.remove(obj, do_unlink=True)
     return meshes
 
 
