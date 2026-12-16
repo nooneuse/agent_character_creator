@@ -1900,6 +1900,7 @@ body {
 #sdSheet { margin-left: auto; }
 #sdText, #sdRange { width: 100%; }
 #sdRange { margin: 4px 0 12px; accent-color: var(--accent); }
+#sdLive { height: 2lh; overflow-y: auto; scrollbar-gutter: stable; }
 #sdTime { margin-left: auto; font-variant-numeric: tabular-nums; }
 #sdDialog td button { margin: 0; width: auto; padding: 3px 6px; }
 #sdDialog tr.active { background: #ecedff; }
