@@ -225,6 +225,30 @@ class TestLocalServices(unittest.TestCase):
                 "--body-scale-height", "1.00000", "--offset-front-m", "0.00000", "--offset-up-m", "0.00000",
                 "--offset-right-m", "0.00000", "--pitch-deg", "-2.500"]
 
+    def test_inspection_preserves_unsaved_settings_and_prior_sheets(self):
+        png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+        settings = {"area": "neck", "hidden": [{"index": 0, "name": "hair"}],
+                    "variants": [{"label": "当前", "params": {"scale_mul": 1.1}}]}
+        body = {"expected_revision": 1, "settings": settings, "png": "data:image/png;base64," + png}
+        first = materials.inspection_bundle(self.store, "demo", body)
+        second = materials.inspection_bundle(self.store, "demo", {**body, "settings": {"area": "face"}})
+        self.assertNotEqual(first["directory"], second["directory"])
+        folder = self.pdir / first["directory"]
+        self.assertEqual((folder / "views.png").read_bytes(), base64.b64decode(png))
+        self.assertEqual(json.loads((folder / "settings.json").read_text())["settings"], settings)
+        self.assertIn(first["directory"] + "/views.png", first["agent_instruction"])
+        self.assertEqual(self.store.get_project("demo")["revision"], 1)
+        self.assertFalse((self.work / "proportion_state.json").exists())
+
+    def test_inspection_rejects_stale_or_incomplete_capture(self):
+        body = {"expected_revision": 1, "settings": {"area": "face"}, "png": "dGVzdA=="}
+        for change in ({"expected_revision": None}, {"settings": {}}, {}, {"png": ""}):
+            with self.assertRaises(InvalidInput):
+                materials.inspection_bundle(self.store, "demo", {**body, **change})
+        with self.assertRaises(StaleRevision):
+            materials.inspection_bundle(self.store, "demo", {**body, "expected_revision": 0})
+        self.assertFalse((self.work / "assembly_checks").exists())
+
     def test_assembly_preview_and_proportion_command_sequence(self):
         classified = self.work / "parts_classified.blend"
         classified.touch()

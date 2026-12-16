@@ -1815,3 +1815,46 @@ body {
 #candCheckDialog [data-sheet] { width: auto; margin-top: 0; }
 #candCheckFull img { display: block; width: 100%; border-radius: 8px; }
 #grpCopyStatus, #candCheckStatus { overflow-wrap: anywhere; white-space: pre-line; }
+
+/* Stage 4 inspection */
+#assemblyCheck {
+  width: min(1220px, 96vw);
+  max-width: 96vw;
+  max-height: 94vh;
+  border: 0;
+  border-radius: 16px;
+  padding: 18px;
+  color: #23283d;
+  font-size: 13px;
+}
+#assemblyCheck::backdrop { background: rgb(20 24 46 / 55%); }
+#assemblyCheck .ac-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+#acTitle { font-size: 17px; }
+#assemblyCheck form, #assemblyCheck .link-mini-btn, #acDownload { margin-left: auto; }
+#assemblyCheck button, #acCompare { width: auto; }
+#assemblyCheck label { display: flex; gap: 6px; }
+#assemblyCheck :is(.ac-row,aside) > label { align-items: center; }
+#assemblyCheck input[type="checkbox"] { width: auto; accent-color: #6555df; }
+#assemblyCheck input[type="range"] { min-width: 0; flex: 1; }
+#assemblyCheck aside > label { margin: 8px 0 12px; }
+.ac-body { display: grid; grid-template-columns: minmax(0,1fr) 230px; gap: 16px; }
+.ac-body > * { overflow: auto; max-height: 69vh; }
+.ac-body aside { padding: 12px; background: #f6f7fc; border-radius: 10px; }
+#acSheet { width: 100%; display: block; cursor: zoom-in; }
+#acSheet.expanded { width: auto; max-width: none; cursor: zoom-out; }
+#acHint, #acVersion, .ac-body p { line-height: 1.6; color: #5c637b; }
+#acHint { margin: 0 0 8px; }
+#acParts { max-height: 220px; overflow: auto; }
+#acParts label { align-items: flex-start; overflow-wrap: anywhere; margin: 6px 0; }
+#acParts details { margin-left: 18px; font-size: 12px; }
+#acParts summary { cursor: pointer; }
+#acRefs select, #acRefs img { width: 100%; max-width: 100%; margin-top: 12px; }
+#acStatus:not(:empty) { margin-top: 10px; }
+#acText { width: 100%; margin-top: 6px; }
+@media (max-width: 740px) { .ac-body { grid-template-columns: 1fr; } }
+#assemblyCheck .primary-btn { margin-top: 0; }
+#assemblyCheck [data-area] { border-radius: 0; border: 0; }
+#assemblyCheck select { font: inherit; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--border); color: var(--ink); background: white; }
+#assemblyCheck [hidden] { display: none; }
+#assemblyCheck .ac-body > aside { min-width: 0; }
+#assemblyCheck .ac-images { scrollbar-gutter: stable; }

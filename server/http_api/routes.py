@@ -42,6 +42,7 @@ POST_ROUTES = {
 
 PROJECT_POST_ROUTES = {
     "proportion": PostRoute("_handle_apply_proportion"),
+    "proportion/inspection": PostRoute("_handle_inspection_bundle"),
     "proportion/agent-bundle": PostRoute("_handle_proportion_agent_bundle"),
     "proportion/neck-fix-bundle": PostRoute("_handle_neck_fix_agent_bundle"),
     "export-release": PostRoute("_handle_export_release"),

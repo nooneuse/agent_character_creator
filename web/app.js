@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createAssemblyInspection } from "/assembly_inspection.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -344,10 +345,8 @@ function writeParamsToUi(p) {
   applyTransformLive();
 }
 
-function applyTransformLive() {
-  if (!propState) return;
-  const [px, py, pz] = propState.pivot_three;
-  const p = readParams();
+function transformPreview(bodyGroup, headGroup, pivot, p) {
+  const [px, py, pz] = pivot;
   const bW = p.body_scale_mul * p.body_scale_width;
   const bD = p.body_scale_mul * p.body_scale_depth;
   const bH = p.body_scale_mul * p.body_scale_height;
@@ -363,6 +362,15 @@ function applyTransformLive() {
   );
   headGroup.scale.set(hW, hH, hD);
   headGroup.rotation.set(THREE.MathUtils.degToRad(p.pitch_deg), 0, 0);
+
+  return { bH, hH };
+}
+
+function applyTransformLive() {
+  if (!propState) return;
+  const p = readParams();
+  const [, py] = propState.pivot_three;
+  const { bH, hH } = transformPreview(bodyGroup, headGroup, propState.pivot_three, p);
 
   // Update real-time head-to-body ratio & scaled total height estimate
   const m = propState.metrics;
@@ -524,7 +532,18 @@ function applyMaterialStylesLive(root, styles) {
   });
 }
 
+const inspection = createAssemblyInspection({
+  renderer, scene, headGroup, bodyGroup, transformPreview,
+  snapshot: () => ({
+    id: currentProjectId, revision: currentRevision, state: propState,
+    params: readParams(), references: currentProjectData.reference_images || [],
+  }),
+});
+
+let previewGeneration = 0;
 async function loadProportionMeshesFromData(data) {
+  const generation = ++previewGeneration;
+  inspection.setReady(false);
   if (!data.files?.body_glb || !data.files?.head_glb || !propState?.pivot_three) {
     clearGroup(bodyGroup);
     clearGroup(headGroup);
@@ -553,6 +572,7 @@ async function loadProportionMeshesFromData(data) {
     loadGlb(`${data.files.body_glb}?t=${Date.now()}`),
     loadGlb(`${data.files.head_glb}?t=${Date.now()}`),
   ]);
+  if (generation !== previewGeneration) return;
   const curStyles = materialsController.getMaterialStyles();
   applyMaterialStylesLive(bodyScene, curStyles);
   applyMaterialStylesLive(headScene, curStyles);
@@ -562,6 +582,7 @@ async function loadProportionMeshesFromData(data) {
   writeParamsToUi(propState.params || {});
   lastSavedPropJson = JSON.stringify(readParams());
   updateOverlayStyle();
+  inspection.setReady(true);
   loadingBanner.classList.add("hidden");
 }
 
@@ -574,6 +595,8 @@ function loadGlb(url) {
 }
 
 async function loadProject(projectId) {
+  ++previewGeneration;
+  inspection.setReady(false);
   currentProjectId = projectId;
   showError("");
   loadingBanner.classList.remove("hidden");
@@ -584,6 +607,7 @@ async function loadProject(projectId) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
 
+    if (currentProjectId !== projectId) return;
     currentProjectData = data;
     currentRevision = data.project.revision;
     revisionBadge.textContent = `rev ${currentRevision}`;

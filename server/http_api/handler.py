@@ -33,6 +33,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+    "/assembly_inspection.js": ("assembly_inspection.js", "application/javascript; charset=utf-8"),
     "/gaze.js": ("gaze.js", "application/javascript; charset=utf-8"),
     "/vrm_preview.js": ("vrm_preview.js", "application/javascript; charset=utf-8"),
     "/stage_refs.js": ("stage_refs.js", "application/javascript; charset=utf-8"),
@@ -626,6 +627,10 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
                 "stage4_textures", "stage56_vrm", "files",
             )
         return result
+
+    @local_endpoint()
+    def _handle_inspection_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return materials_and_assembly.inspection_bundle(self.store, project_id, body)
 
     @local_endpoint()
     def _handle_proportion_agent_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
