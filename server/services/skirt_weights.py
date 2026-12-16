@@ -309,9 +309,11 @@ def save_dynamics(store: ProjectStore, project_id: str, body: dict):
 
     if "attachment" in report:
         title = "饰品跟随检查"
+        guide = "docs/attachment-tracking.md"
         review = _attachment_instruction(report["attachment"], report["end"])
     else:
         title = "裙摆动态验收"
+        guide = "docs/skirt-dynamics.md"
         review = (
             "对照相同帧的物理关与开，指出具体动作、机位、帧号和裙片。结合裙链与各碰撞体的接触帧，"
             "复查跟腿、穿模、翻折与回落。负间距是检测点在该次求解时的接触，不等于网格穿模。"
@@ -320,7 +322,7 @@ def save_dynamics(store: ProjectStore, project_id: str, body: dict):
     directory = _save_bundle(pdir, "skirt_dynamics", "frames.png", body.get("png"), report, verify_source)
     instruction = (
         f"# {title} · {project_id} · rev {project['revision']}\n"
-        f"在 projects/{project_id}/{directory}/ 查看 frames.png 和 report.json，核对 {source} 的 SHA-256。\n"
+        f"在 `{pdir / directory}` 查看 frames.png 和 report.json，核对 `{source}` 的 SHA-256。参考 `{guide}`。\n"
         f"{review}"
     )
     return dict(directory=directory, agent_instruction=instruction)
@@ -357,7 +359,8 @@ def inspect_skirt(store: ProjectStore, project_id: str, body: dict, *, with_geom
     directory = _save_bundle(pdir, "skirt_checks", "weights.png", body["png"], report, verify_source)
     instruction = (
         f"# 裙摆权重检查 · {project_id} · rev {project['revision']}\n"
-        f"在 projects/{project_id}/{directory}/ 查看 weights.png 和 report.json，核对 {source} 的 SHA-256 和选区。\n"
+        f"在 `{pdir / directory}` 查看 weights.png 和 report.json，核对 `{source}` 的 SHA-256 和选区。"
+        "参考 `docs/skirt-weights.md`。\n"
         "按分件查看髋骨、裙链及左右大小腿的平均值、峰值和位置。区分外裙、内衬、腿环和应随裙片运动的饰品。"
         "结合角色设计列出可疑位置和验证动作，不能仅凭静态权重断言穿模。"
         "另看侧后方行走、收脚和静止左右横拖，记录翻折与回落。本次只分析，不修改模型。"

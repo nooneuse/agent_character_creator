@@ -1353,7 +1353,10 @@ class TestWebServerRelease(unittest.TestCase):
         status, result = self._request_json(route + "agent-bundle", {"inspection_only": True})
         self.assertEqual(status, 200)
         instruction = result["agent_instruction"]
-        self.assertIn("inspect-rig --id demo --expected-revision", instruction)
+        self.assertIn("rig_input_meta.json", instruction)
+        self.assertNotIn("inspect-rig --id", instruction)
+        self.assertNotIn("rig/run-api", instruction)
+        self.assertNotIn("rig/build-vrm", instruction)
         self.assertIn("rig_diagnostics.json", instruction)
         self.assertIn("--corrections", instruction)
         self.assertNotIn("springs_and_vrm.py", instruction)
@@ -1392,7 +1395,10 @@ class TestWebServerRelease(unittest.TestCase):
         self.assertEqual(st_rb, 200)
         self.assertTrue(b_rb["agent_workflow"])
         self.assertIn("Silver armored valkyrie", b_rb["agent_instruction"])
-        self.assertIn("rig_and_weight.py", b_rb["agent_instruction"])
+        for term in ("rig/export-input", "rig/run-api", "confirmed=false", "confirmed=true", "provider_task_id",
+                     "expected_revision", "impact_token", "rig/build-vrm", "docs/rework.md", "静止左右横拖"):
+            self.assertIn(term, b_rb["agent_instruction"])
+        self.assertNotIn("--background", b_rb["agent_instruction"])
         self.assertIn("注意长发摆动", b_rb["agent_instruction"])
         self.assertNotIn("丸子头", b_rb["agent_instruction"])
 

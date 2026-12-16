@@ -378,7 +378,9 @@ export function createVrmPipelineController({
     if (!projectId) return;
     const id = projectId;
     rigFixBundleBtn.disabled = rigAgentBundleBtn.disabled = true;
-    if (rigAgentOutput) rigAgentOutput.textContent = "正在生成 Agent 绑骨与物理装配任务包…";
+    if (rigAgentOutput) rigAgentOutput.textContent = inspectionOnly
+      ? "正在生成本地骨架检查与校正任务包…"
+      : "正在生成 Agent 绑骨与物理装配任务包…";
     rigAgentBox?.classList.remove("hidden");
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rig/agent-bundle`, {
@@ -390,7 +392,9 @@ export function createVrmPipelineController({
       if (id !== projectId) return;
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       if (rigAgentOutput) rigAgentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
-      rigStatus.textContent = "已生成任务包，Agent 完成后点击「刷新预览」查看最新状态。";
+      rigStatus.textContent = inspectionOnly
+        ? "已生成校正任务包。检查后对照骨架图，校正将在下次本地装配时生效。"
+        : "已生成任务包，Agent 完成后点击「刷新预览」查看最新状态。";
       rigStatus.className = "save-status ok";
     } catch (err) {
       if (id !== projectId) return;

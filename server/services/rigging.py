@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import json
+import shlex
 import tempfile
 import threading
 from pathlib import Path
@@ -14,7 +15,7 @@ from server.blender_runner import BLENDER_SCRIPTS, DONOR_VRM_BLEND, BlenderRunne
 from server.project_store import ProjectStore
 from server.services import (
     BlenderStepError, InvalidInput, ProjectResult, checked_project, publish_outputs, read_project,
-    references, register_upload,
+    references, register_upload, skirt_weights,
 )
 
 
@@ -60,7 +61,8 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
     pdir = store.project_dir(project_id)
     assets = proj.get("assets") or {}
     notes = str(body.get("notes") or "").strip()
-    profile = references.load_character_profile(pdir)
+    inspection_only = bool(body.get("inspection_only"))
+    profile = {} if inspection_only else references.load_character_profile(pdir)
     prof_block = references.format_profile_for_prompt(
         profile,
         focus_role="all",
@@ -70,61 +72,67 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
     notes_block = f"\n## 用户补充要求\n{notes}\n" if notes else ""
 
     work = pdir / "work"
-    has_character = (work / "character.blend").is_file()
-    has_input = (work / "rig_input_hairless.glb").is_file()
     fbx = resolve_rig_fbx_path(pdir, assets)
-    fbx_path = fbx.relative_to(pdir).as_posix() if fbx else "work/rig_tripo_vrm.fbx"
-    root = f"projects/{project_id}"
-    inspect = (
-        f"## 传权重前检查骨架（{project_id} · rev {proj['revision']}）\n"
-        "按 `.agents/skills/vrm-rigging-and-springbone/SKILL.md` 的骨架检查步骤操作。\n"
-        f"在 `{root}/` 对照 images/ 原画、work/character.blend、parts/groups.json 的 rig_groups、"
-        f"{fbx_path}、work/rig_input_meta.json 和已有的 work/rig_corrections.json。\n"
-        f"刷新项目版本后运行 `python3 -m server.cli inspect-rig --id {project_id} --expected-revision <最新版本>`。"
-        "核对 work/rig_diagnostics.json 中 rig_group_coverage 的缺失和歧义零件、raw 骨骼坐标、层级与标记，"
-        "查看 work/rig_skeleton_4view.png、"
-        "rig_left_hand.png 和 rig_right_hand.png。区分骨骼错位、分组错误和远处碎片。\n"
-        "仅在目视和测量确认错位后，按本地网格截面定位关节。可用临时 Blender 脚本。保留原始 FBX 和网格。"
-        "将完整校正方案写到独立临时 JSON，沿用报告的 version、coordinate_space、source_fbx_sha256、"
-        "source_geometry_sha256，bones 只列需改的标准骨名与 head/tail 三维坐标。连续关节两端同步。\n"
-        "在上述检查命令追加 `--corrections <临时文件>` 保存并复查 *_corrected.png。"
-        "汇报修改依据、前后差异和待确认项。无异常时保留当前配置。\n"
-    )
-    if body.get("inspection_only"):
-        return {"ok": True, "agent_workflow": True, "project_id": project_id, "revision": proj["revision"],
-                "agent_instruction": inspect + "本次只处理本地骨架检查与校正，停在权重传递前。" + notes_block}
-    instruction = (
-        f"# Agent VRM 1.0 绑骨、权重传递与 SpringBone 物理装配任务包 ({project_id} · rev {proj['revision']})\n"
-        "- 参考 Skill: `.agents/skills/vrm-rigging-and-springbone/SKILL.md`\n\n"
-        "## 当前资产状态\n"
-        f"- 源场景 Blend: `projects/{project_id}/work/character.blend` ({'就绪' if has_character else '待生成'})\n"
-        f"- 无发绑骨体: `projects/{project_id}/work/rig_input_hairless.glb` ({'就绪' if has_input else '待导出'})\n"
-        f"- Tripo VRM 骨骼 FBX: `{root}/{fbx_path}` ({'就绪' if fbx else '待绑骨'})\n"
-        "- CC0 素体权重模板: `assets/donor/donor-vrm.blend`\n"
-        f"- 目标产物: `projects/{project_id}/work/character_vrm_ready.blend` & `projects/{project_id}/exports/avatar_preview.vrm`\n"
-        f"{notes_block}"
-        + (f"\n{prof_block}" if prof_block else "")
-        + "\n## 执行规范（严格去发导骨 + 保留本地 MToon 网格）\n"
-        "1. 已有匹配的 FBX 与比例元数据时直接检查骨架。缺少输入时先在第 5 页导出无发绑骨体。\n"
-        "2. 缺少 FBX 时优先同步已有任务或手动上传。新付费任务须先展示供应商、接口、输入版本与数量，"
-        "获确认后通过 Local Core 提交并登记。仅取骨骼位置。\n"
-        f"{inspect}"
-        "3. **CC0 素体权重传递与网格安全隔离**（大腿环防粘裙、手部与袖口分离、裸肩平滑过渡）：\n"
-        "   核对 `parts/groups.json` 的可选 `rig_groups` 与角色自身左右。已标注部件直接按用途赋权，其余自动分类。"
-        "若报告远离主体的碎片，按部件名和顶点索引检查原网格，保留有效饰件，禁止直接删除。\n"
-        f"   `BLENDER --background --python-exit-code 1 --python blender/rig_and_weight.py -- transfer --character-blend projects/{project_id}/work/character.blend --rig-fbx {root}/{fbx_path} --rig-meta-json projects/{project_id}/work/rig_input_meta.json --donor-blend assets/donor/donor-vrm.blend --out-blend projects/{project_id}/work/character_rigged.blend --out-report-json projects/{project_id}/work/rig_weight_report.json --qa-pose-png projects/{project_id}/work/rig_pose_qa_4panel.png`\n"
-        "   核对权重报告 `audit.rig_groups_by_mesh` 与标注一致，检查 `unweighted == 0`、`sleeve_non_arm_verts == 0`、"
-        "`sleeve_hand_or_finger_verts == 0` 且 10 枚指尖骨 `*Distal` 均有主导顶点。目视检查 `rig_pose_qa_4panel.png` 的手指和袖口。\n"
-        "4. **SpringBone 骨骼本地化碰撞体 + VRM 1.0 预演导出**：\n"
-        f"   `BLENDER --background --python-exit-code 1 --python blender/springs_and_vrm.py -- --blend projects/{project_id}/work/character_rigged.blend --out-blend projects/{project_id}/work/character_vrm_ready.blend --out-vrm projects/{project_id}/exports/avatar_preview.vrm --out-springs-json projects/{project_id}/work/springs.json --out-vrm-check-json projects/{project_id}/work/vrm_preview_check.json --out-qa-image projects/{project_id}/work/springbone_chains_4view.png --vrm-name \"{proj.get('name') or project_id} (Preview)\"`\n"
-        f"   检查 `springbone_chains_4view.png` 后登记 `work_character_vrm_ready` 与 `export_avatar_preview`。\n"
-        f"   有裙摆时运行 `python3 -m server.cli inspect-skirt --id {project_id} --expected-revision <最新版本>`，"
-        "核对实际读取的 VRM、外裙与饰品的权重和峰值位置。用第五页「裙摆动态验收」"
-        "对照行走、收脚、静止左右横拖和急停的物理开关，记录机位、帧号与涉及的裙链。"
-        "结合接触记录检查实际网格的穿模、翻折和回落。"
-        "有关联饰品时，打开「饰品跟随」指定挂点与参考面，按贴合、独立悬摆或跟腿的预期复核峰值和邻帧。\n"
-        "5. 完成后请用户在第 5 页点击 **「↻ 刷新预览」** 检查行走/T-Pose/甩动物理与手部握拳效果。"
-    )
+    inputs = [work / "character.blend", work / "rig_input_meta.json", fbx or work / "rig_tripo_vrm.fbx"]
+    revision = proj["revision"]
+    title = "本地骨架检查与校正" if inspection_only else "VRM 1.0 绑骨、权重与 SpringBone 验收"
+    lines = [
+        f"# {title} · {project_id} · rev {revision}",
+        "按 `.agents/skills/vrm-rigging-and-springbone/SKILL.md` 执行。先核对项目版本和输入来源，冲突时停止写入。",
+        f"项目目录 `{pdir}`",
+    ]
+    lines.append("\n## 骨架检查输入")
+    for path in inputs:
+        lines.append(f"- `{path.relative_to(pdir).as_posix()}` · {'已有' if path.is_file() else '缺少'}")
+    lines.append("对照 `parts/groups.json` 的可选 `rig_groups` 和已有的 `work/rig_corrections.json`。")
+    if not inspection_only:
+        preview = skirt_weights.preview_path(pdir, assets)
+        lines.append("\n## 绑骨与表情资产")
+        lines.append(f"当前 Studio 选用 `{preview}`" if preview else "当前没有可供验收的 VRM。")
+        for path in (work / "rig_input_hairless.glb", work / "character_vrm_ready.blend",
+                     pdir / "exports/avatar_preview.vrm", work / "character_vrm_pre_expressions.blend"):
+            lines.append(f"- `{path.relative_to(pdir).as_posix()}` · {'已有' if path.is_file() else '暂无'}")
+        lines.extend([
+            "\n## 先确认范围",
+            "只验收时跳到「动作验收」。局部修改按 `docs/rework.md` 在返工副本处理，"
+            "成对更新场景和预览，核对差异并等待用户验收。以下重建流程仅用于新建或明确要求重绑。",
+            "复用与当前场景匹配的 FBX 和对齐信息。仅取骨骼位置，保留本地网格、UV 和材质。"
+            "缺少 FBX 时先同步已有任务或导入。需要新输入时用 `rig/export-input`，核对无发模型四视图。",
+            "新付费任务经 Local Core `rig/run-api` 用 `confirmed=false` 预检。展示供应商、接口、输入版本、参数与任务数，"
+            "获确认后才用 `confirmed=true`，核对 `provider_task_id` 并同步下载。",
+            "导出输入和重建均按 `docs/stage-impact.md` 分别预览覆盖影响，确认后用相同参数、当前 `expected_revision` 和 `impact_token`。"
+            "注意阶段 5、6 共用场景与预览，手调权重、物理、表情和视线可能被覆盖。",
+        ])
+
+    lines.append("\n## 传权重前检查骨架")
+    if all(path.is_file() for path in inputs):
+        command = shlex.join([
+            "python3", "-m", "server.cli", "--projects-root", str(store.projects_root),
+            "inspect-rig", "--id", project_id, "--expected-revision", str(revision),
+        ])
+        lines.append(f"在仓库根目录运行 `{command}`。版本变化后先重新核对并刷新任务包。")
+    else:
+        lines.append("骨架检查需要场景、对齐信息和 FBX。缺少时暂停检查，待补齐后刷新任务包。")
+    lines.extend([
+        "对照 `work/rig_diagnostics.json`、全身四视图与双手正侧图。检查 `rig_group_coverage`、`mesh_issues` 和手部标注，"
+        "区分骨架错位、分件歧义与远处碎片。无异常时保留现状。",
+        "只检查时报告证据和未验证项。获授权且确认错位后按 Skill 中的 `skeleton-checks.md` 操作，"
+        "`--corrections` 会替换完整校正集并更新版本。对照原始与校正结果。",
+    ])
+    if inspection_only:
+        lines.append("本次仅限本地骨架检查与校正。缺少输入时报告缺项，禁止下单、传权重或重建预览。")
+    else:
+        lines.extend([
+            "\n## 生成与验收",
+            "初次装配或重绑前先解决已标注零件的缺失、歧义和网格异常，再用 `rig/build-vrm`。核对 `work/rig_weight_report.json`、姿势四联图、"
+            "十根指尖骨的主导顶点、袖口隔离与左右肢体。对照 `work/springs.json` 与 `work/vrm_preview_check.json` 的碰撞体引用。",
+            "\n## 动作验收",
+            "在第 5 页核对文件与 SHA-256，检查 T-Pose、双手握拳、行走、物理开关与重置。"
+            "有裙摆时核对 `center = hips` 和裙摆权重，对照收脚、静止左右横拖、急停的同帧网格。"
+            "饰品按设计核对挂点与参考面，记录机位、帧号、峰值附近变化和未验证项。",
+            "交接同版工作场景与预览。制作表情前核对已有的表情前备份是否仍匹配当前骨架。",
+        ])
+    instruction = "\n".join(lines) + notes_block + (f"\n{prof_block}" if prof_block else "")
     return {
         "ok": True, "agent_workflow": True, "project_id": project_id,
         "revision": proj["revision"], "agent_instruction": instruction,

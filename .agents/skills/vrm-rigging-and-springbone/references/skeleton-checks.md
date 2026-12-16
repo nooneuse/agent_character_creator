@@ -1,0 +1,22 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Skeleton checks and corrections
+
+For inspection use the Stage 5 button or the current task bundle's `inspect-rig` command from the repository root. Check the actual project root, ID, revision, FBX, alignment metadata and local scene. If inputs are missing, identify them and stop. A local inspection writes diagnostic files without rebuilding the preview or ordering a new rig.
+
+## Read the evidence
+
+- Read `work/rig_diagnostics.json` and its `raw` records with `work/rig_skeleton_4view.png` and the front and side panels in `work/rig_left_hand.png` and `work/rig_right_hand.png`. Compare the character's own sides, scale, parent relationships and joint positions against the mesh. A clear flag list only covers checks that ran.
+- Check `hand_vertices`. An unlabelled side can skip the hand distance check. For `rig_group_coverage` compare requested parts against `mesh_by_part`. Investigate `missing` and `ambiguous` against original part identities and assembly warnings. Coverage counts only explicit Stage 3 labels. Inspect `mesh_issues` by mesh and vertex before treating a distant island as an error. Keep intentional detached details.
+- For clustered fingers, unexpected lengths or asymmetry, measure wrist and finger cross sections in multiple views. Separate a misplaced joint from a bad label or scale mismatch. Preserve intentional offsets at the shoulder, hip and knuckle branches.
+
+## Apply a confirmed correction
+
+Only when authorized, protect the current rig and prepare a separate candidate JSON. Keep the source FBX and local meshes unchanged.
+
+1. Copy `version`, `coordinate_space`, `source_fbx_sha256` and `source_geometry_sha256` from the fresh report. Never transplant a patch by substituting new hashes. If inputs changed, remeasure.
+2. In `bones` key edits by standard bone name. Include changed `head` or `tail` as three finite numbers in Blender world metres. Match both ends of continuous joints such as `leftLowerArm.tail` and `leftHand.head`. Carry forward any still-needed edits from the current matching patch.
+3. Append `--corrections <candidate.json>` to the current inspection command. This validates and **replaces the full saved set** in `work/rig_corrections.json`. Refresh the revision. Compare `corrected` with `raw` and the corresponding `*_corrected.png` sheets. Check the current report before relying on older images.
+4. To retain the set but use raw positions, run inspection with `--disable`. To revalidate and restore it use `--enable` separately. Both change the revision. An invalid enabled correction blocks transfer even when raw inspection succeeds.
+
+Report evidence and remaining concerns. The next authorized build applies enabled corrections. Check `rig_corrections` in its weight report and repeat pose review.
