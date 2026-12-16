@@ -8,6 +8,8 @@ description: Generate, import, compare or adopt Stage 2 head and body 3D candida
 
 Read the current revision, selected slots, assets and job ledger via Local Core. Work on the requested role(s). For a comparison or an import, use the available models directly. For generation, check the approved images for each role in front, left, back, right order. Studio requires the front. Confirm any unintended omissions or side mismatches before spending credits.
 
+For paid API generation without a requested count, suggest one candidate per requested role first. Verify the first task ID before submitting another role. Review results before proposing extra draws.
+
 ## Acquire only what is needed
 
 - Follow the user's choice of import, web or API. Keep revisions in distinct unused slots such as `candidate_body_02`. Preserve accepted models. See [routes, download and recovery](references/candidate-delivery.md) for route-specific steps.
