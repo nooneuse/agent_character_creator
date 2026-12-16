@@ -39,6 +39,7 @@
       </label>
       <button id="newProjectBtn" class="ghost-btn small-btn" title="创建新的角色制作项目">+ 新建角色</button>
       <button id="saveProjectBtn" class="ghost-btn small-btn" title="保存当前项目全部配置（参考图审校、特征档案、分组、比例与 VRM 元信息）">💾 保存项目</button>
+      <button id="rwOpen" class="ghost-btn small-btn" title="创建独立副本并验收修改">局部返工</button>
       <button id="histOpen" class="ghost-btn small-btn" title="保存、比较或恢复已写入磁盘的阶段成果">定稿与历史</button>
       <button id="settingsBtn" class="ghost-btn small-btn" title="全局 API 密钥文件与本地工具设置"><span id="settingsDot" class="status-dot"></span>⚙ 设置</button>
       <button id="impactOpen" class="badge" title="检查输入变化与重建范围">制作状态 · <span id="revisionBadge">rev -</span></button>
@@ -963,6 +964,54 @@
       <button class="ghost-btn small-btn" value="no" autofocus>取消</button>
       <button class="primary-btn small-btn" value="yes">保护并继续</button>
     </form>
+  </dialog>
+  <dialog id="rwDialog" class="impact-dialog" aria-labelledby="rwTitle">
+    <div class="hist-head">
+      <strong id="rwTitle">局部返工</strong><small id="rwProject"></small>
+      <button id="rwClose" class="ghost-btn small-btn">关闭</button>
+    </div>
+    <fieldset id="rwControls">
+      <div class="rw-grid">
+        <section>
+          <button id="rwNew" class="secondary-btn">＋ 新建返工</button>
+          <div id="rwTasks"></div>
+        </section>
+        <section id="rwMain">
+          <div id="rwForm">
+            <div class="hist-row"><strong>划定修改范围</strong><select id="rwStage" aria-label="返工阶段"></select></div>
+            <label>修改目标<textarea id="rwGoal" rows="2" maxlength="800" placeholder="例如，减轻转身时后裙穿腿的问题"></textarea></label>
+            <label>必须保留<textarea id="rwPreserve" rows="2" maxlength="800" placeholder="例如，保留表情、眼神、发型和其他部位的权重"></textarea></label>
+            <strong>允许编辑的文件</strong>
+            <p>仅复制勾选的工作文件。未选择的文件和正式发布包保持原样。</p>
+            <div id="rwFiles"></div>
+            <div class="rw-actions"><button id="rwCreate" class="primary-btn">创建副本与 Agent 任务包</button></div>
+          </div>
+          <div id="rwReview" hidden>
+            <div class="hist-row"><strong id="rwName"></strong><button id="rwRefresh" class="ghost-btn">刷新检查</button></div>
+            <p id="rwBase"></p>
+            <div id="rwKeep"></div>
+            <div id="rwIssues"></div>
+            <div class="hist-row"><strong>工作副本</strong><a id="rwView" target="_blank" rel="noopener">打开只读验收 ↗</a></div>
+            <div id="rwChanges"></div>
+            <p id="rwSync"></p>
+            <div class="hist-row">
+              <button id="rwCopy" class="secondary-btn">复制 Agent 任务包</button>
+              <button id="rwPath" class="ghost-btn">复制工作区路径</button>
+            </div>
+            <details id="rwDetails"><summary>查看任务包与历次补充</summary><pre id="rwText"></pre></details>
+            <div id="rwDecision">
+              <label>继续修改意见<textarea id="rwFeedback" rows="2" maxlength="800" placeholder="可补充下一轮要求，沿用当前副本"></textarea></label>
+              <div class="rw-actions">
+                <button id="rwDiscard" class="ghost-btn">放弃返工</button>
+                <button id="rwContinue" class="ghost-btn">继续修改</button>
+                <button id="rwAccept" class="primary-btn">接受修改</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </fieldset>
+    <footer id="rwMessage" role="status"></footer>
   </dialog>
   <dialog id="historyDialog" aria-labelledby="histTitle">
     <header class="hist-head">

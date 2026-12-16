@@ -14,7 +14,8 @@ const ui = name => document.getElementById("hist" + name);
 const size = bytes => bytes < 1024 ? bytes + " B" :
   bytes < 1048576 ? (bytes / 1024).toFixed(1) + " KB" : (bytes / 1048576).toFixed(1) + " MB";
 const label = item => item.before ?
-  (item.before.startsWith("operation:") ? "覆盖前保护 #" : "恢复前自动保存 #") + item.sequence : "定稿 v" + item.version;
+  (item.before === "operation:rework" ? "返工前保护 #" :
+    item.before.startsWith("operation:") ? "覆盖前保护 #" : "恢复前自动保存 #") + item.sequence : "定稿 v" + item.version;
 
 function element(tag, text) {
   const node = document.createElement(tag);

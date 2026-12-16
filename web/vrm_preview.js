@@ -545,8 +545,10 @@ export function createVrmPreviewController(els) {
       return;
     }
 
+    const keepCamera = vrmUrl.startsWith("blob:") && !!currentVrm;
+    const source = vrmUrl.startsWith("blob:") ? vrmUrl : `${vrmUrl}?t=${Date.now()}`;
     if (downloadLink) {
-      downloadLink.href = `${vrmUrl}?t=${Date.now()}`;
+      downloadLink.href = source;
       downloadLink.download = data.files.vrm_filename || "avatar_preview.vrm";
       downloadLink.classList.remove("hidden");
     }
@@ -557,6 +559,7 @@ export function createVrmPreviewController(els) {
     }
 
     loadingBanner.classList.remove("hidden");
+    if (vrmUrl.startsWith("blob:")) disposeCurrentVrm();
     try {
       let springsMeta = null;
       if (data?.files?.springs_json) {
@@ -573,7 +576,7 @@ export function createVrmPreviewController(els) {
       loader.register((parser) => new VRMLoaderPlugin(parser, { helperRoot: nextHelperRoot }));
 
       const gltf = await new Promise((resolve, reject) => {
-        loader.load(`${vrmUrl}?t=${Date.now()}`, resolve, undefined, reject);
+        loader.load(source, resolve, undefined, reject);
       });
 
       const vrm = gltf.userData.vrm;
@@ -665,7 +668,7 @@ export function createVrmPreviewController(els) {
         `<strong>MToon：</strong>${shownMtoon} · ` +
         `<strong>PBR：</strong>${shownPbr}</div>`;
 
-      focusCamera(viewMode === "expressions" ? "head" : "front");
+      if (!keepCamera) focusCamera(viewMode === "expressions" ? "head" : "front");
     } catch (err) {
       showError(`VRM 加载失败：${err.message || err}`);
     } finally {

@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { setupRework, viewRework } from "./rework.js";
 import { setupHistory } from "/history.js";
 import { createVrmPreviewController } from "/vrm_preview.js";
 import { createRefsController } from "/stage_refs.js";
@@ -107,8 +108,9 @@ let propRafId = null;
 let lastSavedPropJson = null;
 let saveFlashTimer = null;
 
+let reviewSource = null;
 const vrmController = createVrmPreviewController({
-  getProject: () => ({ id: currentProjectId, revision: currentRevision }),
+  getProject: () => reviewSource || { id: currentProjectId, revision: currentRevision },
   container: document.getElementById("vrmStageContainer"),
   loadingBanner: document.getElementById("vrmLoadingBanner"),
   errorBanner: document.getElementById("vrmErrorBanner"),
@@ -847,6 +849,7 @@ const vrmPipelineController = createVrmPipelineController({
   },
 });
 
+setupRework(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
 setupImpact(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
 setupHistory(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
 
@@ -877,6 +880,9 @@ async function refreshProjectList(selectedId = null) {
 
 async function bootstrap() {
   const qs = new URLSearchParams(window.location.search);
+  if (qs.has("rework")) {
+    return viewRework(qs, vrmController, setActiveTab, source => { reviewSource = source; });
+  }
   const reqId = qs.get("project");
   const rawTab = qs.get("tab") || "proportion";
   const reqTab = VALID_TABS.has(rawTab) ? rawTab : "proportion";
@@ -886,14 +892,18 @@ async function bootstrap() {
   if (initial) {
     projectSelect.value = initial;
     await loadProject(initial);
-    let restored;
+    let restored, accepted;
     try {
+      accepted = JSON.parse(sessionStorage.getItem("reworkNotice"));
+      sessionStorage.removeItem("reworkNotice");
       restored = JSON.parse(sessionStorage.getItem("stageRestore"));
       sessionStorage.removeItem("stageRestore");
     } catch { /* Storage may be disabled. */ }
-    if (restored?.id === initial && restored.revision === currentRevision) {
+    const reworked = accepted?.id === initial && accepted.rev === currentRevision;
+    if (reworked || (restored?.id === initial && restored.revision === currentRevision)) {
       const notice = document.getElementById("histNotice");
-      notice.textContent = "已恢复 · 可在定稿与历史中通过自动保存 #" + restored.backup + " 撤回";
+      notice.textContent = reworked ? "已接受返工 · 可从定稿与历史恢复 " + accepted.label :
+        "已恢复 · 可在定稿与历史中通过自动保存 #" + restored.backup + " 撤回";
       notice.hidden = false;
       setTimeout(() => { notice.hidden = true; }, 8000);
     }
@@ -1020,7 +1030,7 @@ saveProjectBtn?.addEventListener("click", saveAllProjectState);
 window.addEventListener("keydown", (ev) => {
   if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "s") {
     ev.preventDefault();
-    if (!document.getElementById("historyDialog").open) saveAllProjectState();
+    if (!document.querySelector("dialog[open]") && currentProjectId) saveAllProjectState();
   }
 });
 

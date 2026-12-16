@@ -23,7 +23,7 @@ from server.project_store import ProjectNotFoundError, ProjectStore, RevisionCon
 from server.release_service import save_release_meta
 from server.services import (
     SAFE_SLOT_RE, BlenderStepError, ImageProviderError, InvalidInput, MissingAsset, ProjectResult, StaleRevision,
-    candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, parts, references, rigging, skirt_weights,
+    candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, parts, references, rework, rigging, skirt_weights,
 )
 from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
 
@@ -33,6 +33,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+    "/rework.js": ("rework.js", "application/javascript; charset=utf-8"),
     "/impact.js": ("impact.js", "application/javascript; charset=utf-8"),
     "/history.js": ("history.js", "application/javascript; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
@@ -80,7 +81,7 @@ def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
                 else:
                     fields = operation(self, project_id, body)
                 if ("agent_instruction" in fields and
-                        operation.__name__ not in ("_handle_profile_extract_bundle", "_handle_segment_parts")):
+                        operation.__name__ not in ("_handle_profile_extract_bundle", "_handle_segment_parts", "_handle_rework")):
                     fields["agent_instruction"] += impact.agent_note(self.store, project_id)
             except InvalidInput as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc), **exc.fields})
@@ -151,7 +152,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         # Checkpoint and build services hold an exclusive lock through publication.
         route = "/".join(parts[3:])
         if (parts[:2] == ("api", "projects") and len(parts) >= 4
-                and route not in ("history", "impact") and route not in impact.OPERATIONS):
+                and route not in ("history", "impact", "rework") and route not in impact.OPERATIONS):
             with project_access(getattr(self, "store", None), parts[2]):
                 routes.dispatch_post(self, path, parts)
         else:
@@ -688,6 +689,10 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     def _handle_rig_upload_fbx(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         result = rigging.upload_fbx(self.store, project_id, body)
         return self._with_project_views(project_id, result, "stage56_vrm")
+
+    @local_endpoint()
+    def _handle_rework(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return rework.execute(self.store, project_id, body)
 
     @local_endpoint()
     def _handle_impact(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

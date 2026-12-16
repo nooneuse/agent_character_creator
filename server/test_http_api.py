@@ -24,7 +24,7 @@ class TestRouteTable(unittest.TestCase):
             "api/projects", "api/settings", "api/settings/import-key-file", "api/settings/clear-key",
         })
         self.assertEqual(set(routes.PROJECT_POST_ROUTES), {
-            "history", "impact", "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
+            "history", "impact", "rework", "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
             "release-meta", "ref-review", "ref-prompts", "profile/extract-bundle", "profile",
             "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
             "candidates/inspect", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
@@ -129,6 +129,26 @@ class TestHTTPBoundary(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(len(json.loads(raw)["protection"]), 1)
             export.assert_called_once()
+
+    def test_rework_copy_and_stale_inspection(self):
+        path = self.project_dir / "work/character.blend"
+        path.write_bytes(b"BLENDER original")
+        def post(action, rev=1, **args):
+            body = dict(expected_revision=rev, action=action, **args)
+            status, _, raw = self.request("POST", "/api/projects/demo/rework", json.dumps(body).encode())
+            return status, json.loads(raw)
+        status, task = post("create", stage="proportion", paths=["work/character.blend"], goal="neck", preserve="hair")
+        self.assertEqual(status, 200)
+        self.assertNotIn("impact protect", task["agent_instruction"])
+        key = task["task"]["workspace"]
+        (Path(task["directory"]) / "files/work/character.blend").write_bytes(b"BLENDER edited")
+        self.assertEqual(post("inspect", rev=2, workspace=key)[0], 409)
+        self.assertEqual(post("accept", workspace=key, token=task["token"])[0], 400)
+        self.assertEqual(path.read_bytes(), b"BLENDER original")
+        _, latest = post("inspect", workspace=key)
+        status, result = post("accept", workspace=key, token=latest["token"])
+        self.assertEqual((status, result["revision"]), (200, 2))
+        self.assertEqual(path.read_bytes(), b"BLENDER edited")
 
     def test_stage_history_conflicts_and_restore_preview(self):
         target = self.project_dir / "work/character.blend"

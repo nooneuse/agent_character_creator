@@ -2026,3 +2026,42 @@ body {
 #impactConfirm { width: min(555px, 95vw); }
 #impactConfirm form { display: flex; justify-content: flex-end; gap: 10px; }
 @media (max-width: 750px) { .impact-grid { display: block; } }
+
+/* Local rework */
+#rwDialog [hidden] { display: none; }
+#rwProject { margin-right: auto; }
+#rwControls { margin: 0; padding: 0; border: 0; min-width: 0; }
+.rw-grid { display: grid; grid-template-columns: 30% minmax(0, 1fr); }
+.rw-grid > section:first-child { background: #f7f8fc; border-right: 1px solid var(--border); }
+#rwTasks button, #rwNew { width: 100%; }
+#rwTasks button { text-align: left; padding: 10px 12px; margin: 6px 0; background: white; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+#rwTasks button[aria-current=true] { border-color: var(--accent); background: var(--accent-soft); }
+#rwTasks strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#rwMain .hist-row > strong { font-size: 15px; }
+#rwMain label { display: block; margin: 10px 0; }
+#rwMain textarea, #rwText { width: 100%; margin-top: 4px; padding: 9px; font: inherit; border: 1px solid var(--border); border-radius: 8px; resize: vertical; }
+#rwText { white-space: pre-wrap; background: #f7f8fc; max-height: 195px; overflow: auto; font-size: 12px; }
+#rwFiles, #rwChanges { max-height: 190px; overflow: auto; margin: 6px 0 10px; }
+#rwFiles label, #rwChanges div { display: flex; gap: 8px; margin: 0; padding: 6px 4px; border-bottom: 1px solid var(--border); }
+#rwFiles input { width: auto; accent-color: var(--accent); }
+#rwChanges span { margin-left: auto; white-space: nowrap; font-size: 12px; color: var(--muted); }
+#rwChanges .rw-edited { color: #08745b; font-weight: 600; }
+#rwKeep { border-left: 3px solid var(--accent); background: #f5f3ff; padding: 9px 12px; margin-bottom: 12px; white-space: pre-line; }
+#rwIssues:not(:empty) { color: #944414; background: #fff0de; padding: 9px 12px; margin-bottom: 12px; border-radius: 8px; }
+#rwView { color: var(--accent); }
+#rwDetails { margin-top: 10px; }
+.rw-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+#rwDiscard { margin-right: auto; color: #a73434; }
+#rwDialog button:disabled { cursor: default; opacity: .55; }
+#rwMessage.error { color: #b24021; }
+.rw-viewer :is(#vrmRigPanel, #vrmExprPanel) > .card:first-child,
+.rw-viewer :is(#skInspect, #sdBundle) { display: none !important; }
+.rw-viewer .topbar { padding: 10px 16px; }
+.rw-viewer .topbar strong { font-size: 14px; }
+.rw-viewer .topbar small { color: var(--muted); margin-right: auto; }
+.rw-viewer .topbar button[aria-pressed=true] { color: white; background: var(--accent); }
+@media (max-width: 720px) {
+  .rw-grid { display: block; }
+  #rwControls .rw-grid > section:first-child { max-height: 22vh; }
+  #rwControls #rwMain { max-height: 49vh; }
+}

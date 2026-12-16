@@ -16,7 +16,7 @@ from server.providers.tokenhub import TokenHubClient
 from server.providers.tripo_v3 import TripoV3Client
 from server.blender_runner import BlenderRunner
 from server.release_service import find_blender_bin, run_release_export
-from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, history, impact, parts, rigging, skirt_weights
+from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, history, impact, parts, rework, rigging, skirt_weights
 from server.settings_store import SettingsStore
 from server.services.jobs import ProviderJobs, download_to_slot
 
@@ -251,6 +251,13 @@ def cmd_export_release(store: ProjectStore, args: argparse.Namespace) -> None:
         raise SystemExit(str(exc)) from exc
 
 
+def cmd_rework(store: ProjectStore, args: argparse.Namespace) -> None:
+    try:
+        _print_json(rework.execute(store, args.id, vars(args)))
+    except (InvalidInput, RevisionConflictError, FileNotFoundError) as exc:
+        raise SystemExit(str(exc)) from exc
+
+
 def cmd_impact(store: ProjectStore, args: argparse.Namespace) -> None:
     try:
         _print_json(impact.execute(store, args.id, vars(args)))
@@ -282,6 +289,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_get = sub.add_parser("project-get")
     p_get.add_argument("--id", required=True)
     p_get.set_defaults(func=cmd_project_get)
+
+    p_rework = sub.add_parser("rework", help="Isolated edits and reviewed promotion")
+    p_rework.add_argument("action", choices=rework.ACTIONS)
+    p_rework.add_argument("--id", required=True)
+    p_rework.add_argument("--expected-revision", type=int, required=True)
+    p_rework.add_argument("--stage", choices=rework.STAGES)
+    p_rework.add_argument("--path", dest="paths", action="append", help="Repeat for each editable relative path")
+    for name in ("goal", "preserve", "workspace", "token", "feedback"):
+        p_rework.add_argument("--" + name)
+    p_rework.set_defaults(func=cmd_rework)
 
     p_impact = sub.add_parser("impact", help="Check dependencies or preview a local build")
     p_impact.add_argument("action", choices=("status", "preview", "protect", "review"))
@@ -405,7 +422,7 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
     store = ProjectStore(args.projects_root)
-    project_id = None if args.func in (cmd_history, cmd_impact, cmd_export_release) else getattr(args, "id", None)
+    project_id = None if args.func in (cmd_history, cmd_impact, cmd_rework, cmd_export_release) else getattr(args, "id", None)
     with project_access(store, project_id):
         args.func(store, args)
 

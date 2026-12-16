@@ -188,7 +188,7 @@ def _diff(current, target):
                 assets_changed=current["assets"] != target["assets"])
 
 
-def _apply(store, project, root, scope, current, target, changes, staging):
+def _apply(store, project, root, scope, current, target, changes, staging, *, sources=None, verify=None):
     # Stage independent, verified copies before moving any current file.
     prepared = {}
     for i, change in enumerate(changes):
@@ -197,7 +197,8 @@ def _apply(store, project, root, scope, current, target, changes, staging):
             continue
         meta = target["files"][rel]
         staged = staging / str(i)
-        shutil.copyfile(_object(root, meta["sha256"]), staged)
+        source = sources[rel] if sources is not None else _object(root, meta["sha256"])
+        shutil.copyfile(source, staged)
         _check(staged, meta["sha256"])
         # Studio selects the most recently modified VRM. Show newly restored
         # previews even if a newer release remains safely in exports/.
@@ -216,6 +217,8 @@ def _apply(store, project, root, scope, current, target, changes, staging):
     if scope in FIELDS:
         updated[FIELDS[scope]] = target["config"]
     with ExitStack() as rollback:
+        if verify is not None:
+            verify(rollback)
         for i, change in enumerate(changes):
             rel = change["path"]
             dest = _path(root, rel)
