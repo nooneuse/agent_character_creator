@@ -10,12 +10,13 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from server.project_store import ProjectStore
+from server.project_access import project_access
+from server.project_store import ProjectStore, RevisionConflictError
 from server.providers.tokenhub import TokenHubClient
 from server.providers.tripo_v3 import TripoV3Client
 from server.blender_runner import BlenderRunner
 from server.release_service import find_blender_bin, run_release_export
-from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, parts, rigging, skirt_weights
+from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, history, parts, rigging, skirt_weights
 from server.settings_store import SettingsStore
 from server.services.jobs import ProviderJobs, download_to_slot
 
@@ -247,6 +248,13 @@ def cmd_export_release(store: ProjectStore, args: argparse.Namespace) -> None:
     _print_json(res)
 
 
+def cmd_history(store: ProjectStore, args: argparse.Namespace) -> None:
+    try:
+        _print_json(history.execute(store, args.id, vars(args)))
+    except (InvalidInput, RevisionConflictError, FileNotFoundError) as exc:
+        raise SystemExit(str(exc)) from exc
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Agent Character Creator Local Core CLI")
     parser.add_argument("--projects-root", default=DEFAULT_PROJECTS_ROOT, help="Projects root directory")
@@ -264,6 +272,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_get = sub.add_parser("project-get")
     p_get.add_argument("--id", required=True)
     p_get.set_defaults(func=cmd_project_get)
+
+    p_history = sub.add_parser("history", help="Stage checkpoints and previewed restores")
+    p_history.add_argument("action", choices=("list", "save", "compare", "restore"))
+    p_history.add_argument("--id", required=True)
+    p_history.add_argument("--stage", choices=history.STAGES, required=True)
+    p_history.add_argument("--expected-revision", type=int, required=True)
+    p_history.add_argument("--note", default="")
+    p_history.add_argument("--snapshot")
+    p_history.add_argument("--token", help="Token from history compare, required for restore")
+    p_history.set_defaults(func=cmd_history)
 
     p_reg = sub.add_parser("asset-register")
     p_reg.add_argument("--id", required=True)
@@ -365,7 +383,9 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
     store = ProjectStore(args.projects_root)
-    args.func(store, args)
+    project_id = None if args.func is cmd_history else getattr(args, "id", None)
+    with project_access(store, project_id):
+        args.func(store, args)
 
 
 if __name__ == "__main__":

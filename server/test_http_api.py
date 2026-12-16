@@ -24,7 +24,7 @@ class TestRouteTable(unittest.TestCase):
             "api/projects", "api/settings", "api/settings/import-key-file", "api/settings/clear-key",
         })
         self.assertEqual(set(routes.PROJECT_POST_ROUTES), {
-            "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
+            "history", "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
             "release-meta", "ref-review", "ref-prompts", "profile/extract-bundle", "profile",
             "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
             "candidates/inspect", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
@@ -108,6 +108,29 @@ class TestHTTPBoundary(unittest.TestCase):
         status, _, proportion = self.request("POST", "/api/projects/missing/proportion", b"{}")
         self.assertEqual(status, 400)
         self.assertEqual(json.loads(proportion), json.loads(detail))
+
+    def test_stage_history_conflicts_and_restore_preview(self):
+        target = self.project_dir / "work/character.blend"
+        target.write_bytes(b"first")
+        def request(action, **extra):
+            body = dict(action=action, stage="proportion", expected_revision=1)
+            body.update(extra)
+            status, _, data = self.request("POST", "/api/projects/demo/history", json.dumps(body).encode())
+            return status, json.loads(data)
+
+        self.assertEqual(request("save", expected_revision=None)[0], 400)
+        self.assertEqual(request("save", expected_revision=0)[0], 409)
+        key = request("save")[1]["saved"]["id"]
+        target.write_bytes(b"second")
+        status, diff = request("compare", snapshot=key)
+        self.assertEqual(status, 200)
+        self.assertEqual(diff["changes"][0]["action"], "replace")
+        self.assertEqual(request("restore", snapshot=key)[0], 400)
+        status, restored = request("restore", snapshot=key, token=diff["token"])
+        self.assertEqual((status, restored["revision"]), (200, 2))
+        self.assertEqual(target.read_bytes(), b"first")
+        self.assertEqual(request("restore", snapshot=key, token=diff["token"])[0], 409)
+        self.assertEqual(request("list", expected_revision=2)[1]["records"][0]["before"], key)
 
     def test_static_file_allowlist(self):
         (self.root / "index.html").write_bytes(b"studio")

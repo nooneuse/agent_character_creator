@@ -13,7 +13,7 @@
 | `_handle_generate_image`、`_handle_sync_job` | 两个方法分别有 342、349 行。前者处理手动、同步生图和异步下单。后者处理查询、阶段专用下载、资产登记和页面刷新 | 加一种产物格式时，需要分清哪些代码决定远端参数、哪些代码决定本地槽位和修订号。 |
 | `server/cli.py` 与 `server/release_service.py` | CLI 自己实现任务提交、查询和下载。CLI 和 Web 的正式导出已经共用 `run_release_export` | 可以沿用发布服务的调用方式，但需先核对两端的默认模型、参数优先级和返回值。 |
 
-Web 前端已按参考图、候选、分组、材质及 VRM 流程组织控制器。`web/app.js` 持有当前项目和修订号，控制器同时消费项目详情与写操作的响应。仓库里的 `mcp/` 目前只有说明文档，实际需要兼容的执行入口是 HTTP 和 `python3 -m server.cli`。[Web 入口](../web/app.js) · [CLI](../server/cli.py) · [MCP 说明](../mcp/README.md)
+Web 前端已按参考图、候选、分组、材质及 VRM 流程组织控制器。`web/app.js` 持有当前项目和修订号，控制器同时消费项目详情与写操作的响应。HTTP 和 `python3 -m server.cli` 共享服务层。`mcp/history_stdio.py` 通过同一服务提供定稿历史操作。[Web 入口](../web/app.js) · [CLI](../server/cli.py) · [MCP 说明](../mcp/README.md)
 
 ## 2. 模块边界与依赖方向
 

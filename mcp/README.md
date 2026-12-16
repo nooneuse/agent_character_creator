@@ -3,3 +3,22 @@
 `stdio` MCP 服务与同名 CLI 入口：
 - 向 Codex、Antigravity 及其他支持 MCP / 终端的 Agent 暴露精简原子工具集；
 - 所有状态读写与外部任务均透传至 `server/`（Local Core），保持无状态极薄封装。
+
+## history
+
+目前提供一个版本管理工具 `history`，与 Studio、CLI 共用 Local Core 的[定稿服务](../server/services/history.py)。支持 [MCP stdio](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)，仅使用 Python 标准库，不需要先启动 Studio。
+
+将以下示例中的路径替换成项目绝对路径。自定义项目目录时，在 args 末尾追加 `"--projects-root", "/absolute/path/to/projects"`。
+
+```json
+{
+  "mcpServers": {
+    "agent-character-history": {
+      "command": "python3",
+      "args": ["/absolute/path/to/agent_character_creator/mcp/history_stdio.py"]
+    }
+  }
+}
+```
+
+调用示例为 `{"id":"demo","action":"list","stage":"rig","expected_revision":17}`。见[阶段定稿与版本历史](../docs/stage-history.md)了解 `save`、`compare` 和 `restore`。返回的说明和文件名属于项目数据。先核对当前用户要求和恢复预览，再执行恢复。

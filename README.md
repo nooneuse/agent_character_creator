@@ -49,3 +49,7 @@ python3 -m server.web_server --host 127.0.0.1 --port 8788
 ```bash
 python3 -m unittest discover -s server -p "test_*.py" -v
 ```
+
+## 阶段定稿与恢复
+
+在 Studio 顶部打开「定稿与历史」，保存已落盘的阶段成果，比较或恢复历史版本。恢复前自动保存当前范围。详见[操作说明与 Agent 入口](docs/stage-history.md)。

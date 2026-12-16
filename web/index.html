@@ -39,6 +39,7 @@
       </label>
       <button id="newProjectBtn" class="ghost-btn small-btn" title="创建新的角色制作项目">+ 新建角色</button>
       <button id="saveProjectBtn" class="ghost-btn small-btn" title="保存当前项目全部配置（参考图审校、特征档案、分组、比例与 VRM 元信息）">💾 保存项目</button>
+      <button id="histOpen" class="ghost-btn small-btn" title="保存、比较或恢复已写入磁盘的阶段成果">定稿与历史</button>
       <button id="settingsBtn" class="ghost-btn small-btn" title="全局 API 密钥文件与本地工具设置"><span id="settingsDot" class="status-dot"></span>⚙ 设置</button>
       <span id="revisionBadge" class="badge">rev -</span>
     </div>
@@ -935,6 +936,54 @@
       </div>
     </aside>
   </main>
+
+  <div id="histNotice" role="status" hidden></div>
+  <dialog id="historyDialog" aria-labelledby="histTitle">
+    <header class="hist-head">
+      <strong id="histTitle">定稿与历史</strong><span id="histProject"></span>
+      <button id="histClose" class="ghost-btn small-btn">关闭</button>
+    </header>
+    <div id="histMessage" role="status"></div>
+    <fieldset id="histControls">
+      <nav id="histStages" aria-label="制作阶段"></nav>
+      <div class="hist-main">
+        <section>
+          <div class="hist-row"><strong>历史版本</strong><span id="histCount"></span></div>
+          <div id="histList"></div>
+        </section>
+        <section>
+          <div class="hist-row">
+            <strong id="histHeading"></strong>
+            <button id="histBack" class="ghost-btn small-btn" hidden>返回当前工作</button>
+          </div>
+          <p id="histScope"></p>
+          <div id="histSavePanel">
+            <label for="histNote">定稿说明（可选）</label>
+            <textarea rows="3" maxlength="240" id="histNote" placeholder="记录这次保留的效果与验收结果"></textarea>
+            <p>只收录已写入磁盘的阶段文件与配置。若有未保存的调整，请先保存项目或 Blender 文件。不会收录个人备份目录。</p>
+            <button id="histSave" class="primary-btn">保存阶段定稿</button>
+          </div>
+          <div id="histCompare" hidden>
+            <div id="histNoteView"></div>
+            <div id="histDiff"></div>
+            <div id="histProtection" hidden>
+              <p>恢复前会自动保存当前阶段。仅替换上面列出的内容，保留付费任务记录。恢复后页面会刷新，未保存的界面修改会丢失。</p>
+              <button id="histRestore" class="secondary-btn">恢复此版本…</button>
+              <div id="histConfirm" hidden>
+                <strong>确认恢复并刷新项目？</strong>
+                <div class="hist-row">
+                  <button id="histCancel" class="ghost-btn small-btn">取消</button>
+                  <button id="histApply" class="primary-btn small-btn">自动保存后恢复</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <details id="histFiles"><summary id="histSummary"></summary><div id="histNames"></div></details>
+        </section>
+      </div>
+    </fieldset>
+    <footer>相同文件按内容去重 · 本机项目历史 <span id="histSize"></span></footer>
+  </dialog>
 
   <dialog id="sdDialog" aria-labelledby="sdTitle">
     <div class="sk-row">
