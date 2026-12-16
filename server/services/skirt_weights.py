@@ -221,7 +221,7 @@ def analyze(data, extra_node=None, with_geometry=False):
     return dict(report=report, geometry=geometry, candidates=candidates)
 
 
-def inspect_skirt(store: ProjectStore, project_id: str, body: dict, *, with_geometry=False):
+def _inspection_source(store, project_id, body):
     if body.get("expected_revision") is None:
         raise InvalidInput("请提供 expected_revision。")
     project = checked_project(store, project_id, body)
@@ -232,12 +232,68 @@ def inspect_skirt(store: ProjectStore, project_id: str, body: dict, *, with_geom
     path = pdir / source
     if pdir.resolve() not in path.resolve().parents or path.suffix.lower() != ".vrm":
         raise InvalidInput("请使用当前项目内的 VRM 文件。")
+
+    def verify_source(digest):
+        checked_project(store, project_id, body)
+        if (preview_path(pdir, project["assets"]) != source or not path.is_file()
+                or _sha256_file(path) != digest):
+            raise InvalidInput("检查期间 VRM 已变化，请重新检查。")
+
+    return project, pdir, source, verify_source
+
+
+def _save_bundle(pdir, folder, filename, png, report, verify_source):
+    try:
+        data = decode_base64_bytes(png)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise InvalidInput("缺少检查图。") from exc
+    if not data.startswith(b"\x89PNG\r\n\x1a\n") or not data.endswith(bytes.fromhex("0000000049454e44ae426082")):
+        raise InvalidInput("请提供完整的 PNG 检查图。")
+    root = pdir / "work" / folder
+    root.mkdir(parents=True, exist_ok=True)
+    dest = root / uuid4().hex
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        work = Path(tmp)
+        (work / filename).write_bytes(data)
+        (work / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        verify_source(report.get("sha256"))
+        work.rename(dest)
+    return dest.relative_to(pdir).as_posix()
+
+
+def save_dynamics(store: ProjectStore, project_id: str, body: dict):
+    """Archive client-side runtime observations without changing project state."""
+    project, pdir, source, verify_source = _inspection_source(store, project_id, body)
+    report = body.get("report")
+    if (not isinstance(report, dict) or not isinstance(report.get("chains"), list)
+            or not isinstance(report.get("view"), dict) or report.get("fps") != 60
+            or report.get("action") not in ("walk", "wide", "recover", "stop", "drag", "brake", "jump", "turn")):
+        raise InvalidInput("缺少动态验收记录。")
+    frames = report["view"].get("frames")
+    if (not isinstance(frames, list) or len(frames) != 4 or type(report.get("end")) is not int
+            or any(type(f) is not int or not 0 <= f <= report["end"] for f in frames)):
+        raise InvalidInput("请提供有效的关键帧。")
+    report = dict(report, source=source, project=project_id, revision=project["revision"], origin="studio-playback")
+
+    directory = _save_bundle(pdir, "skirt_dynamics", "frames.png", body.get("png"), report, verify_source)
+    instruction = (
+        f"# 裙摆动态验收 · {project_id} · rev {project['revision']}\n"
+        f"在 projects/{project_id}/{directory}/ 查看 frames.png 和 report.json，核对 {source} 的 SHA-256。\n"
+        "对照相同帧的物理关与开，指出具体动作、机位、帧号和裙片。结合裙链与各碰撞体的接触帧，"
+        "复查跟腿、穿模、翻折与回落。负间距是检测点在该次求解时的接触，不等于网格穿模。"
+        "缺少证据时说明还需要哪些机位或连续帧。只分析，不修改角色。"
+    )
+    return dict(directory=directory, agent_instruction=instruction)
+
+
+def inspect_skirt(store: ProjectStore, project_id: str, body: dict, *, with_geometry=False):
+    project, pdir, source, verify_source = _inspection_source(store, project_id, body)
     extra = body.get("node")
     if extra is not None and type(extra) is not int:
         raise InvalidInput("网格节点编号无效。")
     bundle = "png" in body
     try:
-        result = analyze(path.read_bytes(), extra, with_geometry and not bundle)
+        result = analyze((pdir / source).read_bytes(), extra, with_geometry and not bundle)
     except InvalidInput:
         raise
     except (OSError, KeyError, IndexError, AttributeError, ValueError, TypeError, struct.error) as exc:
@@ -247,39 +303,18 @@ def inspect_skirt(store: ProjectStore, project_id: str, body: dict, *, with_geom
     if report["total"]["non_unit"] or report["total"]["unweighted"]:
         report["warnings"].append("存在零权重或权重和偏离 1 的顶点，报告保留原始值。")
 
-    def verify_source():
-        checked_project(store, project_id, body)
-        if (preview_path(pdir, project["assets"]) != source or not path.is_file()
-                or _sha256_file(path) != report["sha256"]):
-            raise InvalidInput("检查期间 VRM 已变化，请重新检查。")
-
     if not bundle:
-        verify_source()
+        verify_source(report.get("sha256"))
         return result
     if body.get("sha256") != report["sha256"] or not report["parts"]:
         raise InvalidInput("VRM 已变化或没有可检查分件，请重新检查。")
-    try:
-        png = decode_base64_bytes(body["png"])
-    except ValueError as exc:
-        raise InvalidInput("缺少检查图。") from exc
-    if not png.startswith(b"\x89PNG\r\n\x1a\n") or not png.endswith(bytes.fromhex("0000000049454e44ae426082")):
-        raise InvalidInput("请提供完整的 PNG 热力图。")
     view = body.get("view")
     modes = {*CATEGORIES, "dominant", *(f"bone:{n}" for n in report["bones"])}
     if (not isinstance(view, dict) or str(view.get("mode")) not in modes
             or view.get("isolated_node") not in [None, *(p["node"] for p in report["parts"])]):
         raise InvalidInput("所选分件或着色模式已变化，请重新检查。")
     report["view"] = view
-    root = pdir / "work" / "skirt_checks"
-    root.mkdir(parents=True, exist_ok=True)
-    dest = root / uuid4().hex
-    with tempfile.TemporaryDirectory(dir=root) as tmp:
-        work = Path(tmp)
-        (work / "weights.png").write_bytes(png)
-        (work / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-        verify_source()
-        work.rename(dest)
-    directory = dest.relative_to(pdir).as_posix()
+    directory = _save_bundle(pdir, "skirt_checks", "weights.png", body["png"], report, verify_source)
     instruction = (
         f"# 裙摆权重检查 · {project_id} · rev {project['revision']}\n"
         f"在 projects/{project_id}/{directory}/ 查看 weights.png 和 report.json，核对 {source} 的 SHA-256 和选区。\n"

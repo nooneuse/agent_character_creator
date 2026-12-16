@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: Apache-2.0
+// Shared with the live walk preview.
+export function walkPose(phase, setRot, hips, hipsRestY, stride = 1) {
+  const s = Math.sin(phase);
+  const c = Math.cos(phase);
+  // Left leg forward (-rx), Right leg backward (+rx)
+  const lThigh = -0.36 * s * stride;
+  const rThigh = 0.36 * s * stride;
+  const lKnee = Math.max(0, c) * 0.58 * stride + 0.06;
+  const rKnee = Math.max(0, -c) * 0.58 * stride + 0.06;
+
+  setRot("leftUpperLeg", lThigh, 0.0, 0.02);
+  setRot("rightUpperLeg", rThigh, 0.0, -0.02);
+  setRot("leftLowerLeg", lKnee, 0.0, 0.0);
+  setRot("rightLowerLeg", rKnee, 0.0, 0.0);
+  setRot("leftFoot", -lThigh * 0.35 - lKnee * 0.25, 0.0, 0.0);
+  setRot("rightFoot", -rThigh * 0.35 - rKnee * 0.25, 0.0, 0.0);
+
+  // Keep bare UpperArm gentle (ry=+-0.22) and carry sleeve back-sweep roll on LowerArm
+  setRot("leftUpperArm", 0.08 + 0.24 * s, -0.22, -0.94);
+  setRot("rightUpperArm", 0.08 - 0.24 * s, 0.22, 0.94);
+  setRot("leftLowerArm", 0.72, -0.20 - Math.max(0, -s) * 0.20, -0.04);
+  setRot("rightLowerArm", 0.72, 0.20 + Math.max(0, s) * 0.20, 0.04);
+
+  // Hips bob + counter torso twist
+  if (hips) {
+    hips.position.y = hipsRestY + Math.abs(c) * 0.024 - 0.012;
+  }
+  setRot("hips", 0.02, 0.07 * s, 0.03 * s);
+  setRot("spine", 0.03, -0.06 * s, -0.02 * s);
+  setRot("chest", 0.02, -0.04 * s, 0.0);
+  setRot("head", -0.02, 0.03 * s, 0.0);
+}
+
+// Frame zero follows a neutral warm-up. All positions are in metres.
+export const FPS = 60;
+export const WARMUP = 30;
+export const scenarios = {
+  walk: ["自然行走 · 两周期", 184, { 98: "抬脚", 119: "左迈", 141: "收脚", 163: "右迈" }],
+  wide: ["大步行走 · 两周期", 184, { 98: "抬脚", 119: "左迈", 141: "收脚", 163: "右迈" }],
+  recover: ["抬腿与收脚", 120, { 36: "抬腿", 47: "收脚中", 54: "收回", 90: "回落" }],
+  stop: ["行走后停步", 168, { 77: "迈步", 98: "收脚", 110: "站定", 150: "回落" }],
+  drag: ["静止左右横拖", 180, { 36: "左端", 72: "过中线", 108: "右端", 162: "回落" }],
+  brake: ["快速横移与急停", 96, { 15: "横移", 24: "急停", 31: "停后", 84: "回落" }],
+  jump: ["轻跳与落地", 120, { 18: "屈膝", 39: "腾空", 54: "落地", 102: "回落" }],
+  turn: ["左右转身", 168, { 36: "左转", 72: "转回", 108: "右转", 156: "回落" }],
+};
+
+function ease(t) {
+  t = Math.max(0, Math.min(1, t));
+  return t * t * (3 - 2 * t);
+}
+
+export function poseAt(action, f, root, hips, restY, rotate) {
+  if (["walk", "wide", "stop"].includes(action)) {
+    const amount = ease(f / 12) * (action === "stop" ? ease((110 - f) / 12) : 1);
+    const phase = Math.max(0, f - 12) * Math.PI / 43;
+    walkPose(phase, (name, x, y, z) => rotate(name, x * amount, y * amount, z * amount),
+      hips, restY, action === "wide" ? 1.55 : 1);
+    hips.position.y = restY + (hips.position.y - restY) * amount;
+  } else if (action === "recover") {
+    const lift = ease(f / 30) * ease((54 - f) / 18);
+    rotate("leftUpperLeg", -0.87 * lift, 0, 0);
+    rotate("leftLowerLeg", 1.35 * lift, 0, 0);
+    rotate("leftFoot", -0.24 * lift, 0, 0);
+  } else if (action === "jump") {
+    const t = (f - 24) / 30;
+    const bend = ease(f / 18) * ease((24 - f) / 6) + ease((f - 54) / 6) * ease((78 - f) / 18);
+    hips.position.y = restY - 0.06 * bend + Math.max(0, 0.72 * t * (1 - t));
+    for (const side of ["left", "right"]) {
+      rotate(side + "UpperLeg", -0.4 * bend, 0, 0);
+      rotate(side + "LowerLeg", 0.8 * bend, 0, 0);
+      rotate(side + "Foot", -0.4 * bend, 0, 0);
+    }
+  } else if (action === "brake") {
+    root.position.x = 0.78 * Math.min(1, f / 24) ** 2;
+  } else {
+    const sweep = ease(f / 36) - 2 * ease((f - 36) / 72) + ease((f - 108) / 36);
+    if (action === "turn") root.rotation.y = sweep * Math.PI / 3;
+    else root.position.x = sweep * 0.46;
+  }
+}
+
+export function sheetFrames(action, frame, adjacent) {
+  const [, end, keys] = scenarios[action];
+  if (!adjacent) return Object.keys(keys).map(Number);
+  const start = Math.min(end - 3, Math.max(0, frame - 1));
+  return [start, start + 1, start + 2, start + 3];
+}
+
+// Observe only the private playback instance. Keep solver order, arguments and
+// corrections intact. A joint may visit several colliders in a single step.
+export function observeContacts(joints, sample, run) {
+  let current;
+  const originals = [];
+  function intercept(obj, key, wrap) {
+    const original = obj[key];
+    const own = Object.hasOwn(obj, key);
+    if (typeof original !== "function") throw Error("当前 VRM 运行时无法记录碰撞。");
+    originals.push(() => { if (own) obj[key] = original; else delete obj[key]; });
+    obj[key] = wrap(original);
+  }
+  try {
+    const shapes = new Map();
+    for (const joint of joints) {
+      intercept(joint, "update", original => function (...args) {
+        current = joint;
+        try { return original.apply(this, args); }
+        finally { current = null; }
+      });
+      for (const group of joint.colliderGroups) {
+        for (const collider of group.colliders) shapes.set(collider.shape, collider);
+      }
+    }
+    for (const [shape, collider] of shapes) {
+      intercept(shape, "calculateCollision", original => function (...args) {
+        const distance = original.apply(this, args);
+        if (current) {
+          if (!Number.isFinite(distance)) throw Error("碰撞间距无效。");
+          sample(current, collider, distance);
+        }
+        return distance;
+      });
+    }
+    run();
+  } finally {
+    originals.reverse().forEach(restore => restore());
+  }
+}
+
+export function contactStats() {
+  return { minMm: null, closestFrame: null, closestJoint: null, closestCollider: null, hitFrames: [] };
+}
+
+export function record(stats, frame, joint, collider, metres) {
+  const mm = metres * 1000;
+  if (stats.minMm === null || mm < stats.minMm) {
+    Object.assign(stats, { minMm: mm, closestFrame: frame, closestJoint: joint, closestCollider: collider });
+  }
+  if (mm < 0 && stats.hitFrames.at(-1) !== frame) stats.hitFrames.push(frame);
+}

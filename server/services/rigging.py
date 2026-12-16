@@ -119,7 +119,9 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
         f"   `BLENDER --background --python-exit-code 1 --python blender/springs_and_vrm.py -- --blend projects/{project_id}/work/character_rigged.blend --out-blend projects/{project_id}/work/character_vrm_ready.blend --out-vrm projects/{project_id}/exports/avatar_preview.vrm --out-springs-json projects/{project_id}/work/springs.json --out-vrm-check-json projects/{project_id}/work/vrm_preview_check.json --out-qa-image projects/{project_id}/work/springbone_chains_4view.png --vrm-name \"{proj.get('name') or project_id} (Preview)\"`\n"
         f"   检查 `springbone_chains_4view.png` 后登记 `work_character_vrm_ready` 与 `export_avatar_preview`。\n"
         f"   有裙摆时运行 `python3 -m server.cli inspect-skirt --id {project_id} --expected-revision <最新版本>`，"
-        "核对实际读取的 VRM、外裙与饰品的权重和峰值位置，再看收脚与静止左右横拖。\n"
+        "核对实际读取的 VRM、外裙与饰品的权重和峰值位置。用第五页「裙摆动态验收」"
+        "对照行走、收脚、静止左右横拖和急停的物理开关，记录机位、帧号与涉及的裙链。"
+        "结合接触记录检查实际网格的穿模、翻折和回落。\n"
         "5. 完成后请用户在第 5 页点击 **「↻ 刷新预览」** 检查行走/T-Pose/甩动物理与手部握拳效果。"
     )
     return {

@@ -936,6 +936,58 @@
     </aside>
   </main>
 
+  <dialog id="sdDialog" aria-labelledby="sdTitle">
+    <div class="sk-row">
+      <strong id="sdTitle">裙摆动态验收</strong><span id="sdSource"></span>
+      <form method="dialog"><button class="ghost-btn small-btn">关闭</button></form>
+    </div>
+    <div id="sdStatus" role="status"></div>
+    <div id="sdBody" hidden>
+      <div class="sk-row">
+        <label>动作 <select id="sdAction"></select></label>
+        <label>机位 <select id="sdAngle">
+          <option value="135">左后方</option><option value="-135">右后方</option>
+          <option value="90">左侧</option><option value="-90">右侧</option>
+          <option value="180">背面</option><option value="0">正面</option>
+        </select></label>
+        <label><input type="checkbox" id="sdOverlay"> 叠加检测点与碰撞体</label>
+        <select id="sdSheet" aria-label="导出范围"><option>动作关键帧</option><option>当前附近连续 4 帧</option></select>
+        <button class="ghost-btn small-btn" id="sdPng">导出对照图</button>
+        <button class="primary-btn small-btn" id="sdBundle">生成 Agent 任务包</button>
+      </div>
+      <div class="sd-main">
+        <section>
+          <canvas id="sdCanvas" aria-label="同帧对照，左侧物理关，右侧物理开"></canvas>
+          <div class="sk-row">
+            <button id="sdPlay" class="secondary-btn small-btn">循环播放</button>
+            <select id="sdSpeed" aria-label="回放速度"><option value="0.25">¼ 倍</option><option value="0.5" selected>½ 倍</option><option value="1">原速</option></select>
+            <button class="ghost-btn small-btn" id="sdPrev">上一帧</button>
+            <button class="ghost-btn small-btn" id="sdNext">下一帧</button>
+            <output id="sdTime"></output>
+          </div>
+          <input type="range" id="sdRange" min="0" step="1" aria-label="回放帧号">
+          <div id="sdKeys" class="sk-row"></div>
+          <p>固定 60 帧/秒 · 镜头跟随横移 · 对照全部 SpringBone 开关。先看裙片与腿的相对运动，再叠加检测点复查。</p>
+          <div id="sdResult" hidden>
+            <textarea id="sdText" readonly rows="4" aria-label="Agent 任务包"></textarea>
+            <button id="sdCopy" class="secondary-btn small-btn">复制任务包</button>
+          </div>
+        </section>
+        <section>
+          <div class="sk-row"><strong>整段接触记录</strong><select id="sdChain" aria-label="筛选裙链"></select></div>
+          <div class="sk-list">
+            <table><thead><tr><th>裙链</th><th>接触帧数</th><th>最小间距</th><th>定位</th></tr></thead>
+              <tbody id="sdRows"></tbody></table>
+          </div>
+          <p id="sdDetail"></p>
+          <p id="sdLive"></p>
+          <p><b>负值</b>表示该次求解检测到接触。点击帧号查看最小间距处。接触帧按链去重，未接触也可能符合设计。</p>
+          <p><b class="sd-dot">● 检测点</b>　<b class="sd-hit">● 本帧接触</b>　<b class="sd-col">■ 引用碰撞体</b><br>叠加显示求解后的位置，可透视遮挡。是否穿模、翻折或回落仍需看实际网格。</p>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="skirtDialog" aria-labelledby="skTitle">
     <div class="sk-row">
       <strong id="skTitle">裙摆权重检查</strong>
@@ -1005,6 +1057,7 @@
           <button class="vrm-cam-btn" data-focus="right_hand">右手特写</button>
         </div>
         <button id="skInspect" class="secondary-btn small-btn" disabled>裙摆权重检查</button>
+        <button id="sdOpen" class="secondary-btn small-btn" disabled>裙摆动态验收</button>
         <div id="vrmFaceCamGroup" class="btn-group hidden" role="group" aria-label="面部检视相机">
           <button class="vrm-cam-btn active" data-focus="head">正面特写</button>
           <button class="vrm-cam-btn" data-focus="head_up">微仰角检视</button>
