@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import runpy
+import shlex
 import sys
 import tempfile
 import threading
@@ -356,6 +357,59 @@ class ProviderJobTests(unittest.TestCase):
             else:
                 code = 0
         return code, json.loads(output.getvalue()) if output.getvalue() else None
+
+    def test_candidate_cli_preview_replays_parameters_without_submitting(self):
+        self.prepare_stage_inputs()
+        preview = candidates.generate_candidate(self.jobs, "demo", dict(
+            provider="tripo_cn", role="head", model_seed=12, expected_revision=3))
+        args = shlex.split(preview["cli_command"])
+        self.assertNotIn("--confirmed", args)
+        code, report = self.cli(*args[3:])
+        self.assertEqual(code, 0)
+        self.assertFalse(report["confirmed"])
+        self.assertEqual(report["params"], preview["params"])
+        self.assertEqual(report["input_revision"], 3)
+        self.assertEqual(self.project()["jobs"], {})
+        self.tripo.assert_not_called()
+
+    def test_manual_handoff_commands_register_only_requested_slots_and_reject_replay(self):
+        self.prepare_stage_inputs()
+        request = dict(provider="tripo_web_global", role="head", expected_revision=3, confirmed=True)
+        image = references.generate_image(self.jobs, "demo", dict(
+            request, provider="manual_web", mode="image_to_image", target_slot="head_left",
+            source_slots=["head_front"], prompt="Keep the badge"), self.lock)
+        web = candidates.generate_candidate(self.jobs, "demo", request)
+        segment = parts.segment_parts(self.jobs, "demo", request)
+        self.assertEqual(self.project()["revision"], 3)
+        self.assertEqual(self.project()["jobs"], {})
+        self.tripo.assert_not_called()
+        self.tokenhub.assert_not_called()
+
+        def command(bundle, file):
+            lines = [s for s in bundle["agent_instruction"].splitlines()
+                     if s.startswith("python3 -m server.cli asset-register ")]
+            self.assertEqual(len(lines), 1)
+            args = shlex.split(lines[0])[3:]
+            args[args.index("--file") + 1] = str(self.file("work/" + file))
+            return args
+
+        # Execute the commands as issued, including revision and destination.
+        code, result = self.cli(*command(image, "new left.png"))
+        self.assertEqual((code, result["slot"], result["revision"]), (0, "head_left", 4))
+        for old in (web, segment):
+            with self.assertRaises(RevisionConflictError):
+                self.cli(*command(old, "stale.glb"))
+        self.assertEqual(self.project()["revision"], 4)
+        request["expected_revision"] = 4
+        web = candidates.generate_candidate(self.jobs, "demo", request)
+        _, result = self.cli(*command(web, "new head.glb"))
+        self.assertEqual((result["slot"], result["revision"]), ("candidate_head_02", 5))
+        self.assertEqual(self.project()["selected"]["head"], "candidate_head_01")
+        segment = parts.segment_parts(self.jobs, "demo", dict(request, expected_revision=5))
+        self.assertEqual(segment["selected_slot"], "candidate_head_01")
+        _, result = self.cli(*command(segment, "segments.glb"))
+        self.assertEqual((result["slot"], result["revision"]), ("parts_head_segmented", 6))
+        self.assertEqual(self.project()["jobs"], {})
 
     def test_cli_submit_defaults_and_caller_model_then_sync_without_download(self):
         args = ("job-submit", "--id", "demo", "--stage", "candidates", "--provider", "tripo_global",

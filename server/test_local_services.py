@@ -3,6 +3,7 @@
 
 import base64
 import json
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -351,12 +352,14 @@ class TestLocalServices(unittest.TestCase):
         for role in ("head", "body"):
             (self.pdir / f"parts/parts_{role}_segmented.glb").touch()
         bundle = parts.parts_group_bundle(self.store, "demo", {}, self.executable)["agent_instruction"]
-        self.assertEqual([line for line in bundle.splitlines() if " -- inspect-parts " in line], [
-            f"studio blender --background --factory-startup --python-exit-code 1 --python blender/render_preview.py -- inspect-parts "
-            f"--model projects/demo/parts/parts_{role}_segmented.glb --color-output projects/demo/work/qa_parts/parts_{role}_colorid_4view.png "
-            f"--textured-output projects/demo/work/qa_parts/parts_{role}_textured_4view.png --inventory-json projects/demo/work/qa_parts/parts_{role}_inventory.json"
-            for role in ("head", "body")
-        ])
+        commands = [shlex.split(line) for line in bundle.splitlines() if " -- inspect-parts " in line]
+        self.assertEqual(len(commands), 2)
+        for args, role in zip(commands, ("head", "body")):
+            self.assertEqual(args[0], self.executable)
+            self.assertEqual(args[args.index("--model") + 1], f"projects/demo/parts/parts_{role}_segmented.glb")
+            for flag, suffix in (("--color-output", "colorid_4view.png"), ("--textured-output", "textured_4view.png"),
+                                 ("--inventory-json", "inventory.json")):
+                self.assertEqual(args[args.index(flag) + 1], f"projects/demo/work/qa_parts/parts_{role}_{suffix}")
         group = self.pdir / "parts/group_hair.glb"
         group.touch()
         run = self.mock_blender()

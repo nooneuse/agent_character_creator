@@ -6,7 +6,7 @@ const SLOT_LABELS = {
   head_left: "头部左视图",
   head_back: "头部背视图",
   head_right: "头部右视图",
-  body_front: "身体正视图 (T-Pose)",
+  body_front: "身体正视图",
   body_left: "身体左视图",
   body_back: "身体背视图",
   body_right: "身体右视图",
@@ -68,23 +68,23 @@ const SINGLE_IMAGE_PROVIDERS = { gemini: "Gemini", openai: "OpenAI GPT Image" };
 
 const DEFAULT_SLOT_PROMPTS = {
   concept_three_view:
-    "Full-body anime character turnaround sheet showing front view (left), 90-degree side profile (center), and back view (right) on a pure solid #FFFFFF white background. Symmetrical standing pose, crisp cel-shading, consistent outfit and accessories across all three angles.",
+    "Full-body character turnaround with front, side and back views on pure #FFFFFF white. Match the intended style, scale and pose. Keep asymmetric details on the character's correct side.",
   head_front:
-    "Front orthographic view of ONLY the character's head and hair from the front figure of the reference sheet. Keep exact eye colors, hair gradients, and hair accessories. Neutral closed-mouth expression, strictly NO neck, NO shoulders, NO clothes, centered on pure solid #FFFFFF white background, crisp anime cel-shading.",
+    "Orthographic front view of the head and hair only. Preserve the reference style, silhouette, eye colors and accessories. Neutral closed mouth, no neck, shoulders or clothing. Pure #FFFFFF white background.",
   head_left:
-    "Strictly 90-degree orthographic LEFT-side profile of ONLY the character's head and hair facing LEFT (character's own left side faces camera), referencing ONLY the concept sheet's profile silhouette. Long back hair falls strictly behind the ear and back of the head with clean empty #FFFFFF white space below and forward of the chin/jawline. NO neck, NO clothes, pure solid #FFFFFF background.",
+    "90-degree orthographic LEFT profile of the head and hair only, facing LEFT (character's own left side toward camera). Match the designed jawline, hair silhouette and visible accessories. No neck, shoulders or clothing. Pure #FFFFFF white background.",
   head_back:
-    "Strictly 180-degree orthographic BACK view of ONLY the character's head and hair from the back figure of the reference sheet, keeping hair gradients and back hair ornaments consistent. Strictly NO neck, NO shoulders, NO clothes, pure solid #FFFFFF background.",
+    "Orthographic back view of the head and hair only. Preserve the silhouette, colors and rear details. No neck, shoulders or clothing. Pure #FFFFFF white background.",
   head_right:
-    "Strictly 90-degree orthographic RIGHT-side profile of ONLY the character's head and hair facing RIGHT (character's own right side faces camera), referencing ONLY the concept sheet's profile silhouette. Long back hair falls strictly behind the ear and back of the head with clean empty #FFFFFF white space below and forward of the chin/jawline. NO neck, NO clothes, pure solid #FFFFFF background.",
+    "90-degree orthographic RIGHT profile of the head and hair only, facing RIGHT (character's own right side toward camera). Match the designed jawline, hair silhouette and visible accessories. No neck, shoulders or clothing. Pure #FFFFFF white background.",
   body_front:
-    "Front orthographic view of ONLY the character's headless full body in a relaxed symmetrical 45-degree A-pose from the front figure of the reference sheet. Completely headless with a slender neck ending in a clean flat horizontal cut at the top, ZERO hair anywhere on neck, shoulders, or clothing. Exact outfit, shoes, and accessories on pure solid #FFFFFF white background.",
+    "Orthographic front view of the complete headless body. Match the agreed modeling pose, proportions, outfit and accessories. Clean flat neck cut, no hair, clear limb separation. Pure #FFFFFF white background.",
   body_left:
-    "Strictly 90-degree orthographic LEFT-side full body view facing LEFT (character's own left side faces camera), matching the outfit and proportions of the reference sheet. Completely headless with a clean flat horizontal neck cut, ZERO hair, near arm hanging naturally straight down along torso/hip centerline (not raised forward). Pure solid #FFFFFF background.",
+    "90-degree orthographic LEFT profile of the complete headless body, facing LEFT (character's own left side toward camera). Project the same arm pose as the front and back. Match proportions, outfit and visible accessories. Clean flat neck cut, no hair. Pure #FFFFFF white background.",
   body_back:
-    "Strictly 180-degree orthographic BACK full body view from the back figure of the reference sheet. Completely headless with a clean flat horizontal neck cut, ZERO hair anywhere on neck, shoulders, or upper back. Clear separation between sleeves, torso, skirt, and shoes on pure solid #FFFFFF background.",
+    "Orthographic back view of the complete headless body. Match the front pose and proportions. Preserve rear details, attachment points and limb separation. Clean flat neck cut, no hair. Pure #FFFFFF white background.",
   body_right:
-    "Strictly 90-degree orthographic RIGHT-side full body view facing RIGHT (character's own right side faces camera), matching the outfit and proportions of the reference sheet. Completely headless with a clean flat horizontal neck cut, ZERO hair, near arm hanging naturally straight down along torso/hip centerline (not raised forward). Pure solid #FFFFFF background.",
+    "90-degree orthographic RIGHT profile of the complete headless body, facing RIGHT (character's own right side toward camera). Project the same arm pose as the front and back. Match proportions, outfit and visible accessories. Clean flat neck cut, no hair. Pure #FFFFFF white background.",
 };
 
 function readFileAsBase64(file) {

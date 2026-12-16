@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
 import struct
 import tempfile
@@ -110,9 +111,7 @@ def parts_group_bundle(
     pdir = store.project_dir(project_id)
     head_glb = pdir / "parts" / "parts_head_segmented.glb"
     body_glb = pdir / "parts" / "parts_body_segmented.glb"
-    head_exists = head_glb.is_file()
-    body_exists = body_glb.is_file()
-    if not head_exists and not body_exists:
+    if not head_glb.is_file() and not body_glb.is_file():
         raise InvalidInput("请先在「① 分件获取与导入」生成或上传至少一个分件 GLB")
 
     head_count = count_glb_mesh_nodes(head_glb)
@@ -121,27 +120,24 @@ def parts_group_bundle(
 
     file_lines = []
     inspect_cmds = []
-    if head_exists:
-        file_lines.append(f"- 头部拆件 GLB: `projects/{project_id}/parts/parts_head_segmented.glb` ({head_count} 个 mesh 零件，Key 前缀 `head__`)")
-        inspect_cmds.append(
-            f"{blender_bin} --background --factory-startup --python-exit-code 1 --python blender/render_preview.py -- inspect-parts "
-            f"--model projects/{project_id}/parts/parts_head_segmented.glb "
-            f"--color-output projects/{project_id}/work/qa_parts/parts_head_colorid_4view.png "
-            f"--textured-output projects/{project_id}/work/qa_parts/parts_head_textured_4view.png "
-            f"--inventory-json projects/{project_id}/work/qa_parts/parts_head_inventory.json"
-        )
-    if body_exists:
-        file_lines.append(f"- 身体拆件 GLB: `projects/{project_id}/parts/parts_body_segmented.glb` ({body_count} 个 mesh 零件，Key 前缀 `body__`)")
-        inspect_cmds.append(
-            f"{blender_bin} --background --factory-startup --python-exit-code 1 --python blender/render_preview.py -- inspect-parts "
-            f"--model projects/{project_id}/parts/parts_body_segmented.glb "
-            f"--color-output projects/{project_id}/work/qa_parts/parts_body_colorid_4view.png "
-            f"--textured-output projects/{project_id}/work/qa_parts/parts_body_textured_4view.png "
-            f"--inventory-json projects/{project_id}/work/qa_parts/parts_body_inventory.json"
-        )
+    for role, label, model, count in (
+        ("head", "头部", head_glb, head_count), ("body", "身体", body_glb, body_count)
+    ):
+        if not model.is_file():
+            continue
+        path = f"projects/{project_id}/parts/{model.name}"
+        qa = f"projects/{project_id}/work/qa_parts/parts_{role}"
+        file_lines.append(f"- {label}拆件 GLB `{path}` ({count} 个 mesh，前缀 `{role}__`)")
+        inspect_cmds.append(shlex.join([
+            blender_bin, "--background", "--factory-startup", "--python-exit-code", "1",
+            "--python", "blender/render_preview.py", "--", "inspect-parts", "--model", path,
+            "--color-output", f"{qa}_colorid_4view.png", "--textured-output", f"{qa}_textured_4view.png",
+            "--inventory-json", f"{qa}_inventory.json",
+        ]))
     if concept_rel:
         file_lines.append(f"- 设定三视图参考: `projects/{project_id}/{concept_rel}`")
 
+    draft = shlex.quote(f"projects/{project_id}/work/groups_draft.json")
     notes_block = f"\n## 用户补充要求\n{notes}\n" if notes else ""
     profile = load_character_profile(pdir)
     prof_block = format_profile_for_prompt(
@@ -157,45 +153,20 @@ def parts_group_bundle(
         + "\n".join(file_lines)
         + notes_block
         + (f"\n{prof_block}" if prof_block else "")
-        + "\n## 1. 生成分件彩色 ID / 原贴图对照四视图与零件清单（包含每个零件的空间包围盒）\n"
+        + "\n## 核对零件\n"
         + "\n".join(inspect_cmds)
-        + "\n\n> 请先用 `read_file` 目视检查上述生成的 `*_colorid_4view.png`、`*_textured_4view.png` 以及参考三视图，结合 `*_inventory.json` 的空间坐标逐个归类所有 `head__*` 和 `body__*` 零件。\n\n"
-        "## 2. 三维度分组规范（严禁合并不同坐标系的头/身零件）\n"
-        "- **维度一 · 纹理组 (`texture_groups`，5 组，管第 4 步 Smart UV 与 4K 重贴图，绝不拆分增加积分)**：\n"
-        "  - `head`: 面部皮肤、眼睛、眉睫、鼻嘴及内耳轮廓等头部主体\n"
-        "  - `hair`: 全部发丝/发片、刘海、马尾/双丸子等发型结构，以及附着在头部的发饰/兽耳（**提示**：头部与身体分处各自 1m 局部坐标系，严禁把 `head__*` 与 `body__*` 混进同一个纹理组；头部小发饰应留在 `hair` 或单拆 `accessories_head`）\n"
-        "  - `upper_body`: 脖颈、上装（内搭/外套/领饰/胸饰等）、衣袖、手臂与手掌\n"
-        "  - `lower_body`: 下装（裙身/裤装/打底安全裤/腰链腿环等）、腿部、袜子与鞋靴（下装与腿鞋必须在同一个 `lower_body` 纹理组，避免贴图割裂）\n"
-        "  - `accessories`: 身体侧独立大件配饰（如尾巴、大型背饰/腰饰、独立飘带挂件等）\n"
-        "- **维度二 · 材质组 (`material_groups`，9 组，共享上述 4K 贴图，仅决定第 4/7 页 MToon × PBR 混搭归属，0 额外积分)**：\n"
-        "  - `head`: 面部皮肤与眼嘴（`head` 纹理组默认继承）\n"
-        "  - `hair`: 头发与发饰（或可将头饰拆进 `upper_accessories`）\n"
-        "  - `upper_clothes`: 上半身衣着（毛衣/衬衫/外套/袖口等）\n"
-        "  - `upper_accessories`: 上半身饰品（领结/胸针/拉链扣/金属配饰等）\n"
-        "  - `upper_skin`: 上半身裸露皮肤（脖颈/锁骨/裸臂/手掌等，强烈建议单独设为卡通皮肤 MToon）\n"
-        "  - `lower_clothes`: 下半身衣着（裙子/裤装/打底裤/袜子/鞋靴）\n"
-        "  - `lower_accessories`: 下半身饰品（腰链/腿环/鞋扣等）\n"
-        "  - `lower_skin`: 下半身裸露皮肤（大腿/小腿膝盖等，强烈建议单独设为卡通皮肤 MToon）\n"
-        "  - `accessories`: 独立大件配饰（尾巴/大型背饰/飘带）\n"
-        "- **维度三 · 物理组 (`physics_groups`，5 组，管第 5 步 SpringBone 飘动)**：\n"
-        "  - `fixed`: 固定骨骼权重部位（脸部、头顶主体、打底安全裤、腿脚鞋袜、躯干与贴身衣物等；注意内衬打底裤建议设为 `fixed` 避免穿透）\n"
-        "  - `swing_hair`: 垂坠发束、长鬓角与需要物理晃动的发尾\n"
-        "  - `swing_skirt`: 下装外层裙摆、垂片或摆动衣摆\n"
-        "  - `swing_tail`: 尾饰部件（如有）\n"
-        "  - `swing_ribbons`: 飘带、垂坠饰带或独立悬挂配饰（如有）\n\n"
-        "## 3. 上身绑骨标注（可选 `rig_groups`）\n"
-        "结合四视图和清单，按角色自身左右标注能确认的 upper_body 零件。可用 left_hand、right_hand"
-        "（含独立指尖）、left_sleeve、right_sleeve（含袖口）、torso、waist_chain。每件至多一个用途。"
-        "不要把含躯干的整件上衣指定为袖子。遇到远离主体的碎片请先检查，无法确认时留空走自动分类。\n"
-        '示例 `"rig_groups": {"left_hand": {"parts": ["body__实际零件名"]}}`。省略此字段会继承原标注，重新分件后请核对并完整替换，传空对象可清除旧标注。\n\n'
-        "## 4. 悬浮饰品无损贴合检查（可选 `part_nudges`）\n"
-        "- 若在渲染图中观察到少数独立饰品（如发卡、挂饰、背饰）明显悬空，可在分组草稿中增加 `\"part_nudges\": {\"head__tripo_part_X\": [dx, dy, dz]}`（单位：glTF 米，`+X` 右 / `+Y` 上 / `+Z` 前）；无需位移时省略即可。\n\n"
-        "## 5. 保存分组并登记同步\n"
-        f"1. 将三维度分组、可选 `rig_groups` 及 `part_nudges` 写入临时文件 `projects/{project_id}/work/groups_draft.json`。"
-        "纹理、材质、物理分组须覆盖所有 mesh，使用带 head__ 或 body__ 前缀的零件名。\n"
-        f"2. 执行持久化同步命令：\n"
-        f"   python3 -m server.cli groups-set --id {project_id} --file projects/{project_id}/work/groups_draft.json --expected-revision {proj['revision']}\n"
-        f"3. 完成后提示用户在 Web 工作室第 3 页点击右上角 **「↻ 刷新分组」**，即可切换纹理/材质/物理三维着色视图核对并点击 **「导出 5 组纹理 GLB」**。"
+        + "\n\n对照彩色 ID、原贴图四视图和清单，给 parts[].name 加对应来源前缀。"
+        "结合设计判断接缝、附着与运动边界，不能确定的归属请标出。\n\n"
+        "## 分组与交接\n"
+        "按 `.agents/skills/mesh-segmentation-and-grouping/references/group-draft.md` 准备完整草稿。"
+        "每件在 texture_groups、material_groups、physics_groups 中各归一组。头身坐标独立，纹理组禁止混合头身。\n"
+        "可选 rig_groups 仅标注能确认的 upper_body 零件，按角色自身左右，每件至多一个用途"
+        "（left_hand、right_hand、left_sleeve、right_sleeve、torso、waist_chain）。"
+        "重新拆件后核对旧标注与 part_nudges，省略可能保留旧值，传对象整体替换，{} 清空。\n"
+        "核对项目版本后保存，冲突时停止并同步。此命令只保存分组。\n"
+        f"python3 -m server.cli groups-set --id {shlex.quote(project_id)} --file {draft} "
+        f"--expected-revision {proj['revision']}\n"
+        "在第 3 页刷新分组，核对三种着色和未分配项。如要求导出，再检查覆盖范围并导出实际纹理组，核对文件、面数与警告。"
     )
     return {
         "agent_workflow": True,
@@ -369,15 +340,16 @@ def segment_parts(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> 
         instruction = (
             f"# Agent 浏览器 / Tripo 网页端智能拆件任务包 ({project_id} · {role_zh})\n"
             f"- 目标网址: {site_url}（{provider}）\n"
+            "按 `.agents/skills/mesh-segmentation-and-grouping/SKILL.md` 核对输入与结果。\n"
             f"- 定稿候选: `{selected_slot}` （rev {proj['revision']}）{tid_line}{copy_line}\n"
             f"- 上传文件 {src_desc}，SHA-256 `{source['input_sha256']}`。{source['reason']}。\n"
             f"- 拆件建议参数: model=`{model}`, granularity=`{granularity}`, split_by_connectivity=`{split_by_connectivity}`, 导出格式 `.glb`\n"
             f"{prof_block}\n"
-            f"## 操作步骤（可手动或由 Browser Use 执行）\n"
-            f"1. 核对上述文件指纹与项目版本，变化时重新预检。经用户确认后，在 {site_url} 上传此文件。\n"
-            f"2. 执行「智能拆件 / Segment Mesh」（建议粒度 `{granularity}`，保持离散连通部件拆分）。\n"
-            f"3. 将拆件结果导出为 `.glb` 文件，直接拖入本页「上传已拆件 GLB」区域（自动保存为 `parts/{target_slot}.glb`），或运行命令登记：\n"
-            f"   python3 -m server.cli asset-register --id {project_id} --slot {target_slot} --file <导出GLB路径> --expected-revision <最新版本>"
+            "核对版本、指纹和已有任务。输入变化时重新预检。向用户展示站点、文件、拆件参数、任务数和页面计费，"
+            "获准后才上传并执行智能拆件。记录任务号，中断先同步，避免重复扣费。\n"
+            "回读拆件 GLB 核对轮廓和运动边界。通过第 3 页导入或使用以下命令，版本冲突时停止并同步。\n"
+            f'python3 -m server.cli asset-register --id {shlex.quote(project_id)} --slot {target_slot} '
+            f'--file "<导出GLB路径>" --expected-revision {proj["revision"]}'
         )
         return {
             "dry_run": False,

@@ -968,7 +968,7 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
       });
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
-      dryRunOutput.textContent = `# 预检通过（未发起计费请求）\n# 目标槽位: ${out.target_slot} | 凭据就绪: ${out.provider_configured ? "YES" : "NO"}\n# 输入视图: ${(out.source_slots || []).join(", ")}\n${out.cli_command}\n\n${JSON.stringify(out.params, null, 2)}`;
+      dryRunOutput.textContent = `# 预检通过（未发起计费请求）\n# 目标槽位: ${out.target_slot} | 凭据就绪: ${out.provider_configured ? "YES" : "NO"}\n# 输入视图: ${(out.source_slots || []).join(", ")}\n# ${out.provider} · ${out.model} · rev ${out.revision} · ${out.estimated_tasks} 个任务\n\n${JSON.stringify(out.params, null, 2)}`;
     } catch (err) {
       dryRunOutput.textContent = `参数预检出错：${err.message || err}`;
     } finally {
