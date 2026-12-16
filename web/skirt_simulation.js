@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
+import { createTracker, attachmentCenter, drawAnchors, renderSelection } from "./attachment_tracking.js";
 import { FPS, WARMUP, scenarios, poseAt, observeContacts, contactStats, record } from "./skirt_motion.js";
 
 export async function loadSimulation(url, lighting, signal) {
@@ -127,16 +128,34 @@ export async function loadSimulation(url, lighting, signal) {
       } };
     }
 
-    function draw(ctx, take, frame, physics, x, y, size, view, renderer) {
+    const tracker = createTracker(gltf, restore);
+
+    function frameCamera(take, frame, physics, view) {
       restore(take.frames[physics][frame]);
-      const span = Math.max(0.5, height) * (take.report.action === "jump" ? 1.67 : 1.44);
+      const setup = view.tracking;
+      const center = setup?.zoom > 1 && attachmentCenter(setup);
+      const span = Math.max(0.5, height) * (center ? 2.25 / setup.zoom :
+        setup ? 2.25 : take.report.action === "jump" ? 1.67 : 1.44);
       const camera = new THREE.OrthographicCamera(-span/2, span/2, span/2, -span/2, 0.01, 12);
       const angle = view.angle * Math.PI / 180;
       const target = origin.clone().applyMatrix4(root.matrixWorld);
-      target.y = span * 0.45;
+      if (center) target.copy(center);
+      else target.y = span * 0.45;
       camera.position.set(4 * Math.sin(angle), 0, 4 * Math.cos(angle)).add(target);
       camera.lookAt(target);
-      renderer.render(stage, camera);
+      camera.updateMatrixWorld();
+      return { camera, span };
+    }
+
+    function pick(take, frame, physics, view, pointer) {
+      const { camera } = frameCamera(take, frame, physics, view);
+      const selected = view.tracking.isolated ? [...new Set(view.tracking.points.filter(Boolean).map(p => p.part))] : null;
+      return tracker.pick(camera, pointer, selected);
+    }
+
+    function draw(ctx, take, frame, physics, x, y, size, view, renderer) {
+      const { camera, span } = frameCamera(take, frame, physics, view);
+      renderSelection(stage, view.tracking, () => renderer.render(stage, camera));
       ctx.drawImage(renderer.domElement, x, y, size, size);
       if (["drag", "brake"].includes(take.report.action)) {
         // A tracking camera can otherwise hide the entire translation when center = hips.
@@ -154,8 +173,9 @@ export async function loadSimulation(url, lighting, signal) {
         const selected = chains.filter(c => view.chain === null || c.id === view.chain);
         overlay(ctx, camera, x, y, size, span, selected.flatMap(c => c.joints), physics && take.hits[frame]);
       }
+      if (view.tracking) drawAnchors(ctx, camera, x, y, size, view.tracking);
     }
-    return { sha256, simulate, draw, dispose: () => VRMUtils.deepDispose(vrm.scene) };
+    return { sha256, simulate, draw, tracker, pick, dispose: () => VRMUtils.deepDispose(vrm.scene) };
   } catch (error) {
     VRMUtils.deepDispose(gltf.scene);
     throw error;

@@ -121,7 +121,8 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
         f"   有裙摆时运行 `python3 -m server.cli inspect-skirt --id {project_id} --expected-revision <最新版本>`，"
         "核对实际读取的 VRM、外裙与饰品的权重和峰值位置。用第五页「裙摆动态验收」"
         "对照行走、收脚、静止左右横拖和急停的物理开关，记录机位、帧号与涉及的裙链。"
-        "结合接触记录检查实际网格的穿模、翻折和回落。\n"
+        "结合接触记录检查实际网格的穿模、翻折和回落。"
+        "有关联饰品时，打开「饰品跟随」指定挂点与参考面，按贴合、独立悬摆或跟腿的预期复核峰值和邻帧。\n"
         "5. 完成后请用户在第 5 页点击 **「↻ 刷新预览」** 检查行走/T-Pose/甩动物理与手部握拳效果。"
     )
     return {

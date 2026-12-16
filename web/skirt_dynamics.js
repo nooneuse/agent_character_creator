@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as THREE from "three";
+import { createAttachmentPanel } from "./attachment_panel.js";
 import { loadSimulation } from "./skirt_simulation.js";
 import { FPS, scenarios, sheetFrames } from "./skirt_motion.js";
 
@@ -19,7 +20,32 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
   const dialog = el("Dialog"), status = el("Status"), action = el("Action"), angle = el("Angle");
   const chain = el("Chain"), overlay = el("Overlay"), slider = el("Range"), play = el("Play");
   const sheet = el("Sheet"), bundle = el("Bundle"), result = el("Result");
-  let url, session, sim, take, raf, generation = 0;
+  let url, session, sim, take, raf, generation = 0, following = false;
+  const panel = createAttachmentPanel({
+    canvas: el("Canvas"), seek,
+    refresh() { stop(); invalidate(); render(); },
+    pick(physics, pointer) {
+      stop();
+      return sim.pick(take, Number(slider.value), physics, renderView(), pointer);
+    },
+  });
+  function showPanel(active) {
+    stop();
+    following = active;
+    el("Contacts").setAttribute("aria-pressed", !active);
+    el("Follow").setAttribute("aria-pressed", active);
+    el("Guide").hidden = el("ContactPanel").hidden = active;
+    el("FollowGuide").hidden = el("Attachment").hidden = !active;
+  }
+  function setMode(active) {
+    showPanel(active);
+    panel.activate(active ? take : null);
+    invalidate();
+    render();
+  }
+  el("Contacts").onclick = () => setMode(false);
+  el("Follow").onclick = () => setMode(true);
+
   for (const [id, [label]] of Object.entries(scenarios)) action.add(new Option(label, id));
 
   function view() {
@@ -27,9 +53,13 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
       overlay: overlay.checked, frames: sheetFrames(action.value, Number(slider.value), sheet.selectedIndex) };
   }
 
+  function renderView() {
+    return { ...view(), tracking: following ? panel.setup() : null };
+  }
+
   // The live preview yields its renderer only while this dialog is open.
   function draw(canvas, exportSheet) {
-    const config = view();
+    const config = renderView();
     const size = 512, header = 60;
     const frames = exportSheet ? config.frames : [Number(slider.value)];
     const cols = exportSheet ? frames.length : 2;
@@ -53,7 +83,13 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
           ctx.font = "19px system-ui";
           const title = exportSheet ? selected(action) + " · " + selected(angle) : selected(angle);
           const label = scenarios[action.value][2][frame] || "";
-          ctx.fillText(title + "   F" + frame + " " + label, x + 105, y + 38, size - 117);
+          const metric = following ? panel.value(physics, frame) : "";
+          ctx.fillText(title + "   F" + frame + " " + label, x + 105, y + 38, metric ? 220 : size - 117);
+          if (metric) {
+            ctx.fillStyle = "#565e75";
+            ctx.font = "17px system-ui";
+            ctx.fillText(metric, x + 338, y + 38, 166);
+          }
           ctx.strokeStyle = "#ffffff";
           ctx.strokeRect(x, y, size, size + header);
         }
@@ -66,6 +102,7 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
   function render() {
     const f = Number(slider.value);
     draw(el("Canvas"), false);
+    if (following) panel.update(f);
     el("Time").textContent = "F" + f + " / " + slider.max + " · " + (f / FPS).toFixed(2) + " s";
     const hits = [];
     take.report.chains.forEach((c, i) => {
@@ -80,7 +117,7 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
   function invalidate() {
     generation++;
     result.hidden = true;
-    bundle.disabled = false;
+    bundle.disabled = el("Png").disabled = following && !panel.valid();
     status.textContent = "";
   }
 
@@ -125,6 +162,7 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
     invalidate();
     const [, end, keys] = scenarios[action.value];
     take = sim.simulate(action.value);
+    panel.activate(following ? take : null);
     slider.max = end;
     slider.value = Object.keys(keys)[1];
     el("Keys").replaceChildren(...Object.entries(keys).map(([f, label]) => {
@@ -159,6 +197,9 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
   function close() {
     session?.abort.abort();
     stop();
+    following = false;
+    panel.load(null);
+    el("Modes").hidden = true;
     sim?.dispose();
     sim = session = take = null;
     invalidate();
@@ -175,10 +216,12 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
       const loaded = await loadSimulation(url, lighting, active.abort.signal);
       if (session !== active) { loaded.dispose(); return; }
       sim = loaded;
+      panel.load(sim.tracker);
       el("Source").textContent += " · SHA-256 " + sim.sha256.slice(0, 12);
       chain.value = "";
       run();
-      el("Body").hidden = false;
+      showPanel(false);
+      el("Body").hidden = el("Modes").hidden = false;
     } catch (err) {
       if (active === session) status.textContent = err.message;
     }
@@ -186,7 +229,7 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
   dialog.onclose = () => { if (!dialog.open) close(); };
   action.onchange = () => {
     try { run(); }
-    catch (err) { el("Body").hidden = true; status.textContent = err.message; }
+    catch (err) { el("Modes").hidden = el("Body").hidden = true; status.textContent = err.message; }
   };
   angle.onchange = overlay.onchange = chain.onchange = focusChain;
   sheet.onchange = invalidate;
@@ -219,7 +262,7 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
   }
   el("Png").onclick = () => {
     const link = document.createElement("a");
-    link.download = session.id + "-" + action.value + "-" + angle.value + ".png";
+    link.download = session.id + (following ? "-attachment-" : "-") + action.value + "-" + angle.value + ".png";
     link.href = snapshot();
     link.click();
   };
@@ -231,7 +274,8 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
       const base = "/api/projects/" + encodeURIComponent(session.id);
       const response = await fetch(base + "/rig/skirt-dynamics", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expected_revision: session.revision, report: { ...take.report, view: view() },
+        body: JSON.stringify({ expected_revision: session.revision, report: { ...take.report, view: view(),
+          attachment: following ? panel.report() : undefined },
           png: snapshot() }),
       });
       const out = await response.json();

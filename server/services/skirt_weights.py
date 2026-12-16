@@ -261,6 +261,38 @@ def _save_bundle(pdir, folder, filename, png, report, verify_source):
     return dest.relative_to(pdir).as_posix()
 
 
+def _attachment_instruction(data, end):
+    """Check the shape of the client report. The browser owns deformation sampling."""
+    def index(n):
+        return type(n) is int and n >= 0
+
+    def valid_point(point, allow_surface):
+        if not isinstance(point, dict) or not all(index(point.get(k)) for k in ("node", "primitive")):
+            return False
+        if index(point.get("vertex")):
+            return "face" not in point and "barycentric" not in point
+        face, bary = point.get("face"), point.get("barycentric")
+        return (allow_surface and isinstance(face, list) and len(face) == 3 and all(map(index, face))
+                and isinstance(bary, list) and len(bary) == 3
+                and all(type(x) in (int, float) and -1e-6 <= x <= 1.000001 for x in bary)
+                and abs(sum(bary) - 1) <= 1e-6)
+
+    if (not isinstance(data, dict) or data.get("intent") not in ("unspecified", "fixed", "swing", "leg")
+            or not valid_point(data.get("a"), False) or not valid_point(data.get("b"), True)
+            or all(data["a"].get(k) == data["b"].get(k) for k in ("node", "primitive", "vertex"))):
+        raise InvalidInput("请指定两个不同的附着点及预期关系。")
+    for mode in ("off", "on"):
+        track = data.get(mode)
+        if not isinstance(track, dict) or not isinstance(track.get("frames"), list) or len(track["frames"]) != end + 1:
+            raise InvalidInput("附着点回放记录不完整。")
+    return (
+        "检查 attachment 的预期关系、饰品 A 与参考 B 的位置和局部权重。先核对选点是否符合设计。"
+        "对照物理关和开时的间距 gapMm 与相对物理关 F0 的局部位移 driftMm，定位峰值及邻帧。"
+        "区分挂点偏移、局部形变和允许的末端摆动。必要时补拍其他角度或更换参考点。"
+        "只分析，不修改角色。"
+    )
+
+
 def save_dynamics(store: ProjectStore, project_id: str, body: dict):
     """Archive client-side runtime observations without changing project state."""
     project, pdir, source, verify_source = _inspection_source(store, project_id, body)
@@ -275,13 +307,21 @@ def save_dynamics(store: ProjectStore, project_id: str, body: dict):
         raise InvalidInput("请提供有效的关键帧。")
     report = dict(report, source=source, project=project_id, revision=project["revision"], origin="studio-playback")
 
+    if "attachment" in report:
+        title = "饰品跟随检查"
+        review = _attachment_instruction(report["attachment"], report["end"])
+    else:
+        title = "裙摆动态验收"
+        review = (
+            "对照相同帧的物理关与开，指出具体动作、机位、帧号和裙片。结合裙链与各碰撞体的接触帧，"
+            "复查跟腿、穿模、翻折与回落。负间距是检测点在该次求解时的接触，不等于网格穿模。"
+            "缺少证据时说明还需要哪些机位或连续帧。只分析，不修改角色。"
+        )
     directory = _save_bundle(pdir, "skirt_dynamics", "frames.png", body.get("png"), report, verify_source)
     instruction = (
-        f"# 裙摆动态验收 · {project_id} · rev {project['revision']}\n"
+        f"# {title} · {project_id} · rev {project['revision']}\n"
         f"在 projects/{project_id}/{directory}/ 查看 frames.png 和 report.json，核对 {source} 的 SHA-256。\n"
-        "对照相同帧的物理关与开，指出具体动作、机位、帧号和裙片。结合裙链与各碰撞体的接触帧，"
-        "复查跟腿、穿模、翻折与回落。负间距是检测点在该次求解时的接触，不等于网格穿模。"
-        "缺少证据时说明还需要哪些机位或连续帧。只分析，不修改角色。"
+        f"{review}"
     )
     return dict(directory=directory, agent_instruction=instruction)
 
