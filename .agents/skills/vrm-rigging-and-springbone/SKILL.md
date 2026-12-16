@@ -77,6 +77,8 @@ Build SpringBone chains dynamically from evaluated vertex clouds (`use_deform = 
 
 For skirts, inspect the **exported** VRM with Studio's [skirt weight views](../../../docs/skirt-weights.md) or `python3 -m server.cli inspect-skirt --id <id> --expected-revision <revision>`. Check the source file, hash and scope. Compare garment panels, trim and leg accessories separately, including direct leg peaks and their positions. Use `--node` to include a missed attachment. Judge weights against intended motion. Use Studio’s [skirt dynamics review](../../../docs/skirt-dynamics.md) to compare matching physics-off/on frames from the side and rear during walk, foot recovery, stationary horizontal drag and sudden stop. Check the actual mesh for clipping, folding and settling. Record the view, frame and chain. A solver contact alone cannot establish mesh penetration.
 
+For attached details, use [attachment tracking](../../../docs/attachment-tracking.md). Identify the intended relationship (stitched, free to swing from a mount, or leg-bound). Pick the actual mount and its matching reference surface. Verify the points visually, then compare local weights, spacing and drift around peak frames with physics off/on. A free end can swing while its mount stays fixed. Record the source hash and anchors for review.
+
 ## 4. Web Studio VRM 1.0 Physics & Pose Verification (`server/web_server.py` + `web/vrm_preview.js`)
 
 Before Stage 6 expressions and final release export, verify the live model in the browser at `http://127.0.0.1:8788/?project=<id>&tab=vrm` (`@pixiv/three-vrm@3`):

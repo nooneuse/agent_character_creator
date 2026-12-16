@@ -1909,3 +1909,25 @@ body {
 .sd-dot { color: #008072; }
 .sd-col { color: #1768ce; }
 @media (max-width: 960px) { .sd-main { grid-template-columns: minmax(0,1fr); } }
+
+/* Attachment review shares the dynamics timeline and export controls. */
+#sdModes { display: flex; gap: 3px; margin-left: auto; background: #eef0fa; padding: 3px; border-radius: 10px; }
+#sdModes button { padding: 6px 10px; }
+#sdModes button[aria-pressed="true"] { background: white; color: var(--accent); box-shadow: 0 1px 4px #30247620; }
+#sdModes + form { margin-left: 0; }
+#sdAttachment .sk-row { justify-content: space-between; gap: 6px; margin-bottom: 5px; }
+#sdAttachment p { margin: 6px 0; }
+.at-point { padding: 8px 10px; background: #f5f6fb; border-radius: 9px; margin: 8px 0; }
+.at-point select { width: 100%; padding: 4px; border: 1px solid var(--border); border-radius: 5px; font: inherit; }
+.at-point input { width: 82px; padding: 3px; }
+#atPickA, #atRows tr:first-child td:first-child { color: #bd305b; }
+#atPickB, #atRows tr:last-child td:first-child { color: #006c84; }
+.at-point button[aria-pressed="true"] { outline: 2px solid currentColor; background: white; }
+.at-weight { height: 1.5em; margin-top: 4px; color: #555e76; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#atZoom { max-width: 100px; }
+#atPlot { display: block; width: 100%; height: 56px; cursor: crosshair; margin-top: 6px; }
+#atStats table { table-layout: fixed; }
+#atStats th:first-child { width: 13%; }
+#atStats th:last-child { width: 35%; }
+#atStats td { overflow: auto; }
+#atHint { color: var(--accent); }

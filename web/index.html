@@ -939,6 +939,10 @@
   <dialog id="sdDialog" aria-labelledby="sdTitle">
     <div class="sk-row">
       <strong id="sdTitle">裙摆动态验收</strong><span id="sdSource"></span>
+      <div id="sdModes" hidden role="group" aria-label="动态验收视图">
+        <button class="ghost-btn small-btn" id="sdContacts" aria-pressed="true">裙链接触</button>
+        <button class="ghost-btn small-btn" id="sdFollow" aria-pressed="false">饰品跟随</button>
+      </div>
       <form method="dialog"><button class="ghost-btn small-btn">关闭</button></form>
     </div>
     <div id="sdStatus" role="status"></div>
@@ -967,22 +971,66 @@
           </div>
           <input type="range" id="sdRange" min="0" step="1" aria-label="回放帧号">
           <div id="sdKeys" class="sk-row"></div>
-          <p>固定 60 帧/秒 · 镜头跟随横移 · 对照全部 SpringBone 开关。先看裙片与腿的相对运动，再叠加检测点复查。</p>
+          <p id="sdGuide">固定 60 帧/秒 · 镜头跟随横移 · 对照全部 SpringBone 开关。先看裙片与腿的相对运动，再叠加检测点复查。</p>
+          <p id="sdFollowGuide" hidden>实心点 A 为饰品，圆环 B 为参考。标记可透视遮挡。局部视图跟随 B，放大后可切换机位核对挂点。</p>
           <div id="sdResult" hidden>
             <textarea id="sdText" readonly rows="4" aria-label="Agent 任务包"></textarea>
             <button id="sdCopy" class="secondary-btn small-btn">复制任务包</button>
           </div>
         </section>
         <section>
-          <div class="sk-row"><strong>整段接触记录</strong><select id="sdChain" aria-label="筛选裙链"></select></div>
-          <div class="sk-list">
-            <table><thead><tr><th>裙链</th><th>接触帧数</th><th>最小间距</th><th>定位</th></tr></thead>
-              <tbody id="sdRows"></tbody></table>
+          <div id="sdAttachment" hidden>
+            <div class="sk-row">
+              <label>预期 <select id="atIntent">
+                <option value="unspecified">待判断</option><option value="fixed">贴合</option>
+                <option value="swing">挂点固定 · 独立悬摆</option><option value="leg">跟腿</option>
+              </select></label>
+              <button id="atReset" class="ghost-btn small-btn">清空</button>
+            </div>
+            <p>依次点选两侧任一画面，或按节点、图元和顶点编号指定。悬摆件请选挂点，跟腿件请选腿面作参考。</p>
+            <div class="at-point">
+              <div class="sk-row">
+                <button id="atPickA" class="ghost-btn small-btn" aria-pressed="false">点选 A · 饰品</button>
+                <label>顶点 <input id="atVertexA" type="number" min="0" step="1" disabled></label>
+              </div>
+              <select id="atPartA" aria-label="A 饰品分件"></select>
+              <div class="at-weight" id="atWeightA"></div>
+            </div>
+            <div class="at-point">
+              <div class="sk-row">
+                <button id="atPickB" class="ghost-btn small-btn" aria-pressed="false">点选 B · 参考</button>
+                <label>顶点 <input id="atVertexB" type="number" min="0" step="1" disabled></label>
+              </div>
+              <select id="atPartB" aria-label="B 参考分件"></select>
+              <div class="at-weight" id="atWeightB"></div>
+            </div>
+            <div class="sk-row">
+              <button id="atNearest" class="secondary-btn small-btn" disabled>在 B 表面找最近点</button>
+              <label><input id="atOnly" type="checkbox"> 只看所选</label>
+              <select id="atZoom" aria-label="局部放大">
+                <option value="1">全身</option><option value="4">局部 4×</option>
+                <option value="10">局部 10×</option><option value="24">局部 24×</option>
+              </select>
+            </div>
+            <p id="atHint" role="status"></p>
+            <div id="atStats" hidden>
+              <table><thead><tr><th>物理</th><th>间距</th><th>相对位移</th><th>峰值定位</th></tr></thead>
+                <tbody id="atRows"></tbody></table>
+              <canvas id="atPlot" width="800" height="112" aria-label="相对位移曲线，点击跳转到对应帧"></canvas>
+              <p id="atNote"></p>
+            </div>
           </div>
-          <p id="sdDetail"></p>
-          <p id="sdLive"></p>
-          <p><b>负值</b>表示该次求解检测到接触。点击帧号查看最小间距处。接触帧按链去重，未接触也可能符合设计。</p>
-          <p><b class="sd-dot">● 检测点</b>　<b class="sd-hit">● 本帧接触</b>　<b class="sd-col">■ 引用碰撞体</b><br>叠加显示求解后的位置，可透视遮挡。是否穿模、翻折或回落仍需看实际网格。</p>
+          <div id="sdContactPanel">
+            <div class="sk-row"><strong>整段接触记录</strong><select id="sdChain" aria-label="筛选裙链"></select></div>
+            <div class="sk-list">
+              <table><thead><tr><th>裙链</th><th>接触帧数</th><th>最小间距</th><th>定位</th></tr></thead>
+                <tbody id="sdRows"></tbody></table>
+            </div>
+            <p id="sdDetail"></p>
+            <p id="sdLive"></p>
+            <p><b>负值</b>表示该次求解检测到接触。点击帧号查看最小间距处。接触帧按链去重，未接触也可能符合设计。</p>
+            <p><b class="sd-dot">● 检测点</b>　<b class="sd-hit">● 本帧接触</b>　<b class="sd-col">■ 引用碰撞体</b><br>叠加显示求解后的位置，可透视遮挡。是否穿模、翻折或回落仍需看实际网格。</p>
+          </div>
         </section>
       </div>
     </div>

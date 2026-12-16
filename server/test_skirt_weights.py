@@ -167,3 +167,27 @@ class TestSkirtWeights(unittest.TestCase):
             save()
         self.assertEqual(len(list(dest.parent.iterdir())), 2)
         self.assertEqual(self.store.get_project("demo")["revision"], 1)
+
+    def test_attachment_bundle_keeps_anchors_and_rejects_invalid_pair(self):
+        a = dict(node=5, primitive=0, vertex=2)
+        b = dict(node=6, primitive=0, face=[0, 1, 2], barycentric=[0.1, 0.2, 0.7])
+        track = dict(frames=[dict(gapMm=1, driftMm=0)] * 4)
+        data = dict(intent="swing", a=a, b=b, on=track, off=track)
+        report = dict(action="walk", fps=60, end=3, sha256=self.check()["report"]["sha256"],
+                      view={"frames": [0, 1, 2, 3]}, chains=[])
+
+        def save(**updates):
+            return save_dynamics(self.store, "demo", dict(
+                expected_revision=1, report=dict(report, attachment={**data, **updates}),
+                png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="))
+
+        for override in [dict(b=a), dict(a=None), dict(intent="invalid"), dict(on=dict(frames=[])),
+                         dict(b=dict(b, barycentric=[0, 0, 0])), dict(b=dict(b, face=[0, 1, -1]))]:
+            with self.assertRaises(InvalidInput):
+                save(**override)
+        result = save()
+        self.assertIn("饰品跟随", result["agent_instruction"])
+        doc = json.loads((self.root / result["directory"] / "report.json").read_text())
+        self.assertEqual(doc["attachment"], data)
+        self.assertIn("饰品跟随", save(b=dict(a, vertex=1))["agent_instruction"])
+        self.assertEqual(self.store.get_project("demo")["revision"], 1)
