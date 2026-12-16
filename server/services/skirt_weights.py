@@ -1,0 +1,290 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Read exported VRM 1.0 skin weights, independently of the live animation and Blender."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import struct
+import tempfile
+from collections import defaultdict
+from pathlib import Path
+from uuid import uuid4
+
+from server.project_store import ProjectStore, _sha256_file
+from server.services import InvalidInput, checked_project, decode_base64_bytes
+
+
+def preview_path(pdir: Path, assets: dict):
+    # Registered copies preserve mtime. Prefer the standard filename on a tie.
+    candidates = ("exports/avatar.vrm", "exports/avatar_preview.vrm",
+                  assets.get("export_avatar_preview", {}).get("path"))
+    return max((rel for rel in candidates if rel and (pdir / rel).is_file()),
+               key=lambda rel: (pdir / rel).stat().st_mtime_ns, default=None)
+
+
+def _at(items, index):
+    if type(index) is not int or not 0 <= index < len(items):
+        raise InvalidInput(f"VRM 索引越界：{index}")
+    return items[index]
+
+
+def _glb(data):
+    magic, version, size, length, kind = struct.unpack_from("<4sIII4s", data)
+    if (magic, version, size, kind) != (b"glTF", 2, len(data), b"JSON"):
+        raise InvalidInput("需要完整的二进制 VRM 1.0 文件。")
+    doc = json.loads(data[20:20 + length])
+    size, kind = struct.unpack_from("<I4s", data, 20 + length)
+    binary = memoryview(data)[28 + length:]
+    if kind != b"BIN\0" or size != len(binary) or not doc.get("extensions", {}).get("VRMC_vrm"):
+        raise InvalidInput("缺少 VRM 1.0 数据或内嵌缓冲区。")
+    return doc, binary
+
+
+def _accessor(doc, binary, index, shape, types, weights=False):
+    acc = _at(doc["accessors"], index)
+    dtype = acc["componentType"]
+    if ("sparse" in acc or acc["type"] != shape or dtype not in types
+            or bool(acc.get("normalized")) != (weights and dtype != 5126)):
+        raise InvalidInput(f"不支持的 VRM 顶点格式，accessor {index}。")
+    view = _at(doc["bufferViews"], acc["bufferView"])
+    fmt = {5121: "B", 5123: "H", 5125: "I", 5126: "f"}[dtype]
+    item = struct.Struct("<" + fmt * {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[shape])
+    offset, start = view.get("byteOffset", 0), acc.get("byteOffset", 0)
+    stride, count = view.get("byteStride", item.size), acc["count"]
+    if (view["buffer"] != 0 or "EXT_meshopt_compression" in view.get("extensions", {})
+            or min(offset, start) < 0 or count < 1 or stride < item.size
+            or start + (count - 1) * stride + item.size > view["byteLength"]
+            or offset + view["byteLength"] > len(binary)):
+        raise InvalidInput(f"VRM 数据范围异常或不支持压缩，accessor {index}。")
+    values = [item.unpack_from(binary, offset + start + i * stride) for i in range(count)]
+    if acc.get("normalized"):
+        divisor = 255 if dtype == 5121 else 65535
+        return [tuple(w / divisor for w in row) for row in values]
+    return values
+
+
+def _vertices(doc, binary, node, prim):
+    attrs = prim["attributes"]
+    if prim.get("mode", 4) != 4 or "KHR_draco_mesh_compression" in prim.get("extensions", {}):
+        raise InvalidInput("目前仅检查未压缩的三角网格。")
+    joints = _at(doc["skins"], node["skin"])["joints"]
+    points = _accessor(doc, binary, attrs["POSITION"], "VEC3", (5126,))
+    sets = {k.split("_")[1] for k in attrs if k.startswith(("JOINTS_", "WEIGHTS_"))}
+    if "0" not in sets:
+        raise InvalidInput("网格缺少 JOINTS_0 或 WEIGHTS_0。")
+    influences = [defaultdict(float) for _ in points]
+    for suffix in sorted(sets):
+        ids = _accessor(doc, binary, attrs["JOINTS_" + suffix], "VEC4", (5121, 5123))
+        weights = _accessor(doc, binary, attrs["WEIGHTS_" + suffix], "VEC4", (5121, 5123, 5126), True)
+        if len(ids) != len(points) or len(weights) != len(points):
+            raise InvalidInput("顶点与蒙皮数据长度不一致。")
+        for row, indices, values in zip(influences, ids, weights):
+            for i, w in zip(indices, values):
+                if not math.isfinite(w) or w < 0:
+                    raise InvalidInput("存在无效权重。")
+                if w:
+                    bone = _at(joints, i)
+                    _at(doc["nodes"], bone)
+                    row[bone] += w
+    faces = ([i for i, in _accessor(doc, binary, prim["indices"], "SCALAR", (5121, 5123, 5125))]
+             if "indices" in prim else list(range(len(points))))
+    if len(faces) % 3 or max(faces) >= len(points) or not all(math.isfinite(v) for p in points for v in p):
+        raise InvalidInput("三角面索引或顶点位置无效。")
+    # Primitives may share accessors. Keep only referenced rows and their original indices.
+    used = sorted(set(faces))
+    remap = {old: new for new, old in enumerate(used)}
+    return [points[i] for i in used], [influences[i] for i in used], [remap[i] for i in faces], used
+
+
+def _bones(doc):
+    ext = doc["extensions"]
+    human = {b["node"]: key for key, b in ext["VRMC_vrm"]["humanoid"]["humanBones"].items()}
+    chains = defaultdict(list)
+    for i, spring in enumerate(ext.get("VRMC_springBone", {}).get("springs", [])):
+        name = spring.get("name") or f"spring_{i}"
+        for joint in spring["joints"]:
+            chains[joint["node"]].append(name)
+    bones = {}
+    for i, node in enumerate(doc["nodes"]):
+        role, names = human.get(i), chains[i]
+        if role == "hips":
+            category = "hips"
+        elif role in ("leftUpperLeg", "leftLowerLeg", "rightUpperLeg", "rightLowerLeg"):
+            category = "leftLeg" if role.startswith("left") else "rightLeg"
+        elif not role and any(name.lower().startswith("skirt") for name in names):
+            category = "skirt"
+        else:
+            category = "other"
+        bones[i] = dict(name=node.get("name") or f"node_{i}", role=role, chains=names, category=category)
+    return bones
+
+
+CATEGORIES = ("hips", "skirt", "leftLeg", "rightLeg", "legs", "other")
+
+
+def _summary(rows):
+    # Means include vertices without this influence. Combined leg peaks are per vertex.
+    stats = {key: dict(mean=0, peak=0, count=0) for key in CATEGORIES}
+    bones = {}
+    for location, weights, totals in rows:
+        for key, value in totals.items():
+            if value:
+                s = stats[key]
+                s["count"] += 1
+                s["mean"] += value
+                if value > s["peak"]:
+                    s.update(peak=value, location=location)
+        for bone, value in weights.items():
+            s = bones.setdefault(bone, dict(node=bone, mean=0, peak=0, count=0))
+            s["mean"] += value
+            s["count"] += 1
+            if value > s["peak"]:
+                s.update(peak=value, location=location)
+    for s in [*stats.values(), *bones.values()]:
+        s["mean"] /= max(1, len(rows))
+    return dict(vertices=len(rows), unweighted=sum(not w for _, w, _ in rows),
+                non_unit=sum(abs(sum(w.values()) - 1) > 0.001 for _, w, _ in rows if w),
+                categories=stats, bones=sorted(bones.values(), key=lambda b: -b["mean"]))
+
+
+def _scene_nodes(doc):
+    # Some exporters keep alternate scenes in the file. Follow Studio's default scene.
+    if not doc.get("scenes"):
+        return range(len(doc["nodes"]))
+    pending = list(_at(doc["scenes"], doc.get("scene", 0)).get("nodes", []))
+    active = set()
+    while pending:
+        index = pending.pop()
+        if index not in active:
+            pending.extend(_at(doc["nodes"], index).get("children", []))
+            active.add(index)
+    return sorted(active)
+
+
+def analyze(data, extra_node=None, with_geometry=False):
+    doc, binary = _glb(data)
+    bones = _bones(doc)
+    skirt = {i for i, b in bones.items() if b["category"] == "skirt"}
+    parts, geometry, candidates, all_rows, warnings = [], [], [], [], []
+    for index in _scene_nodes(doc):
+        node = doc["nodes"][index]
+        if "mesh" not in node:
+            continue
+        group = node.get("extras", {}).get("acc_physics_group")
+        tagged = group == "swing_skirt"
+        name = node.get("name") or f"node_{index}"
+        if "skin" not in node:
+            if tagged:
+                warnings.append(f"{name} 标为裙摆但未绑定蒙皮。")
+            continue
+        candidates.append(dict(node=index, name=name, group=group))
+        mesh = _at(doc["meshes"], node["mesh"])
+        if not mesh["primitives"]:
+            raise InvalidInput(f"{name} 缺少网格图元。")
+        chunks = [_vertices(doc, binary, node, p) for p in mesh["primitives"]]
+        influenced = any(skirt.intersection(w) for _, rows, _, _ in chunks for w in rows)
+        if not (tagged or influenced or extra_node == index):
+            continue
+        rows = []
+        for primitive, (points, influences, faces, used) in enumerate(chunks):
+            if with_geometry:
+                geometry.append(dict(node=index, points=points, influences=influences, indices=faces))
+            for vertex, point, weights in zip(used, points, influences):
+                totals = defaultdict(float)
+                for bone, value in weights.items():
+                    totals[bones[bone]["category"]] += value
+                totals["legs"] = totals["leftLeg"] + totals["rightLeg"]
+                location = dict(node=index, primitive=primitive, vertex=vertex, position=point)
+                rows.append((location, weights, totals))
+        parts.append(dict(node=index, name=name, group=group, tagged=tagged, influenced=influenced, **_summary(rows)))
+        all_rows.extend(rows)
+    if extra_node is not None and not any(p["node"] == extra_node for p in parts):
+        raise InvalidInput("请指定当前 VRM 中已蒙皮的网格节点。")
+    if not skirt:
+        warnings.append("未识别以 Skirt 开头的 SpringBone 链。自定义链按其他骨骼列出。")
+    if not all_rows:
+        warnings.append("未识别裙摆分件，可手动选择已蒙皮的网格。")
+    regions = []
+    if all_rows:
+        heights = [loc["position"][1] for loc, _, _ in all_rows]
+        low, high = min(heights), max(heights)
+        bands = [[], [], []]
+        for y, row in zip(heights, all_rows):
+            bands[min(2, int(3 * (y - low) / (high - low))) if high > low else 1].append(row)
+        for i, band in enumerate(bands):
+            regions.append(dict(y_min=low + (high - low) * i / 3, y_max=low + (high - low) * (i + 1) / 3,
+                                **_summary(band)))
+    total = _summary(all_rows)
+    report = dict(sha256=hashlib.sha256(data).hexdigest(), parts=parts, total=total, regions=regions,
+                  bones={b["node"]: bones[b["node"]] for b in total["bones"]}, warnings=warnings)
+    return dict(report=report, geometry=geometry, candidates=candidates)
+
+
+def inspect_skirt(store: ProjectStore, project_id: str, body: dict, *, with_geometry=False):
+    if body.get("expected_revision") is None:
+        raise InvalidInput("请提供 expected_revision。")
+    project = checked_project(store, project_id, body)
+    pdir = store.project_dir(project_id)
+    source = preview_path(pdir, project["assets"])
+    if not source:
+        raise InvalidInput("请先导出 VRM。")
+    path = pdir / source
+    if pdir.resolve() not in path.resolve().parents or path.suffix.lower() != ".vrm":
+        raise InvalidInput("请使用当前项目内的 VRM 文件。")
+    extra = body.get("node")
+    if extra is not None and type(extra) is not int:
+        raise InvalidInput("网格节点编号无效。")
+    bundle = "png" in body
+    try:
+        result = analyze(path.read_bytes(), extra, with_geometry and not bundle)
+    except InvalidInput:
+        raise
+    except (OSError, KeyError, IndexError, AttributeError, ValueError, TypeError, struct.error) as exc:
+        raise InvalidInput(f"无法解析 VRM 蒙皮数据：{exc}") from exc
+    report = result["report"]
+    report.update(source=source, project=project_id, revision=project["revision"], extra_node=extra)
+    if report["total"]["non_unit"] or report["total"]["unweighted"]:
+        report["warnings"].append("存在零权重或权重和偏离 1 的顶点，报告保留原始值。")
+
+    def verify_source():
+        checked_project(store, project_id, body)
+        if (preview_path(pdir, project["assets"]) != source or not path.is_file()
+                or _sha256_file(path) != report["sha256"]):
+            raise InvalidInput("检查期间 VRM 已变化，请重新检查。")
+
+    if not bundle:
+        verify_source()
+        return result
+    if body.get("sha256") != report["sha256"] or not report["parts"]:
+        raise InvalidInput("VRM 已变化或没有可检查分件，请重新检查。")
+    try:
+        png = decode_base64_bytes(body["png"])
+    except ValueError as exc:
+        raise InvalidInput("缺少检查图。") from exc
+    if not png.startswith(b"\x89PNG\r\n\x1a\n") or not png.endswith(bytes.fromhex("0000000049454e44ae426082")):
+        raise InvalidInput("请提供完整的 PNG 热力图。")
+    view = body.get("view")
+    modes = {*CATEGORIES, "dominant", *(f"bone:{n}" for n in report["bones"])}
+    if (not isinstance(view, dict) or str(view.get("mode")) not in modes
+            or view.get("isolated_node") not in [None, *(p["node"] for p in report["parts"])]):
+        raise InvalidInput("所选分件或着色模式已变化，请重新检查。")
+    report["view"] = view
+    root = pdir / "work" / "skirt_checks"
+    root.mkdir(parents=True, exist_ok=True)
+    dest = root / uuid4().hex
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        work = Path(tmp)
+        (work / "weights.png").write_bytes(png)
+        (work / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        verify_source()
+        work.rename(dest)
+    directory = dest.relative_to(pdir).as_posix()
+    instruction = (
+        f"# 裙摆权重检查 · {project_id} · rev {project['revision']}\n"
+        f"在 projects/{project_id}/{directory}/ 查看 weights.png 和 report.json，核对 {source} 的 SHA-256 和选区。\n"
+        "按分件查看髋骨、裙链及左右大小腿的平均值、峰值和位置。区分外裙、内衬、腿环和应随裙片运动的饰品。"
+        "结合角色设计列出可疑位置和验证动作，不能仅凭静态权重断言穿模。"
+        "另看侧后方行走、收脚和静止左右横拖，记录翻折与回落。本次只分析，不修改模型。"
+    )
+    return dict(directory=directory, agent_instruction=instruction)

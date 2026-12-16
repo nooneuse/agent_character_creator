@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createSkirtInspection } from "./skirt_weights.js";
 import { createGazePanel } from "./gaze.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -118,6 +119,7 @@ export function createVrmPreviewController(els) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
   container.appendChild(renderer.domElement);
+  const skirtInspection = createSkirtInspection(renderer, els.getProject);
   const gaze = createGazePanel(document.getElementById("gazePanel"), renderer.domElement);
 
   try {
@@ -552,6 +554,7 @@ export function createVrmPreviewController(els) {
     syncReleaseUi(data);
 
     const vrmUrl = data?.files?.vrm_preview;
+    skirtInspection.setSource(vrmUrl);
     if (!vrmUrl) {
       disposeCurrentVrm();
       metaSummary.textContent = "尚未生成预览 VRM，请先在第 5 页「绑骨物理」完成装配导出。";
@@ -1063,6 +1066,7 @@ export function createVrmPreviewController(els) {
   function setMode(nextMode) {
     if (nextMode !== "expressions") gaze.reset();
     viewMode = nextMode === "expressions" || nextMode === "vrm" ? nextMode : "rig";
+    document.getElementById("skInspect").hidden = viewMode !== "rig";
     rigPanel?.classList.toggle("hidden", viewMode !== "rig");
     exprPanel?.classList.toggle("hidden", viewMode !== "expressions");
     releasePanel?.classList.toggle("hidden", viewMode !== "vrm");

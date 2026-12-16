@@ -22,7 +22,7 @@ from server.project_store import ProjectNotFoundError, ProjectStore, RevisionCon
 from server.release_service import save_release_meta
 from server.services import (
     SAFE_SLOT_RE, BlenderStepError, ImageProviderError, InvalidInput, MissingAsset, ProjectResult, StaleRevision,
-    candidate_checks, candidates, expressions, jobs, materials_and_assembly, parts, references, rigging,
+    candidate_checks, candidates, expressions, jobs, materials_and_assembly, parts, references, rigging, skirt_weights,
 )
 from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
 
@@ -35,6 +35,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
     "/assembly_inspection.js": ("assembly_inspection.js", "application/javascript; charset=utf-8"),
     "/gaze.js": ("gaze.js", "application/javascript; charset=utf-8"),
+    "/skirt_weights.js": ("skirt_weights.js", "application/javascript; charset=utf-8"),
     "/vrm_preview.js": ("vrm_preview.js", "application/javascript; charset=utf-8"),
     "/stage_refs.js": ("stage_refs.js", "application/javascript; charset=utf-8"),
     "/stage_candidates.js": ("stage_candidates.js", "application/javascript; charset=utf-8"),
@@ -657,6 +658,10 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     def _handle_rig_upload_fbx(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         result = rigging.upload_fbx(self.store, project_id, body)
         return self._with_project_views(project_id, result, "stage56_vrm")
+
+    @local_endpoint()
+    def _handle_skirt_weights(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return skirt_weights.inspect_skirt(self.store, project_id, body, with_geometry=True)
 
     @local_endpoint()
     def _handle_rig_inspect(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
