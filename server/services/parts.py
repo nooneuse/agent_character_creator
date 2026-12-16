@@ -16,7 +16,7 @@ from server.blender_runner import BLENDER_SCRIPTS, BlenderRunner
 from server.project_store import ProjectStore, _sha256_file
 from server.services import (
     BlenderStepError, InvalidInput, ProjectResult, StaleRevision, checked_project, decode_base64_bytes,
-    project_write, read_project, register_upload,
+    UV_POLYGON_WARNING, project_write, read_project, register_upload,
 )
 from server.services.candidate_checks import segment_input
 from server.services.references import find_image_rel, format_profile_for_prompt, load_character_profile
@@ -159,6 +159,7 @@ def parts_group_bundle(
         "结合设计判断接缝、附着与运动边界，不能确定的归属请标出。\n\n"
         "## 分组与交接\n"
         "按 `.agents/skills/mesh-segmentation-and-grouping/references/group-draft.md` 准备完整草稿。"
+        "新增纹理组可能增加 UV 和贴图任务。仅着色或运动方式不同，优先共享纹理，分别设置材质组或物理组。\n"
         "每件在 texture_groups、material_groups、physics_groups 中各归一组。头身坐标独立，纹理组禁止混合头身。\n"
         "可选 rig_groups 仅标注能确认的 upper_body 零件，按角色自身左右，每件至多一个用途"
         "（left_hand、right_hand、left_sleeve、right_sleeve、torso、waist_chain）。"
@@ -277,8 +278,8 @@ def export_part_groups(
                 source_meta={"group": tg, "polygons": gmeta.get("polygons", 0), "part_count": gmeta.get("part_count", 0)},
             )
             polys = int(gmeta.get("polygons") or 0)
-            if polys > 80000:
-                warnings.append(f"纹理组 '{tg}' 面数为 {polys:,} (> 80,000)，提交 Tripo UV 前建议精简或拆分。")
+            if polys > UV_POLYGON_WARNING:
+                warnings.append(f"纹理组 '{tg}' 面数为 {polys:,} (> {UV_POLYGON_WARNING:,})，提交 Tripo UV 前建议精简或拆分。")
             exported_info.append(
                 {
                     "group": tg,

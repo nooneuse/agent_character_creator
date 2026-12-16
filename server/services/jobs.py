@@ -14,7 +14,9 @@ from urllib.parse import urlparse
 from server.project_store import ProjectStore, RevisionConflictError, _sha256_file
 from server.providers.tokenhub import TokenHubClient
 from server.providers.tripo_v3 import TripoV3Client
-from server.services import SAFE_SLOT_RE, InvalidInput, MissingAsset, ProjectResult, checked_project, read_project
+from server.services import (
+    SAFE_SLOT_RE, UV_POLYGON_WARNING, InvalidInput, MissingAsset, ProjectResult, checked_project, read_project,
+)
 from server.services.candidates import next_candidate_slot
 from server.services.materials_and_assembly import inspect_texture_groups
 from server.settings_store import SettingsStore
@@ -288,8 +290,8 @@ def run_texture_api(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -
 
     if not confirmed:
         warnings: List[str] = []
-        if polys > 80000:
-            warnings.append(f"该组三角面数 {polys:,} > 80,000，Tripo UV 可能失败或自动降面")
+        if polys > UV_POLYGON_WARNING:
+            warnings.append(f"该组面数 {polys:,} > {UV_POLYGON_WARNING:,}，Tripo UV 可能失败或自动降面")
         if stage == "texture" and group != "head" and not ref_b_rel:
             warnings.append("未检测到背面参考图，将仅用正面参考图进行重绘")
         return {

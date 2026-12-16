@@ -14,6 +14,7 @@ from typing import Any, ContextManager, Dict, List, NamedTuple, Optional, Tuple
 from server.project_store import ProjectNotFoundError, ProjectStore, RevisionConflictError
 
 
+UV_POLYGON_WARNING = 80_000  # Local advisory only. Check the selected route before submitting.
 SAFE_SLOT_RE = re.compile(r"^[a-zA-Z0-9_.-]+$")
 
 

@@ -238,6 +238,22 @@ class ProviderJobTests(unittest.TestCase):
                 path = self.file("work/output.bin", header)
                 self.assertEqual(jobs.detect_model_suffix(path, f"https://cdn.test/{url}", {"quad": quad}), expected)
 
+    def test_side_view_checks_are_scoped_to_requested_reference_images(self):
+        self.file("images/concept_three_view.png")
+        for target, mode in (("head_left", "image_to_image"), ("body_right", "image_to_image"),
+                             ("head", "image_to_multiview"), ("body", "image_to_multiview"),
+                             ("head_front", "image_to_image"), ("body_back", "image_to_image")):
+            with self.subTest(target=target):
+                bundle = references.generate_image(self.jobs, "demo", {
+                    "provider": "manual_web", "mode": mode, "confirmed": True, "target_slot": target,
+                    "source_slots": ["concept_three_view"], "prompt": "keep pose",
+                }, self.lock)
+                instructions, prompt = bundle["agent_instruction"].split("## 提示词")
+                self.assertEqual("下颌" in instructions, target in ("head_left", "head"))
+                self.assertEqual("A-Pose" in instructions, target in ("body_right", "body"))
+                self.assertIn("keep pose", prompt)
+        self.assertEqual(self.project()["revision"], 1)
+
     def test_manual_bundle_and_gemini_record_after_image(self):
         source = self.file("images/head_front.png")
         body = {"mode": "image_to_image", "prompt": "side view", "source_slots": ["head_front"], "target_slot": "head_left"}

@@ -356,6 +356,8 @@ class TestLocalServices(unittest.TestCase):
         for role in ("head", "body"):
             (self.pdir / f"parts/parts_{role}_segmented.glb").touch()
         bundle = parts.parts_group_bundle(self.store, "demo", {}, self.executable)["agent_instruction"]
+        self.assertIn("新增纹理组", bundle)
+        self.assertIn("材质组或物理组", bundle)
         commands = [shlex.split(line) for line in bundle.splitlines() if " -- inspect-parts " in line]
         self.assertEqual(len(commands), 2)
         for args, role in zip(commands, ("head", "body")):
@@ -402,6 +404,48 @@ class TestLocalServices(unittest.TestCase):
             for item in ("stage=uv", "上传 UV 结果", "group_head.glb", "--overwrite-base"):
                 self.assertNotIn(item, prompt)
         self.assertEqual(self.store.get_project("demo")["revision"], project["revision"])
+
+    def test_uv_plan_separates_missing_uv_from_texture_only_and_reusable_groups(self):
+        settings = SettingsStore(self.pdir.parent / "config.json")
+        for group in ("head", "hair", "upper_body"):
+            (self.pdir / f"parts/group_{group}.glb").touch()
+        (self.pdir / "textures/texture_hair_01.glb").touch()
+        (self.pdir / "textures/uv_upper_body_01.glb").touch()
+        self.store.set_groups("demo", {
+            "head": {"polygons": 80001}, "hair": {"polygons": 80000},
+        }, {}, expected_revision=1)
+        before = self.store.get_project("demo")
+        for route in ("tripo_web_cn", "tripo_web_global", "tripo_cn", "tripo_global"):
+            with self.subTest(route=route):
+                bundle = materials.texture_agent_bundle(self.store, "demo", {"uv_provider": route}, settings)
+                self.assertEqual(bundle["pending_uv_groups"], ["head"])
+                self.assertEqual(bundle["uv_review_groups"], ["hair"])
+                prompt = bundle["agent_instruction"]
+                self.assertIn("uv_head_01", prompt)
+                self.assertNotIn("uv_hair_01", prompt)
+                self.assertIn("uv_upper_body_01.glb", prompt)
+                self.assertIn("80,001", prompt)
+                rows = [line for line in prompt.splitlines() if "polys=" in line]
+                self.assertIn("超过", next(line for line in rows if "`head`" in line))
+                self.assertNotIn("超过", next(line for line in rows if "`hair`" in line))
+                self.assertIn("当前通道", prompt)
+        self.assertEqual(self.store.get_project("demo"), before)
+
+    def test_texture_only_bundle_does_not_instruct_uv_submission(self):
+        settings = SettingsStore(self.pdir.parent / "config.json")
+        (self.pdir / "parts/group_hair.glb").touch()
+        texture = self.pdir / "textures/texture_hair_01.glb"
+        texture.write_bytes(b"imported")
+        self.store.register_asset("demo", "texture_hair_01", texture, expected_revision=1)
+        for route in ("tripo_web_cn", "tripo_global"):
+            bundle = materials.texture_agent_bundle(self.store, "demo", {"uv_provider": route}, settings)
+            self.assertEqual(bundle["pending_uv_groups"], [])
+            self.assertEqual(bundle["uv_review_groups"], ["hair"])
+            prompt = bundle["agent_instruction"]
+            self.assertIn("无需重绘", prompt)
+            self.assertIn("待确认", prompt)
+            for text in ("各组已有 UV", "待 UV", "上传 UV 结果", "stage=uv", "uv_hair_01"):
+                self.assertNotIn(text, prompt)
 
     def test_proportion_bundle_does_not_present_defaults_as_a_saved_state(self):
         prompt = materials.proportion_agent_bundle(self.store, "demo", {})["agent_instruction"]

@@ -15,7 +15,7 @@ from uuid import uuid4
 from server.blender_runner import BLENDER_SCRIPTS, BlenderRunner
 from server.project_store import ProjectNotFoundError, ProjectStore
 from server.services import (
-    SAFE_SLOT_RE, BlenderStepError, InvalidInput, ProjectResult, StaleRevision,
+    SAFE_SLOT_RE, UV_POLYGON_WARNING, BlenderStepError, InvalidInput, ProjectResult, StaleRevision,
     checked_project, decode_base64_bytes, read_project, register_upload,
 )
 from server.services.references import find_image_rel, format_profile_for_prompt, load_character_profile
@@ -422,12 +422,23 @@ def texture_agent_bundle(
         heading="## 当前角色特征档案（自动注入，来自 work/character_profile.json）",
     )
     lines: List[str] = []
+    pending_uv: List[str] = []
+    review_uv: List[str] = []
     for r in existing:
         g = r["group"]
-        polys = r["polygons"] or "?"
+        polys = f"{r['polygons']:,}" if r["polygons"] else "?"
         guides = [label for side, label in (("front", "正"), ("back", "背")) if r[f"guide_{side}"]]
         refs = [label for side, label in (("front", "正"), ("back", "背")) if r[f"ref_{side}_path"]]
-        uv_str = f"已有 UV (`{r['uv_glb']['path']}`)" if r["uv_glb"]["exists"] else "待 UV"
+        if r["uv_glb"]["exists"]:
+            uv_str = f"已有 UV (`{r['uv_glb']['path']}`)"
+        elif r["texture_glb"]["exists"]:
+            review_uv.append(g)
+            uv_str = "无独立 UV，待确认是否重绘"
+        else:
+            pending_uv.append(g)
+            uv_str = "待 UV"
+        if not r["uv_glb"]["exists"] and r["polygons"] > UV_POLYGON_WARNING:
+            uv_str += f"（超过本地提醒值 {UV_POLYGON_WARNING:,} 面）"
         tx_str = f"已有贴图 (`{r['texture_glb']['path']}`)" if r["texture_glb"]["exists"] else "待贴图"
         lines.append(
             f"- `{g}`: `{r['group_glb']['path']}` (polys={polys}) · 引导图 {''.join(guides) or '无'}"
@@ -436,22 +447,31 @@ def texture_agent_bundle(
     if concept_rel:
         lines.append(f"- 原画三视图参考: `projects/{project_id}/{concept_rel}`")
 
-    pending_uv = [row for row in existing if not row["uv_glb"]["exists"]]
     pending_steps = "\n".join(
-        f"   - `{row['group']}`：`projects/{project_id}/{row['group_glb']['path']}`"
-        f" → `uv_{row['group']}_01`"
-        for row in pending_uv
+        f"   - `{g}`：`projects/{project_id}/{group_rows[g]['group_glb']['path']}` → `uv_{g}_01`"
+        for g in pending_uv
     )
     texture_api = f"/api/projects/{project_id}/textures/run-api"
-    uv_steps = "各组已有 UV 文件，核对来源和 UV 图层后复用。\n"
+    uv_steps = ""
+    if review_uv:
+        uv_steps += (
+            f"{'、'.join(review_uv)} 已有贴图，待确认是否重绘，不计入待展开任务。贴图可用且无需重绘时跳过。"
+            "若需重绘，先找回匹配的 UV 文件或任务，确需重新展开时另行确认费用。\n"
+        )
+    if pending_uv or review_uv:
+        uv_steps += (
+            "展开前按当前通道核对实际上传文件的面数、计数方式和上限。面数未知时先查文件，超限时先确认处理方案。\n"
+        )
+    else:
+        uv_steps = "各组已有 UV 文件，核对来源和 UV 图层后复用。\n"
     if pending_uv and studio_url:
-        uv_steps = (
-            f"确认站点、输入版本、组数与积分后，在 {studio_url} 逐组展开 Smart UV。\n"
+        uv_steps += (
+            f"确认站点、输入版本、组数与积分后，在 {studio_url} 为下列待展开组执行 Smart UV。\n"
             f"{pending_steps}\n"
             "在第 4 页按组「上传 UV 结果 (.glb)」，检查网格、朝向与 UV 图层。缺失时等候导入，禁止自动改走 API。\n"
         )
     elif pending_uv:
-        uv_steps = (
+        uv_steps += (
             f"待展开组使用 `POST {texture_api}`，指定 `stage=uv`、`provider={uv_provider}` 和 `group`。\n"
             f"{pending_steps}\n"
         )
@@ -472,10 +492,9 @@ def texture_agent_bundle(
         "展示站点、接口、输入版本、参数、警告与任务数，经用户确认后才用 `confirmed=true` 提交。"
         "核对 `provider_task_id` 并同步下载，每步刷新版本。\n"
         "\n## Smart UV\n"
-        "已有可用贴图且无需重绘的组跳过 UV。\n"
         + uv_steps
         + "\n## 贴图与组装\n"
-        f"用 `POST {texture_api}`，指定 `stage=texture`、`provider={texture_provider}`、`group`、"
+        f"仅对需贴图且已有匹配 UV 的组用 `POST {texture_api}`，指定 `stage=texture`、`provider={texture_provider}`、`group`、"
         "`require_uv=true`、`texture_quality=detailed`。核对 `resolved_input` 为当前 UV 文件或对应的同站点任务 ID，"
         "网页导入使用本地 GLB。检查实际参考图，head 仅用正面，其他组核对背面缺失提示。\n"
         "需要组装时先按 `docs/stage-impact.md` 预览覆盖范围，确认后带 `impact_token` 调用 "
@@ -487,7 +506,8 @@ def texture_agent_bundle(
         "project_id": project_id,
         "revision": proj["revision"],
         "uv_provider": uv_provider,
-        "pending_uv_groups": [row["group"] for row in pending_uv],
+        "pending_uv_groups": pending_uv,
+        "uv_review_groups": review_uv,
         "agent_instruction": instruction,
     }
 

@@ -6,6 +6,8 @@ Use the Stage 4 bundle's selected route. Paths below are relative to the project
 
 ## Before generating anything
 
+- The bundle lists groups missing both UV and texture files in `pending_uv_groups`. Groups with textures but no standalone UV go into `uv_review_groups`. Check the texture against the current mesh and requested scope. Skip usable results that need no repaint. For a requested repaint, look for a matching UV in existing jobs or files before proposing a new unwrap.
+- Before unwrapping, compare the actual upload with the current route's face limit and units. The local polygon warning is advisory. If the count is unknown, check the file. Confirm any mesh changes before proceeding.
 - If only the reference changed, keep a verified UV and redo only the affected texture. If the mesh changed, inspect the mapping, seams, orientation and part layout again. Resolve an uncertain source or a polygon warning before spending credits. Simplification can change both part recovery and shading.
 - For missing or stale guides use `textures/guides` with an explicit nonempty `groups` list. An omitted or empty list targets all exports. Protect good guides before replacement. Inspect `textures/guides/guide_<group>_{front,back}.png`. Check the background, orientation and crop before drawing.
 - Align `textures/refs/ref_<group>_{front,back}.png` to the corresponding guide on white. Overlay the silhouettes and inspect small islands, holes and left/right details. Keep disconnected accessories in their projected positions. Exclude neighboring parts. For example, omit bangs from the forehead when hair belongs to a separate group. Preserve attached features belonging to this group.

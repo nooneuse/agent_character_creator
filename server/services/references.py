@@ -548,6 +548,11 @@ def _manual_image_bundle(
         "核对任务包版本并替换占位符。逐张登记时使用上次返回的 revision，冲突时停止写入并同步。"
         f"\n\n```sh\n{commands}\n```"
     )
+    side_check = ""
+    if "head_left" in slots or "head_right" in slots:
+        side_check = "生成侧视图前，对照原画侧影，避免把长后发画到下颌前方，保留设计中的前发束。\n"
+    elif "body_left" in slots or "body_right" in slots:
+        side_check = "生成侧视图前，核对正背面手臂的侧向投影。若为向两侧展开的 A-Pose，手腕通常靠近髋部，避免误画成向前平举。\n"
     prompt_text = "\n\n".join(filter(None, (task, prompt))) or "（请按对应视图生成正交白底参考图）"
     focus_role = "body" if target_slot.startswith("body") else ("head" if target_slot.startswith("head") else "all")
     profile = load_character_profile(pdir)
@@ -560,6 +565,7 @@ def _manual_image_bundle(
         f"- 生图模式: `{mode}`\n"
         f"- 参考底图:\n{src_lines}\n"
         f"{prof_block}\n"
+        f"{side_check}"
         f"## 提示词 (Prompt)\n{prompt_text}\n\n"
         f"## 完成后登记命令（或直接在网页上传图片）\n{reg_hint}"
     )
