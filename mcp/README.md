@@ -4,7 +4,9 @@
 - 向 Codex、Antigravity 及其他支持 MCP / 终端的 Agent 暴露精简原子工具集；
 - 所有状态读写与外部任务均透传至 `server/`（Local Core），保持无状态极薄封装。
 
-## history
+## history、impact 与 rework
+
+使用 [rework](../docs/rework.md) 创建独立工作区、检查改动并继续返工。验收后按用户确认的决定接受或放弃。
 
 提供版本管理工具 `history` 和[输入依赖与覆盖保护工具 `impact`](../docs/stage-impact.md)，与 Studio、CLI 共用 Local Core 的[定稿服务](../server/services/history.py)。支持 [MCP stdio](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)，仅使用 Python 标准库，不需要先启动 Studio。
 

@@ -200,7 +200,7 @@ def _ledger(root, observed):
     return records, {**known, **matching}
 
 
-def _append(root, records, project, operation, updates, **detail):
+def _append(root, records, project, operation, updates, *, rollback=None, **detail):
     event = dict(sequence=len(records) + 1, revision=project["revision"], at=_now_iso(),
                  operation=operation, updates=updates, **detail)
     directory = root / ".history/operations"
@@ -208,8 +208,21 @@ def _append(root, records, project, operation, updates, **detail):
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         pending = Path(tmp) / "record"
         pending.write_bytes(history._encode(event))
-        pending.replace(directory / (history._hash(event) + ".json"))
+        destination = directory / (history._hash(event) + ".json")
+        pending.replace(destination)
+        if rollback is not None:
+            rollback.callback(destination.unlink, missing_ok=True)
     return event
+
+
+def _last_build(records):
+    for event in reversed(records):
+        op = event["operation"]
+        if op == "rework":
+            return dict(event, label="接受返工 · " + event["workspace"][:8])
+        if op in OPERATIONS:
+            return dict(event, label=OPERATIONS[op][0])
+    return None
 
 
 def _diff(previous, current):
@@ -344,7 +357,7 @@ def execute(store, pid, body):
             raise InvalidInput("请选择 status、preview、protect 或 review。")
         return dict(revision=revision, steps=_status(project, observed, known),
                     operations={op: v[0] for op, v in OPERATIONS.items()},
-                    last_build=next((r for r in reversed(records) if r["operation"] in OPERATIONS), None))
+                    last_build=_last_build(records))
 
 
 def run(store, pid, body, operation, build):
@@ -402,11 +415,11 @@ def agent_note(store, pid):
     records, known = _ledger(root, observed)
     rows = _status(project, observed, known)
     pending = [r["label"] + "（" + "，".join(r["reasons"]) + "）" for r in rows if r["state"] == "review"]
-    last = next((r for r in reversed(records) if r["operation"] in OPERATIONS), None)
+    last = _last_build(records)
     recent = ""
     if last:
         changed = sorted({p for paths in last["changes"].values() for p in paths})
-        recent = (f"\n最近一次本地执行 · {OPERATIONS[last['operation']][0]} · rev {last['revision']}，"
+        recent = (f"\n最近一次本地执行 · {last['label']} · rev {last['revision']}，"
                   + ("内容变化 · " + "、".join(changed) if changed else "未检测到受管成果变化"))
     return ("\n\n## 覆盖保护 · rev " + str(project["revision"]) + recent +
             ("\n待复核 · " + "；".join(pending) if pending else "") +

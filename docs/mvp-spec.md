@@ -101,6 +101,7 @@ projects/
     work/rig_corrections.json  # 可选的局部骨架校正，绑定原始 FBX 和本地几何
     exports/            # 同版本交付物：avatar.vrm、avatar.blend、bundle.zip
     .history/           # 阶段定稿与恢复前自动保存，按内容去重
+    .rework/            # 局部返工任务清单、可编辑副本及临时资料
 ```
 
 ### 极简防冲突机制

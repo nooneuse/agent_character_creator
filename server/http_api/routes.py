@@ -41,6 +41,7 @@ POST_ROUTES = {
 }
 
 PROJECT_POST_ROUTES = {
+    "rework": PostRoute("_handle_rework"),
     "impact": PostRoute("_handle_impact"),
     "history": PostRoute("_handle_history"),
     "proportion": PostRoute("_handle_apply_proportion"),

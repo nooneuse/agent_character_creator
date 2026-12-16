@@ -1,0 +1,218 @@
+# SPDX-License-Identifier: Apache-2.0
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from server.project_access import project_access
+from server.project_store import ProjectStore, _sha256_file
+from server.services import InvalidInput, StaleRevision, history, impact, rework
+
+
+def vrm(name):
+    # Minimal container for the header/extension check, not a render fixture.
+    doc = json.dumps({"extensions": {"VRMC_vrm": {"specVersion": "1.0"}}, "name": name}).encode()
+    return (struct.pack("<4sIII4s", b"glTF", 2, len(doc) + 28, len(doc), b"JSON") + doc
+            + struct.pack("<I4s", 0, b"BIN\0"))
+
+
+class ReworkTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = ProjectStore(tmp.name)
+        self.project = self.store.create_project("demo")
+        self.root = self.store.project_dir("demo")
+        self.scene = self.root / impact.READY
+        self.preview = self.root / rework.PREVIEW
+        self.scene.write_bytes(b"BLENDER original")
+        self.preview.write_bytes(vrm("original"))
+        (self.root / "work/springs.json").write_text("{}")
+        (self.root / "exports/avatar.vrm").write_bytes(b"release")
+        (self.root / impact.CHAR).write_bytes(b"BLENDER assembled")
+        self.inputs = dict(stage="rig", paths=sorted(rework.PAIR), goal="裙摆", preserve="表情和视线")
+
+    def call(self, action, rev=1, **args):
+        return rework.execute(self.store, "demo", dict(expected_revision=rev, action=action, **args))
+
+    def start(self, **overrides):
+        result = self.call("create", **{**self.inputs, **overrides})
+        self.key = result["task"]["workspace"]
+        self.path = Path(result["directory"])
+        self.files = self.path / "files"
+        return result
+
+    def inspect(self, rev=1):
+        return self.call("inspect", rev, workspace=self.key)
+
+    def change(self):
+        (self.files / impact.READY).write_bytes(b"BLENDER modified")
+        (self.files / rework.PREVIEW).write_bytes(vrm("modified"))
+        return self.inspect()
+
+    def accept(self, report, rev=1):
+        return self.call("accept", rev, workspace=self.key, token=report["token"])
+
+    def test_scope_and_isolation(self):
+        self.assertFalse((self.root / ".rework").exists())
+        choices = self.call("list", stage="expressions")["choices"]
+        self.assertNotIn("exports/avatar.vrm", choices)
+        for paths in ([], ["../project.json"], ["project.json"], ["exports/avatar.vrm"],
+                      [impact.READY], [impact.CHAR], ["work/work_character_vrm_ready.blend"]):
+            with self.subTest(paths=paths), self.assertRaises(InvalidInput):
+                self.start(paths=paths)
+        with self.assertRaises(InvalidInput):
+            self.start(preserve=" ")
+        with self.assertRaises(InvalidInput):
+            self.call("inspect", workspace="../work")
+        report = self.start()
+        self.assertFalse(report["can_accept"])
+        self.assertIn("表情和视线", report["agent_instruction"])
+        self.assertIn(str(self.path), report["agent_instruction"])
+        self.assertFalse(os.path.samefile(self.scene, self.files / impact.READY))
+        self.assertFalse((self.files / "work/springs.json").exists())
+        self.assertEqual(len(self.store.list_projects()), 1)
+        with self.assertRaises(InvalidInput):
+            self.accept(report)
+
+    def test_incomplete_or_extra_files_cannot_land(self):
+        self.start()
+        (self.files / impact.READY).write_bytes(b"BLENDER changed")
+        self.assertFalse(self.inspect()["can_accept"])
+        (self.files / rework.PREVIEW).write_bytes(b"broken")
+        self.assertFalse(self.inspect()["can_accept"])
+        self.change()
+        (self.files / "work/model.blend1").write_bytes(b"backup")
+        (self.path / "scratch/notes.txt").write_text("private")
+        self.assertTrue(self.inspect()["can_accept"])
+        other = self.files / "work/springs.json"
+        other.write_text("{}")
+        with self.assertRaises(InvalidInput):
+            self.accept(self.inspect())
+        other.unlink()
+        (self.files / impact.READY).unlink()
+        self.assertFalse(self.inspect()["can_accept"])
+        self.assertEqual(self.scene.read_bytes(), b"BLENDER original")
+
+    def test_continue_preserves_copy_and_discard_never_publishes(self):
+        self.start()
+        draft = self.change()
+        later = self.call("continue", workspace=self.key, token=draft["token"], feedback="也检查收脚")
+        self.assertIn("也检查收脚", later["agent_instruction"])
+        self.assertEqual(later["preview"], draft["preview"])
+        with self.assertRaises(InvalidInput):
+            self.accept(draft)
+        self.call("discard", workspace=self.key, token=later["token"])
+        with self.assertRaises(InvalidInput):
+            self.accept(later)
+        self.assertEqual(self.store.get_project("demo"), self.project)
+        self.assertEqual(self.preview.read_bytes(), vrm("original"))
+        self.assertFalse((self.root / ".history").exists())
+        self.assertEqual(self.call("list", stage="rig")["tasks"][0]["status"], "discarded")
+
+    def test_accept_only_changed_files_aliases_history_and_impact(self):
+        self.start(paths=[*rework.PAIR, "work/springs.json"])
+        mtime = (self.root / "work/springs.json").stat().st_mtime_ns
+        result = self.accept(self.change())
+        self.assertEqual(result["revision"], 2)
+        self.assertEqual((self.root / "work/springs.json").stat().st_mtime_ns, mtime)
+        self.assertEqual((self.root / "exports/avatar.vrm").read_bytes(), b"release")
+        self.assertEqual(self.scene.read_bytes(), b"BLENDER modified")
+        project = self.store.get_project("demo")
+        for path in rework.PAIR:
+            alias = rework.MIRRORS[path]
+            asset = project["assets"][Path(alias).stem]
+            self.assertEqual(asset["sha256"], _sha256_file(self.root / path))
+            self.assertEqual((self.root / alias).read_bytes(), (self.root / path).read_bytes())
+        status = impact.execute(self.store, "demo", dict(expected_revision=2, action="status"))
+        self.assertEqual(status["steps"][-1]["state"], "review")
+        self.assertEqual(status["last_build"]["workspace"], self.key)
+        self.assertIn(self.key[:8], impact.agent_note(self.store, "demo"))
+        args = dict(expected_revision=2, stage="rig", snapshot=result["backup"]["id"])
+        diff = history.execute(self.store, "demo", dict(args, action="compare"))
+        history.execute(self.store, "demo", dict(args, action="restore", token=diff["token"]))
+        self.assertEqual(self.scene.read_bytes(), b"BLENDER original")
+        self.assertEqual(self.preview.read_bytes(), vrm("original"))
+        self.assertEqual(self.store.get_project("demo")["assets"], {})
+
+    def test_stale_preview_unchanged_revision_and_upstream_edit(self):
+        self.start()
+        draft = self.change()
+        (self.files / impact.READY).write_bytes(b"BLENDER another")
+        with self.assertRaises(InvalidInput):
+            self.accept(draft)
+        (self.root / impact.CHAR).write_bytes(b"BLENDER changed upstream")
+        self.assertFalse(self.inspect()["can_accept"])
+        with self.assertRaises(InvalidInput):
+            self.accept(self.inspect())
+        self.assertEqual(self.scene.read_bytes(), b"BLENDER original")
+
+    def test_conflicting_proposals_and_revision_checks(self):
+        self.start()
+        first, first_key = self.change(), self.key
+        self.start()
+        self.accept(self.change())
+        self.key = first_key
+        with self.assertRaises(StaleRevision):
+            self.accept(first)
+        self.assertFalse(self.inspect(2)["can_accept"])
+        with self.assertRaises(InvalidInput):
+            self.accept(first, 2)
+
+    def test_publish_failure_rolls_back_files_and_workspace(self):
+        self.start()
+        report = self.change()
+        with patch.object(self.store, "_atomic_write", side_effect=OSError("disk full")):
+            with self.assertRaises(InvalidInput):
+                self.accept(report)
+        self.assertEqual(self.inspect()["task"]["status"], "open")
+        self.assertIsNone(impact.execute(self.store, "demo", dict(expected_revision=1, action="status"))["last_build"])
+        self.assertEqual(self.scene.read_bytes(), b"BLENDER original")
+        self.assertEqual(self.preview.read_bytes(), vrm("original"))
+        self.assertFalse((self.root / rework.MIRRORS[impact.READY]).exists())
+        self.assertEqual(self.store.get_project("demo"), self.project)
+
+    def test_unrelated_revision_requires_reinspection_preserves_project_data(self):
+        self.start(stage="proportion", paths=[impact.CHAR])
+        (self.files / impact.CHAR).write_bytes(b"BLENDER neck edit")
+        old = self.inspect()
+        self.store.set_default_provider("demo", "manual_web", expected_revision=1)
+        with self.assertRaises(InvalidInput):
+            self.accept(old, 2)
+        self.accept(self.inspect(2), 2)
+        self.assertEqual(self.store.get_project("demo")["default_provider"], "manual_web")
+        self.assertEqual(self.scene.read_bytes(), b"BLENDER original")
+
+    def test_links_lock_and_invalid_manifest_fail_closed(self):
+        with project_access(self.store, "demo"):
+            with self.assertRaises(InvalidInput):
+                self.start()
+        self.start()
+        scene = self.files / impact.READY
+        scene.unlink()
+        scene.symlink_to(self.scene)
+        self.assertFalse(self.inspect()["can_accept"])
+        scene.unlink()
+        os.link(self.scene, scene)
+        self.assertFalse(self.inspect()["can_accept"])
+        (self.path / "task.json").write_text("{}")
+        with self.assertRaises(InvalidInput):
+            self.inspect()
+
+    def test_cli_and_mcp_use_the_same_workspace(self):
+        repo = Path(__file__).resolve().parents[1]
+        args = ["--projects-root", str(self.root.parent)]
+        raw = subprocess.check_output([sys.executable, "-m", "server.cli", *args, "rework", "create",
+            "--id", "demo", "--expected-revision", "1", "--stage", "rig", "--goal", "skirt",
+            "--preserve", "hair", "--path", impact.READY, "--path", rework.PREVIEW], cwd=repo)
+        workspace = json.loads(raw)["task"]["workspace"]
+        request = dict(id=1, method="tools/call", params=dict(name="rework", arguments=dict(
+            id="demo", expected_revision=1, action="inspect", workspace=workspace)))
+        out = subprocess.check_output([sys.executable, "mcp/history_stdio.py", *args], cwd=repo,
+                                      input=json.dumps(request) + "\n", text=True)
+        self.assertEqual(json.loads(json.loads(out)["result"]["content"][0]["text"]), json.loads(raw))

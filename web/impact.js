@@ -100,7 +100,7 @@ export function setupImpact(getProject) {
       const last = data.last_build;
       if (last) {
         const changed = [...new Set(Object.values(last.changes).flat())];
-        const recent = files("最近执行 · " + data.operations[last.operation] + " · rev " + last.revision + " · 变化文件", changed);
+        const recent = files("最近执行 · " + last.label + " · rev " + last.revision + " · 变化文件", changed);
         recent.className = "impact-recent";
         status.append(recent);
       }

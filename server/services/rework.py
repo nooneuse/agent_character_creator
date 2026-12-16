@@ -1,0 +1,292 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Scoped local edits. Only a reviewed, unchanged proposal may reach production."""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import struct
+import tempfile
+import uuid
+from pathlib import Path
+
+from server.project_store import _now_iso, _sha256_file
+from server.services import InvalidInput, history, impact, skirt_weights
+
+STAGES = {
+    "refs": "参考图", "candidates": "候选模型", "groups": "分件分组",
+    "proportion": "贴图与比例", "rig": "绑骨物理", "expressions": "表情制作",
+}
+ACTIONS = ("list", "create", "inspect", "continue", "accept", "discard")
+PREVIEW = "exports/avatar_preview.vrm"
+PAIR = {impact.READY, PREVIEW}
+# Studio reads the working path and also maintains registered copies. The
+# working file is the sole editable source for both destinations.
+MIRRORS = {
+    impact.CHAR: "work/work_character_blend.blend",
+    impact.CLASSIFIED: "work/work_parts_classified_blend.blend",
+    impact.READY: "work/work_character_vrm_ready.blend",
+    PREVIEW: "exports/export_avatar_preview.vrm",
+}
+ID = re.compile("[0-9a-f]{32}")
+
+
+def _mirrors(state):
+    pairs = dict(MIRRORS)
+    for rel in state["files"]:
+        if rel.startswith("parts/group_"):
+            pairs[rel] = rel.replace("parts/group_", "parts/part_group_")
+    return pairs
+
+
+def _choices(state):
+    return sorted(state["files"].keys() - set(_mirrors(state).values()) - {impact.GROUPS})
+
+
+def _require_text(body, key):
+    value = body.get(key)
+    if not isinstance(value, str) or not 0 < len(value.strip()) <= 800:
+        raise InvalidInput("请填写修改目标、保护要求或继续修改意见，每项最多 800 字。")
+    return value.strip()
+
+
+def _save(directory, task):
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        path = Path(tmp) / "task"
+        path.write_bytes(history._encode(dict(task=task, digest=history._hash(task))))
+        path.replace(directory / "task.json")
+
+
+def _read(base, key, pid):
+    if not isinstance(key, str) or not ID.fullmatch(key):
+        raise InvalidInput("请选择有效的返工工作区。")
+    directory = base / key
+    if directory.is_symlink() or not directory.is_dir():
+        raise InvalidInput("找不到返工工作区。")
+    record = json.loads(history._path(directory, "task.json").read_bytes())
+    task = record["task"]
+    if (record["digest"] != history._hash(task) or task["workspace"] != key or task["project"] != pid
+            or task["stage"] not in STAGES):
+        raise InvalidInput("返工清单与项目不符，请检查工作区。")
+    return task
+
+
+def _origin(root, project, stage):
+    scope = history._scope(stage)
+    state = history._state(root, project, scope)
+    # Bind the stage's protected files, registrations and relevant upstream
+    # inputs. Unrelated edits in other stages can survive a fresh inspection.
+    files = {path: meta["sha256"] for path, meta in state["files"].items()}
+    if scope in ("groups", "proportion", "rig"):
+        _, observed = impact._observe(root, project)
+        for step, (_, owner, _) in impact.STEPS.items():
+            if history._scope(owner) == scope:
+                for path, digest in observed[step]["inputs"].items():
+                    files.setdefault(path, digest)
+    return state, dict(files=files, config=history._hash(state["config"]),
+                       assets={k: a["path"] for k, a in state["assets"].items()})
+
+
+def _create(root, base, project, body):
+    stage = body["stage"]
+    state, origin = _origin(root, project, stage)
+    paths = body.get("paths")
+    if (not isinstance(paths, list) or not paths or not all(isinstance(p, str) for p in paths)
+            or not set(paths).issubset(_choices(state))):
+        raise InvalidInput("请从当前阶段选择已有工作文件，登记副本和正式发布包不可单独编辑。")
+    if PAIR.intersection(paths) and not PAIR.issubset(paths):
+        raise InvalidInput("角色场景和预览 VRM 必须成对返工，请先准备好两个文件。")
+    key = uuid.uuid4().hex
+    task = dict(project=project["id"], workspace=key, stage=stage, status="open",
+                goal=_require_text(body, "goal"), preserve=_require_text(body, "preserve"),
+                created_at=_now_iso(), base_revision=project["revision"], feedback=[],
+                paths=sorted(set(paths)), origin=origin)
+    base.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=base) as tmp:
+        pending = Path(tmp) / key
+        (pending / "scratch").mkdir(parents=True)
+        for rel in task["paths"]:
+            dest = pending / "files" / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(history._path(root, rel), dest)
+            history._check(dest, origin["files"][rel])
+        _save(pending, task)
+        pending.rename(base / key)
+    return task
+
+
+def _instruction(task, directory, revision):
+    paths = "\n".join(f"- {p} · SHA-256 {task['origin']['files'][p]}" for p in task["paths"])
+    return (f"# 局部返工 · {STAGES[task['stage']]} · {task['project']} · 基线 rev {task['base_revision']}\n"
+            f"工作区 {task['workspace']} · 当前项目 rev {revision}\n"
+            f"修改目标 · {task['goal']}\n必须保留 · {task['preserve']}\n"
+            + "".join(f"第 {i} 轮补充 · {note}\n" for i, note in enumerate(task["feedback"], 1))
+            + f"只编辑 {directory / 'files'} 下列文件，摘要为创建时的原件。\n{paths}\n"
+            f"脚本、对照图和临时结果写入 {directory / 'scratch'}。从当前副本继续，禁止覆盖原项目、"
+            "登记资产、提交付费任务或自行接受、放弃。必要时先检查 Blender 外部依赖。\n"
+            "如含角色场景与预览 VRM，请从同一场景导出并核对动作、物理与表情。"
+            "涉及裙摆时复查行走与静止左右横拖。逐条说明保护要求的验证结果与未验证项。\n"
+            "完成后用 rework inspect 查看文件变化并交由用户验收。命令见 docs/rework.md。")
+
+
+def _scan(directory, paths):
+    """Do not follow links or import Blender backups, scripts or generated extras."""
+    folder = directory / "files"
+    if folder.is_symlink() or not folder.is_dir():
+        return {}, ["找不到独立副本目录或目录为链接。"]
+    files, problems = {}, []
+    for path in sorted(folder.rglob("*")):
+        rel = path.relative_to(folder).as_posix()
+        if path.is_symlink():
+            problems.append("移除链接 · " + rel)
+        elif path.is_dir():
+            continue
+        elif rel not in paths:
+            if not re.search(r"\.blend[0-9]+$", rel) and path.name != ".DS_Store":
+                problems.append("范围外文件，请移至 scratch · " + rel)
+        elif not path.is_file() or path.stat().st_nlink != 1:
+            problems.append("仅支持独立普通文件 · " + rel)
+        else:
+            stat = path.stat()
+            files[rel] = dict(sha256=_sha256_file(path), bytes=stat.st_size, mtime_ns=str(stat.st_mtime_ns))
+            if not stat.st_size:
+                problems.append("文件为空 · " + rel)
+    for name in sorted(set(paths) - files.keys()):
+        problems.append("缺少副本 · " + name)
+    return files, problems
+
+
+def _inspect(root, project, task, directory):
+    state, origin = _origin(root, project, task["stage"])
+    base = task["origin"]
+    files, problems = _scan(directory, task["paths"])
+    if not set(task["paths"]).issubset(_choices(state)):
+        problems.append("原件缺失或文件不在允许的阶段范围内。")
+    changed = sorted(p for p, meta in files.items() if meta["sha256"] != base["files"][p])
+    drift = impact._diff(base["files"], origin["files"])
+    if drift:
+        problems.append("原件或输入已变化，请以最新成果重新创建 · " + "、".join(drift))
+    if base["config"] != origin["config"] or base["assets"] != origin["assets"]:
+        problems.append("阶段配置或资产登记路径已变化，请以最新成果重新创建。")
+    if PAIR.intersection(changed) and not PAIR.issubset(changed):
+        problems.append("请同时更新可编辑场景和对应预览 VRM。")
+    if PREVIEW in changed:
+        try:
+            skirt_weights._glb((directory / "files" / PREVIEW).read_bytes())
+        except (struct.error, InvalidInput, ValueError, AttributeError, TypeError):
+            problems.append("预览文件无法解析为 VRM 1.0。")
+    for rel in changed:
+        if rel.endswith(".blend"):
+            with (directory / "files" / rel).open("rb") as source:
+                magic = source.read(12)
+            if not magic.startswith((b"BLENDER", b"\x28\xb5\x2f\xfd", b"\x1f\x8b")):
+                problems.append("无法识别 Blender 文件头 · " + rel)
+        if rel.endswith(".json"):
+            try:
+                json.loads((directory / "files" / rel).read_bytes())
+            except ValueError:
+                problems.append("JSON 无法解析 · " + rel)
+    mirrors = _mirrors(state)
+    copies = {mirrors[p]: p for p in changed if p in mirrors}
+    token = history._hash([task, project["revision"], origin, files, problems, copies])
+    report = dict(changed=changed, mirrors=copies, problems=problems, token=token,
+                  can_accept=bool(changed and not problems), directory=str(directory),
+                  agent_instruction=_instruction(task, directory, project["revision"]))
+    if PREVIEW in files and PREVIEW in state["files"]:
+        report["preview"] = files[PREVIEW]["sha256"]
+        report["original"] = state["files"][PREVIEW]["sha256"]
+    return state, files, report
+
+
+def _accept(store, root, project, task, directory, current, files, report):
+    if not report["can_accept"]:
+        raise InvalidInput("没有可接受的修改，或仍有问题需要处理。")
+    stage, pid = task["stage"], project["id"]
+    sources = {p: p for p in report["changed"]}
+    sources.update(report["mirrors"])
+    target = dict(current, files=dict(current["files"]), assets=dict(current["assets"]))
+    for dest, src in sources.items():
+        history._path(root, dest)
+        target["files"][dest] = files[src]
+        slots = {k for k, a in current["assets"].items() if a["path"] == dest}
+        if dest in report["mirrors"]:
+            slot = Path(dest).stem
+            if slot in project["assets"] and project["assets"][slot]["path"] != dest:
+                raise InvalidInput(f"登记槽位 {slot} 指向其他文件，请先核对。")
+            slots.add(slot)
+        for slot in slots:
+            target["assets"][slot] = dict(path=dest, bytes=files[src]["bytes"], sha256=files[src]["sha256"],
+                                          registered_at=_now_iso(), source_meta={"stage": "rework",
+                                                                                "workspace": task["workspace"]})
+    backup = history.protect(store, project, stage, "rework", "接受返工")
+    # Establish the PR22 baseline while the original files are still in place.
+    _, observed = impact._observe(root, project)
+    records, known = impact._ledger(root, observed)
+    initial = impact._baseline(observed, known)
+    if initial:
+        records.append(impact._append(root, records, project, "observe", initial, backups=[backup["id"]]))
+    closed = dict(task, status="accepted", closed_at=_now_iso(), revision=project["revision"] + 1,
+                  changed=report["changed"], backup=backup["id"])
+
+    def verify(rollback):
+        latest = _read(directory.parent, task["workspace"], pid)
+        if _inspect(root, project, latest, directory)[2]["token"] != report["token"]:
+            raise InvalidInput("复制期间文件已变化，请重新检查。")
+        _save(directory, closed)
+        rollback.callback(_save, directory, task)
+        # Track the action without certifying any downstream step as rebuilt.
+        impact._append(root, records, closed, "rework", {}, rollback=rollback, workspace=task["workspace"],
+                       changes={stage: sorted(sources)}, inputs=task["origin"]["files"],
+                       before_revision=project["revision"], backups=[backup["id"]])
+
+    with tempfile.TemporaryDirectory(dir=root / ".history") as tmp:
+        revision = history._apply(store, project, root, history._scope(stage), current, target,
+                                  [{"path": p, "action": "replace"} for p in sources], Path(tmp),
+                                  sources={p: directory / "files" / src for p, src in sources.items()},
+                                  verify=verify)
+    return dict(revision=revision, backup=backup, task=_summary(closed))
+
+
+def _summary(task):
+    return {k: v for k, v in task.items() if k != "origin"}
+
+
+def execute(store, pid, body):
+    with impact._locked(store, pid, body) as (root, project):
+        base = root / ".rework"
+        if base.is_symlink():
+            raise InvalidInput("工作区目录不能是链接。")
+        action = body.get("action")
+        revision = project["revision"]
+        if action not in ACTIONS:
+            raise InvalidInput("请选择有效的返工操作。")
+        if action in ("list", "create"):
+            stage = body.get("stage")
+            if not isinstance(stage, str) or stage not in STAGES:
+                raise InvalidInput("请选择返工阶段。")
+        if action == "list":
+            state = history._state(root, project, history._scope(stage))
+            tasks = [_summary(_read(base, p.name, pid)) for p in base.glob("*") if ID.fullmatch(p.name)]
+            tasks.sort(key=lambda t: t["created_at"], reverse=True)
+            return dict(revision=revision, tasks=tasks, choices=_choices(state))
+        if action == "create":
+            task = _create(root, base, project, body)
+        else:
+            task = _read(base, body.get("workspace"), pid)
+            if task["status"] != "open":
+                raise InvalidInput("此返工已经结束。")
+        directory = base / task["workspace"]
+        state, files, report = _inspect(root, project, task, directory)
+        if action not in ("create", "inspect"):
+            if body.get("token") != report["token"]:
+                raise InvalidInput("工作区或原件已变化，请刷新并重新检查。")
+            if action == "accept":
+                return _accept(store, root, project, task, directory, state, files, report)
+            if action == "discard":
+                task = dict(task, status="discarded", closed_at=_now_iso(), changed=report["changed"])
+                _save(directory, task)
+                return dict(revision=revision, task=_summary(task))
+            task = dict(task, feedback=[*task["feedback"], _require_text(body, "feedback")])
+            _save(directory, task)
+            _, _, report = _inspect(root, project, task, directory)
+        return dict(revision=revision, task=_summary(task), **report)

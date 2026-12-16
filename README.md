@@ -50,7 +50,9 @@ python3 -m server.web_server --host 127.0.0.1 --port 8788
 python3 -m unittest discover -s server -p "test_*.py" -v
 ```
 
-## 制作状态、定稿与恢复
+## 局部返工、制作状态与历史
+
+打开[局部返工](docs/rework.md)，圈定允许编辑的文件、创建独立副本并复制 Agent 任务包。先验收，再接受、继续修改或放弃。
 
 打开[制作状态](docs/stage-impact.md)查看变化文件、待复核的下游和重建影响。高风险本地操作执行前会确认并保护现有成果。
 

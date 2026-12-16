@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from server.project_store import ProjectStore, RevisionConflictError
-from server.services import InvalidInput, history, impact
+from server.services import InvalidInput, history, impact, rework
 
 
 TOOL = {
@@ -55,6 +55,31 @@ IMPACT = {
 }
 
 
+REWORK = {
+    "name": "rework",
+    "description": ("List a stage's editable files, create isolated copies, inspect or continue. "
+                    "Only accept or discard after explicit user approval using the current inspect token."),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"},
+            "action": {"type": "string", "enum": list(rework.ACTIONS)},
+            "expected_revision": {"type": "integer"},
+            "stage": {"type": "string", "enum": list(rework.STAGES)},
+            "paths": {"type": "array", "items": {"type": "string"}},
+            "goal": {"type": "string"},
+            "preserve": {"type": "string"},
+            "workspace": {"type": "string"},
+            "feedback": {"type": "string"},
+            "token": {"type": "string"},
+        },
+        "required": ["id", "action", "expected_revision"],
+        "additionalProperties": False,
+    },
+}
+SERVICES = {"history": history, "impact": impact, "rework": rework}
+
+
 def dispatch(store, request):
     method = request.get("method")
     if method == "initialize":
@@ -63,15 +88,15 @@ def dispatch(store, request):
     if method == "ping":
         return {"result": {}}
     if method == "tools/list":
-        return {"result": {"tools": [TOOL, IMPACT]}}
+        return {"result": {"tools": [TOOL, IMPACT, REWORK]}}
     if method != "tools/call":
         return {"error": {"code": -32601, "message": "Method not found"}}
     params = request.get("params")
     args = params.get("arguments") if isinstance(params, dict) else None
-    if not isinstance(args, dict) or params.get("name") not in ("history", "impact") or not isinstance(args.get("id"), str):
+    if not isinstance(args, dict) or not isinstance(params.get("name"), str) or params["name"] not in SERVICES or not isinstance(args.get("id"), str):
         return {"error": {"code": -32602, "message": "Invalid tool call"}}
     try:
-        service = impact if params["name"] == "impact" else history
+        service = SERVICES[params["name"]]
         data = service.execute(store, args["id"], args)
     except (InvalidInput, RevisionConflictError, FileNotFoundError) as exc:
         return {"result": {"isError": True, "content": [{"type": "text", "text": str(exc)}]}}
