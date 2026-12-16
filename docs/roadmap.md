@@ -30,7 +30,7 @@
 
 ## 3. Tripo 网页端（国内站 / 国际站）4 选 1 高性价比工作流
 
-- **调研结论**：Tripo 官方 v3 HTTP API（`POST /v3/generation/multiview-to-model`）每次任务返回 **1 个** 3D 模型结果，可通过调整 `model_seed` / `texture_seed` 多次提交生成不同变体；而 Tripo 网页端（国内站 / 国际站 Studio UI）单次多视图生成会同时返回 **4 个候选草模** 且仅按 1 次基础积分计费，性价比更高。
+- **候选数量**由通道决定。Tripo 官方 v3 HTTP API（`POST /v3/generation/multiview-to-model`）按任务提交。国内站和国际站 Studio 网页端按当前订阅比较同参数下的整批总积分，优先推荐与单个候选同价的最大批次（通常为 4 个）。生成前复核实际报价，费用变化须重新确认。
 - **规划设计**：
   - 在第 2 页 `2. 选模与 API` 中将 **「Tripo 网页端（4 选 1 省积分模式）」** 作为一等公民模式支持：
     - **一键打包参考图**：提供快捷按钮将待上传的 `head_{front,left,back,right}` / `body_{front,left,back,right}`（已校验并去除损坏边）直接按顺序打开或导出到便捷目录，减少手动找图。

@@ -12,7 +12,11 @@ python3 -m server.cli asset-register --id demo --slot candidate_body_02 --file "
 
 Check the returned path and hash. Give a repair a fresh slot even if it came from the same model. Preserve its relationship to the source in the handoff. A prior cloud task may still contain the unmodified original.
 
-For the Tripo web route follow the selected site in the task package. Match view labels explicitly when a slot is absent. Compare the site's actual task count and charge with the approved plan. Multiple web results do not authorize multiple API orders. Record available web task identifiers for recovery.
+## Tripo Studio web
+
+1. Check existing tasks on the requested site. Match inputs by view label. When switching quantities, check each candidate's model, topology and face limit again. Compare whole-batch quotes against one candidate. For example, if 1 and 2 cost the same but 4 costs more, recommend 2 unless the user specifies otherwise.
+2. Show the site, input revision, views, settings, task count, output count and total credits for approval before uploading or generating. If pricing requires an upload, request upload-only permission first, then get approval for the quoted batch.
+3. Verify the final quote and settings immediately before submitting. Do not generate without a clear price. Get fresh approval for any change. Submit once and record all returned task IDs. Recover the original batch after interruptions. Never repeat submissions or place API orders to fill a batch.
 
 ## API input and confirmation
 
