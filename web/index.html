@@ -936,6 +936,63 @@
     </aside>
   </main>
 
+  <dialog id="skirtDialog" aria-labelledby="skTitle">
+    <div class="sk-row">
+      <strong id="skTitle">裙摆权重检查</strong>
+      <span id="skSource"></span>
+      <form method="dialog"><button class="ghost-btn small-btn">关闭</button></form>
+    </div>
+    <div class="sk-row">
+      <label>追加检查 <select id="skExtra" title="可加入未标为裙摆的已蒙皮分件"></select></label>
+      <button class="ghost-btn small-btn" id="skJson">导出报告</button>
+      <button class="ghost-btn small-btn" id="skPng">导出检查图</button>
+      <button class="primary-btn small-btn" id="skAgent">生成 Agent 任务包</button>
+    </div>
+    <div id="skStatus" role="status"></div>
+    <div id="skBundle" hidden>
+      <textarea id="skText" aria-label="Agent 检查任务包" readonly rows="4"></textarea>
+      <button class="link-mini-btn" id="skCopy">复制任务包</button>
+    </div>
+    <div id="skNotes"></div>
+    <div class="sk-main" id="skContent" hidden>
+      <section>
+        <div class="sk-row">
+          <label>着色 <select id="skMode"></select></label>
+          <button id="skAll" class="ghost-btn small-btn">退出隔离</button>
+        </div>
+        <canvas id="skCanvas" aria-label="裙摆权重正面、背面与两侧视图"></canvas>
+        <div id="skPeak"></div>
+      </section>
+      <section>
+        <strong id="skScope"></strong>
+        <table>
+          <thead><tr><th>驱动</th><th>平均</th><th>峰值</th><th>影响顶点</th></tr></thead>
+          <tbody id="skStats"></tbody>
+        </table>
+        <details><summary>按高度等分 · 全部选入分件的平均权重</summary>
+          <table><thead><tr><th>区域</th><th>髋骨</th><th>裙链</th><th>双腿</th><th>其他</th></tr></thead><tbody id="skBands"></tbody></table>
+        </details>
+        <div class="sk-row">
+          <strong id="skCount"></strong>
+          <select id="skFilter" aria-label="筛选分件列表">
+            <option value="all">全部分件</option>
+            <option value="legs">受腿骨影响</option>
+            <option value="hips">仅跟随髋骨</option>
+            <option value="missing">标为裙摆但无裙链权重</option>
+          </select>
+          <span>点击分件单独查看</span>
+        </div>
+        <div class="sk-list">
+          <table>
+            <thead><tr><th>分件</th><th>髋均值</th><th>裙链均值</th><th>腿峰值</th></tr></thead>
+            <tbody id="skParts"></tbody>
+          </table>
+        </div>
+        <p>双腿只计左右大腿和小腿。腿环可能需要跟腿，外裙则要结合收脚动作判断。静态权重无法判定穿模。</p>
+      </section>
+    </div>
+  </dialog>
+
   <main id="vrmWorkspace" class="workspace hidden">
     <section class="viewport-pane">
       <div class="view-toolbar">
@@ -947,6 +1004,7 @@
           <button class="vrm-cam-btn" data-focus="left_hand">左手特写</button>
           <button class="vrm-cam-btn" data-focus="right_hand">右手特写</button>
         </div>
+        <button id="skInspect" class="secondary-btn small-btn" disabled>裙摆权重检查</button>
         <div id="vrmFaceCamGroup" class="btn-group hidden" role="group" aria-label="面部检视相机">
           <button class="vrm-cam-btn active" data-focus="head">正面特写</button>
           <button class="vrm-cam-btn" data-focus="head_up">微仰角检视</button>

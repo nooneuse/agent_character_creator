@@ -15,7 +15,7 @@ from server.providers.tokenhub import TokenHubClient
 from server.providers.tripo_v3 import TripoV3Client
 from server.blender_runner import BlenderRunner
 from server.release_service import find_blender_bin, run_release_export
-from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, parts, rigging
+from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, parts, rigging, skirt_weights
 from server.settings_store import SettingsStore
 from server.services.jobs import ProviderJobs, download_to_slot
 
@@ -209,6 +209,14 @@ def cmd_segment_candidate(store: ProjectStore, args: argparse.Namespace) -> None
         raise SystemExit(str(exc)) from exc
 
 
+def cmd_inspect_skirt(store: ProjectStore, args: argparse.Namespace) -> None:
+    try:
+        result = skirt_weights.inspect_skirt(store, args.id, vars(args))
+    except (InvalidInput, StaleRevision) as exc:
+        raise SystemExit(str(exc)) from exc
+    _print_json({"report": result["report"], "candidates": result["candidates"]})
+
+
 def cmd_inspect_rig(store: ProjectStore, args: argparse.Namespace) -> None:
     body = {"expected_revision": args.expected_revision}
     if args.corrections:
@@ -325,6 +333,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_segment.add_argument("--preflight")
     p_segment.add_argument("--confirmed", action="store_true")
     p_segment.set_defaults(func=cmd_segment_candidate)
+
+    p_skirt = sub.add_parser("inspect-skirt")
+    p_skirt.add_argument("--id", required=True)
+    p_skirt.add_argument("--expected-revision", required=True, type=int)
+    p_skirt.add_argument("--node", type=int, help="Additionally inspect a skinned mesh node by VRM node index")
+    p_skirt.set_defaults(func=cmd_inspect_skirt)
 
     p_inspect = sub.add_parser("inspect-rig")
     p_inspect.add_argument("--id", required=True)

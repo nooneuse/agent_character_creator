@@ -106,6 +106,7 @@ let lastSavedPropJson = null;
 let saveFlashTimer = null;
 
 const vrmController = createVrmPreviewController({
+  getProject: () => ({ id: currentProjectId, revision: currentRevision }),
   container: document.getElementById("vrmStageContainer"),
   loadingBanner: document.getElementById("vrmLoadingBanner"),
   errorBanner: document.getElementById("vrmErrorBanner"),

@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Small self-contained skins with deliberately shuffled joint palettes."""
+
+import base64
+import json
+import os
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+from server.project_store import ProjectStore
+from server.services import InvalidInput, StaleRevision
+from server.services.skirt_weights import analyze, inspect_skirt
+
+
+def fixture(tag=True, chain="Skirt_B", invalid_joint=False, active=5):
+    binary = bytearray()
+    accessors, views = [], []
+
+    def add(fmt, rows, shape, dtype, normalized=False):
+        start = len(binary)
+        for row in rows:
+            binary.extend(struct.pack("<" + fmt, *row))
+        views.append(dict(buffer=0, byteOffset=start, byteLength=len(binary) - start,
+                          byteStride=struct.calcsize("<" + fmt)))
+        accessors.append(dict(bufferView=len(views) - 1, count=len(rows), type=shape,
+                              componentType=dtype, normalized=normalized))
+        return len(accessors) - 1
+
+    # Vertex 1 is unused. Vertex 2 has 60% left + 20% right leg split across sets.
+    attrs = dict(
+        POSITION=add("3f4x", [(0, 0, 0), (0, 18, 0), (1, 1, 0), (0, 2, 0)], "VEC3", 5126),
+        JOINTS_0=add("4B", [(0, 0, 0, 0), (2, 0, 0, 0), (9 if invalid_joint else 2, 1, 0, 0),
+                            (3, 0, 0, 0)], "VEC4", 5121),
+        WEIGHTS_0=add("4B", [(255, 0, 0, 0), (255, 0, 0, 0), (153, 51, 0, 0), (255, 0, 0, 0)],
+                      "VEC4", 5121, True),
+        JOINTS_1=add("4H", [(4, 0, 0, 0)] * 4, "VEC4", 5123),
+        WEIGHTS_1=add("4f", [(0, 0, 0, 0), (0, 0, 0, 0), (.2, 0, 0, 0), (0, 0, 0, 0)], "VEC4", 5126),
+    )
+    indices = add("H", [(0,), (2,), (3,)], "SCALAR", 5123)
+    binary.extend(b"\0\0")
+    nodes = [dict(name=f"bone_{i}") for i in range(5)]
+    nodes += [dict(name="cloth", skin=0, mesh=0, extras={"acc_physics_group": "swing_skirt"} if tag else {}),
+              dict(name="trim", skin=1, mesh=0)]
+    human = {"hips": {"node": 2}, "leftUpperLeg": {"node": 0}, "rightLowerLeg": {"node": 4}}
+    nodes.append(dict(children=[active]))
+    doc = dict(nodes=nodes, scenes=[dict(nodes=[7]), dict(nodes=[5, 6])], scene=1 if active == 5 else 0,
+               skins=[{"joints": [2, 1, 0, 3, 4]}, {"joints": [2, 2, 2, 2, 2]}],
+               meshes=[{"primitives": [dict(attributes=attrs, indices=indices)]}],
+               bufferViews=views, accessors=accessors, buffers=[dict(byteLength=len(binary))],
+               extensions={"VRMC_vrm": {"humanoid": {"humanBones": human}},
+                           "VRMC_springBone": {"springs": [{"name": chain, "joints": [{"node": 3}]}]}})
+    data = json.dumps(doc).encode()
+    data += b" " * (-len(data) % 4)
+    return (struct.pack("<4sIII4s", b"glTF", 2, len(data) + len(binary) + 28, len(data), b"JSON") +
+            data + struct.pack("<I4s", len(binary), b"BIN\0") + binary)
+
+
+class TestSkirtWeights(unittest.TestCase):
+    def test_palette_stride_normalization_extra_sets_and_peak_location(self):
+        out = analyze(fixture(), with_geometry=True)
+        report = out["report"]
+        self.assertEqual(len(report["parts"]), 1)
+        self.assertEqual(out["geometry"][0]["indices"], [0, 1, 2])
+        self.assertEqual([r["vertices"] for r in report["regions"]], [1, 1, 1])
+        total = report["total"]
+        self.assertEqual(total["vertices"], 3)
+        self.assertEqual(total["non_unit"], 0)
+        cats = total["categories"]
+        self.assertAlmostEqual(cats["legs"]["peak"], 0.8)
+        self.assertAlmostEqual(cats["legs"]["mean"], 0.8 / 3)
+        self.assertEqual(cats["legs"]["count"], 1)
+        self.assertEqual(cats["legs"]["location"], dict(node=5, primitive=0, vertex=2, position=(1, 1, 0)))
+        self.assertEqual(cats["skirt"]["peak"], 1)
+        self.assertEqual(report["bones"][3]["chains"], ["Skirt_B"])
+
+    def test_tag_and_chain_are_independent_and_manual_selection_uses_own_skin(self):
+        self.assertFalse(analyze(fixture(tag=False))["report"]["parts"][0]["tagged"])
+        report = analyze(fixture(chain="Cape"))["report"]
+        self.assertFalse(report["parts"][0]["influenced"])
+        self.assertEqual(report["total"]["categories"]["skirt"]["count"], 0)
+        empty = analyze(fixture(tag=False, chain="Cape"))["report"]
+        self.assertFalse(empty["parts"])
+        self.assertTrue(empty["warnings"])
+        manual = analyze(fixture(), extra_node=6)["report"]["parts"][1]
+        self.assertAlmostEqual(manual["categories"]["hips"]["mean"], 1)
+        self.assertEqual(manual["categories"]["legs"]["peak"], 0)
+
+    def test_default_scene_excludes_unreferenced_skirt(self):
+        result = analyze(fixture(active=6))
+        self.assertEqual([p["node"] for p in result["candidates"]], [6])
+        self.assertFalse(result["report"]["parts"])
+
+    def test_invalid_skin_and_unknown_node(self):
+        with self.assertRaises(InvalidInput):
+            analyze(fixture(invalid_joint=True))
+        with self.assertRaises(InvalidInput):
+            analyze(fixture(), extra_node=0)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = ProjectStore(Path(tmp.name))
+        self.store.create_project("demo")
+        self.root = self.store.project_dir("demo")
+        self.file = self.root / "exports/avatar_preview.vrm"
+        self.file.write_bytes(fixture())
+
+    def check(self, **fields):
+        return inspect_skirt(self.store, "demo", {"expected_revision": 1, **fields})
+
+    def test_report_tracks_studio_file_selection_and_stale_revision(self):
+        final = self.file.with_name("avatar.vrm")
+        final.write_bytes(fixture(chain="Cape"))
+        os.utime(final, ns=(self.file.stat().st_mtime_ns,) * 2)
+        self.assertEqual(self.check()["report"]["source"], "exports/avatar.vrm")
+        with self.assertRaises(StaleRevision):
+            self.check(expected_revision=0)
+        with self.assertRaises(InvalidInput):
+            self.check(expected_revision=None)
+        final.write_bytes(b"bad")
+        with self.assertRaises(InvalidInput):
+            self.check()
+
+    def test_bundle_binds_to_bytes_and_never_overwrites(self):
+        png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+        args = dict(png=png, sha256=self.check()["report"]["sha256"], view={"mode": "legs"})
+        with self.assertRaises(InvalidInput):
+            self.check(**{**args, "view": {"mode": "legs", "isolated_node": 6}})
+        first, second = self.check(**args), self.check(**args)
+        self.assertNotEqual(first["directory"], second["directory"])
+        dest = self.root / first["directory"]
+        self.assertEqual((dest / "weights.png").read_bytes(), base64.b64decode(png))
+        self.assertEqual(json.loads((dest / "report.json").read_text())["view"], args["view"])
+        self.file.write_bytes(fixture(chain="Cape"))
+        with self.assertRaises(InvalidInput):
+            self.check(**args)
+        self.assertEqual(len(list(dest.parent.iterdir())), 2)
+        self.assertEqual(self.store.get_project("demo")["revision"], 1)

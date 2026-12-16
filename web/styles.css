@@ -1858,3 +1858,34 @@ body {
 #assemblyCheck [hidden] { display: none; }
 #assemblyCheck .ac-body > aside { min-width: 0; }
 #assemblyCheck .ac-images { scrollbar-gutter: stable; }
+
+/* Stage 5 exported skin inspection */
+#skirtDialog {
+  width: min(1200px, 96vw); max-width: 96vw; max-height: 94vh;
+  border: 0; border-radius: 16px; padding: 18px;
+  color: var(--ink); font-size: 13px; line-height: 1.5;
+}
+#skirtDialog::backdrop { background: rgb(20 24 46 / 55%); }
+#skirtDialog [hidden] { display: none; }
+.sk-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+#skTitle { font-size: 17px; }
+.sk-row form, #skJson, #skAll { margin-left: auto; }
+.sk-row button { width: auto; margin-top: 0; }
+.sk-row select { font: inherit; padding: 6px; border: 1px solid var(--border); border-radius: 7px; max-width: min(56vw,310px); }
+.sk-main { display: grid; grid-template-columns: 1.1fr 1fr; gap: 18px; }
+.sk-main section { min-width: 0; }
+#skCanvas { width: 100%; border-radius: 10px; display: block; }
+#skirtDialog :is(span,p,#skPeak,#skNotes) { color: #565e75; overflow-wrap: anywhere; }
+#skPeak, #skStatus:not(:empty), #skNotes:not(:empty) { padding: 8px 0; }
+#skirtDialog table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 12px; }
+#skirtDialog :is(th,td) { padding: 5px; text-align: right; white-space: nowrap; border-bottom: 1px solid #ebedf5; }
+#skirtDialog :is(th,td):first-child { text-align: left; white-space: normal; overflow-wrap: anywhere; }
+#skirtDialog th { position: sticky; top: 0; background: #f2f4fa; font-weight: 600; color: #565e75; }
+#skirtDialog details { margin: 12px 0; }
+#skirtDialog summary { cursor: pointer; color: var(--accent); }
+.sk-list { max-height: 30vh; overflow: auto; }
+#skParts tr { cursor: pointer; }
+#skParts tr:is(:hover,.selected) { background: var(--accent-soft); }
+#skParts button { text-align: left; font: inherit; border: none; background: none; color: var(--accent); cursor: pointer; overflow-wrap: anywhere; }
+#skText { width: 100%; }
+@media (max-width: 840px) { .sk-main { grid-template-columns: 1fr; } }

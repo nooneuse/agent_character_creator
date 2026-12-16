@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 from server.services.materials_and_assembly import inspect_texture_groups, load_material_styles
 from server.services.references import REF_SLOTS_ORDER, find_image_rel, load_character_profile, load_view_prefs
 from server.services.rigging import inspection_summary, resolve_rig_fbx_path
+from server.services.skirt_weights import preview_path
 from server.settings_store import SettingsStore
 
 
@@ -88,17 +89,7 @@ def build_files_payload(pdir: Path, project_id: str, assets: Dict[str, Any]) -> 
                 three_view_rel = cand
                 break
 
-    # copy2 preserves mtime on registered copies. Prefer the standard filename on a tie.
-    candidates = (
-        "exports/avatar.vrm",
-        "exports/avatar_preview.vrm",
-        assets.get("export_avatar_preview", {}).get("path"),
-    )
-    vrm_rel = max(
-        (rel for rel in candidates if rel and (pdir / rel).is_file()),
-        key=lambda rel: (pdir / rel).stat().st_mtime_ns,
-        default=None,
-    )
+    vrm_rel = preview_path(pdir, assets)
 
     def _opt_url(rel: str) -> Optional[str]:
         return f"/api/projects/{project_id}/files/{rel}" if (pdir / rel).is_file() else None
