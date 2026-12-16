@@ -24,7 +24,7 @@ class TestRouteTable(unittest.TestCase):
             "api/projects", "api/settings", "api/settings/import-key-file", "api/settings/clear-key",
         })
         self.assertEqual(set(routes.PROJECT_POST_ROUTES), {
-            "proportion", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
+            "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
             "release-meta", "ref-review", "ref-prompts", "profile/extract-bundle", "profile",
             "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
             "candidates/inspect", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",

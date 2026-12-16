@@ -569,6 +569,49 @@
     </aside>
   </main>
 
+  <dialog id="assemblyCheck" aria-labelledby="acTitle">
+    <div class="ac-row">
+      <strong id="acTitle">局部视觉检查</strong>
+      <span id="acVersion"></span>
+      <form method="dialog"><button class="ghost-btn small-btn">关闭</button></form>
+    </div>
+    <div class="ac-row">
+      <div class="btn-group" role="group" aria-label="检查区域">
+        <button data-area="face">面部</button><button data-area="hair">发型</button><button data-area="neck">头颈接合</button>
+      </div>
+      <select id="acCompare" aria-label="比例对照">
+        <option value="current">当前比例</option>
+        <option value="base">装配基准 → 当前</option>
+        <option value="saved">已保存 → 当前</option>
+      </select>
+      <label><input type="checkbox" id="acGray"> 灰模</label>
+      <button class="ghost-btn small-btn" id="acDownload">导出 PNG</button>
+      <button class="primary-btn small-btn" id="acBundle">生成 Agent 任务包</button>
+    </div>
+    <div class="ac-body">
+      <div class="ac-images">
+        <div id="acHint"></div>
+        <canvas id="acSheet" tabindex="0" role="button" aria-label="点击检查图切换原始尺寸"></canvas>
+      </div>
+      <aside>
+        <div class="ac-row"><strong>调整取景</strong><button id="acReset" class="link-mini-btn">重置</button></div>
+        <label>放大<input type="range" id="acZoom" min="0.4" max="3" step="0.05" value="1"></label>
+        <label>上下<input type="range" id="acY" min="-1" max="1" step="0.025" value="0"></label>
+        <label>左右<input type="range" id="acX" min="-1" max="1" step="0.025" value="0"></label>
+        <div class="ac-row"><strong>显示分件</strong><button class="link-mini-btn" id="acRestore">全部恢复</button></div>
+        <div id="acParts"></div>
+        <div id="acRefs"></div>
+        <p>隐藏仅作用于检查图。按预览中已有的网格分组，合并的网格无法单独隐藏其中一部分。</p>
+        <p>阶段 4 静态预览，含当前滑杆调整。导出和生成任务包都不会保存比例。</p>
+      </aside>
+    </div>
+    <div class="ac-row" id="acMessage" hidden>
+      <div id="acStatus" role="status"></div>
+      <button id="acCopy" class="link-mini-btn" hidden>复制任务包</button>
+    </div>
+    <textarea id="acText" aria-label="Agent 任务包" hidden readonly rows="5"></textarea>
+  </dialog>
+
   <main id="proportionWorkspace" class="workspace">
     <section class="viewport-pane">
       <div class="view-toolbar">
@@ -579,6 +622,7 @@
           <button class="view-btn" data-view="back">背视图</button>
         </div>
         <button id="cameraModeBtn" class="ghost-btn" title="正交适合对齐三视图，透视适合自然观察">当前：正交视图（点击切换透视）</button>
+        <button id="inspectAssembly" class="secondary-btn small-btn" disabled>局部视觉检查</button>
         <label class="toggle-chip">
           <input type="checkbox" id="overlayToggle" />
           <span>叠放三视图参考</span>

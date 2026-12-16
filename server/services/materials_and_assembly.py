@@ -6,9 +6,11 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from uuid import uuid4
 
 from server.blender_runner import BLENDER_SCRIPTS, BlenderRunner
 from server.project_store import ProjectNotFoundError, ProjectStore
@@ -818,6 +820,49 @@ def apply_proportion(
         "proportion_state": prop_state,
         "assembly_params": asm,
     }
+
+
+def inspection_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep each browser-rendered sheet with its own preview settings, outside the asset ledger."""
+    if body.get("expected_revision") is None:
+        raise InvalidInput("请提供 expected_revision。")
+    project = checked_project(store, project_id, body)
+    settings = body.get("settings")
+    prompts = {
+        "face": "检查仰视眼缘、斜侧嘴鼻阴影和半身观感。",
+        "hair": "对照参考图检查发根、弧线、发尖和侧面遮挡。",
+        "neck": "对照耳下、后颈和领口，区分真实开缝和临时隐藏导致的露底。",
+    }
+    if not isinstance(settings, dict) or str(settings.get("area")) not in prompts:
+        raise InvalidInput("请选择面部、发型或头颈检查。")
+    try:
+        image = decode_base64_bytes(body.get("png"))
+    except ValueError as exc:
+        raise InvalidInput("缺少 PNG 检查图或编码不正确。") from exc
+    if not image.startswith(b"\x89PNG\r\n\x1a\n") or not image.endswith(bytes.fromhex("0000000049454e44ae426082")):
+        raise InvalidInput("请提供完整的 PNG 检查图。")
+    pdir = store.project_dir(project_id)
+    root = pdir / "work" / "assembly_checks"
+    root.mkdir(parents=True, exist_ok=True)
+    dest = root / uuid4().hex
+    revision = project["revision"]
+    report = dict(project=project_id, revision=revision, settings=settings)
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        work = Path(tmp)
+        (work / "views.png").write_bytes(image)
+        (work / "settings.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        checked_project(store, project_id, body)
+        work.rename(dest)
+    directory = dest.relative_to(pdir).as_posix()
+    path = f"projects/{project_id}/{directory}"
+    instruction = (
+        f"# 阶段 4 局部视觉检查 · {project_id} · rev {revision}\n"
+        f"查看 `{path}/views.png` 和同目录 `settings.json`，核实取景、比例参数及隐藏项。\n"
+        "这是 Studio 静态预览，可能含未保存调整。请先核实项目版本，再与项目 images 下的原画对照。\n"
+        f"{prompts[settings['area']]} 按视角说明可见现象、可能原因和不确定处。"
+        "需要时补拍同机位灰模、贴图或恢复遮挡后的视图。只报告观察结果，等待用户选择修法。"
+    )
+    return dict(directory=directory, agent_instruction=instruction, revision=revision)
 
 
 def proportion_agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

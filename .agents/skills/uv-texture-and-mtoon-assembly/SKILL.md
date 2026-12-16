@@ -94,6 +94,8 @@ Head-to-body ratio varies per character style (`~5.4` childlike vs `~6.0–7.0` 
 
 ## 5. Pre-Rigging Gap, Skull & Hair-Cavity QA (`blender/patch_mesh_gaps.py`)
 
+After assembly and before accepting a proportion change, use Studio's [局部视觉检查](../../../docs/assembly-inspection.md) or inspect a supplied `views.png` with its adjacent `settings.json`. Confirm the project revision, preview inputs, unsaved parameters and hidden parts. Compare upward eye closeups, hair silhouettes and both sides of the neck. Toggle gray shading and restore occluders before judging a gap. Describe what changes by angle and get the user's choice before editing. These checks use the Stage 4 preview and do not establish final VRM appearance or motion.
+
 Before entering Stage 5 rigging, always inspect upward-angled chin/hair closeups and exposed midriff/cutouts:
 - Run `blender/patch_mesh_gaps.py --blend <blend>` on both `character_assembly_base.blend` and `character.blend` (then refresh `export-preview` GLBs) whenever needed to:
   1. **Darken white inner-hair cavity pixels** (e.g., `group_hair_045`, `group_hair_059`) caused by the `#FFFFFF` face-hole cutout (strictly keeping inner cat-ear fur untouched);
