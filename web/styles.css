@@ -2065,3 +2065,31 @@ body {
   #rwControls .rw-grid > section:first-child { max-height: 22vh; }
   #rwControls #rwMain { max-height: 49vh; }
 }
+
+/* Model diff and paired regression */
+#rwExpected { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 14px; }
+#rwExpected label { display: flex; gap: 6px; align-items: center; margin: 0; }
+#rwExpected input { width: auto; min-width: 0; flex: 1; font-size: 12px; padding: 6px; }
+#rwDiffGoal, #rgTitle { margin-right: auto; }
+#rwDiffKeep { padding: 9px 12px; background: #f5f3ff; border-left: 3px solid var(--accent); }
+#rwSources, #rgOptions, #rwDiffActions { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+#rwDiffActions label { margin: 0; }
+#rwBlend { width: auto; }
+#rwSources [aria-pressed=true] { color: white; background: var(--accent); }
+.rd-group { border-top: 1px solid var(--border); padding: 9px 2px; }
+.rd-title { display: flex; align-items: center; gap: 12px; }
+.rd-title span { margin-left: auto; border-radius: 7px; background: #fff1da; color: #915020; padding: 2px 9px; }
+.rd-title .same { background: #def6ee; color: #006951; }
+.rd-title .changed { background: #efecff; color: #6043ca; }
+.rd-group pre { background: #f5f6fb; padding: 10px; white-space: pre-wrap; max-height: 230px; overflow: auto; }
+.rd-group .unexpected, .rd-alert { color: #b13414; font-weight: 650; }
+.rd-note { color: #915020; font-size: 12px; margin-top: 4px; }
+.rd-stats { font-weight: 600; }
+#rwChecks a { display: inline-block; padding: 4px 0; margin-left: 16px; color: var(--accent); }
+#rgDialog { width: min(1060px, 95vw); }
+#rgDialog section { max-height: 77vh; padding-top: 4px; }
+#rgSheet { width: 100%; display: block; border-radius: 10px; }
+#rgSeek { flex: 1; min-width: 100px; }
+#rgStats table { margin-top: 10px; width: 100%; font-variant-numeric: tabular-nums; text-align: left; }
+#rgStats :is(td, th) { border-bottom: 1px solid var(--border); padding: 4px; }
+#rgStats button { margin-left: 10px; padding: 3px 8px; }

@@ -57,7 +57,7 @@ IMPACT = {
 
 REWORK = {
     "name": "rework",
-    "description": ("List a stage's editable files, create isolated copies, inspect or continue. "
+    "description": ("List a stage's editable files, create isolated copies, inspect, diff model internals or continue. "
                     "Only accept or discard after explicit user approval using the current inspect token."),
     "inputSchema": {
         "type": "object",
@@ -69,6 +69,9 @@ REWORK = {
             "paths": {"type": "array", "items": {"type": "string"}},
             "goal": {"type": "string"},
             "preserve": {"type": "string"},
+            "expected": {"type": "object", "description": "create only: category -> exact item names or [*]",
+                         "additionalProperties": {"type": "array", "items": {"type": "string"}}},
+            "blend": {"type": "boolean", "description": "diff only: also inspect trusted Blender scenes"},
             "workspace": {"type": "string"},
             "feedback": {"type": "string"},
             "token": {"type": "string"},

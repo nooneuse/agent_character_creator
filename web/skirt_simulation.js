@@ -3,7 +3,8 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 import { createTracker, attachmentCenter, drawAnchors, renderSelection } from "./attachment_tracking.js";
-import { FPS, WARMUP, scenarios, poseAt, observeContacts, contactStats, record } from "./skirt_motion.js";
+import { gazeSupport } from "./gaze.js";
+import { FPS, WARMUP, handPose, scenarios, poseAt, observeContacts, contactStats, record } from "./skirt_motion.js";
 
 export async function loadSimulation(url, lighting, signal) {
   const response = await fetch(url, { cache: "no-store", signal });
@@ -66,7 +67,58 @@ export async function loadSimulation(url, lighting, signal) {
       j.colliderGroups.flatMap(group => group.colliders))))];
     const rotate = (name, x, y, z) => vrm.humanoid.getNormalizedBoneNode(name)?.rotation.set(x, y, z);
 
+    const support = gazeSupport(vrm, gltf.parser.json.extensions?.VRMC_vrm?.lookAt);
+    function resetPose() {
+      restore(rest);
+      vrm.expressionManager?.resetValues();
+      if (vrm.lookAt) {
+        vrm.lookAt.yaw = vrm.lookAt.pitch = 0;
+        vrm.lookAt.update(0);
+      }
+      vrm.expressionManager?.update();
+    }
+
+    function still(ctx, shot, x, y, size, renderer, reference) {
+      resetPose();
+      const { hand, fist, expression, gaze, angle } = shot;
+      let warning = "";
+      if (hand && fist != null) handPose(rotate, fist);
+      if (hand && !vrm.humanoid.getNormalizedBoneNode(hand)) warning = "缺少手骨";
+      vrm.humanoid.update();
+      if (expression) {
+        if (!vrm.expressionManager?.getExpression(expression)?.binds?.length) warning = "缺少表情绑定";
+        else vrm.expressionManager.setValue(expression, 1);
+      }
+      if (gaze) {
+        const [h, v] = gaze;
+        if ((h && !support.available.includes(h > 0 ? "lookLeft" : "lookRight")) ||
+            (v && !support.available.includes(v > 0 ? "lookUp" : "lookDown"))) warning = support.message;
+        else {
+          const look = vrm.lookAt, a = look.applier;
+          look.yaw = h * a.rangeMapHorizontalOuter.inputMaxValue;
+          look.pitch = -v * (v > 0 ? a.rangeMapVerticalUp : a.rangeMapVerticalDown).inputMaxValue;
+          look.update(0);
+        }
+      }
+      vrm.expressionManager?.update();
+      vrm.nodeConstraintManager?.update();
+      stage.updateMatrixWorld(true);
+      const target = (vrm.humanoid.getNormalizedBoneNode(hand || "head") || hips).getWorldPosition(new THREE.Vector3());
+      if (!hand) target.y += height * 0.03;
+      const span = height * (hand ? 0.46 : shot.closeup ? 0.29 : 0.39);
+      const camera = reference || new THREE.OrthographicCamera(-span/2, span/2, span/2, -span/2, 0.01, 12);
+      if (!reference) {
+        const rad = angle * Math.PI / 180;
+        camera.position.set(4 * Math.sin(rad), hand ? 1.6 : 0, 4 * Math.cos(rad)).add(target);
+        camera.lookAt(target);
+      }
+      renderer.render(stage, camera);
+      ctx.drawImage(renderer.domElement, x, y, size, size);
+      return { camera, warning };
+    }
+
     function simulate(action) {
+      resetPose();
       const end = scenarios[action][1];
       const frames = [[], []];
       const hits = Array.from({ length: end + 1 }, () => new Set());
@@ -154,7 +206,8 @@ export async function loadSimulation(url, lighting, signal) {
     }
 
     function draw(ctx, take, frame, physics, x, y, size, view, renderer) {
-      const { camera, span } = frameCamera(take, frame, physics, view);
+      const setup = frameCamera(take, frame, physics, view);
+      const camera = view.camera || setup.camera, span = setup.span;
       renderSelection(stage, view.tracking, () => renderer.render(stage, camera));
       ctx.drawImage(renderer.domElement, x, y, size, size);
       if (["drag", "brake"].includes(take.report.action)) {
@@ -174,8 +227,9 @@ export async function loadSimulation(url, lighting, signal) {
         overlay(ctx, camera, x, y, size, span, selected.flatMap(c => c.joints), physics && take.hits[frame]);
       }
       if (view.tracking) drawAnchors(ctx, camera, x, y, size, view.tracking);
+      return camera;
     }
-    return { sha256, simulate, draw, tracker, pick, dispose: () => VRMUtils.deepDispose(vrm.scene) };
+    return { sha256, simulate, still, draw, tracker, pick, dispose: () => VRMUtils.deepDispose(vrm.scene) };
   } catch (error) {
     VRMUtils.deepDispose(gltf.scene);
     throw error;

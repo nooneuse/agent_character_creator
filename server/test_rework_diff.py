@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Small glTF pairs. Every edit below is independent of the source projects."""
+import json
+import struct
+import unittest
+
+from server.services.rework_diff import compare_vrm
+from server.services.skirt_weights import _glb
+from server.test_skirt_weights import fixture
+
+
+def model(edit=lambda doc, blob: None):
+    doc, data = _glb(fixture())
+    blob = bytearray(data)
+    doc["nodes"][-1]["name"] = "root"
+    doc["nodes"][0]["name"] = "leftHand"
+    doc["skins"][1]["joints"] = [0, 1, 2, 3, 4]
+    doc["nodes"][6].pop("mesh")
+    doc["nodes"][6].pop("skin")
+    doc["extensions"]["VRMC_springBone"].update(
+        colliders=[dict(node=0, shape=dict(sphere=dict(radius=0.05)))],
+        colliderGroups=[dict(name="Leg", colliders=[0])],
+        springs=[dict(name="Skirt_B", center=2, joints=[dict(node=3, stiffness=1)], colliderGroups=[0])])
+    prim = doc["meshes"][0]["primitives"][0]
+    doc["meshes"][0]["extras"] = dict(targetNames=["blink"])
+    doc["accessors"].append(dict(bufferView=len(doc["bufferViews"]), count=4, type="VEC3", componentType=5126))
+    doc["bufferViews"].append(dict(buffer=0, byteOffset=len(blob), byteLength=48))
+    blob.extend(struct.pack("<12f", 1, *([0] * 11)))
+    prim["targets"] = [{"POSITION": len(doc["accessors"])-1}]
+    doc["extensions"]["VRMC_vrm"].update(
+        lookAt=dict(type="expression", rangeMapVerticalUp=dict(outputScale=1)),
+        expressions=dict(preset=dict(blink=dict(morphTargetBinds=[dict(node=5, index=0, weight=1)]))))
+    doc["materials"] = [dict(name="silk", extensions={"VRMC_materials_mtoon": dict(shadeMultiplyTexture=dict(index=0))})]
+    prim["material"] = 0
+    doc["textures"] = [dict(source=0)]
+    doc["images"] = [dict(bufferView=len(doc["bufferViews"]))]
+    doc["bufferViews"].append(dict(buffer=0, byteOffset=len(blob), byteLength=4))
+    blob.extend(b"rgba")
+    doc["buffers"][0]["byteLength"] = len(blob)
+    edit(doc, blob)
+    encoded = json.dumps(doc).encode()
+    encoded += b" " * (-len(encoded) % 4)
+    return (struct.pack("<4sIII4s", b"glTF", 2, len(encoded)+len(blob)+28, len(encoded), b"JSON") +
+            encoded + struct.pack("<I4s", len(blob), b"BIN\0") + blob)
+
+
+def diff(edit, expected=None):
+    return {g["key"]: g for g in compare_vrm(model(), model(edit), expected or {})}
+
+
+class ModelDiffTests(unittest.TestCase):
+    def test_indices_are_not_identity(self):
+        def reorder(d, blob):
+            d["nodes"][0], d["nodes"][4] = d["nodes"][4], d["nodes"][0]
+            for s in d["skins"]:
+                s["joints"] = [{0: 4, 4: 0}.get(i, i) for i in s["joints"]]
+            for b in d["extensions"]["VRMC_vrm"]["humanoid"]["humanBones"].values():
+                b["node"] = {0: 4, 4: 0}.get(b["node"], b["node"])
+            d["extensions"]["VRMC_springBone"]["colliders"][0]["node"] = 4
+            d["bufferViews"].reverse()
+            for item in d["images"] + d["accessors"]:
+                item["bufferView"] = len(d["bufferViews"]) - 1 - item["bufferView"]
+            d["accessors"][0], d["accessors"][1] = d["accessors"][1], d["accessors"][0]
+            d["meshes"][0]["primitives"][0]["attributes"].update(POSITION=1, JOINTS_0=0)
+        report = diff(reorder)
+        self.assertEqual(report["skin"]["status"], "same")
+        self.assertFalse(any(g["changes"] for g in report.values()))
+        self.assertEqual(report["expression"]["status"], "unknown")
+        self.assertIn("12 项缺少", report["expression"]["issues"][0])
+
+    def test_expected_spring_and_surprise_hand_weight(self):
+        def edit(d, blob):
+            d["extensions"]["VRMC_springBone"]["springs"][0]["joints"][0]["stiffness"] = 2
+            blob[d["bufferViews"][1]["byteOffset"]] = 2
+        report = diff(edit, {"physics": ["Skirt_B"]})
+        spring = report["physics"]["changes"][0]
+        self.assertEqual(spring["scope"], "expected")
+        self.assertEqual(spring["fields"], ["joints.0.stiffness"])
+        skin = report["skin"]["changes"][0]
+        self.assertEqual(skin["scope"], "unexpected")
+        self.assertEqual(skin["changed_rows"], 1)
+        self.assertEqual(skin["bones"]["leftHand"], 1)
+
+    def test_topology_remap_does_not_claim_vertex_correspondence(self):
+        def edit(d, blob):
+            blob[d["bufferViews"][1]["byteOffset"]] = 2
+            struct.pack_into("<3H", blob, d["bufferViews"][5]["byteOffset"], 3, 2, 0)
+        result = diff(edit)
+        self.assertIn("拓扑", result["skin"]["changes"][0]["note"])
+        self.assertNotIn("changed_rows", result["skin"]["changes"][0])
+
+    def test_morph_delta_and_image_bytes_not_names(self):
+        def edit(d, blob):
+            struct.pack_into("<f", blob, len(blob)-52, 0)
+            blob[-1] = 0
+            d["extensions"]["VRMC_vrm"]["lookAt"]["rangeMapVerticalUp"]["outputScale"] = 0
+        result = diff(edit)
+        blink = next(c for c in result["expression"]["changes"] if c["name"] == "preset/blink")
+        self.assertTrue(blink["before"]["bound"])
+        self.assertFalse(blink["after"]["bound"])
+        self.assertEqual(result["material"]["changes"][0]["name"], "silk")
+        self.assertEqual(result["gaze"]["status"], "changed")
+
+    def test_collider_references_parent_and_rest(self):
+        def edit(d, blob):
+            d["nodes"][4]["children"] = [3]
+            d["nodes"][2]["translation"] = [0, 1, 0]
+            d["extensions"]["VRMC_springBone"]["colliders"][0]["shape"]["sphere"]["radius"] = 0.1
+        result = diff(edit)
+        self.assertEqual(len(result["skeleton"]["changes"]), 2)
+        self.assertIn("Skirt_B", [c["name"] for c in result["physics"]["changes"]])
+
+    def test_scene_visibility_and_default_morph_weight(self):
+        hidden = diff(lambda d, b: d.update(scene=0, scenes=[dict(nodes=[2])]))
+        self.assertIn("transform.active", hidden["mesh"]["changes"][0]["fields"])
+        initial = diff(lambda d, b: d["meshes"][0].update(weights=[0.5]))
+        self.assertEqual(initial["mesh"]["status"], "same")
+        self.assertEqual(initial["expression"]["status"], "changed")
+
+    def test_unsupported_and_ambiguous_are_unknown(self):
+        result = diff(lambda d, b: d["nodes"][1].update(name="leftHand"))
+        self.assertEqual({g["status"] for g in result.values()}, {"unknown"})
+        result = diff(lambda d, b: d["accessors"][0].update(sparse={}))
+        self.assertTrue(result["mesh"]["issues"])
+        self.assertEqual(result["mesh"]["status"], "unknown")
+        self.assertEqual(result["mesh"]["changes"], [])
+        self.assertTrue(result["skin"]["issues"])
+        self.assertEqual(result["physics"]["status"], "same")
