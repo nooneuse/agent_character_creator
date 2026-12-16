@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: Apache-2.0
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
+import { FPS, WARMUP, scenarios, poseAt, observeContacts, contactStats, record } from "./skirt_motion.js";
+
+export async function loadSimulation(url, lighting, signal) {
+  const response = await fetch(url, { cache: "no-store", signal });
+  if (!response.ok) throw Error("无法读取当前 VRM，请刷新。");
+  const bytes = await response.arrayBuffer();
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+  signal.throwIfAborted();
+  const loader = new GLTFLoader().register(parser => new VRMLoaderPlugin(parser));
+  const gltf = await loader.parseAsync(bytes, "");
+  try {
+    signal.throwIfAborted();
+    const vrm = gltf.userData.vrm;
+    if (!vrm?.humanoid) throw Error("请使用带人形骨架的 VRM。");
+    const stage = new THREE.Scene();
+    stage.background = lighting.background;
+    stage.environment = lighting.environment;
+    stage.environmentIntensity = lighting.environmentIntensity;
+    for (const light of lighting.children) if (light.isLight) stage.add(light.clone());
+    const root = new THREE.Group();
+    root.add(vrm.scene);
+    stage.add(root);
+    stage.updateMatrixWorld(true);
+    const hips = vrm.humanoid.getNormalizedBoneNode("hips");
+    const origin = hips.getWorldPosition(new THREE.Vector3());
+    const height = origin.y;
+    const restY = hips.position.y;
+    const nodes = [];
+    root.traverse(node => {
+      if (node.isMesh) node.frustumCulled = false;
+      else nodes.push(node);
+    });
+    const capture = () => {
+      const pose = new Float64Array(nodes.length * 7);
+      nodes.forEach((node, i) => {
+        node.position.toArray(pose, i * 7);
+        node.quaternion.toArray(pose, i * 7 + 3);
+      });
+      return pose;
+    };
+    const restore = pose => {
+      nodes.forEach((node, i) => {
+        node.position.fromArray(pose, i * 7);
+        node.quaternion.fromArray(pose, i * 7 + 3);
+        node.updateMatrix();
+      });
+      stage.updateMatrixWorld(true);
+    };
+    const rest = capture();
+    const manager = vrm.springBoneManager;
+    const nodeId = obj => gltf.parser.associations.get(obj)?.nodes;
+    const springs = gltf.parser.json.extensions?.VRMC_springBone?.springs || [];
+    const chains = springs.flatMap((spring, id) => {
+      if (!/^skirt/i.test(spring.name)) return [];
+      const ids = new Set(spring.joints.map(j => j.node));
+      const joints = [...(manager?.joints || [])].filter(j => ids.has(nodeId(j.bone)));
+      return [{ id, name: spring.name, joints }];
+    });
+    const colliders = [...new Set(chains.flatMap(c => c.joints.flatMap(j =>
+      j.colliderGroups.flatMap(group => group.colliders))))];
+    const rotate = (name, x, y, z) => vrm.humanoid.getNormalizedBoneNode(name)?.rotation.set(x, y, z);
+
+    function simulate(action) {
+      const end = scenarios[action][1];
+      const frames = [[], []];
+      const hits = Array.from({ length: end + 1 }, () => new Set());
+      const tracking = new Map();
+      const stats = chains.map(({ id, name, joints }) => {
+        const chain = { id, name, ...contactStats(), pairs: [] };
+        for (const joint of joints) {
+          const pairs = new Map();
+          for (const group of joint.colliderGroups) {
+            for (const c of group.colliders) {
+              if (pairs.has(c)) continue;
+              const pair = { joint: joint.bone.name, collider: colliders.indexOf(c),
+                bone: c.parent.name, ...contactStats() };
+              pairs.set(c, pair);
+              chain.pairs.push(pair);
+            }
+          }
+          tracking.set(joint, { chain, pairs });
+        }
+        chain.joints = joints.map(j => ({ name: j.bone.name, node: nodeId(j.bone),
+          center: j.center?.name ?? null, hitRadius: j.settings.hitRadius }));
+        return chain;
+      });
+      let frame;
+      const sample = (joint, collider, distance) => {
+        const { chain, pairs } = tracking.get(joint);
+        const pair = pairs.get(collider);
+        record(chain, frame, pair.joint, pair.collider, distance);
+        record(pair, frame, pair.joint, pair.collider, distance);
+        if (distance < 0) hits[frame].add(joint);
+      };
+
+      // Never integrate backwards or advance the solver while seeking or rendering.
+      for (const physics of [0, 1]) {
+        restore(rest);
+        manager?.reset();
+        const step = f => {
+          poseAt(action, f, root, hips, restY, rotate);
+          root.updateMatrixWorld(true);
+          if (physics) vrm.update(1 / FPS);
+          else {
+            vrm.humanoid.update();
+            vrm.nodeConstraintManager?.update();
+          }
+          stage.updateMatrixWorld(true);
+        };
+        for (let i = 0; i < WARMUP; i++) step(0);
+        observeContacts(physics ? tracking.keys() : [], sample, () => {
+          for (frame = 0; frame <= end; frame++) {
+            step(frame);
+            frames[physics].push(capture());
+          }
+        });
+      }
+      return { frames, hits, report: { sha256, action, fps: FPS, warmup: WARMUP, end, chains: stats,
+        colliders: colliders.map(c => ({ bone: c.parent.name, node: nodeId(c.parent),
+          type: c.shape.type, radius: c.shape.radius, inside: !!c.shape.inside,
+          offset: c.shape.offset?.toArray(), tail: c.shape.tail?.toArray() })),
+      } };
+    }
+
+    function draw(ctx, take, frame, physics, x, y, size, view, renderer) {
+      restore(take.frames[physics][frame]);
+      const span = Math.max(0.5, height) * (take.report.action === "jump" ? 1.67 : 1.44);
+      const camera = new THREE.OrthographicCamera(-span/2, span/2, span/2, -span/2, 0.01, 12);
+      const angle = view.angle * Math.PI / 180;
+      const target = origin.clone().applyMatrix4(root.matrixWorld);
+      target.y = span * 0.45;
+      camera.position.set(4 * Math.sin(angle), 0, 4 * Math.cos(angle)).add(target);
+      camera.lookAt(target);
+      renderer.render(stage, camera);
+      ctx.drawImage(renderer.domElement, x, y, size, size);
+      if (["drag", "brake"].includes(take.report.action)) {
+        // A tracking camera can otherwise hide the entire translation when center = hips.
+        const dx = root.position.x;
+        const mid = x + size / 2, base = y + size - 17;
+        ctx.fillStyle = "#495372";
+        ctx.fillRect(mid - 100, base, 200, 2);
+        ctx.fillRect(mid, base - 4, 2, 10);
+        ctx.fillStyle = "#6952cb";
+        ctx.fillRect(mid - 4 + dx * 120, base - 6, 8, 14);
+        ctx.font = "17px system-ui";
+        ctx.fillText("X " + dx.toFixed(2) + " m", x + 16, base + 5);
+      }
+      if (view.overlay) {
+        const selected = chains.filter(c => view.chain === null || c.id === view.chain);
+        overlay(ctx, camera, x, y, size, span, selected.flatMap(c => c.joints), physics && take.hits[frame]);
+      }
+    }
+    return { sha256, simulate, draw, dispose: () => VRMUtils.deepDispose(vrm.scene) };
+  } catch (error) {
+    VRMUtils.deepDispose(gltf.scene);
+    throw error;
+  }
+}
+
+// Orthographic projection of post-step geometry. Solver distances are measured
+// earlier, at each individual collision test, not from these screen positions.
+function overlay(ctx, camera, x, y, size, span, joints, hits) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  ctx.rect(0, 0, size, size);
+  ctx.clip();
+  const pixel = (offset, parent) => {
+    const p = offset.clone().applyMatrix4(parent.matrixWorld).project(camera);
+    return [(1 + p.x) * size / 2, (1 - p.y) * size / 2];
+  };
+  ctx.lineCap = "round";
+  const colliders = new Set(joints.flatMap(j => j.colliderGroups.flatMap(g => g.colliders)));
+  for (const { shape, parent } of colliders) {
+    if (!["sphere", "capsule"].includes(shape.type)) continue;
+    const start = pixel(shape.offset, parent);
+    const end = shape.tail ? pixel(shape.tail, parent) : start;
+    const width = Math.max(1, shape.radius * size * 2 / span);
+    ctx.beginPath();
+    ctx.moveTo(...start);
+    ctx.lineTo(...end);
+    ctx.strokeStyle = "#1665dd45";
+    ctx.lineWidth = width;
+    ctx.stroke();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#1768ce";
+    ctx.stroke();
+  }
+  for (const j of joints) {
+    const p = pixel(j.initialLocalChildPosition, j.bone);
+    ctx.fillStyle = ctx.strokeStyle = hits && hits.has(j) ? "#ef4a14" : "#008072";
+    ctx.beginPath();
+    ctx.arc(...p, j.settings.hitRadius * size / span, 0, 2 * Math.PI);
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(...p, 4, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  ctx.restore();
+}

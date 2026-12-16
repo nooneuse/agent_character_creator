@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { walkPose } from "./skirt_motion.js";
+import { createSkirtDynamics } from "./skirt_dynamics.js";
 import { createSkirtInspection } from "./skirt_weights.js";
 import { createGazePanel } from "./gaze.js";
 import * as THREE from "three";
@@ -119,6 +121,7 @@ export function createVrmPreviewController(els) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
   container.appendChild(renderer.domElement);
+  const dynamics = createSkirtDynamics(renderer, scene, els.getProject);
   const skirtInspection = createSkirtInspection(renderer, els.getProject);
   const gaze = createGazePanel(document.getElementById("gazePanel"), renderer.domElement);
 
@@ -230,36 +233,7 @@ export function createVrmPreviewController(els) {
     }
 
     if (activeMotion === "walk") {
-      const phase = t * 4.4;
-      const s = Math.sin(phase);
-      const c = Math.cos(phase);
-      // Left leg forward (-rx), Right leg backward (+rx)
-      const lThigh = -0.36 * s;
-      const rThigh = 0.36 * s;
-      const lKnee = Math.max(0, c) * 0.58 + 0.06;
-      const rKnee = Math.max(0, -c) * 0.58 + 0.06;
-
-      setRot("leftUpperLeg", lThigh, 0.0, 0.02);
-      setRot("rightUpperLeg", rThigh, 0.0, -0.02);
-      setRot("leftLowerLeg", lKnee, 0.0, 0.0);
-      setRot("rightLowerLeg", rKnee, 0.0, 0.0);
-      setRot("leftFoot", -lThigh * 0.35 - lKnee * 0.25, 0.0, 0.0);
-      setRot("rightFoot", -rThigh * 0.35 - rKnee * 0.25, 0.0, 0.0);
-
-      // Keep bare UpperArm gentle (ry=+-0.22) and carry sleeve back-sweep roll on LowerArm
-      setRot("leftUpperArm", 0.08 + 0.24 * s, -0.22, -0.94);
-      setRot("rightUpperArm", 0.08 - 0.24 * s, 0.22, 0.94);
-      setRot("leftLowerArm", 0.72, -0.20 - Math.max(0, -s) * 0.20, -0.04);
-      setRot("rightLowerArm", 0.72, 0.20 + Math.max(0, s) * 0.20, 0.04);
-
-      // Hips bob + counter torso twist
-      if (hips) {
-        hips.position.y = hipsRestY + Math.abs(c) * 0.024 - 0.012;
-      }
-      setRot("hips", 0.02, 0.07 * s, 0.03 * s);
-      setRot("spine", 0.03, -0.06 * s, -0.02 * s);
-      setRot("chest", 0.02, -0.04 * s, 0.0);
-      setRot("head", -0.02, 0.03 * s, 0.0);
+      walkPose(t * 4.4, setRot, hips, hipsRestY);
       return;
     }
 
@@ -555,6 +529,7 @@ export function createVrmPreviewController(els) {
 
     const vrmUrl = data?.files?.vrm_preview;
     skirtInspection.setSource(vrmUrl);
+    dynamics.setSource(vrmUrl);
     if (!vrmUrl) {
       disposeCurrentVrm();
       metaSummary.textContent = "尚未生成预览 VRM，请先在第 5 页「绑骨物理」完成装配导出。";
@@ -1029,6 +1004,7 @@ export function createVrmPreviewController(els) {
   function renderLoop() {
     if (!active) return;
     rafId = requestAnimationFrame(renderLoop);
+    if (dynamics.isOpen()) { clock.getDelta(); return; }
 
     const dt = Math.min(clock.getDelta(), 0.05);
     if (currentVrm) {
@@ -1066,6 +1042,7 @@ export function createVrmPreviewController(els) {
   function setMode(nextMode) {
     if (nextMode !== "expressions") gaze.reset();
     viewMode = nextMode === "expressions" || nextMode === "vrm" ? nextMode : "rig";
+    document.getElementById("sdOpen").hidden = viewMode !== "rig";
     document.getElementById("skInspect").hidden = viewMode !== "rig";
     rigPanel?.classList.toggle("hidden", viewMode !== "rig");
     exprPanel?.classList.toggle("hidden", viewMode !== "expressions");

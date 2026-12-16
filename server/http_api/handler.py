@@ -35,6 +35,9 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
     "/assembly_inspection.js": ("assembly_inspection.js", "application/javascript; charset=utf-8"),
     "/gaze.js": ("gaze.js", "application/javascript; charset=utf-8"),
+    "/skirt_motion.js": ("skirt_motion.js", "application/javascript; charset=utf-8"),
+    "/skirt_simulation.js": ("skirt_simulation.js", "application/javascript; charset=utf-8"),
+    "/skirt_dynamics.js": ("skirt_dynamics.js", "application/javascript; charset=utf-8"),
     "/skirt_weights.js": ("skirt_weights.js", "application/javascript; charset=utf-8"),
     "/vrm_preview.js": ("vrm_preview.js", "application/javascript; charset=utf-8"),
     "/stage_refs.js": ("stage_refs.js", "application/javascript; charset=utf-8"),
@@ -658,6 +661,10 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     def _handle_rig_upload_fbx(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         result = rigging.upload_fbx(self.store, project_id, body)
         return self._with_project_views(project_id, result, "stage56_vrm")
+
+    @local_endpoint()
+    def _handle_skirt_dynamics(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return skirt_weights.save_dynamics(self.store, project_id, body)
 
     @local_endpoint()
     def _handle_skirt_weights(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

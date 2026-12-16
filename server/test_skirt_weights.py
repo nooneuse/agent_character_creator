@@ -11,7 +11,7 @@ from pathlib import Path
 
 from server.project_store import ProjectStore
 from server.services import InvalidInput, StaleRevision
-from server.services.skirt_weights import analyze, inspect_skirt
+from server.services.skirt_weights import analyze, inspect_skirt, save_dynamics
 
 
 def fixture(tag=True, chain="Skirt_B", invalid_joint=False, active=5):
@@ -136,5 +136,34 @@ class TestSkirtWeights(unittest.TestCase):
         self.file.write_bytes(fixture(chain="Cape"))
         with self.assertRaises(InvalidInput):
             self.check(**args)
+        self.assertEqual(len(list(dest.parent.iterdir())), 2)
+        self.assertEqual(self.store.get_project("demo")["revision"], 1)
+
+    def test_dynamics_bundle_snapshot_validation_and_source_change(self):
+        report = dict(action="walk", fps=60, end=184, sha256=self.check()["report"]["sha256"],
+                      view={"frames": [98, 119, 141, 163]}, chains=[])
+        body = dict(expected_revision=1, report=report,
+                    png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=")
+
+        def save(**overrides):
+            return save_dynamics(self.store, "demo", {**body, **overrides})
+
+        with self.assertRaises(StaleRevision):
+            save(expected_revision=0)
+        for override in [dict(expected_revision=None), dict(png="broken"), dict(report=None),
+                         dict(report=dict(report, view={"frames": [0, 2, 3, 185]}))]:
+            with self.assertRaises(InvalidInput):
+                save(**override)
+        first, second = save(), save()
+        self.assertNotEqual(first["directory"], second["directory"])
+        dest = self.root / first["directory"]
+        self.assertEqual((dest / "frames.png").read_bytes(), base64.b64decode(body["png"]))
+        archived = json.loads((dest / "report.json").read_text())
+        self.assertEqual(archived["view"], report["view"])
+        self.assertEqual(archived["source"], "exports/avatar_preview.vrm")
+        self.assertEqual(archived["origin"], "studio-playback")
+        self.file.write_bytes(fixture(chain="Cape"))
+        with self.assertRaises(InvalidInput):
+            save()
         self.assertEqual(len(list(dest.parent.iterdir())), 2)
         self.assertEqual(self.store.get_project("demo")["revision"], 1)
