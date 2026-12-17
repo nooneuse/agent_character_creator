@@ -11,7 +11,7 @@ Confirm the project, revision, requested change and features to preserve. Use th
 - **Review an existing VRM** directly in Studio. Verify the actual file and SHA-256. For a read-only bundle, check its scope, report observations and stop.
 - **Inspect a skeleton** using the matching local inputs. Follow [skeleton checks](references/skeleton-checks.md) for missing labels, suspect joints or authorized corrections. Stop before weight transfer.
 - **Repair approved work** in a [rework workspace](../../../docs/rework.md). Edit only selected copies. Keep the working scene and preview paired. Compare the model diff and matching frames, including protected expressions and gaze. Leave acceptance to the user.
-- **First build or requested rebuild** starts from approved Stage 4 `work/character.blend`. Check assembly warnings and Stage 3 assignments. Preview [overwrite impact](../../../docs/stage-impact.md) separately for `rig/export-input` and `rig/build-vrm`. Submit approved options with the current revision and `impact_token`.
+- **First build or requested rebuild** starts from approved Stage 4 `work/character.blend`. Check assembly warnings and Stage 3 assignments. Verify `rig_handoff` attachment and motion expectations on the actual rig. Preview [overwrite impact](../../../docs/stage-impact.md) separately for `rig/export-input` and `rig/build-vrm`. Submit approved options with the current revision and `impact_token`.
 
 ## Build from verified inputs
 

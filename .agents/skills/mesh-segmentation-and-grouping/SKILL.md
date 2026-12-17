@@ -6,7 +6,7 @@ description: Verify Stage 3 segmentation inputs, inspect segmented head or body 
 
 # Stage 3 segmentation and grouping
 
-Check the project revision and `selected` slot for each requested role. Reuse valid segmented inputs for a grouping-only task. Protect approved outputs before replacing them. Use the current `expected_revision` for writes. Stop and reconcile on conflict.
+Check the project revision and `selected` slot for each requested role. Check selected candidates' `source_meta` repair, texture and rig notes against the actual inputs. Preserve intended movement boundaries and leave painted details for texturing. Reuse valid segmented inputs for a grouping-only task. Protect approved outputs before replacing them. Use the current `expected_revision` for writes. Stop and reconcile on conflict.
 
 ## Obtain the correct split
 

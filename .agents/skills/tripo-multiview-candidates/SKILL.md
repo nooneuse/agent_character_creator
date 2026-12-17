@@ -19,6 +19,8 @@ For paid API generation without a requested count, suggest one candidate per req
 
 ## Compare and hand off
 
-View each candidate from front, both sides and back against the design. Check silhouette, part count, attachment, and separations needed for movement. Report consequential topology differences and likely repair cost separately from preview lighting. For disappearing surfaces, fused or detached details and repairs, use [targeted inspection](references/geometry-review.md).
+View each candidate from front, both sides and back against the design. Check silhouette, part count, attachment, and separations needed for movement. Report consequential topology differences and likely repair cost separately from preview lighting. Check whether a printed motif became a solid or a raised ornament became flat. For ambiguous details, missing surfaces or repairs, use [targeted inspection and handoff](references/geometry-review.md).
+
+When registering a repaired candidate, include any relevant `repair`, `texture_handoff` and `rig_handoff` notes in its metadata. Carry forward only still-valid notes.
 
 Show comparable views, slot names and tradeoffs. The user chooses the head and body. Record only approved roles in Studio or with `python3 -m server.cli candidate-select --id <id> --head <head_slot> --body <body_slot> --expected-revision <revision>` (omit an unrequested role). Verify `selected` and hand off the exact files, revisions and unresolved concerns to Stage 3.

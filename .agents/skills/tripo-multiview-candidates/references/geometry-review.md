@@ -24,3 +24,21 @@ Run Stage 2 deep inspection or `python3 -m server.cli inspect-candidate --id <id
 | Similar extra parts appear on multiple candidates | Compare the count and root location against the source views. Identify shared input issues before requesting another draw. |
 
 In [Astra's case](../../../../docs/astra-retrospective.md), one wing lost its front surface under culling and shared a single vertex with a sleeve. Those observations require different checks. After a repair, repeat the affected views and inspect surrounding geometry for new intersections. A clean report alone cannot establish correct motion.
+
+## Printed detail or separate object?
+
+Compare the design with oblique and profile views. Look for intended thickness, silhouette, attachment and independent motion. A printed planet and a dangling charm can share the same outline from the front. Check the connected surfaces in isolation. A separate island alone does not justify deletion. If intent is uncertain, show the user both interpretations.
+
+For an approved repair, keep the original. Check that the underlying surface is intact, compare retained geometry and inspect the same angles again. Preserve the original design reference for details deferred to painting.
+
+## Register the repair for later stages
+
+Use a fresh slot, the actual source slot and the current revision. Example for a local repair:
+
+```sh
+python3 -m server.cli asset-register --id demo --slot candidate_body_03 --file "body-repair.fbx" \
+  --meta '{"source_slot":"candidate_body_02","repair":"Removed raised print geometry. Kept the clasp.","texture_handoff":"Paint the motif on the belt.","rig_handoff":"Keep the charm separate from the belt for motion."}' \
+  --expected-revision 12
+```
+
+Keep each note short and omit unused fields. The three text fields live in `source_meta`. Stage 3 quotes all three, Stage 4 texture tasks quote the painting note, and Stage 5 rigging tasks quote the motion note. Only the selected version contributes. When revising again, review the previous notes and include those still applicable. Avoid links, credentials and commands. Check the returned metadata and revision before handing off.

@@ -17,7 +17,7 @@ Check the current project and requested slots with `python3 -m server.cli projec
 
 ## Review and hand off
 
-Compare views together against the design. Check landmarks, silhouette, occlusions and the **number, attachment and direction** of repeated features. Resolve contradictory evidence before using those views for reconstruction.
+Compare views together against the design. Check landmarks, silhouette, occlusions and the **number, attachment and direction** of repeated features. Distinguish flat prints from raised or hanging details. Keep the original design for painting if the user approves simplifying a modeling view. Resolve contradictory evidence before reconstruction.
 
 Register each requested image in Studio or with `python3 -m server.cli asset-register --id <id> --slot <slot> --file <image> --expected-revision <revision>`. Match the task's starting revision. Use each returned revision for the next write. On conflict stop, refresh and reconcile. Show the overview or changed views for user confirmation before Stage 2.
 
