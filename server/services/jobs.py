@@ -19,6 +19,7 @@ from server.services import (
 )
 from server.services.candidates import next_candidate_slot
 from server.services.materials_and_assembly import inspect_texture_groups
+from server.services.pricing import lookup_enabled
 from server.settings_store import SettingsStore
 
 
@@ -53,11 +54,11 @@ class ProviderJobs:
             raise ValueError(f"Unsupported provider for sync: {provider!r}")
         raise ValueError(f"Unknown provider: {provider}")
 
-    @staticmethod
-    def preview(project: Dict[str, Any], provider: str, info: Dict[str, Any]) -> Dict[str, Any]:
+    def preview(self, project: Dict[str, Any], provider: str, info: Dict[str, Any]) -> Dict[str, Any]:
         return {
             "dry_run": True, "confirmed": False, "project_id": project["id"],
             "revision": project["revision"], "provider": provider,
+            "agent_price_lookup": lookup_enabled(self.settings),
             "provider_configured": bool(info.get("configured")),
         }
 
@@ -392,13 +393,10 @@ def run_rig_api(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> Di
         if not prov_info.get("configured"):
             warnings.append(f"缺少 {provider} API 密钥（{prov_info.get('env_var', '')}）")
         return {
-            "dry_run": True,
-            "confirmed": False,
+            **jobs.preview(proj, provider, prov_info),
             "stage": "rig",
-            "provider": provider,
             "model": model,
             "target_slot": "rig_tripo_vrm",
-            "provider_configured": bool(prov_info.get("configured")),
             "resolved_input": "work/rig_input_hairless.glb" if rig_glb.is_file() else None,
             "params": {"rig_type": "biped", "spec": "vrm", "out_format": "fbx"},
             "warnings": warnings,

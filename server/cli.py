@@ -18,6 +18,7 @@ from server.providers.tripo_v3 import TripoV3Client
 from server.blender_runner import BlenderRunner
 from server.release_service import find_blender_bin, run_release_export
 from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, history, impact, parts, rework, rigging, skirt_weights, texture_check
+from server.services.pricing import lookup_enabled
 from server.settings_store import SettingsStore
 from server.services.jobs import ProviderJobs, download_to_slot
 
@@ -76,6 +77,7 @@ def cmd_job_submit(store: ProjectStore, args: argparse.Namespace) -> None:
         "params": params,
     }
     if not args.confirmed:
+        preview["agent_price_lookup"] = lookup_enabled(SettingsStore())
         _print_json(preview)
         return
 

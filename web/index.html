@@ -1720,7 +1720,7 @@
   <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card settings-modal-card">
       <div class="sub-box-head">
-        <strong>全局设置中心（API 密钥文件 & 默认通道）</strong>
+        <strong>全局设置中心</strong>
         <button id="settingsCloseBtn" class="defect-del-btn" aria-label="关闭">✕</button>
       </div>
       <p class="hint-text" style="margin:0;">
@@ -1758,6 +1758,14 @@
             <input type="text" id="setBlenderBinInput" placeholder="/Applications/Blender.app/Contents/MacOS/Blender" />
           </label>
           <div id="setBlenderStatus" class="settings-path-preview">正在检测 Blender…</div>
+        </div>
+
+        <div class="sub-box settings-pricing">
+          <label for="setAgentPriceLookup">
+            <strong>允许 Agent 主动查价</strong>
+            <input type="checkbox" role="switch" id="setAgentPriceLookup" aria-describedby="setPriceHint" />
+          </label>
+          <p class="hint-text" id="setPriceHint">默认关闭。Agent 会沿用可靠报价，核对网页显示的积分。开启后，缺少报价时会查阅供应商的官方定价。上传和付费仍需授权。</p>
         </div>
 
         <div id="setProvidersContainer" class="settings-providers-grid"></div>

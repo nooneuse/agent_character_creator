@@ -15,6 +15,7 @@ from server.services import (
     project_write, register_upload,
 )
 from server.services import references
+from server.services.pricing import lookup_enabled, price_guidance
 
 if TYPE_CHECKING:
     from server.services.jobs import ProviderJobs
@@ -283,6 +284,7 @@ def generate_candidate(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]
             f"- 建议拓扑 {'Quad 四边面' if quad else 'Tri 三角面'} · face_limit={face_limit}\n"
             f"- 实际输入 {len(view_paths)} 张，按视角标签上传，缺图时核对是否符合计划。\n{view_lines}\n"
             f"{prof_block}\n"
+            f"{price_guidance(lookup_enabled(jobs.settings))}\n"
             "核对版本和已有任务。用户已指定数量时直接用该数量。否则同一流程、站点、账号、订阅和计费配置下沿用已验证的数量和报价，"
             "切换头身无需重复比价。参数配好后首次只比 1 个与最大批次（通常 4 个）的整批总积分。同价即选最大批次，更贵时再看中间档，选与单个候选同价的最大批次。\n"
             "比价只决定推荐数量。已获准的批次无需再问，否则先问是否同意上传到该站点生成，说明输入版本、实际任务数、候选数量和总积分，费用条件和主要设置在同一消息下方单列。获准后才上传、生成。"

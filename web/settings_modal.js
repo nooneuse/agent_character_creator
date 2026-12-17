@@ -38,6 +38,7 @@ export function createSettingsController({ onUpdated }) {
 
   const defaultImgSelect = document.getElementById("setDefaultImgProv");
   const defaultModelSelect = document.getElementById("setDefaultModelProv");
+  const priceLookup = document.getElementById("setAgentPriceLookup");
   const blenderBinInput = document.getElementById("setBlenderBinInput");
   const blenderStatus = document.getElementById("setBlenderStatus");
   const providersContainer = document.getElementById("setProvidersContainer");
@@ -61,6 +62,7 @@ export function createSettingsController({ onUpdated }) {
 
     defaultImgSelect.value = settings.defaults?.image_provider || "tripo_cn";
     defaultModelSelect.value = settings.defaults?.model_provider || "tokenhub";
+    priceLookup.checked = settings.defaults?.agent_price_lookup === true;
     blenderBinInput.value = settings.blender_bin || "";
     blenderStatus.textContent = blender.exists
       ? `当前检测到可用 Blender：${blender.active_bin}`
@@ -233,6 +235,7 @@ export function createSettingsController({ onUpdated }) {
           defaults: {
             image_provider: defaultImgSelect.value,
             model_provider: defaultModelSelect.value,
+            agent_price_lookup: priceLookup.checked,
           },
           blender_bin: blenderBinInput.value.trim(),
           providers: draftProviders,
@@ -241,7 +244,7 @@ export function createSettingsController({ onUpdated }) {
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       renderModal(out);
-      saveStatus.textContent = "设置已保存并立即生效！";
+      saveStatus.textContent = "已保存。查价设置对新生成的任务包生效。";
       saveStatus.className = "save-status ok";
       onUpdated?.(out);
     } catch (err) {

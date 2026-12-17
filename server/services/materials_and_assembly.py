@@ -19,6 +19,7 @@ from server.services import (
     checked_project, decode_base64_bytes, read_project, register_upload,
 )
 from server.services.candidates import format_handoff
+from server.services.pricing import price_guidance
 from server.services.references import find_image_rel, format_profile_for_prompt, load_character_profile
 from server.settings_store import SettingsStore
 
@@ -493,8 +494,11 @@ def texture_agent_bundle(
         f"贴图前用 `POST /api/projects/{project_id}/textures/inspect`（group、当前 expected_revision）或 "
         f"`python3 -m server.cli inspect-texture --id {project_id} --group <组名> --expected-revision <当前版本> --out <新目录>` 检查目标组。"
         "查看正背面叠图、漏画与越界位置和可见小件。浅色、遮挡及同轮廓内的串色需对照设定判断，按需局部复查。\n"
+        f"{price_guidance(defaults.get('agent_price_lookup') is True)}\n"
+        "网页受阻先核对原因、任务和扣费，状态不明先核账。确认未下单且未扣费、输入合规时，可为未完成组建议同站点 API，复用匹配的 UV 和参考图。"
+        "网页授权不含 API 上传或付费，先预检再另行确认。\n"
         "先同步已有任务。API 经 Local Core，带当前 `expected_revision` 和 `confirmed=false` 预检。"
-        "已知任务一次问清站点、输入版本、任务数、总费用和重大风险，费用条件、接口与参数在同一消息下方单列。获准后逐项核对并用 `confirmed=true` 提交。"
+        "已知任务一次问清站点、输入版本、任务数、已知总费用和重大风险，费用条件、接口与参数在同一消息下方单列。获准后逐项核对并用 `confirmed=true` 提交。"
         "核对 `provider_task_id` 并同步下载，每步刷新版本。\n"
         "\n## Smart UV\n"
         + uv_steps

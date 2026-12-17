@@ -25,6 +25,7 @@ from server.services import (
     SAFE_SLOT_RE, BlenderStepError, ImageProviderError, InvalidInput, MissingAsset, ProjectResult, StaleRevision,
     candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, parts, references, rework, rigging, skirt_weights, texture_check,
 )
+from server.services.pricing import lookup_enabled
 from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
 
 
@@ -698,7 +699,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
 
     @local_endpoint()
     def _handle_rig_agent_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
-        return rigging.agent_bundle(self.store, project_id, body)
+        return rigging.agent_bundle(self.store, project_id, body, price_lookup=lookup_enabled(self.settings_store))
 
     @local_endpoint()
     def _handle_rig_upload_fbx(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

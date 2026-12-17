@@ -1317,6 +1317,46 @@ body {
   padding-right: 2px;
 }
 
+.settings-pricing label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.settings-pricing input {
+  appearance: none;
+  margin: 0;
+  width: 38px;
+  height: 22px;
+  border-radius: 12px;
+  background: var(--muted);
+  cursor: pointer;
+}
+.settings-pricing input::before {
+  content: "";
+  display: block;
+  margin: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: white;
+}
+.settings-pricing input:checked { background: var(--accent); }
+.settings-pricing input:checked::before { transform: translateX(16px); }
+.settings-pricing input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.settings-pricing p, #settingsModal > .modal-card > .hint-text {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+@media (forced-colors: active) {
+  .settings-pricing input { appearance: auto; }
+  .settings-pricing input::before { display: none; }
+}
+
 .settings-providers-grid {
   display: flex;
   flex-direction: column;
