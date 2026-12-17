@@ -1039,7 +1039,7 @@ def _restore_legacy_upper_body(meshes, reference):
     """Refit the Stage 3 face map after the standard -90 degree turn and body scaling."""
     parts = reference.get("upper_body", {}).get("parts", [])
     upper = [o for o in meshes if o.type == "MESH" and o.get("acc_texture_group") == "upper_body"]
-    if len(upper) != 1 or len(parts) < 2:
+    if len(upper) != 1 or len(parts) < 2 or upper[0].get("acc_recovery_review"):
         return
 
     # Neck repairs can change the upper bounds. Both groups share the same body transform.

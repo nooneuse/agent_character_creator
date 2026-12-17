@@ -2247,3 +2247,15 @@ body {
   #approvalDialog header > div { flex-basis: 148px; }
   #approvalDialog .ap-row > div:first-child { flex-basis: 100%; }
 }
+
+/* Stage 4 assembly evidence */
+#matRecovery { margin-top: 8px; padding: 10px; border-radius: 10px; background: #f6f7fd; font-size: 12px; }
+#matRecovery summary { cursor: pointer; font-size: 13px; font-weight: 650; }
+#matRecovery summary span { float: right; }
+#matRecovery table { width: 100%; margin: 7px 0; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+#matRecovery :is(td, th) { padding: 6px 1px; border-bottom: 1px solid var(--border); text-align: right; }
+#matRecovery thead { color: var(--muted); }
+#matRecovery th:first-child { text-align: left; max-width: 72px; overflow-wrap: anywhere; }
+#matRecovery p { margin: 4px 0 0; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+#matRecovery .pr-review { color: #a34612; }
+#matRecovery .pr-ok { color: #087466; }

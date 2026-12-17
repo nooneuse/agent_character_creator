@@ -20,7 +20,7 @@ Keep external APIs and keys in Local Core. Preview each job with `confirmed=fals
 
 ## Check the assembled result
 
-For assembly, verify `work/parts_classified.blend`, selected group files and material assignments. Use Studio or `POST /api/projects/<id>/assemble`. Compare `textured_groups` and `clay_fallback_groups` with the intended inventory. Review `assembly_params.warnings` for unresolved part recovery or MToon fallback. Flag missing, stale or untextured parts and verify transparency.
+For assembly, verify `work/parts_classified.blend`, selected group files and material assignments. Use Studio or `POST /api/projects/<id>/assemble`. Compare `textured_groups` and `clay_fallback_groups` with the intended inventory. Check [part recovery](../../../docs/texture-recovery.md) in `assembly_params.part_recovery` and review `assembly_params.warnings` for unresolved matches or MToon fallback. Flag missing, stale or untextured parts and verify transparency.
 
 Compare front, side, back and total height with the approved design. After assembly and before accepting proportion changes, use [局部视觉检查](../../../docs/assembly-inspection.md). Check the revision, preview files, unsaved sliders and hidden parts in any supplied sheet. Restore occluders and compare gray and textured views at matching angles.
 
