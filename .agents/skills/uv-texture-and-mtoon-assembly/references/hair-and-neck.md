@@ -2,7 +2,7 @@
 
 # Hair silhouette and visible gaps
 
-Use the Stage 4 hair and neck sheets. Compare the approved design or the user's annotated line with the same angle. Record the character's side, camera and visible layers. If reviewing a sheet, stop after reporting evidence, options and missing views.
+Use the Stage 4 hair and neck sheets. Compare the approved design or the user's annotated line with the same angle. Record the character's side, camera and visible layers. For a review-only request, report evidence, options and missing views. During production, use the same views to verify your fixes.
 
 ## The hairline looks high or the silhouette feels wrong
 

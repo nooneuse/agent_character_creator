@@ -434,7 +434,7 @@ def texture_agent_bundle(
             uv_str = f"已有 UV (`{r['uv_glb']['path']}`)"
         elif r["texture_glb"]["exists"]:
             review_uv.append(g)
-            uv_str = "无独立 UV，待确认是否重绘"
+            uv_str = "无独立 UV"
         else:
             pending_uv.append(g)
             uv_str = "待 UV"
@@ -456,12 +456,12 @@ def texture_agent_bundle(
     uv_steps = ""
     if review_uv:
         uv_steps += (
-            f"{'、'.join(review_uv)} 已有贴图，待确认是否重绘，不计入待展开任务。贴图可用且无需重绘时跳过。"
+            f"{'、'.join(review_uv)} 已有贴图，不计入待展开任务。自行核对来源和效果，可用且无需重绘时跳过。"
             "若需重绘，先找回匹配的 UV 文件或任务，确需重新展开时另行确认费用。\n"
         )
     if pending_uv or review_uv:
         uv_steps += (
-            "展开前按当前通道核对实际上传文件的面数、计数方式和上限。面数未知时先查文件，超限时先确认处理方案。\n"
+            "展开前按当前通道核对实际上传文件的面数、计数方式和上限。面数未知时检查文件，确实超限可先在副本上试修。\n"
         )
     else:
         uv_steps = "各组已有 UV 文件，核对来源和 UV 图层后复用。\n"
@@ -469,7 +469,7 @@ def texture_agent_bundle(
         uv_steps += (
             f"确认站点、输入版本、组数与积分后，在 {studio_url} 为下列待展开组执行 Smart UV。\n"
             f"{pending_steps}\n"
-            "在第 4 页按组「上传 UV 结果 (.glb)」，检查网格、朝向与 UV 图层。缺失时等候导入，禁止自动改走 API。\n"
+            "在第 4 页按组「上传 UV 结果 (.glb)」，检查网格、朝向与 UV 图层。缺失时先找回已有结果，勿自行改走 API。\n"
         )
     elif pending_uv:
         uv_steps += (
@@ -489,9 +489,9 @@ def texture_agent_bundle(
         + (f"\n{prof_block}" if prof_block else "")
         + format_handoff(proj, stage=4)
         + "\n\n## 本轮范围与费用\n"
-        "核对版本和实际分组，复用匹配的结果，只处理需要更新的组。核对面数与引导图，参考图保持原位、白底，排除邻组串色。要重绘的组需有正面参考图。\n"
+        "核对版本和实际分组，复用匹配的结果，只处理需要更新的组。要重绘的组需有正面参考图。对齐引导图，白底、原位，排除邻组串色。缺图或错位时在副本上补齐、修正并复查。\n"
         "先同步已有任务。API 经 Local Core，带当前 `expected_revision` 和 `confirmed=false` 预检。"
-        "展示站点、接口、输入版本、参数、警告与任务数，经用户确认后才用 `confirmed=true` 提交。"
+        "把已知任务的站点、接口、输入版本、参数、相关风险、已知费用和任务数合并说明，获准后逐项核对并用 `confirmed=true` 提交。"
         "核对 `provider_task_id` 并同步下载，每步刷新版本。\n"
         "\n## Smart UV\n"
         + uv_steps
@@ -499,7 +499,7 @@ def texture_agent_bundle(
         f"仅对需贴图且已有匹配 UV 的组用 `POST {texture_api}`，指定 `stage=texture`、`provider={texture_provider}`、`group`、"
         "`require_uv=true`、`texture_quality=detailed`。核对 `resolved_input` 为当前 UV 文件或对应的同站点任务 ID，"
         "网页导入使用本地 GLB。检查实际参考图，head 仅用正面，其他组核对背面缺失提示。\n"
-        "需要组装时先按 `docs/stage-impact.md` 预览覆盖范围，确认后带 `impact_token` 调用 "
+        "需要组装时按 `docs/stage-impact.md` 预览影响。范围已获准时直接带 `impact_token` 调用 "
         f"`POST /api/projects/{project_id}/assemble`。报告缺组、`clay_fallback_groups` 和 `assembly_params.warnings`。"
         "在第 4 页刷新并做局部视觉检查。"
     )
@@ -880,7 +880,7 @@ def inspection_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]
         f"查看 `{path}/views.png` 和同目录 `settings.json`，核实取景、比例参数及隐藏项。\n"
         "这是 Studio 静态预览，可能含未保存调整。请先核实项目版本，再与项目 images 下的原画对照。\n"
         f"{prompts[settings['area']]} 按视角说明可见现象、可能原因和不确定处。"
-        "需要时补拍同机位灰模、贴图或恢复遮挡后的视图。只报告观察结果，等待用户选择修法。"
+        "需要时补拍同机位灰模、贴图或恢复遮挡后的视图。只报告观察结果和建议，不修改模型。"
     )
     return dict(directory=directory, agent_instruction=instruction, revision=revision)
 
@@ -932,7 +932,7 @@ def proportion_agent_bundle(store: ProjectStore, project_id: str, body: Dict[str
         "复查面部、发型、耳下、后颈和领口。只请求评估时停在建议。\n"
         "保存会从基准重建当前场景。先核实基准、比例状态和未回写的局部修补。基准或状态缺失时停止保存。"
         "将改动合入最新保存的全部 12 个参数，漏项会恢复默认值。按 `docs/stage-impact.md` 预览影响。"
-        f"确认后向 `POST /api/projects/{project_id}/proportion` 提交相同的顶层参数、当前 `expected_revision` 和 `impact_token`。"
+        f"范围已获准时向 `POST /api/projects/{project_id}/proportion` 提交相同的顶层参数、当前 `expected_revision` 和 `impact_token`。"
         "刷新并对照保存结果，说明变化和待复核项。"
     )
     return {
@@ -983,8 +983,8 @@ def neck_fix_agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, 
         f"{pivot_line}{ref_line}{notes_block}{profile}\n"
         "\n## 诊断与局部返工\n"
         "先用第 4 页「局部视觉检查」对照两侧耳下、下颌、后颈和领口。核对比例和隐藏项，恢复遮挡后再判断是否真有开缝。"
-        "报告可见证据与拟修改范围，未确认修法时停在建议。\n"
-        "确认后按 `docs/rework.md` 在 `proportion` 返工副本中局部修补。保留已验收的比例、发丝轮廓、材质和分组。"
+        "只要求检查时给出观察和建议。\n"
+        "要求修复时按 `docs/rework.md` 在 `proportion` 返工副本中自主试修、复验，保留已验收的比例、发丝轮廓、材质和分组。"
         "核对基准与当前场景的差异，避免下次保存丢失修补。未经同意不重设基准或重置滑杆。\n"
         "在 `scratch/` 交付同机位前后对照，复查预览、重复应用比例后的接缝与变化文件，等待用户验收。"
         "重新组装可能覆盖本次修复，转头和抬头时的表现留待实机复查。"

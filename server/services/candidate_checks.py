@@ -16,6 +16,11 @@ from server.services import BlenderStepError, InvalidInput, checked_project
 
 FORMATS = {".fbx", ".glb", ".gltf", ".obj"}
 CHECKS = Path("work/candidate_checks")
+COPY_MODES = {
+    "triangulated": "三角面副本",
+    "joined": "单对象副本",
+    "single": "单对象三角面副本",
+}
 
 
 def candidate_file(pdir: Path, slot: str, asset: dict) -> Path:
@@ -42,7 +47,7 @@ def inspect_candidate(store: ProjectStore, project_id: str, body: Dict[str, Any]
     pdir = store.project_dir(project_id)
     slot = str(body.get("slot") or "")
     mode = body.get("copy")
-    if mode not in (None, "single", "triangulated", "joined"):
+    if mode is not None and (not isinstance(mode, str) or mode not in COPY_MODES):
         raise InvalidInput("未知的拆件副本类型。")
     src = candidate_file(pdir, slot, project["assets"].get(slot, {}))
     digest = _sha256_file(src)
@@ -99,7 +104,7 @@ def verified_copy(pdir: Path, copy_id: str, slot: str, digest: str):
         report = json.loads((directory / "report.json").read_text(encoding="utf-8"))
         copy = report["copy"]
         if (report["slot"] == slot and report["source_sha256"] == digest
-                and copy["mode"] in ("triangulated", "joined", "single") and isinstance(copy["excluded"], list)
+                and copy["mode"] in COPY_MODES and isinstance(copy["excluded"], list)
                 and copy["winding_verified"] and path.resolve() == path
                 and _sha256_file(path) == copy["sha256"]):
             return path, copy

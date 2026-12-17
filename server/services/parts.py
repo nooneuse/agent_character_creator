@@ -18,7 +18,7 @@ from server.services import (
     BlenderStepError, InvalidInput, ProjectResult, StaleRevision, checked_project, decode_base64_bytes,
     UV_POLYGON_WARNING, project_write, read_project, register_upload,
 )
-from server.services.candidate_checks import segment_input
+from server.services.candidate_checks import COPY_MODES, segment_input
 from server.services.candidates import format_handoff
 from server.services.references import find_image_rel, format_profile_for_prompt, load_character_profile
 
@@ -141,6 +141,9 @@ def parts_group_bundle(
         file_lines.append(f"- 设定三视图参考: `projects/{project_id}/{concept_rel}`")
 
     draft = shlex.quote(f"projects/{project_id}/work/groups_draft.json")
+    protect = ""
+    if (pdir / "parts/groups.json").is_file() or (proj.get("groups") or {}).get("texture_groups"):
+        protect = "替换已有分组前用 impact protect 保护 groups 阶段。"
     notes_block = f"\n## 用户补充要求\n{notes}\n" if notes else ""
     profile = load_character_profile(pdir)
     prof_block = format_profile_for_prompt(
@@ -160,7 +163,8 @@ def parts_group_bundle(
         + "\n## 核对零件\n"
         + "\n".join(inspect_cmds)
         + "\n\n对照彩色 ID、原贴图四视图和清单，给 parts[].name 加对应来源前缀。"
-        "结合设计判断接缝、附着与运动边界，不能确定的归属请标出。\n\n"
+        "结合设计判断接缝、附着与运动边界。小件看不清就单独取景，明显悬空可试调 part_nudges 并复查。"
+        "只在影响外观或运动的取舍仍不明确时附图询问。\n\n"
         "## 分组与交接\n"
         "按 `.agents/skills/mesh-segmentation-and-grouping/references/group-draft.md` 准备完整草稿。"
         "新增纹理组可能增加 UV 和贴图任务。仅着色或运动方式不同，优先共享纹理，分别设置材质组或物理组。\n"
@@ -168,7 +172,7 @@ def parts_group_bundle(
         "可选 rig_groups 仅标注能确认的 upper_body 零件，按角色自身左右，每件至多一个用途"
         "（left_hand、right_hand、left_sleeve、right_sleeve、torso、waist_chain）。"
         "重新拆件后核对旧标注与 part_nudges，省略可能保留旧值，传对象整体替换，{} 清空。\n"
-        "核对项目版本后保存，冲突时停止并同步。此命令只保存分组。\n"
+        f"核对版本后保存。{protect}此命令只保存分组。\n"
         f"python3 -m server.cli groups-set --id {shlex.quote(project_id)} --file {draft} "
         f"--expected-revision {proj['revision']}\n"
         "在第 3 页刷新分组，核对三种着色和未分配项。如要求导出，再检查覆盖范围并导出实际纹理组，核对文件、面数与警告。"
@@ -310,6 +314,81 @@ def export_part_groups(
     })
 
 
+def _web_segment_bundle(proj, pdir, role, source, *, granularity, split_by_connectivity, requested_copy):
+    """Prepare an Agent brief only. A requested conversion is never an upload-ready file."""
+    project_id, revision = proj["id"], proj["revision"]
+    slot = source["slot"]
+    provider = source["target_provider"]
+    target = f"parts_{role}_segmented"
+    site, url = (("Tripo 国际站", "https://studio.tripo3d.ai") if provider == "tripo_web_global"
+                 else ("Tripo 国内站", "https://studio.tripo3d.com"))
+    role_name = "头部" if role == "head" else "身体"
+    number = slot.removeprefix(f"candidate_{role}_")
+    label = f"{role_name} {number}" if number.isdigit() else f"{role_name}定稿（项目版本 {revision}）"
+    verified = source.get("copy_mode")
+    if requested_copy and verified and verified != requested_copy:
+        raise InvalidInput("已验证的副本与所选转换方式不符，请重新核对。")
+    mode = verified or requested_copy
+    pending = bool(mode and not verified)
+    upload_label = f"{label} 的{COPY_MODES[mode]}" if mode else label
+    file_label = "首选文件"
+    preparation = ""
+    if pending:
+        file_label = "本地转换源，勿直接上传"
+        preparation = (
+            f"先在本地准备{COPY_MODES[mode]}。若内置转换失败，可自行另做等价副本，回读验证后再使用。\n"
+            f"python3 -m server.cli inspect-candidate --id {shlex.quote(project_id)} --slot {shlex.quote(slot)} "
+            f"--expected-revision {revision} --copy {mode}\n"
+        )
+    elif verified:
+        preparation = f"已回读{COPY_MODES[mode]}，排除 {source['excluded']} 个三角面。核对报告和来源。\n"
+
+    task = source["provider_task_id"] or source.get("source_task_id")
+    task_note = f"原生成任务 {task} 仅供追溯。\n" if task else ""
+    profile = format_profile_for_prompt(load_character_profile(pdir), focus_role=role, heading="## 角色外观核对要点")
+    handoff = format_handoff(proj, stage=3, roles=(role,))
+    if source["registered_sha256"] != source["local_sha256"]:
+        handoff = ""
+        approval = "定稿与登记指纹不符，暂不引用修复备注。先在本地核实并重新预检，解决差异前不要上传。\n"
+    else:
+        approval = (
+            "需要授权时按用户限制和页面实价简短询问，获准后才上传、提交。\n"
+            f"「{upload_label}，在 {site}做 1 次〈档位〉拆件要〈报价〉积分。"
+            "遇到格式限制，我会保留原件，换用同一模型的兼容副本。可以上传并开始吗？」\n"
+        )
+    split_goal = "核对独立配饰是否按连通性分开" if split_by_connectivity else "核对连通分组是否保留"
+    protect = ""
+    if (pdir / "parts" / f"{target}.glb").exists() or target in proj["assets"]:
+        protect = "已有拆件先核对能否复用，替换前用 impact protect 保护 groups 阶段。"
+    instruction = (
+        f"# {site} · 拆件 · {label} · {project_id} · rev {revision}\n"
+        "按 `.agents/skills/mesh-segmentation-and-grouping/SKILL.md` 完成拆件、复验和登记。"
+        f"先核实定稿、本轮授权和网页历史，已有匹配任务直接找回。{protect}\n"
+        f"{approval}"
+        "网页明确拒绝格式、未创建拆件任务且未扣费时，按 Skill 的 web-segmentation.md 直接换用已授权、回读通过的等价副本。"
+        "提交前核对实价，输入版本、站点、参数或报价改变需重新确认。记录任务号，状态或扣费不明时先查清，勿重复提交。\n\n"
+        f"## 本地核对（无需转述）\n{url} · `{slot}` · 建议粒度 `{granularity}`，以网页实际选项为准。\n"
+        f"{file_label} `projects/{project_id}/{source['input']}` · SHA-256 `{source['input_sha256']}`。\n"
+        f"{preparation}{task_note}{handoff}{profile}\n"
+        f"回读拆件 GLB，检查轮廓与运动边界，{split_goal}。核对版本后在第 3 页导入或运行\n"
+        f'python3 -m server.cli asset-register --id {shlex.quote(project_id)} --slot {target} '
+        f'--file "<导出GLB路径>" --expected-revision {revision}'
+    )
+    return {
+        "dry_run": False,
+        "agent_workflow": True,
+        "provider": provider,
+        "role": role,
+        "selected_slot": slot,
+        "target_slot": target,
+        "web_url": url,
+        "agent_instruction": instruction,
+        "input_check": None if pending else source,
+        "copy_request": {"mode": requested_copy, "source": source} if pending else None,
+        "revision": revision,
+    }
+
+
 def segment_parts(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
     proj = checked_project(jobs.store, project_id, body)
 
@@ -328,51 +407,18 @@ def segment_parts(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> 
     split_by_connectivity = bool(body.get("split_by_connectivity", True))
     pdir = jobs.store.project_dir(project_id)
     cand_path, source = segment_input(pdir, proj, role, provider, body)
+    requested_copy = body.get("web_copy_mode")
+    if provider in ("tripo_web_cn", "tripo_web_global", "manual_web"):
+        if requested_copy is not None and (not isinstance(requested_copy, str) or requested_copy not in COPY_MODES):
+            raise InvalidInput("未知的拆件副本类型。")
+        return _web_segment_bundle(proj, pdir, role, source, granularity=granularity,
+                                   split_by_connectivity=split_by_connectivity, requested_copy=requested_copy)
+    if requested_copy is not None:
+        raise InvalidInput("API 拆件请先生成并回读副本，使用 copy_id 预检。")
+
     selected_slot = source["slot"]
     effective_input_mode = source["mode"]
     target_slot = f"parts_{role}_segmented"
-
-    if provider in ("tripo_web_cn", "tripo_web_global", "manual_web"):
-        site_url = "https://studio.tripo3d.ai" if provider == "tripo_web_global" else "https://studio.tripo3d.com"
-        role_zh = "头部" if role == "head" else "身体"
-        src_desc = f"`projects/{project_id}/{source['input']}`"
-        task = source["provider_task_id"] or source.get("source_task_id")
-        tid_line = f"\n- 原任务 {task} 仅供追溯。" if task else ""
-        copy_line = (f"\n- 已回读的纯几何 FBX，转换模式 {source['copy_mode']}，排除 {source['excluded']} 个三角面。"
-                     if source.get("copy_id") else "")
-        profile = load_character_profile(pdir)
-        prof_block = format_profile_for_prompt(profile, focus_role=role, heading="## 角色外观核对要点（来自角色特征档案）")
-        handoff = format_handoff(proj, stage=3, roles=(role,))
-        if handoff and source["registered_sha256"] != source["local_sha256"]:
-            handoff = "定稿文件与登记指纹不符，暂不引用修复备注。请先核实实际版本。\n"
-        instruction = (
-            f"# Agent 浏览器 / Tripo 网页端智能拆件任务包 ({project_id} · {role_zh})\n"
-            f"- 目标网址: {site_url}（{provider}）\n"
-            "按 `.agents/skills/mesh-segmentation-and-grouping/SKILL.md` 核对输入与结果。\n"
-            f"- 定稿候选: `{selected_slot}` （rev {proj['revision']}）{tid_line}{copy_line}\n"
-            f"- 上传文件 {src_desc}，SHA-256 `{source['input_sha256']}`。{source['reason']}。\n"
-            f"- 拆件建议参数: model=`{model}`, granularity=`{granularity}`, split_by_connectivity=`{split_by_connectivity}`, 导出格式 `.glb`\n"
-            f"{prof_block}\n"
-            f"{handoff}"
-            "核对版本、指纹和已有任务。输入变化时重新预检。向用户展示站点、文件、拆件参数、任务数和页面计费，"
-            "获准后才上传并执行智能拆件。记录任务号，中断先同步，避免重复扣费。\n"
-            "回读拆件 GLB 核对轮廓和运动边界。通过第 3 页导入或使用以下命令，版本冲突时停止并同步。\n"
-            f'python3 -m server.cli asset-register --id {shlex.quote(project_id)} --slot {target_slot} '
-            f'--file "<导出GLB路径>" --expected-revision {proj["revision"]}'
-        )
-        return {
-            "dry_run": False,
-            "agent_workflow": True,
-            "provider": provider,
-            "role": role,
-            "selected_slot": selected_slot,
-            "target_slot": target_slot,
-            "web_url": site_url,
-            "agent_instruction": instruction,
-            "input_check": source,
-            "revision": proj["revision"],
-        }
-
     prov_info = jobs.settings.inspect_providers().get(provider, {})
     params_summary: Dict[str, Any] = {
         "role": role,

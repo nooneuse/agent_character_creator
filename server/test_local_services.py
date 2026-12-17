@@ -446,6 +446,7 @@ class TestLocalServices(unittest.TestCase):
         })["agent_instruction"]
         self.assertNotIn("旧版挂点", stale)
         self.assertIn("暂不引用", stale)
+        self.assertNotIn("可以上传并开始吗", stale)
 
     def test_texture_bundle_distinguishes_partial_views_and_reuses_imported_uv(self):
         (self.pdir / "parts/group_hair.glb").touch()
@@ -509,7 +510,9 @@ class TestLocalServices(unittest.TestCase):
             self.assertEqual(bundle["uv_review_groups"], ["hair"])
             prompt = bundle["agent_instruction"]
             self.assertIn("无需重绘", prompt)
-            self.assertIn("待确认", prompt)
+            self.assertEqual(bundle["uv_review_groups"], ["hair"])
+            self.assertIn("先找回匹配的 UV", prompt)
+            self.assertNotIn("待确认是否重绘", prompt)
             for text in ("各组已有 UV", "待 UV", "上传 UV 结果", "stage=uv", "uv_hair_01"):
                 self.assertNotIn(text, prompt)
 
@@ -533,6 +536,8 @@ class TestLocalServices(unittest.TestCase):
         self.assertEqual(len(saved), 12)
         neck = materials.neck_fix_agent_bundle(self.store, "demo", {})["agent_instruction"]
         self.assertIn("[0, 0, 1.21]", neck)
+        self.assertIn("自主试修", neck)
+        self.assertNotIn("未确认修法", neck)
         for prompt in (prop, neck):
             self.assertIn(materials.ASSEMBLY_SKILL, prompt)
             self.assertIn("局部视觉检查", prompt)

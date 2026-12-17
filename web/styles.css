@@ -464,6 +464,9 @@ body {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
+#grpCopyStatus details { overflow-wrap: anywhere; white-space: pre-wrap; }
+#grpCopyStatus summary { cursor: pointer; color: var(--accent); }
+
 .vrm-meta-summary {
   font-size: 12px;
   line-height: 1.6;

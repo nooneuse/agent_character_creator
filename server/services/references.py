@@ -544,10 +544,10 @@ def _manual_image_bundle(
         f'--file "<{slot} 生成图路径>" --expected-revision {proj["revision"] if i == 0 else "<上次登记返回的版本号>"}'
         for i, slot in enumerate(slots)
     )
-    reg_hint = (
-        "核对任务包版本并替换占位符。逐张登记时使用上次返回的 revision，冲突时停止写入并同步。"
-        f"\n\n```sh\n{commands}\n```"
-    )
+    reg_hint = "用每次返回的版本号逐张登记。" if len(slots) > 1 else "登记前核对当前版本。"
+    if any(find_image_rel(pdir, proj["assets"], slot) for slot in slots):
+        reg_hint += "替换已有目标图前用 impact protect 保护 refs 阶段。"
+    reg_hint += f"\n\n```sh\n{commands}\n```"
     side_check = ""
     if "head_left" in slots or "head_right" in slots:
         side_check = "生成侧视图前，对照原画侧影，避免把长后发画到下颌前方，保留设计中的前发束。\n"
@@ -559,8 +559,8 @@ def _manual_image_bundle(
     prof_block = format_profile_for_prompt(profile, focus_role=focus_role, heading="## 角色特征档案（自动注入）")
     instruction = (
         f"# Agent / 手动生图任务包 ({project_id} · rev {proj['revision']})\n"
-        "按 `.agents/skills/character-multiview-refs/SKILL.md` 仅处理目标槽位。"
-        "核对方向、姿势和不对称细节，保留其他已确认视图。不得自行改用付费通道。\n"
+        "按 `.agents/skills/character-multiview-refs/SKILL.md` 制作目标视图，保留其他已确认视图。"
+        "对照原画自行修正方向、姿势和细节偏差，复验后展示对照。勿自行改用付费通道。\n"
         f"- 目标槽位: `{target_desc}`\n"
         f"- 生图模式: `{mode}`\n"
         f"- 参考底图:\n{src_lines}\n"

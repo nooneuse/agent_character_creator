@@ -278,21 +278,18 @@ def generate_candidate(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]
         prof_block = references.format_profile_for_prompt(profile, focus_role=role, heading="## 候选验收核对要点（来自角色特征档案）")
         instruction = (
             f"# Tripo 网页候选任务包 ({project_id} · rev {proj['revision']} · {role_zh})\n"
-            "按 `.agents/skills/tripo-multiview-candidates/SKILL.md` 复核和交接。\n"
-            "验收时对照原画，检查印花是否误生成实体、立体饰件是否变平。修复后按 Skill 记录贴图和运动意图。\n"
+            "按 `.agents/skills/tripo-multiview-candidates/SKILL.md` 生成一批候选，给用户看同角度对照和推荐。\n"
             f"- 多视图生成 3D · {provider} · {site_url}\n"
             f"- 建议拓扑 {'Quad 四边面' if quad else 'Tri 三角面'} · face_limit={face_limit}\n"
             f"- 实际输入 {len(view_paths)} 张，按视角标签上传，缺图时核对是否符合计划。\n{view_lines}\n"
             f"{prof_block}\n"
-            "核对版本和已有网页任务。用户已指定数量时直接用该数量。否则，同一制作流程内站点、账号、订阅和计费配置相同，"
-            "沿用已验证的数量和报价，不继承授权。仅切换头身无需重复比价。\n"
-            "无匹配记录时先配好参数，首次只比 1 个与最大批次（通常 4 个）的整批总积分。同价即停止比价，"
-            "更贵时再看中间档，推荐与单个候选同价的最大批次。无需每调一个参数就查价。\n"
-            "向用户说明站点、输入、参数、实际任务数、候选数量和总积分，获准后才上传、生成。"
-            "若需上传才能查价，先单独征得上传许可。生成前一次核对数量、每个模型的设置和总积分。"
-            "报价不明时停止生成。报价或方案有变，停止并重新确认。只提交一批。\n"
-            "记录各任务号，中断时先找回原任务。导出 FBX 或 GLB，逐个比较，由用户选择定稿。\n"
-            "可用第 2 页批量导入。用 CLI 时以下为首个模型，后续逐个使用新槽位和返回的 revision，冲突时停止并同步。\n"
+            "核对版本和已有任务。用户已指定数量时直接用该数量。否则同一流程、站点、账号、订阅和计费配置下沿用已验证的数量和报价，"
+            "切换头身无需重复比价。参数配好后首次只比 1 个与最大批次（通常 4 个）的整批总积分。同价即选最大批次，更贵时再看中间档，选与单个候选同价的最大批次。\n"
+            "比价只决定推荐数量。已获准的批次无需再问，否则简要说明站点、操作、输入版本、主要设置、实际任务数、候选数量和总积分，获准后才上传、生成。"
+            "需先上传才能查价时先取得上传许可。生成前核对一次数量、各模型设置和总积分，报价不明不提交，方案或报价变化时重新确认。\n"
+            "只提交一批，记录各任务号，中断先找回原任务。导出 FBX 或 GLB，对照原画检查印花是否误生成实体、立体饰件是否变平。"
+            "修模时在副本上试修，复验后记录贴图和运动意图。由用户定稿。\n"
+            "可在第 2 页批量导入。以下命令用于首个模型，后续用新槽位和返回的 revision。\n"
             f'python3 -m server.cli asset-register --id {shlex.quote(project_id)} --slot {target_slot} '
             f'--file "<导出模型路径>" --expected-revision {proj["revision"]}'
         )

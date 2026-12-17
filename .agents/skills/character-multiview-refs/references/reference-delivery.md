@@ -30,4 +30,4 @@ For a nearly symmetric pair, try `mirror` on a copy. For a residual jaw above th
 
 ## Interrupted generation
 
-Check the provider job ledger before repeating any request. For a rate limit with no usable result, preserve finished slots and offer the missing slot names, prompts and reference paths for manual completion. Inspect returned images against the same landmarks. Reconfirm any change of paid route or scope.
+On interruption recover any submitted work first. Keep good views and continue with local corrections or other requested views that are still possible. Respect rate limits. If a view still needs generation, offer the missing view and a practical way to finish it. Get approval before switching providers, sending files or adding paid work.

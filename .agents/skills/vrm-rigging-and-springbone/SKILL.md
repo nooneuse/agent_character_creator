@@ -6,10 +6,10 @@ description: Build or review Stage 5 VRM 1.0 skeletons, skin weights and SpringB
 
 # Stage 5 rigging and motion review
 
-Confirm the project, revision, requested change and features to preserve. Use the latest `expected_revision` for writes. Stop and reconcile on conflict.
+Identify the project, requested result and features to preserve. Use the latest `expected_revision` for writes. Pause writes and reconcile conflicts.
 
 - **Review an existing VRM** directly in Studio. Verify the actual file and SHA-256. For a read-only bundle, check its scope, report observations and stop.
-- **Inspect a skeleton** using the matching local inputs. Follow [skeleton checks](references/skeleton-checks.md) for missing labels, suspect joints or authorized corrections. Stop before weight transfer.
+- **Skeleton-only task**. Use matching local inputs for [skeleton checks](references/skeleton-checks.md). Report missing inputs, check suspect joints and apply only requested corrections. Leave weights and previews untouched.
 - **Repair approved work** in a [rework workspace](../../../docs/rework.md). Edit only selected copies. Keep the working scene and preview paired. Compare the model diff and matching frames, including protected expressions and gaze. Leave acceptance to the user.
 - **First build or requested rebuild** starts from approved Stage 4 `work/character.blend`. Check assembly warnings and Stage 3 assignments. Verify `rig_handoff` attachment and motion expectations on the actual rig. Preview [overwrite impact](../../../docs/stage-impact.md) separately for `rig/export-input` and `rig/build-vrm`. Submit approved options with the current revision and `impact_token`.
 
@@ -17,7 +17,7 @@ Confirm the project, revision, requested change and features to preserve. Use th
 
 Reuse matching FBX and alignment metadata. For missing inputs or job recovery see [rig delivery](references/rig-delivery.md). Route external APIs and keys through Local Core. Preflight with `confirmed=false`. Show provider, endpoint, input version, parameters and task count. Submit only with user approval and `confirmed=true`. Verify the recorded `provider_task_id` and sync before retrying.
 
-Use only bone positions from the external rig. Preserve local geometry, UVs, materials and groups. Inspect the skeleton against the body and both hands **before** transfer. Resolve missing or ambiguous matches for annotated parts and investigate mesh issues. Use the CC0 donor and standard VRM humanoid mapping.
+Use only bone positions from the external rig. Preserve local geometry, UVs, materials and groups. Run [skeleton checks](references/skeleton-checks.md) against the body and both hands **before** transfer. Resolve missing or ambiguous matches and investigate mesh issues. For a build, correct verified alignment problems on copies, recheck and proceed to transfer. Use the CC0 donor and standard VRM humanoid mapping.
 
 Check [weight and pose evidence](references/deformation.md) for zero unweighted or fallback vertices, dominant weights on all ten fingertip bones and sleeve isolation. Check [SpringBone and attachment evidence](references/springs-and-attachments.md) for actual collider links, chain centers and intended motion.
 
@@ -25,4 +25,4 @@ Check [weight and pose evidence](references/deformation.md) for zero unweighted 
 
 Check T-pose, both fists, walking, physics off/on and reset. For skirts verify the default `center = hips`, [weights](../../../docs/skirt-weights.md) and [matching frames](../../../docs/skirt-dynamics.md) through stride, recovery, stationary left/right drag and sudden stop. Inspect clipping, folding and settling on the mesh. Verify [attachment points](../../../docs/attachment-tracking.md) against their intended surfaces.
 
-Report file identity, views, actions, frames, differences and unverified cases. Hand off matching `work/character_vrm_ready.blend` and `exports/avatar_preview.vrm`. Before [Stage 6](../vrm-facial-expressions/SKILL.md), check that any pre-expression backup still matches the accepted rig.
+During production, fix clear defects on working copies and repeat the failing pose. Keep file identity, camera and frame details with the evidence. Show the user the result and remaining issues. Hand off matching `work/character_vrm_ready.blend` and `exports/avatar_preview.vrm`. Before [Stage 6](../vrm-facial-expressions/SKILL.md), check that any pre-expression backup still matches the accepted rig.

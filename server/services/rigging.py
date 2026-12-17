@@ -97,14 +97,14 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
                      pdir / "exports/avatar_preview.vrm", work / "character_vrm_pre_expressions.blend"):
             lines.append(f"- `{path.relative_to(pdir).as_posix()}` · {'已有' if path.is_file() else '暂无'}")
         lines.extend([
-            "\n## 先确认范围",
+            "\n## 按本次目标执行",
             "只验收时跳到「动作验收」。局部修改按 `docs/rework.md` 在返工副本处理，"
             "成对更新场景和预览，核对差异并等待用户验收。以下重建流程仅用于新建或明确要求重绑。",
             "复用与当前场景匹配的 FBX 和对齐信息。仅取骨骼位置，保留本地网格、UV 和材质。"
             "缺少 FBX 时先同步已有任务或导入。需要新输入时用 `rig/export-input`，核对无发模型四视图。",
             "新付费任务经 Local Core `rig/run-api` 用 `confirmed=false` 预检。展示供应商、接口、输入版本、参数与任务数，"
             "获确认后才用 `confirmed=true`，核对 `provider_task_id` 并同步下载。",
-            "导出输入和重建均按 `docs/stage-impact.md` 分别预览覆盖影响，确认后用相同参数、当前 `expected_revision` 和 `impact_token`。"
+            "导出输入和重建各自按 `docs/stage-impact.md` 预览影响。仅需用户决定新增的覆盖风险。用相同参数、当前 `expected_revision` 和 `impact_token` 提交。"
             "注意阶段 5、6 共用场景与预览，手调权重、物理、表情和视线可能被覆盖。",
         ])
 
@@ -114,13 +114,16 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
             "python3", "-m", "server.cli", "--projects-root", str(store.projects_root),
             "inspect-rig", "--id", project_id, "--expected-revision", str(revision),
         ])
-        lines.append(f"在仓库根目录运行 `{command}`。版本变化后先重新核对并刷新任务包。")
+        lines.append(f"在仓库根目录运行 `{command}`。版本变化时先同步，核实输入仍匹配后更新命令中的版本。")
+    elif inspection_only:
+        lines.append("本地检查需要场景、对齐信息和 FBX。")
     else:
-        lines.append("骨架检查需要场景、对齐信息和 FBX。缺少时暂停检查，待补齐后刷新任务包。")
+        lines.append("制作时按上面的流程补齐匹配的输入，再带最新 `expected_revision` 调用 "
+                     f"`POST /api/projects/{project_id}/rig/inspect` 继续检查。")
     lines.extend([
         "对照 `work/rig_diagnostics.json`、全身四视图与双手正侧图。检查 `rig_group_coverage`、`mesh_issues` 和手部标注，"
         "区分骨架错位、分件歧义与远处碎片。无异常时保留现状。",
-        "只检查时报告证据和未验证项。获授权且确认错位后按 Skill 中的 `skeleton-checks.md` 操作，"
+        "只检查时报告证据和未验证项。制作或受托校正时，按 `skeleton-checks.md` 修正确认错位的关节，"
         "`--corrections` 会替换完整校正集并更新版本。对照原始与校正结果。",
     ])
     if inspection_only:
@@ -128,13 +131,13 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
     else:
         lines.extend([
             "\n## 生成与验收",
-            "初次装配或重绑前先解决已标注零件的缺失、歧义和网格异常，再用 `rig/build-vrm`。核对 `work/rig_weight_report.json`、姿势四联图、"
+            "初次装配或重绑时解决标注缺失、歧义和网格异常，复查后继续 `rig/build-vrm`。核对 `work/rig_weight_report.json`、姿势四联图、"
             "十根指尖骨的主导顶点、袖口隔离与左右肢体。对照 `work/springs.json` 与 `work/vrm_preview_check.json` 的碰撞体引用。",
             "\n## 动作验收",
             "在第 5 页核对文件与 SHA-256，检查 T-Pose、双手握拳、行走、物理开关与重置。"
             "有裙摆时核对 `center = hips` 和裙摆权重，对照收脚、静止左右横拖、急停的同帧网格。"
             "饰品按设计核对挂点与参考面，记录机位、帧号、峰值附近变化和未验证项。",
-            "交接同版工作场景与预览。制作表情前核对已有的表情前备份是否仍匹配当前骨架。",
+            "制作时发现局部拉扯或穿模，自行在副本上试修并复测同一动作。交接同版工作场景与预览。制作表情前核对已有的表情前备份是否仍匹配当前骨架。",
         ])
     instruction = "\n".join(lines) + notes_block + (f"\n{prof_block}" if prof_block else "")
     return {

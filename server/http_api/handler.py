@@ -64,6 +64,15 @@ def _path_parts(path: str) -> Tuple[str, ...]:
 
 BUILD_ROUTES = {routes.PROJECT_POST_ROUTES[path].method: path for path in impact.OPERATIONS}
 
+# Only production briefs that can replace managed outputs need a build history.
+BUNDLE_STEPS = {
+    "_handle_parts_group_bundle": "groups",
+    "_handle_texture_agent_bundle": "assembly",
+    "_handle_proportion_agent_bundle": "proportion",
+    "_handle_rig_agent_bundle": "input",
+    "_handle_expressions_agent_bundle": "preview",
+}
+
 
 def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
     """Adapt local operations to Studio's request, success and error contracts."""
@@ -81,9 +90,9 @@ def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
                     fields = impact.run(self.store, project_id, body, route, lambda: operation(self, project_id, body))
                 else:
                     fields = operation(self, project_id, body)
-                if ("agent_instruction" in fields and
-                        operation.__name__ not in ("_handle_profile_extract_bundle", "_handle_segment_parts", "_handle_rework")):
-                    fields["agent_instruction"] += impact.agent_note(self.store, project_id)
+                step = BUNDLE_STEPS.get(operation.__name__)
+                if step and not (operation.__name__ == "_handle_rig_agent_bundle" and body.get("inspection_only")):
+                    fields["agent_instruction"] += impact.agent_note(self.store, project_id, step)
             except InvalidInput as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc), **exc.fields})
             except ImageProviderError as exc:
