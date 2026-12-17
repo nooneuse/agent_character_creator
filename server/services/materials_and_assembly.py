@@ -385,7 +385,7 @@ def generate_texture_guides(
 
 
 def texture_agent_bundle(
-    store: ProjectStore, project_id: str, body: Dict[str, Any], settings_store: SettingsStore,
+    store: ProjectStore, project_id: str, body: Dict[str, Any], settings_store: SettingsStore, *, managed=False,
 ) -> Dict[str, Any]:
     uv_routes = {
         "tripo_cn": ("Tripo 官方 API · 国内站", None),
@@ -478,12 +478,32 @@ def texture_agent_bundle(
             f"{pending_steps}\n"
         )
 
+    if managed:
+        instructions = (
+            "按实时预授权选择通道，只为需要的组占次。仅在允许切换且另有对应额度时可直接换用 API。\n"
+            f"待核对 UV 的组\n{pending_steps or '没有缺少 UV 和贴图的组'}\n"
+            "展开前检查面数和上限。找回已有结果，网页产物按组导入。贴图前验证本地 UV 与正面参考图，"
+            "head 仅用正面，其他组检查背面。每次提交后核对任务号，同步下载并刷新版本。\n"
+        )
+    else:
+        instructions = (
+            "网页授权不含 API 上传或付费。先预检再另行确认。\n"
+            "先同步已有任务。API 经 Local Core，带当前 `expected_revision` 和 `confirmed=false` 预检。"
+            "已知任务一次问清站点、输入版本、任务数、已知总费用和重大风险，费用条件、接口与参数在同一消息下方单列。获准后逐项核对并用 `confirmed=true` 提交。"
+            "核对 `provider_task_id` 并同步下载，每步刷新版本。\n"
+            "\n## Smart UV\n"
+            + uv_steps
+            + "\n## 贴图与组装\n"
+            f"仅对需贴图且已有匹配 UV 的组用 `POST {texture_api}`，指定 `stage=texture`、`provider={texture_provider}`、`group`、"
+            "`require_uv=true`、`texture_quality=detailed`。核对 `resolved_input` 为当前 UV 文件或对应的同站点任务 ID，"
+            "网页导入使用本地 GLB。检查实际参考图，head 仅用正面，其他组核对背面缺失提示。\n"
+        )
     notes_block = f"\n## 用户补充要求\n{notes}\n" if notes else ""
     instruction = (
         f"# Agent 分组 Smart UV 与 4K 贴图 ({project_id} · rev {proj['revision']})\n"
-        f"- UV 通道 {uv_label} (`{uv_provider}`)\n"
-        f"- 贴图通道 {uv_routes[texture_provider][0]} (`{texture_provider}`)\n"
-        f"- 按 `{ASSEMBLY_SKILL}` 执行，导入与任务恢复见其中的 texture-delivery.md。\n\n"
+        + ("" if managed else f"- UV 通道 {uv_label} (`{uv_provider}`)\n"
+           f"- 贴图通道 {uv_routes[texture_provider][0]} (`{texture_provider}`)\n")
+        + f"- 按 `{ASSEMBLY_SKILL}` 执行，导入与任务恢复见其中的 texture-delivery.md。\n\n"
         "## 现有分组资产\n"
         + "\n".join(lines)
         + notes_block
@@ -496,17 +516,8 @@ def texture_agent_bundle(
         "查看正背面叠图、漏画与越界位置和可见小件。浅色、遮挡及同轮廓内的串色需对照设定判断，按需局部复查。\n"
         f"{price_guidance(defaults.get('agent_price_lookup') is True)}\n"
         "网页受阻先核对原因、任务和扣费，状态不明先核账。确认未下单且未扣费、输入合规时，可为未完成组建议同站点 API，复用匹配的 UV 和参考图。"
-        "网页授权不含 API 上传或付费，先预检再另行确认。\n"
-        "先同步已有任务。API 经 Local Core，带当前 `expected_revision` 和 `confirmed=false` 预检。"
-        "已知任务一次问清站点、输入版本、任务数、已知总费用和重大风险，费用条件、接口与参数在同一消息下方单列。获准后逐项核对并用 `confirmed=true` 提交。"
-        "核对 `provider_task_id` 并同步下载，每步刷新版本。\n"
-        "\n## Smart UV\n"
-        + uv_steps
-        + "\n## 贴图与组装\n"
-        f"仅对需贴图且已有匹配 UV 的组用 `POST {texture_api}`，指定 `stage=texture`、`provider={texture_provider}`、`group`、"
-        "`require_uv=true`、`texture_quality=detailed`。核对 `resolved_input` 为当前 UV 文件或对应的同站点任务 ID，"
-        "网页导入使用本地 GLB。检查实际参考图，head 仅用正面，其他组核对背面缺失提示。\n"
-        "需要组装时按 `docs/stage-impact.md` 预览影响。范围已获准时直接带 `impact_token` 调用 "
+        + instructions
+        + "需要组装时按 `docs/stage-impact.md` 预览影响。范围已获准时直接带 `impact_token` 调用 "
         f"`POST /api/projects/{project_id}/assemble`。报告缺组、`clay_fallback_groups` 和 `assembly_params.warnings`。"
         "在第 4 页刷新并做局部视觉检查。"
     )

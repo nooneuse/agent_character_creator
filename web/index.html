@@ -40,6 +40,7 @@
       <button id="newProjectBtn" class="ghost-btn small-btn" title="创建新的角色制作项目">+ 新建角色</button>
       <button id="saveProjectBtn" class="ghost-btn small-btn" title="保存当前项目全部配置（参考图审校、特征档案、分组、比例与 VRM 元信息）">💾 保存项目</button>
       <button id="rwOpen" class="ghost-btn small-btn" title="创建独立副本并验收修改">局部返工</button>
+      <button id="apOpen" class="ghost-btn small-btn" type="button">阶段预授权</button>
       <button id="histOpen" class="ghost-btn small-btn" title="保存、比较或恢复已写入磁盘的阶段成果">定稿与历史</button>
       <button id="settingsBtn" class="ghost-btn small-btn" title="全局 API 密钥文件与本地工具设置"><span id="settingsDot" class="status-dot"></span>⚙ 设置</button>
       <button id="impactOpen" class="badge" title="检查输入变化与重建范围">制作状态 · <span id="revisionBadge">rev -</span></button>
@@ -1855,6 +1856,39 @@
       </div>
     </div>
   </div>
+
+  <dialog id="approvalDialog" aria-labelledby="apTitle">
+    <header>
+      <div><strong id="apTitle">阶段预授权</strong><div id="apIdentity"></div></div>
+      <button type="button" id="apRefresh" class="ghost-btn small-btn">刷新记录</button>
+      <button type="button" id="apClose" class="ghost-btn small-btn">关闭</button>
+    </header>
+    <div id="apScroll">
+      <div id="apMessage" role="status"></div>
+      <section id="apNew" hidden>
+        <div class="ap-line">
+          <strong>允许处理的输入</strong>
+          <select id="apSite" aria-label="服务站点"></select>
+        </div>
+        <div id="apTargets"></div>
+        <p id="apInputs"></p>
+        <div class="ap-line"><strong>最多允许几次付费任务？</strong><span>填 0 表示不授权</span></div>
+        <div id="apRoutes"></div>
+        <p id="apParams"></p>
+        <label id="apSwitchRow"><input type="checkbox" id="apSwitch"> 同一操作受阻时，允许在已选通道之间切换</label>
+        <label><input type="checkbox" id="apCap"> 另外限制费用</label>
+        <p id="apCapNote" hidden>每项单独累计。Agent 需要提供可核实的费用上界与来源，无法核实就暂停。Studio 不读取实际账单。</p>
+        <details><summary>查看输入文件与服务接口</summary><div id="apDetails"></div></details>
+      </section>
+      <section id="apActive" hidden></section>
+      <section id="apHistory"></section>
+    </div>
+    <footer>
+      <div><strong id="apTotal"></strong><p id="apNotice"></p></div>
+      <button id="apGrant" class="primary-btn" disabled>授权上传和付费</button>
+      <button id="apRevoke" class="ghost-btn" hidden>结束授权</button>
+    </footer>
+  </dialog>
 
   <dialog id="textureCheck" aria-labelledby="tcTitle">
     <header class="tc-row">

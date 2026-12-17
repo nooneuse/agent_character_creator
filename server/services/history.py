@@ -259,6 +259,7 @@ def protect(store, project, stage, operation, label):
 
 
 def _run(store, project_id, body):
+    from server.services.approvals import close_stage
     if type(body.get("expected_revision")) is not int:
         raise InvalidInput("请提供当前项目的 expected_revision。")
     project = checked_project(store, project_id, body)
@@ -280,6 +281,7 @@ def _run(store, project_id, body):
         if not current["files"] and not any((current["config"] or {}).values()):
             raise InvalidInput("本阶段还没有可定稿的文件或配置。")
         saved = _archive(store, root, project, stage, current, records, note.strip())
+        close_stage(root, stage, "阶段已定稿")
         return dict(result, saved=saved, records=[saved, *records], matching=[saved["id"], *matching])
 
     key = body.get("snapshot")
@@ -306,6 +308,7 @@ def _run(store, project_id, body):
     before = _archive(store, root, project, stage, current, records, "恢复前自动保存", before=key)
     with tempfile.TemporaryDirectory(dir=root / ".history") as tmp:
         revision = _apply(store, project, root, scope, current, target, diff["changes"], Path(tmp))
+    close_stage(root, None, "已恢复历史版本")
     return dict(revision=revision, restored=key, backup=before)
 
 

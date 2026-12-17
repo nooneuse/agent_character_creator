@@ -24,7 +24,7 @@ class TestRouteTable(unittest.TestCase):
             "api/projects", "api/settings", "api/settings/import-key-file", "api/settings/clear-key",
         })
         self.assertEqual(set(routes.PROJECT_POST_ROUTES), {
-            "history", "impact", "rework", "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
+            "approvals", "history", "impact", "rework", "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
             "release-meta", "ref-review", "ref-prompts", "profile/extract-bundle", "profile",
             "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
             "candidates/inspect", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
@@ -44,7 +44,8 @@ class TestRouteTable(unittest.TestCase):
         for route in routes.POST_ROUTES.values():
             self.assertEqual(route.body_limit, default_limit)
         for suffix, route in routes.PROJECT_POST_ROUTES.items():
-            self.assertEqual(route.body_limit, upload_limit if suffix in large_uploads else default_limit, suffix)
+            expected = upload_limit if suffix in large_uploads else default_limit
+            self.assertEqual(route.body_limit, 65536 if suffix == "approvals" else expected, suffix)
 
         # Stub the input stream so a read at the exact limit needs only a two-byte JSON fixture.
         for path, limit in (("/api/settings", default_limit), ("/api/projects/demo/parts/upload", upload_limit)):

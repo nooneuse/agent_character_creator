@@ -23,7 +23,7 @@ from server.project_store import ProjectNotFoundError, ProjectStore, RevisionCon
 from server.release_service import save_release_meta
 from server.services import (
     SAFE_SLOT_RE, BlenderStepError, ImageProviderError, InvalidInput, MissingAsset, ProjectResult, StaleRevision,
-    candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, parts, references, rework, rigging, skirt_weights, texture_check,
+    approvals, candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, parts, references, rework, rigging, skirt_weights, texture_check,
 )
 from server.services.pricing import lookup_enabled
 from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
@@ -55,6 +55,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/texture_check.js": ("texture_check.js", "application/javascript; charset=utf-8"),
     "/stage_materials.js": ("stage_materials.js", "application/javascript; charset=utf-8"),
     "/stage_vrm_pipeline.js": ("stage_vrm_pipeline.js", "application/javascript; charset=utf-8"),
+    "/approvals.js": ("approvals.js", "application/javascript; charset=utf-8"),
     "/settings_modal.js": ("settings_modal.js", "application/javascript; charset=utf-8"),
 }
 
@@ -76,6 +77,14 @@ BUNDLE_STEPS = {
 }
 
 
+PAID_STEPS = {
+    "_handle_generate_image": "refs", "_handle_generate_candidate": "candidates",
+    "_handle_segment_parts": "groups", "_handle_run_texture_api": "proportion",
+    "_handle_rig_run_api": "rig", "_handle_submit_job": None,
+}
+APPROVAL_BRIEFS = {**PAID_STEPS, "_handle_texture_agent_bundle": "proportion", "_handle_rig_agent_bundle": "rig"}
+
+
 def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
     """Adapt local operations to Studio's request, success and error contracts."""
     def decorate(operation):
@@ -87,6 +96,13 @@ def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
             try:
+                name = operation.__name__
+                if name in PAID_STEPS and ("grant_id" in body or "preview_token" in body):
+                    raise InvalidInput("请通过 approvals 接口使用预授权。")
+                if name in PAID_STEPS and body.get("confirmed") is True:
+                    web = body.get("provider") in (*approvals.WEB, "manual_web")
+                    if not web or name in ("_handle_submit_job", "_handle_run_texture_api", "_handle_rig_run_api"):
+                        approvals.check_direct(self.store.project_dir(project_id), PAID_STEPS[name])
                 route = BUILD_ROUTES.get(operation.__name__)
                 if route in impact.OPERATIONS:
                     fields = impact.run(self.store, project_id, body, route, lambda: operation(self, project_id, body))
@@ -95,6 +111,9 @@ def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
                 step = BUNDLE_STEPS.get(operation.__name__)
                 if step and not (operation.__name__ == "_handle_rig_agent_bundle" and body.get("inspection_only")):
                     fields["agent_instruction"] += impact.agent_note(self.store, project_id, step)
+                stage = APPROVAL_BRIEFS.get(name)
+                if stage and "agent_instruction" in fields and not body.get("inspection_only"):
+                    fields["agent_instruction"] = approvals.agent_note(self.store.project_dir(project_id), stage) + fields["agent_instruction"]
             except InvalidInput as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc), **exc.fields})
             except ImageProviderError as exc:
@@ -164,7 +183,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         # Checkpoint and build services hold an exclusive lock through publication.
         route = "/".join(parts[3:])
         if (parts[:2] == ("api", "projects") and len(parts) >= 4
-                and route not in ("history", "impact", "rework") and route not in impact.OPERATIONS):
+                and route not in ("history", "impact", "rework", "approvals") and route not in impact.OPERATIONS):
             with project_access(getattr(self, "store", None), parts[2]):
                 routes.dispatch_post(self, path, parts)
         else:
@@ -330,6 +349,9 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         target = (pdir / rel_path).resolve()
         if target != pdir and pdir not in target.parents:
             self._send_json(HTTPStatus.FORBIDDEN, {"error": "Path escapes project directory"})
+            return
+        if target == pdir / approvals.FILE:
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "请通过阶段预授权查询记录。"})
             return
         self._send_file(target)
 
@@ -606,7 +628,8 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
 
     @local_endpoint()
     def _handle_texture_agent_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
-        return materials_and_assembly.texture_agent_bundle(self.store, project_id, body, self.settings_store)
+        managed = bool(approvals.agent_note(self.store.project_dir(project_id), "proportion"))
+        return materials_and_assembly.texture_agent_bundle(self.store, project_id, body, self.settings_store, managed=managed)
 
     @local_endpoint()
     def _handle_run_texture_api(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
@@ -713,6 +736,14 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     @local_endpoint()
     def _handle_impact(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         return impact.execute(self.store, project_id, body)
+
+    @local_endpoint()
+    def _handle_approvals(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        if self.headers.get_content_type() != "application/json":
+            raise InvalidInput("请使用 application/json。")
+        if body.get("action") == "grant" and self.headers.get("X-Studio-Approval") != "confirm":
+            raise InvalidInput("请由用户在 Studio 预授权窗口确认。")
+        return approvals.execute(self, project_id, body)
 
     @local_endpoint()
     def _handle_history(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

@@ -6,6 +6,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { setupRework, viewRework } from "./rework.js";
+import { setupApprovals } from "/approvals.js";
 import { setupHistory } from "/history.js";
 import { createVrmPreviewController } from "/vrm_preview.js";
 import { createRefsController } from "/stage_refs.js";
@@ -852,6 +853,7 @@ const vrmPipelineController = createVrmPipelineController({
 setupRework(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
 setupImpact(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
 setupHistory(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
+setupApprovals(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
 
 settingsBtn?.addEventListener("click", () => settingsController.open());
 
@@ -915,6 +917,7 @@ async function bootstrap() {
 
 function setActiveTab(tab, pushUrl = true) {
   activeTab = VALID_TABS.has(tab) ? tab : "proportion";
+  document.getElementById("apOpen").hidden = !["refs", "candidates", "groups", "proportion", "rig"].includes(activeTab);
   const activeWsEl = workspaces[activeTab];
   new Set(Object.values(workspaces)).forEach((el) => {
     if (el) el.classList.toggle("hidden", el !== activeWsEl);
