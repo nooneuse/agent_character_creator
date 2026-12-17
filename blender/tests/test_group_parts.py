@@ -14,6 +14,8 @@ from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from blender import assemble, group_parts, render_preview
+from blender.rig_and_weight import _resolve_rig_groups
+from blender.springs_and_vrm import _skin_wings
 from blender.upper_body_parts import restore_upper_body
 
 
@@ -76,6 +78,64 @@ class SharedMeshTests(unittest.TestCase):
         for obj in objects:
             self.assertIsNone(obj.parent)
             self.assertTrue(obj.matrix_world.is_identity)
+
+    def test_fixed_mount_survives_group_export(self):
+        draft = self.root / "groups.json"
+        # Reuse the two shared-mesh nodes as a wing panel and its separate mount.
+        mount = {"body__palm": "body__cuff"}
+        draft.write_text(json.dumps({
+            "texture_groups": {"upper_body": {"parts": ["body__palm", "body__cuff"]}},
+            "physics_groups": {"swing_wings": {"parts": ["body__palm"], "fixed_mounts": mount},
+                               "fixed": {"parts": ["body__cuff"]}},
+        }))
+        blend = str(self.root / "parts_classified.blend")
+        with patch.object(sys, "argv", ["group_parts.py", "--", "--body-glb", self.source,
+                                        "--from-groups-json", str(draft), "--out-dir", str(self.root),
+                                        "--work-blend", blend, "--groups-json", str(draft),
+                                        "--strict-coords", "--skip-qa"]):
+            group_parts.main()
+        physics = json.loads(draft.read_text())["physics_groups"]
+        self.assertEqual(physics["swing_wings"]["fixed_mounts"], mount)
+        parts = assemble._extract_classified_metadata(blend)["upper_body"]["parts"]
+        self.assertEqual({p["orig_name"]: p["physics_group"] for p in parts},
+                         {"palm": "swing_wings", "cuff": "fixed"})
+
+    def test_merged_accessory_cannot_bind_a_fixed_brooch_to_the_wing(self):
+        # One large wing and one inset fixed detail share a texture export.
+        wing, pin = assemble._import_glb_baked(self.source)
+        pin.scale = (0.05, 0.05, 0.05)
+        pin.location = assemble._part_center_dims(wing)[0] - 0.05 * assemble._part_center_dims(pin)[0]
+        bpy.context.view_layer.update()
+        refs = []
+        for obj, name, pg in ((wing, "wing", "swing_wings"), (pin, "pin", "fixed")):
+            center, dims = assemble._part_center_dims(obj)
+            refs.append(dict(source="body", orig_name=name, physics_group=pg, center=center, dims=dims))
+        path = self.root / "work" / "character.blend"
+        draft = self.root / "parts" / "groups.json"
+        draft.parent.mkdir()
+        draft.write_text(json.dumps({
+            "texture_groups": {"accessories": {"parts": ["body__wing", "body__pin"]}},
+            "physics_groups": {"swing_wings": {"parts": ["body__wing"]}, "fixed": {"parts": ["body__pin"]}},
+        }))
+        assemble._assign_physics_metadata([wing, pin], "accessories", refs)
+        self.assertEqual(_resolve_rig_groups([wing, pin], path), {})
+        glb = str(self.root / "accessories.glb")
+        group_parts._export_group_glb([wing, pin], glb)
+        merged = assemble._import_glb_baked(glb)
+        self.assertEqual(len(merged), 1)
+        assemble._assign_physics_metadata(merged, "accessories", refs)
+        self.assertEqual(merged[0]["acc_physics_group"], "swing_wings")
+        with self.assertRaisesRegex(RuntimeError, "accessories"):
+            _resolve_rig_groups(merged, path)
+        with self.assertRaisesRegex(RuntimeError, "swing_wings"):
+            _skin_wings(merged, [], [])
+
+        # Older assemblies lack the unresolved flag. An extra patch can
+        # restore the object count without restoring the missing pin.
+        del merged[0]["acc_rig_unresolved"]
+        pin["acc_orig_name"] = "patch"
+        with self.assertRaisesRegex(RuntimeError, "body__pin"):
+            _resolve_rig_groups(merged + [pin], path)
 
     def test_nudge_group_export_and_stage4_restore(self):
         original = Path(self.source).read_bytes()

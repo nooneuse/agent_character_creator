@@ -4,11 +4,15 @@
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import bpy
+from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from blender.springs_and_vrm import _check_collider_links, _setup_colliders_and_springs
+from blender.springs_and_vrm import (
+    _check_collider_links, _setup_colliders_and_springs, _skin_wings, _wing_chains,
+)
 
 
 HEAD = ["head", "neck", "upperChest", "spine", "hips"]
@@ -16,6 +20,73 @@ LEGS = ["leftUpperLeg", "leftLowerLeg", "rightUpperLeg", "rightLowerLeg"]
 
 
 class SpringBoneLinks(unittest.TestCase):
+    def test_single_wing_does_not_create_a_mirrored_chain(self):
+        arm = SimpleNamespace(matrix_world=Matrix.Identity(4), data=SimpleNamespace(
+            bones={"upperChest": SimpleNamespace(head_local=Vector((0, 0, 1)))}))
+        obj = SimpleNamespace(matrix_world=Matrix.Identity(4), data=SimpleNamespace(
+            vertices=[SimpleNamespace(co=Vector((x, 0, 1))) for x in (-.05, -.25, -.55)]))
+        chains = _wing_chains(arm, [obj])
+        self.assertEqual([ch["name"] for ch in chains], ["Wing_R"])
+        self.assertLess(chains[0]["points"][1].x, chains[0]["points"][0].x)
+
+    def test_single_wing_with_a_root_across_the_midline(self):
+        arm = SimpleNamespace(matrix_world=Matrix.Identity(4), data=SimpleNamespace(
+            bones={"upperChest": SimpleNamespace(head_local=Vector((0, 0, 1)))}))
+        for sign, side in ((1, "L"), (-1, "R")):
+            mesh = bpy.data.meshes.new("wing")
+            obj = bpy.data.objects.new("wing", mesh)
+            self.addCleanup(bpy.data.meshes.remove, mesh)
+            self.addCleanup(bpy.data.objects.remove, obj)
+            mesh.from_pydata([(sign*x, 0, 1) for x in (-.002, .02, .4)], [], [])
+            chains = _wing_chains(arm, [obj])
+            self.assertEqual([c["name"] for c in chains], ["Wing_" + side])
+            _skin_wings([obj], chains, [["Wing_" + side + "_0"]])
+            root = mesh.vertices[0]
+            self.assertEqual([(obj.vertex_groups[g.group].name, g.weight) for g in root.groups],
+                             [("upperChest", 1.0)])
+            mesh.vertices[0].co.x = -sign * .15
+            with self.assertRaisesRegex(RuntimeError, "wing span"):
+                _wing_chains(arm, [obj])
+
+    def test_tiny_separate_mesh_is_not_a_crossing_root(self):
+        arm = SimpleNamespace(matrix_world=Matrix.Identity(4), data=SimpleNamespace(
+            bones={"upperChest": SimpleNamespace(head_local=Vector((0, 0, 1)))}))
+
+        def mesh(xs):
+            return SimpleNamespace(matrix_world=Matrix.Identity(4), data=SimpleNamespace(
+                vertices=[SimpleNamespace(co=Vector((x, 0, 1))) for x in xs]))
+
+        for objects in ([mesh([-.002, -.004])], [mesh([-.002]), mesh([.02, .4])]):
+            with self.assertRaisesRegex(RuntimeError, "wing span"):
+                _wing_chains(arm, objects)
+
+    def test_wing_span_blend_and_side_isolation(self):
+        transform = Matrix.Translation((2, 1, 0)) @ Matrix.Rotation(1.57, 4, 'Z')
+        chest = SimpleNamespace(head_local=Vector((0, 0, 1)))
+        arm = SimpleNamespace(matrix_world=transform, data=SimpleNamespace(bones={"upperChest": chest}))
+        self.assertEqual(_wing_chains(arm, []), [])
+        mesh = bpy.data.meshes.new("wings")
+        obj = bpy.data.objects.new("pair", mesh)
+        self.addCleanup(bpy.data.meshes.remove, mesh)
+        self.addCleanup(bpy.data.objects.remove, obj)
+        mesh.from_pydata([(s*x, 0, 1) for s in (1, -1) for x in (.05, .10, .15, .45)], [], [])
+        obj.matrix_world = transform
+        chains = _wing_chains(arm, [obj])
+        self.assertEqual([ch["name"] for ch in chains], ["Wing_L", "Wing_R"])
+        stats = _skin_wings([obj], chains, [["Wing_L_0"], ["Wing_R_0"]])
+        self.assertEqual(stats["locked"], 2)
+        for v in mesh.vertices:
+            weights = {obj.vertex_groups[g.group].name: g.weight for g in v.groups}
+            wing = "Wing_L_0" if v.co.x > 0 else "Wing_R_0"
+            self.assertTrue(set(weights) <= {"upperChest", wing})
+            self.assertAlmostEqual(sum(weights.values()), 1, places=6)
+            if v.index % 4 == 0:
+                self.assertEqual(weights, {"upperChest": 1.0})
+            elif v.index % 4 == 3:
+                self.assertEqual(weights, {wing: 1.0})
+            else:
+                self.assertEqual(len(weights), 2)
+
     def setUp(self):
         self.human = {name: {"node": i + 10} for i, name in enumerate(HEAD + LEGS)}
         self.plan = {

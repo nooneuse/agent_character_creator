@@ -19,6 +19,7 @@ const PHY_CATALOG = {
   swing_skirt: { label: "裙摆物理", color: 0xf25273 },
   swing_tail: { label: "尾巴物理", color: 0x40d96b },
   swing_ribbons: { label: "丝带 / 配饰物理", color: 0xfab829 },
+  swing_wings: { label: "翅膀轻摆（翼根固定）", color: 0x9666ed },
 };
 
 const MAT_CATALOG = {
@@ -47,7 +48,7 @@ const CANONICAL_MAT = [
   "accessories",
   "unassigned",
 ];
-const CANONICAL_PHY = ["fixed", "swing_hair", "swing_skirt", "swing_tail", "swing_ribbons"];
+const CANONICAL_PHY = Object.keys(PHY_CATALOG);
 
 function defaultMaterialGroupForTexture(texGroup) {
   if (texGroup === "upper_body") return "upper_clothes";
@@ -1121,6 +1122,13 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       nextPhy[rec.phyGroup].parts.push(rec.key);
       nextPhy[rec.phyGroup].part_count = nextPhy[rec.phyGroup].parts.length;
     });
+    // A manual reassignment must not leave an old wing driving its ring.
+    const wings = nextPhy.swing_wings;
+    if (wings?.fixed_mounts) {
+      wings.fixed_mounts = Object.fromEntries(Object.entries(wings.fixed_mounts).filter(
+        ([wing, mount]) => wings.parts.includes(wing) && nextPhy.fixed?.parts.includes(mount)
+      ));
+    }
     const nudgesObj = {};
     partNudges.forEach((vec, k) => {
       const clean = sanitizeNudgeVec(vec);

@@ -18,7 +18,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 from blender.render_preview import _import_glb_baked, _render_4view_sheet, _setup_world_and_lights
-from server.rig_groups import rig_roles_by_part
+from server.rig_groups import rig_roles_by_part, wing_mounts_by_part
 
 
 TEX_COLORS: Dict[str, Tuple[float, float, float]] = {
@@ -35,6 +35,7 @@ PHYS_COLORS: Dict[str, Tuple[float, float, float]] = {
     "swing_skirt": (0.95, 0.32, 0.45),
     "swing_tail": (0.25, 0.85, 0.42),
     "swing_ribbons": (0.98, 0.72, 0.16),
+    "swing_wings": (0.59, 0.40, 0.93),
 }
 
 MAT_COLORS: Dict[str, Tuple[float, float, float]] = {
@@ -393,6 +394,7 @@ def main() -> None:
         raise RuntimeError("No MESH objects found in segmented GLB inputs")
 
     kept_part_nudges: Dict[str, List[float]] = {}
+    wing_mounts = {}
     rig_groups = {}
     if args.from_groups_json:
         with open(args.from_groups_json, "r", encoding="utf-8") as f:
@@ -431,6 +433,10 @@ def main() -> None:
             phys_notes,
             mat_notes,
         ) = _assign_from_groups_json(all_meshes, in_groups, args.strict_coords)
+        wing_mounts = wing_mounts_by_part(in_groups.get("physics_groups") or {})
+        if (not set(wing_mounts) <= set(phys_names_manifest.get("swing_wings", []))
+                or not set(wing_mounts.values()) <= set(phys_names_manifest.get("fixed", []))):
+            raise RuntimeError("swing_wings: check wing and fixed mount assignments before export")
         rig_groups = in_groups.get("rig_groups", {})
         upper = {obj.name: obj for obj in tex_groups.get("upper_body", [])}
         for name, role in rig_roles_by_part(rig_groups, upper).items():
@@ -543,6 +549,8 @@ def main() -> None:
             for pg in sorted(phys_names_manifest.keys())
         },
     }
+    if wing_mounts:
+        groups_doc["physics_groups"]["swing_wings"]["fixed_mounts"] = wing_mounts
     if kept_part_nudges:
         groups_doc["part_nudges"] = kept_part_nudges
     if rig_groups:

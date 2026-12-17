@@ -8,6 +8,7 @@ Pipeline step (Stage 5, part 3):
        - `swing_skirt`   -> parent `hips`, center `hips` (8 radial chains, 3 bones + _end)
        - `swing_tail`    -> parent `hips`  (1 curved chain, 4 bones + _end)
        - `swing_ribbons` -> parent `spine` (2 chains L/R, 4 bones + _end)
+       - `swing_wings`   -> parent `upperChest` (one pivot + _end per side)
   3. Smoothly capsule-skin each physics group onto `{parent_bone} + chain_bones` with
      top-anchor blending, <= 4 influences/vertex, and exact normalization (= 1.0).
   4. Configure VRM 1.0 colliders (`CG_HeadTorso` & `CG_Legs`) converted accurately into
@@ -74,6 +75,15 @@ SPRING_PRESETS = {
         "hit_radius": 0.022,
         "collider_group": "CG_HeadTorso",
     },
+    "swing_wings": {
+        "parent": "upperChest",
+        "center": None,
+        "stiffness": 2.9,
+        "drag_force": 0.60,
+        "gravity_power": 0.0,
+        "hit_radius": 0.012,
+        "collider_group": "CG_HeadTorso",
+    },
     "swing_sleeves": {
         "parent": "leftLowerArm",
         "center": None,
@@ -85,7 +95,7 @@ SPRING_PRESETS = {
     },
 }
 
-SPRING_BONE_PREFIXES = ("Hair_", "Skirt_", "Tail_", "Ribbon_", "Sleeve_")
+SPRING_BONE_PREFIXES = ("Hair_", "Skirt_", "Tail_", "Ribbon_", "Sleeve_", "Wing_L_", "Wing_R_")
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
@@ -260,6 +270,84 @@ def _measure_head_xy(arm: bpy.types.Object, meshes: list[bpy.types.Object]) -> t
     return _median([p.x for p in pts]), _median([p.y for p in pts])
 
 
+def _wing_chains(arm, objs):
+    """Measure span in the rig's lateral axis, independent of world placement."""
+    if not objs:
+        return []
+    chest = arm.matrix_world @ arm.data.bones["upperChest"].head_local
+    lateral = (arm.matrix_world.to_3x3() @ Vector((1, 0, 0))).normalized()
+    min_span = 0.01
+    projected = []
+    for obj in objs:
+        samples = [((p - chest).dot(lateral), p) for p in _mesh_world_points([obj])]
+        if not samples:
+            continue
+        # A single panel can straddle the spine by a few millimetres.
+        # Leave that sliver on upperChest. Never discard a separate tiny panel.
+        low, high = min(x for x, _ in samples), max(x for x, _ in samples)
+        if -min_span < low < 0 and high >= min_span:
+            samples = [(x, p) for x, p in samples if x > 0]
+        elif 0 < high < min_span and low <= -min_span:
+            samples = [(x, p) for x, p in samples if x < 0]
+        projected.extend(samples)
+
+    chains = []
+    for side, sign in (("L", 1), ("R", -1)):
+        axis = lateral * sign
+        samples = [(x * sign, p) for x, p in projected if x * sign > 0]
+        if not samples:
+            continue
+        inner, outer = min(x for x, _ in samples), max(x for x, _ in samples)
+        span = outer - inner
+        if span < min_span:
+            raise RuntimeError(f"swing_wings: check {side} wing span and body alignment")
+        # One rigid outer panel. Lock the inner 12% to the back and ease in
+        # over the next 23% so the membrane stays taut like the root strut.
+        start = inner + 0.12 * span
+        near = [p for x, p in samples if abs(x - start) <= 0.035 * span]
+        if not near:
+            near = [min(samples, key=lambda item: abs(item[0] - start))[1]]
+        far = [p for x, p in samples if x >= outer - 0.025 * span]
+        pivot = sum(near, Vector()) / len(near)
+        pivot += axis * (start - (pivot - chest).dot(axis))
+        chains.append(dict(name="Wing_" + side, n_deform=1, axis=axis,
+                           points=[pivot, sum(far, Vector()) / len(far)], blend=0.23 * span))
+    if not chains:
+        raise RuntimeError("swing_wings: no lateral wing geometry")
+    return chains
+
+
+def _skin_wings(objs, chains, bones):
+    """No cross-side weights, even when both wings share a mesh."""
+    parent = SPRING_PRESETS["swing_wings"]["parent"]
+    locked = total = 0
+    # Standalone spring rebuilds can bypass project-level rig validation.
+    if any(obj.get("acc_rig_unresolved") for obj in objs):
+        raise RuntimeError("swing_wings: 翼面分件未能可靠匹配，请先恢复独立网格并重新组装。")
+    for obj in objs:
+        obj.vertex_groups.clear()
+        anchor = obj.vertex_groups.new(name=parent)
+        drivers = [(ch, obj.vertex_groups.new(name=names[0])) for ch, names in zip(chains, bones)]
+        mw = obj.matrix_world
+        for v in obj.data.vertices:
+            total += 1
+            point = mw @ v.co
+            for ch, driver in drivers:
+                distance = (point - ch["points"][0]).dot(ch["axis"])
+                if distance <= 0:
+                    continue
+                t = min(1.0, distance / ch["blend"])
+                w = t * t * (3 - 2 * t)
+                driver.add([v.index], w, "REPLACE")
+                if w < 1:
+                    anchor.add([v.index], 1 - w, "REPLACE")
+                break
+            else:
+                anchor.add([v.index], 1.0, "REPLACE")
+                locked += 1
+    return {"meshes": len(objs), "verts": total, "locked": locked, "unweighted": 0}
+
+
 def _build_chain_specs(arm: bpy.types.Object, groups: dict[str, list[bpy.types.Object]]) -> dict[str, list[dict]]:
     """Compute world-space control points for every physics chain from geometry."""
     mw = arm.matrix_world
@@ -341,6 +429,7 @@ def _build_chain_specs(arm: bpy.types.Object, groups: dict[str, list[bpy.types.O
         if pts is not None:
             rib_chains.append({"name": cname, "points": pts, "n_deform": 4, "side_sign": side_sign})
     specs["swing_ribbons"] = rib_chains
+    specs["swing_wings"] = _wing_chains(arm, groups.get("swing_wings", []))
 
     # 5. Wide Bell Sleeves (2 lightweight chains Sleeve_L/R, 2 deforming bones + _end, parent = LowerArm)
     sleeve_chains = []
@@ -1243,6 +1332,10 @@ def main() -> None:
             weight_stats[pg] = _skin_physics_group(
                 arm, pg, groups[pg], chain_specs[pg], created_bones[pg]
             )
+    if chain_specs.get("swing_wings"):
+        weight_stats["swing_wings"] = _skin_wings(
+            groups["swing_wings"], chain_specs["swing_wings"], created_bones["swing_wings"]
+        )
     if chain_specs.get("swing_sleeves"):
         weight_stats["swing_sleeves"] = _blend_sleeve_spring_weights(
             arm, chain_specs["swing_sleeves"], created_bones["swing_sleeves"]

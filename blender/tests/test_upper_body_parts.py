@@ -15,12 +15,29 @@ from mathutils import Matrix, Vector
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from blender.rig_and_weight import (
     _audit_fingertips, _classify_upper_body_mesh, _finish_transfer, _limit_and_audit_weights,
-    _resolve_rig_groups, _restore_legacy_upper_body,
+    _resolve_rig_groups, _restore_legacy_upper_body, _wing_mounts,
 )
 from blender.upper_body_parts import restore_upper_body
 
 
 class UpperBodyTests(unittest.TestCase):
+    def test_only_explicit_fixed_wing_mount_is_locked(self):
+        wing = {"acc_source": "body", "acc_orig_name": "wing", "acc_physics_group": "swing_wings"}
+        ring = {"acc_source": "body", "acc_orig_name": "ring", "acc_physics_group": "fixed"}
+        class Part(dict):
+            name = "ring_mesh"
+        objects = [Part(wing), Part(ring)]
+        objects[0].name = "wing_mesh"
+        physics = {"swing_wings": {"parts": ["body__wing"], "fixed_mounts": {"body__wing": "body__ring"}},
+                   "fixed": {"parts": ["body__ring", "body__other"]}}
+        self.assertEqual(_wing_mounts(objects[1:], {}), set())
+        self.assertEqual(_wing_mounts(objects, physics), {"ring_mesh"})
+        with self.assertRaisesRegex(RuntimeError, "missing assembled"):
+            _wing_mounts(objects[:1], physics)
+        objects[1]["acc_physics_group"] = "swing_ribbons"
+        with self.assertRaisesRegex(RuntimeError, "stale assembly"):
+            _wing_mounts(objects, physics)
+
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         mesh = bpy.data.meshes.new("joined")
@@ -44,6 +61,24 @@ class UpperBodyTests(unittest.TestCase):
                 "face_centers": [mesh.polygons[i].center.copy()],
             })
         mesh.normals_split_custom_set([(0, 0, 1)] * 6)
+
+    def test_rerig_rejects_removed_wings_even_after_clearing_the_group(self):
+        for part in self.parts:
+            part["physics_group"] = "swing_wings"
+        left, right = restore_upper_body([self.obj], self.parts)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "work" / "character.blend"
+            groups = Path(folder) / "parts" / "groups.json"
+            groups.parent.mkdir()
+            both = ["body__sleeve", "body__hand"]
+            for physics in ({"swing_wings": {"parts": both[:1]}, "fixed": {"parts": both[1:]}},
+                            {"swing_wings": {"parts": []}}, {"fixed": {"parts": both}}):
+                groups.write_text(json.dumps({"physics_groups": physics,
+                                               "texture_groups": {"upper_body": {"parts": both}}}))
+                with self.subTest(physics=physics), self.assertRaisesRegex(RuntimeError, "stale assembly"):
+                    _resolve_rig_groups([left, right], path)
+            left["acc_physics_group"] = right["acc_physics_group"] = "fixed"
+            self.assertEqual(_resolve_rig_groups([left, right], path), {})
 
     def test_reordered_parts_keep_textured_corners_and_materials(self):
         self.obj["acc_rig_group"] = "torso"
