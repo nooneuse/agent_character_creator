@@ -352,21 +352,23 @@ def _web_segment_bundle(proj, pdir, role, source, *, granularity, split_by_conne
         approval = "定稿与登记指纹不符，暂不引用修复备注。先在本地核实并重新预检，解决差异前不要上传。\n"
     else:
         approval = (
-            "需要授权时按用户限制和页面实价简短询问，获准后才上传、提交。\n"
-            f"「{upload_label}，在 {site}做 1 次〈档位〉拆件要〈报价〉积分。"
-            "遇到格式限制，我会保留原件，换用同一模型的兼容副本。可以上传并开始吗？」\n"
+            "需要授权时按用户限制和页面实价提问，费用条件和技术详情在同一消息下方单列。获准后才上传、提交。\n"
+            f"「可以在 {site}上传{upload_label}，花〈报价〉积分做 1 次〈档位〉拆件吗？"
+            "遇到格式限制时，我会保留原件，改传同一模型的兼容副本。」\n"
         )
     split_goal = "核对独立配饰是否按连通性分开" if split_by_connectivity else "核对连通分组是否保留"
     protect = ""
     if (pdir / "parts" / f"{target}.glb").exists() or target in proj["assets"]:
         protect = "已有拆件先核对能否复用，替换前用 impact protect 保护 groups 阶段。"
     instruction = (
-        f"# {site} · 拆件 · {label} · {project_id} · rev {revision}\n"
-        "按 `.agents/skills/mesh-segmentation-and-grouping/SKILL.md` 完成拆件、复验和登记。"
+        f"# {label} · 拆件 · {project_id} · rev {revision}\n"
+        f"为当前定稿制作可用于分组的 GLB，首选 {site}。按 `.agents/skills/mesh-segmentation-and-grouping/SKILL.md` 完成拆件、复验和登记。"
         f"先核实定稿、本轮授权和网页历史，已有匹配任务直接找回。{protect}\n"
         f"{approval}"
-        "网页明确拒绝格式、未创建拆件任务且未扣费时，按 Skill 的 web-segmentation.md 直接换用已授权、回读通过的等价副本。"
-        "提交前核对实价，输入版本、站点、参数或报价改变需重新确认。记录任务号，状态或扣费不明时先查清，勿重复提交。\n\n"
+        "提交前核对实价，输入版本、站点、参数或报价改变需重新确认。记录任务号，状态或扣费不明时先查清，勿重复提交。\n"
+        "网页明确拒绝格式、未创建拆件任务且未扣费时，可根据报错换用已授权、回读通过的等价副本。"
+        "反复受阻或预计要花很多时间时，参照 web-segmentation.md 按用户偏好比较网页、本地试切和可用的 API，权衡质量、耗时和费用。"
+        "网页授权不含 API 上传或付费。\n\n"
         f"## 本地核对（无需转述）\n{url} · `{slot}` · 建议粒度 `{granularity}`，以网页实际选项为准。\n"
         f"{file_label} `projects/{project_id}/{source['input']}` · SHA-256 `{source['input_sha256']}`。\n"
         f"{preparation}{task_note}{handoff}{profile}\n"

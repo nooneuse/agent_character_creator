@@ -49,8 +49,13 @@ class InputTests(unittest.TestCase):
                 out = self.segment(provider=provider, confirmed=True)
                 prompt = out["agent_instruction"]
                 question, = [line for line in prompt.splitlines() if line.startswith("「")]
-                for item in (site, "头部 01", "档位", "1 次", "报价", "兼容副本", "上传"):
-                    self.assertIn(item, question)
+                first, scope = question.split("？")
+                for item in (site, "头部 01", "档位", "1 次", "报价", "上传"):
+                    self.assertIn(item, first)
+                self.assertIn("兼容副本", scope)
+                self.assertIn("费用条件和技术详情", prompt)
+                self.assertIn("本地试切", prompt)
+                self.assertIn("网页授权不含 API", prompt)
                 for item in ("rev", "SHA", "FBX", "http", "任务号", "40 积分"):
                     self.assertNotIn(item, question)
                 for item in ("已有匹配任务", "未创建拆件任务且未扣费", "已授权", "回读通过", "勿重复提交",
@@ -83,6 +88,35 @@ class InputTests(unittest.TestCase):
         api_check = self.segment()["input_check"]
         with self.assertRaises(InvalidInput):
             self.segment(confirmed=True, expected_input=api_check, web_copy_mode="single")
+        self.assertEqual(self.store.get_project("test"), before)
+        self.assertFalse(self.client.mock_calls)
+
+    def test_web_repair_can_compare_api_input_without_submitting_or_reusing_parent(self):
+        parent = self.project / "candidates/candidate_body_01.fbx"
+        parent.write_bytes(b"original")
+        self.store.register_asset("test", parent.stem, parent, {
+            "provider": "tripo_cn", "provider_task_id": "before-repair",
+        }, expected_revision=3)
+        repaired = self.project / "candidates/candidate_body_02.fbx"
+        repaired.write_bytes(b"local hand repair")
+        self.store.register_asset("test", repaired.stem, repaired, {
+            "source_slot": parent.stem, "source_sha256": sha256(parent.read_bytes()).hexdigest(),
+            "repair": "保留修好的双手",
+        }, expected_revision=4)
+        before = self.store.select_candidates("test", {"body": repaired.stem}, expected_revision=5)
+        args = dict(role="body", expected_revision=6)
+        web = self.segment(**args, provider="tripo_web_cn", web_copy_mode="single")
+        prompt = web["agent_instruction"]
+        self.assertIn("身体 02 的单对象三角面副本", prompt)
+        self.assertIn("保留修好的双手", prompt)
+        self.assertIn("before-repair 仅供追溯", prompt)
+        self.assertIn("本地转换源，勿直接上传", prompt)
+        self.assertIsNone(web["input_check"])
+        preview = self.segment(**args, confirmed=False)
+        self.assertTrue(preview["dry_run"])
+        self.assertEqual(preview["resolved_input_mode"], "upload_file")
+        self.assertEqual(preview["input_check"]["input_sha256"], sha256(repaired.read_bytes()).hexdigest())
+        self.assertEqual(preview["estimated_tasks"], 1)
         self.assertEqual(self.store.get_project("test"), before)
         self.assertFalse(self.client.mock_calls)
 

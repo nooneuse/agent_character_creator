@@ -408,6 +408,7 @@ class ProviderJobTests(unittest.TestCase):
                 self.assertNotIn("与各档", prompt)
                 self.assertIn("只提交一批", prompt)
                 self.assertIn("实际任务数、候选数量和总积分", prompt)
+                self.assertIn("费用条件和主要设置在同一消息下方", prompt)
                 self.assertIn("获准后才上传、生成", prompt)
                 self.assertIn("切换头身无需重复比价", prompt)
                 self.assertIn("生成前核对一次数量、各模型设置和总积分", prompt)
