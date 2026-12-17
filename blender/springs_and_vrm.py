@@ -276,16 +276,30 @@ def _wing_chains(arm, objs):
         return []
     chest = arm.matrix_world @ arm.data.bones["upperChest"].head_local
     lateral = (arm.matrix_world.to_3x3() @ Vector((1, 0, 0))).normalized()
-    points = _mesh_world_points(objs)
+    min_span = 0.01
+    projected = []
+    for obj in objs:
+        samples = [((p - chest).dot(lateral), p) for p in _mesh_world_points([obj])]
+        if not samples:
+            continue
+        # A single panel can straddle the spine by a few millimetres.
+        # Leave that sliver on upperChest. Never discard a separate tiny panel.
+        low, high = min(x for x, _ in samples), max(x for x, _ in samples)
+        if -min_span < low < 0 and high >= min_span:
+            samples = [(x, p) for x, p in samples if x > 0]
+        elif 0 < high < min_span and low <= -min_span:
+            samples = [(x, p) for x, p in samples if x < 0]
+        projected.extend(samples)
+
     chains = []
     for side, sign in (("L", 1), ("R", -1)):
         axis = lateral * sign
-        samples = [((p - chest).dot(axis), p) for p in points if (p - chest).dot(axis) > 0]
+        samples = [(x * sign, p) for x, p in projected if x * sign > 0]
         if not samples:
             continue
         inner, outer = min(x for x, _ in samples), max(x for x, _ in samples)
         span = outer - inner
-        if span < 0.01:
+        if span < min_span:
             raise RuntimeError(f"swing_wings: check {side} wing span and body alignment")
         # One rigid outer panel. Lock the inner 12% to the back and ease in
         # over the next 23% so the membrane stays taut like the root strut.
@@ -307,6 +321,9 @@ def _skin_wings(objs, chains, bones):
     """No cross-side weights, even when both wings share a mesh."""
     parent = SPRING_PRESETS["swing_wings"]["parent"]
     locked = total = 0
+    # Standalone spring rebuilds can bypass project-level rig validation.
+    if any(obj.get("acc_rig_unresolved") for obj in objs):
+        raise RuntimeError("swing_wings: 翼面分件未能可靠匹配，请先恢复独立网格并重新组装。")
     for obj in objs:
         obj.vertex_groups.clear()
         anchor = obj.vertex_groups.new(name=parent)

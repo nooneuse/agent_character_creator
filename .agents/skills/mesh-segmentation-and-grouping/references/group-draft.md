@@ -36,6 +36,8 @@ When updating, inspect existing assignments first. `groups-set` replaces texture
 
 Use `swing_wings` for gentle secondary motion of back-mounted wings. Keep rigid root rings in `fixed`. The optional `physics_groups.swing_wings.fixed_mounts` object maps a wing part key to its matching fixed ring key. Check both sides after any resegmentation. The rig anchors these rings and the inner wing spans to `upperChest`, with independent left and right pivots. Review walking, stopping, arm clearance and ponytail contact on the actual VRM.
 
+After changing wing assignments, re-export the groups and refresh the assembly before rerigging. Wings can share a texture with fixed accessories if each original part remains identifiable. If a texture export combines them, restore separate meshes while preserving UVs and materials before skinning. Check the assembly warnings and original part keys.
+
 ## Save and verify
 
 Check for omissions, unknown keys and duplicates in each required dimension. Verify that rig labels are a subset of the upper body. For example, with the current revision substituted:

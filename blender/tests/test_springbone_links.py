@@ -29,6 +29,37 @@ class SpringBoneLinks(unittest.TestCase):
         self.assertEqual([ch["name"] for ch in chains], ["Wing_R"])
         self.assertLess(chains[0]["points"][1].x, chains[0]["points"][0].x)
 
+    def test_single_wing_with_a_root_across_the_midline(self):
+        arm = SimpleNamespace(matrix_world=Matrix.Identity(4), data=SimpleNamespace(
+            bones={"upperChest": SimpleNamespace(head_local=Vector((0, 0, 1)))}))
+        for sign, side in ((1, "L"), (-1, "R")):
+            mesh = bpy.data.meshes.new("wing")
+            obj = bpy.data.objects.new("wing", mesh)
+            self.addCleanup(bpy.data.meshes.remove, mesh)
+            self.addCleanup(bpy.data.objects.remove, obj)
+            mesh.from_pydata([(sign*x, 0, 1) for x in (-.002, .02, .4)], [], [])
+            chains = _wing_chains(arm, [obj])
+            self.assertEqual([c["name"] for c in chains], ["Wing_" + side])
+            _skin_wings([obj], chains, [["Wing_" + side + "_0"]])
+            root = mesh.vertices[0]
+            self.assertEqual([(obj.vertex_groups[g.group].name, g.weight) for g in root.groups],
+                             [("upperChest", 1.0)])
+            mesh.vertices[0].co.x = -sign * .15
+            with self.assertRaisesRegex(RuntimeError, "wing span"):
+                _wing_chains(arm, [obj])
+
+    def test_tiny_separate_mesh_is_not_a_crossing_root(self):
+        arm = SimpleNamespace(matrix_world=Matrix.Identity(4), data=SimpleNamespace(
+            bones={"upperChest": SimpleNamespace(head_local=Vector((0, 0, 1)))}))
+
+        def mesh(xs):
+            return SimpleNamespace(matrix_world=Matrix.Identity(4), data=SimpleNamespace(
+                vertices=[SimpleNamespace(co=Vector((x, 0, 1))) for x in xs]))
+
+        for objects in ([mesh([-.002, -.004])], [mesh([-.002]), mesh([.02, .4])]):
+            with self.assertRaisesRegex(RuntimeError, "wing span"):
+                _wing_chains(arm, objects)
+
     def test_wing_span_blend_and_side_isolation(self):
         transform = Matrix.Translation((2, 1, 0)) @ Matrix.Rotation(1.57, 4, 'Z')
         chest = SimpleNamespace(head_local=Vector((0, 0, 1)))

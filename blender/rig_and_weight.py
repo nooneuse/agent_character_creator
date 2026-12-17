@@ -1080,26 +1080,50 @@ def _audit_fingertips(counts, bone_names, group_counts):
         )
 
 
-def _wing_mounts(meshes, physics):
-    """Only explicitly paired fixed pieces share the upper-back anchor."""
+def _part_key(obj):
+    source, original = obj.get("acc_source"), obj.get("acc_orig_name")
+    return f"{source}__{original}" if source and original else obj.name
+
+
+def _wing_mounts(meshes, physics, texture_groups=None):
+    """Validate both the current assignments and the mesh tags consumed by SpringBone."""
     mounts = wing_mounts_by_part(physics)
     moving = set(physics.get("swing_wings", {}).get("parts", []))
+    tagged = {_part_key(o) for o in meshes if o.get("acc_physics_group") == "swing_wings"}
+    stale = tagged - moving
+    if stale:
+        raise RuntimeError(f"swing_wings: stale assembly {sorted(stale)}。"
+                           "当前分组未将这些零件设为翅膀轻摆，请重新导出分组并组装。")
     if not moving:
         return set()
+
+    by_part = {}
+    for obj in meshes:
+        by_part.setdefault(_part_key(obj), []).append(obj)
     expected = {key: "swing_wings" for key in moving}
     expected.update({key: "fixed" for key in mounts.values()})
-    found = {}
-    for obj in meshes:
-        source, original = obj.get("acc_source"), obj.get("acc_orig_name")
-        key = f"{source}__{original}" if source and original else obj.name
-        if key not in expected:
+    for key, group in expected.items():
+        if key not in by_part:
+            raise RuntimeError(f"swing_wings: missing assembled part {key}。请检查分件并重新组装。")
+        obj, *duplicates = by_part[key]
+        if duplicates or obj.get("acc_rig_unresolved") or obj.get("acc_physics_group") != group:
+            raise RuntimeError(f"swing_wings: ambiguous or stale assembly for {key} "
+                               f"({obj.get('acc_texture_group')})。请确认翼面与固定件分开并重新组装。")
+
+    # A joined GLB can inherit the wing's name while swallowing a fixed part.
+    # Check original identities even for older assemblies without an unresolved flag.
+    for texture, entry in (texture_groups or {}).items():
+        parts = entry.get("parts", [])
+        if expected.keys().isdisjoint(parts):
             continue
-        if key in found or obj.get("acc_rig_unresolved") or obj.get("acc_physics_group") != expected[key]:
-            raise RuntimeError(f"swing_wings: ambiguous or stale assembly for {key}")
-        found[key] = obj.name
-    if expected.keys() - found.keys():
-        raise RuntimeError(f"swing_wings: missing assembled parts {sorted(expected.keys() - found.keys())}")
-    return {found[key] for key in mounts.values()}
+        unresolved = [
+            key for key in parts
+            if len(by_part.get(key, ())) != 1 or by_part[key][0].get("acc_texture_group") != texture
+        ]
+        if unresolved:
+            raise RuntimeError(f"swing_wings: {texture} 无法独立匹配 {unresolved}。"
+                               "请先恢复翼面与固定件的分件边界并重新组装。")
+    return {by_part[key][0].name for key in mounts.values()}
 
 
 def _resolve_rig_groups(meshes, character_blend, *, inspection_issues=None, coverage=None):
@@ -1109,15 +1133,14 @@ def _resolve_rig_groups(meshes, character_blend, *, inspection_issues=None, cove
     path = work.parent / "parts" / "groups.json"
     if work.name == "work" and path.is_file():
         groups = json.loads(path.read_text(encoding="utf-8"))
-        wing_mounts = _wing_mounts(meshes, groups.get("physics_groups", {}))
+        wing_mounts = _wing_mounts(meshes, groups.get("physics_groups", {}), groups.get("texture_groups"))
         if coverage is not None and wing_mounts:
             coverage["wing_mounts"] = sorted(wing_mounts)
         parts = (groups.get("texture_groups", {}).get("upper_body") or {}).get("parts", [])
         by_part = rig_roles_by_part(groups.get("rig_groups", {}), parts)
         candidates = {}
         for obj in upper:
-            source, original = obj.get("acc_source"), obj.get("acc_orig_name")
-            key = f"{source}__{original}" if source and original else obj.name
+            key = _part_key(obj)
             if key in by_part:
                 candidates.setdefault(key, []).append(obj)
 
