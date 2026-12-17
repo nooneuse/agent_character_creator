@@ -105,7 +105,7 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any], *,
             "复用与当前场景匹配的 FBX 和对齐信息。仅取骨骼位置，保留本地网格、UV 和材质。"
             "缺少 FBX 时先同步已有任务或导入。需要新输入时用 `rig/export-input`，核对无发模型四视图。",
             price_guidance(price_lookup),
-            "新付费任务经 Local Core `rig/run-api` 用 `confirmed=false` 预检。先说明供应商、输入版本、任务数和已知费用，费用条件、接口与参数在同一消息下方单列。"
+            "没有阶段预授权时，新付费任务经 Local Core `rig/run-api` 用 `confirmed=false` 预检。先说明供应商、输入版本、任务数和已知费用，费用条件、接口与参数在同一消息下方单列。"
             "获确认后才用 `confirmed=true`，核对 `provider_task_id` 并同步下载。",
             "导出输入和重建各自按 `docs/stage-impact.md` 预览影响。仅需用户决定新增的覆盖风险。用相同参数、当前 `expected_revision` 和 `impact_token` 提交。"
             "注意阶段 5、6 共用场景与预览，手调权重、物理、表情和视线可能被覆盖。",

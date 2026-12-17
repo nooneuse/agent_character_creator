@@ -6,6 +6,8 @@ description: Prepare, repair, review or register Stage 1 character concept art a
 
 # Stage 1 modeling references
 
+With a [Studio stage approval](../../../docs/stage-approval.md), check live scope and use `approvals` for covered uploads and paid tasks without asking again. The ordinary approval and submission steps below apply when no grant is active.
+
 Check the current project and requested slots with `python3 -m server.cli project-get --id <id>`. For a new project use `python3 -m server.cli project-create --id <id>` and register the supplied concept. Use the approved concept (`concept_three_view`), user notes and any accepted views. For a profile-only task, inspect the available images and fill the supplied schema without generating views.
 
 ## Produce compatible views

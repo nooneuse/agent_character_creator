@@ -370,7 +370,7 @@ def _web_segment_bundle(proj, pdir, role, source, *, granularity, split_by_conne
         "网页总价不明不提交。提交前核对实价，输入版本、站点、参数或报价改变需重新确认。记录任务号，状态或扣费不明时先查清，勿重复提交。\n"
         "网页明确拒绝格式、未创建拆件任务且未扣费时，可根据报错换用已授权、回读通过的等价副本。"
         "反复受阻或预计要花很多时间时，参照 web-segmentation.md 按用户偏好比较网页、本地试切和可用的 API，权衡质量、耗时和费用。"
-        "网页授权不含 API 上传或付费。\n\n"
+        "网页授权不含 API 上传或付费。已有单独的 API 预授权和切换许可时按其范围执行。\n\n"
         f"## 本地核对（无需转述）\n{url} · `{slot}` · 建议粒度 `{granularity}`，以网页实际选项为准。\n"
         f"{file_label} `projects/{project_id}/{source['input']}` · SHA-256 `{source['input_sha256']}`。\n"
         f"{preparation}{task_note}{handoff}{profile}\n"

@@ -1,0 +1,444 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Stage-scoped task allowances. Only the explicit approvals route spends a grant."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import re
+import tempfile
+from uuid import uuid4
+
+from server.project_access import project_access
+from server.project_store import _now_iso, _sha256_file
+from server.services import InvalidInput, ProjectResult, SAFE_SLOT_RE, checked_project
+from server.services import candidates, jobs, materials_and_assembly, parts, references
+from server.services.candidate_checks import segment_input
+from server.settings_store import PROVIDER_SPECS
+
+STAGES = {"refs": ("image",), "candidates": ("candidate",), "groups": ("segment",),
+          "proportion": ("uv", "texture"), "rig": ("rig",)}
+TRIPO = ("tripo_cn", "tripo_global")
+WEB = ("tripo_web_cn", "tripo_web_global")
+OPERATIONS = {
+    "image": ("生成参考图", "/generation/text-to-image 或 /generation/image-to-image", "seedream_v5"),
+    "candidate": ("生成候选", "/generation/multiview-to-model", "P2-20260801"),
+    "segment": ("拆件", "/mesh/segment", "v2.0-20260430"),
+    "uv": ("展开 UV", "/mesh/uv", "Smart UV · bake"),
+    "texture": ("生成贴图", "/models/texture", "v3.5-20260815 · detailed / PBR / original_image"),
+    "rig": ("绑骨", "/animations/rig", "v3.0-20260909 · biped / VRM / FBX"),
+}
+# Never take a provider URL, filesystem path or arbitrary submission parameters from the agent.
+EXTRA_IMAGES = {
+    "openai": ("/images/generations 或 /images/edits", references.DEFAULT_OPENAI_IMAGE_MODEL),
+    "gemini": ("/v1beta/models/gemini-2.5-flash-image:generateContent", "gemini-2.5-flash-image"),
+}
+FILE = ".stage-approvals.json"
+
+
+def digest(data):
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def require(condition, message):
+    if not condition:
+        raise InvalidInput(message)
+
+
+def read(root):
+    path = root / FILE
+    require(not path.is_symlink(), "授权记录路径异常。")
+    if not path.exists():
+        return []
+    try:
+        doc = json.loads(path.read_bytes())
+        require(isinstance(doc["grants"], list), "授权记录格式错误，请先核对。")
+        if doc["project"] == str(root.resolve()):
+            return doc["grants"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise InvalidInput("无法读取授权记录，请先核对。")
+    # A copied project never inherits authority to spend the original's allowance.
+    return []
+
+
+def save(root, grants):
+    with tempfile.NamedTemporaryFile(dir=root, delete=False) as tmp:
+        tmp.write(json.dumps(dict(project=str(root.resolve()), grants=grants), ensure_ascii=False).encode())
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    os.replace(tmp.name, root / FILE)
+
+
+def close_stage(root, stage, reason):
+    """Called with exclusive project access on explicit acceptance or restore."""
+    grants = read(root)
+    for g in grants:
+        if not g.get("closed") and (stage is None or g["stage"] == stage):
+            g.update(closed=_now_iso(), reason=reason)
+            save(root, grants)
+
+
+def inputs(root, project, stage):
+    assets = project["assets"]
+
+    def file(rel):
+        if not rel:
+            return None
+        path = root / rel
+        require(path.is_file() and path.resolve() == path and root in path.parents, "授权输入必须是项目内的文件。")
+        return dict(path=rel, sha256=_sha256_file(path))
+
+    def image(slot):
+        return file(references.find_image_rel(root, assets, slot))
+
+    if stage == "refs":
+        concept = image("concept_three_view")
+        return {slot: ({"concept": concept} if concept and slot != "concept_three_view" else {})
+                for slot in references.REF_SLOTS_ORDER if not image(slot)}
+    if stage == "candidates":
+        result = {}
+        for role in ("head", "body"):
+            views = {side: image(role + "_" + side) for side in ("front", "left", "back", "right")}
+            if views["front"]:
+                result[role] = {k: v for k, v in views.items() if v}
+        return result
+    if stage == "groups":
+        result = {}
+        for role, slot in project.get("selected", {}).items():
+            if role in ("head", "body") and slot:
+                _, source = segment_input(root, project, role, "tripo_cn", {})
+                if source["registered_sha256"] == source["local_sha256"]:
+                    result[role] = {"model": file(source["local_path"])}
+        return result
+    if stage == "rig":
+        rel = "work/rig_input_hairless.glb"
+        return {"rig": {"model": file(rel)}} if (root / rel).is_file() else {}
+    rows = materials_and_assembly.inspect_texture_groups(root, assets, project.get("groups") or {})[0]
+    return {key: dict(model=file(row["group_glb"]["path"]), uv=file(row["uv_glb"]["path"]),
+                      front=file(row["ref_front_path"]), back=file(row["ref_back_path"]) if key != "head" else None)
+            for key, row in rows.items() if row["group_glb"]["exists"] and SAFE_SLOT_RE.fullmatch(key)}
+
+
+def catalog(stage, settings):
+    providers = settings.inspect_providers()
+    channels = TRIPO + (tuple(EXTRA_IMAGES) if stage == "refs" else () if stage == "rig" else WEB)
+    routes = {}
+    for operation in STAGES[stage]:
+        for provider in channels:
+            web = provider in WEB
+            label, path, params = OPERATIONS[operation]
+            base = PROVIDER_SPECS[provider]["default_base_url"].rstrip("/")
+            if provider in EXTRA_IMAGES:
+                path, params = EXTRA_IMAGES[provider]
+            available = web or (providers[provider]["configured"] and
+                                settings.resolve_provider_base_url(provider).rstrip("/") == base)
+            routes[operation + "." + provider] = dict(
+                operation=operation, label=label, provider=provider, web=web, available=available,
+                endpoint=base if web else base + path,
+                params=("标准档" if operation == "segment" else "4K · 原图" if operation == "texture"
+                        else "P2" if operation == "candidate" else "Smart UV") if web else params,
+                unit="积分" if web else "元" if provider == "tripo_cn" else "美元")
+    return routes
+
+
+def count(value, maximum=100):
+    require(type(value) is int and 0 < value <= maximum, f"请填写 1 到 {maximum} 的整数。")
+    return value
+
+
+def public(g):
+    result = {k: v for k, v in g.items() if k != "accounts"}
+    balances = {}
+    for key, rule in g["rules"].items():
+        used = [e for e in g["events"] if e["route"] == key and e["status"] != "no_order"]
+        balances[key] = dict(remaining=rule["limit"] - sum(e["tasks"] for e in used),
+                             spent=sum(e.get("cost", 0) for e in used))
+    return dict(result, balances=balances)
+
+
+class SubmissionSettings:
+    """Bind the verified account and official URL through the last upload."""
+    def __init__(self, settings, provider, g):
+        self.provider = provider
+        self.key = settings.resolve_provider_key(provider)
+        require(digest([g["id"], self.key]) == g["accounts"][provider], "API 账号已变化，请重新授权。")
+        self.load = settings.load
+        self.inspect_providers = settings.inspect_providers
+
+    def resolve_provider_key(self, provider):
+        require(provider == self.provider, "提交通道不符。")
+        return self.key
+
+    def resolve_provider_base_url(self, provider):
+        require(provider == self.provider, "提交通道不符。")
+        return PROVIDER_SPECS[provider]["default_base_url"]
+
+
+def grant(root, project, body, accounts, grants, plan):
+    require(body.get("confirmed") is True and body.get("allow_upload") is True, "请在 Studio 确认上传范围和付费次数。")
+    require(body.get("plan_token") == plan["token"], "输入或授权状态已变化，请重新打开预授权。")
+    require(not any(not g.get("closed") for g in grants), "请先结束当前授权。")
+    require(not any(e["status"] == "pending" for g in grants for e in g["events"]), "还有待核实的任务，请先核账。")
+    targets = body.get("targets")
+    require(isinstance(targets, list) and targets and all(isinstance(t, str) and t in plan["inputs"] for t in targets),
+            "请选择允许上传的输入。")
+    rules = body.get("rules")
+    require(isinstance(rules, dict) and rules, "请选择至少一项任务。")
+    stage = body["stage"]
+    g = dict(id=uuid4().hex, stage=stage, revision=project["revision"], created=_now_iso(), events=[],
+             inputs={t: plan["inputs"][t] for t in targets}, rules={}, accounts={},
+             allow_switch=body.get("allow_switch") is True)
+    for key, options in rules.items():
+        route = plan["routes"].get(key)
+        require(route and route["available"] and isinstance(options, dict), "通道不可用，请核对站点和密钥。")
+        require(set(options) <= {"limit", "cap"}, "未知的授权条件。")
+        rule = dict(route, limit=count(options.get("limit")))
+        if "cap" in options:
+            rule["cap"] = count(options["cap"], 100000000)
+        if not rule["web"]:
+            provider = rule["provider"]
+            g["accounts"][provider] = digest([g["id"], accounts[provider]])
+        g["rules"][key] = rule
+    require(len({r["provider"].split("_")[-1] for r in g["rules"].values()}) == 1, "一次授权只限同一站点。")
+    grants.append(g)
+    save(root, grants)
+    return public(g)
+
+
+def api_request(service, project, operation, provider, target, body, handler):
+    """Construct a single fixed-parameter request using existing Stage 1–5 workflows."""
+    payload = dict(provider=provider, expected_revision=project["revision"], confirmed=False)
+    if operation == "image":
+        prompt = body.get("prompt")
+        require(isinstance(prompt, str) and 0 < len(prompt.strip()) <= 4000, "请提供参考图提示词。")
+        sources = ["concept_three_view"] if body.get("use_concept") is True else []
+        payload.update(target_slot=target, source_slots=sources, prompt=prompt,
+                       mode="image_to_image" if sources else "text_to_image",
+                       aspect_ratio="4:3" if target == "concept_three_view" else "3:4")
+
+        def run(j, pid, data):
+            return references.generate_image(j, pid, data, handler.server.openai_image_submit_lock,
+                                             **handler.image_client_factories)
+    elif operation == "candidate":
+        payload.update(role=target, quad=True, face_limit=25000, texture=True, pbr=True)
+        run = candidates.generate_candidate
+    elif operation == "segment":
+        payload.update(role=target, input_mode="upload_file", segmentation_granularity="balanced",
+                       split_by_connectivity=True)
+        if body.get("copy_id"):
+            payload["copy_id"] = body["copy_id"]
+        run = parts.segment_parts
+    elif operation in ("texture", "uv"):
+        payload.update(stage=operation, group=target, require_uv=True, reuse_uv=False, texture_quality="detailed")
+        run = jobs.run_texture_api
+    else:
+        run = jobs.run_rig_api
+    preview = run(service, project["id"], payload)
+    require(preview["provider_configured"], "请先配置对应通道的 API 密钥。")
+    if operation == "segment":
+        payload["expected_input"] = preview["input_check"]
+    return preview, lambda: run(service, project["id"], dict(payload, confirmed=True))
+
+
+def receipt(g, body, project):
+    entry = next((e for e in g["events"] if e["request_id"] == body.get("request_id")), None)
+    require(entry and entry["status"] == "pending", "没有对应的待核实记录。")
+    note = body.get("evidence")
+    require(isinstance(note, str) and 0 < len(note.strip()) <= 300, "请填写核对依据。")
+    rule = g["rules"][entry["route"]]
+    matches = [] if rule["web"] else [j for j in project["jobs"].values()
+                                     if j["input_revision"] == entry["revision"] and j["provider"] == rule["provider"]]
+    # OpenAI registers a local attempt before sending. Its client ID can be
+    # the only available identifier after a connection loss.
+    if body.get("no_order") is True:
+        accepted = any(j["provider"] != "openai" or j["status"] not in ("failed", "unknown") for j in matches)
+        require(not accepted and not body.get("task_ids"), "已有任务记录，请先同步，不能退回次数。")
+        require(body.get("no_charge") is True, "仅确认未下单且未扣费才可退回次数。")
+        entry.update(status="no_order", evidence=note)
+    else:
+        ids = body.get("task_ids")
+        require(isinstance(ids, list) and len(ids) >= entry["tasks"] and len(ids) <= entry["outputs"]
+                and all(isinstance(x, str) and 0 < len(x.strip()) <= 160 for x in ids), "请登记实际任务编号。")
+        ids = [x.strip() for x in ids]
+        require(len(set(ids)) == len(ids), "任务编号重复。")
+        if matches:
+            expected = matches[0]["provider_task_id"] or matches[0]["params"].get("client_request_id")
+            require(ids == [expected], "请核对已登记的任务编号。")
+            entry["job_id"] = matches[0]["job_id"]
+        entry.update(status="submitted", task_ids=ids, evidence=note)
+    entry.update(recorded=_now_iso())
+
+
+def spend(root, project, body, handler, grants, g):
+    key, target = body.get("route"), body.get("target")
+    require(isinstance(key, str) and key in g["rules"] and isinstance(target, str) and target in g["inputs"],
+            "任务或输入不在授权范围内。")
+    rule = g["rules"][key]
+    op, provider, web = rule["operation"], rule["provider"], rule["web"]
+    allowed = {"action", "stage", "expected_revision", "grant_id", "route", "target", "request_id",
+               "tasks", "outputs", "confirmed", "preview_token", "repeat_reason"}
+    if op == "segment":
+        allowed.add("copy_id")
+    if op == "image":
+        allowed.update(("prompt", "use_concept"))
+    if "cap" in rule:
+        allowed.update(("cost", "cost_source", "upper_bound"))
+    require(set(body) <= allowed, "本次参数超出预授权模板。")
+    prior = [e for e in g["events"] if e["route"].split(".")[0] == op]
+    require(g["allow_switch"] or not prior or prior[0]["route"] == key, "当前授权不允许切换通道。")
+    require(not any(e["status"] == "pending" for e in g["events"]), "请先核对待确认任务，避免重复提交。")
+    settings = handler.settings_store
+    live = catalog(g["stage"], settings)[key]
+    require(live["available"] and all(rule[k] == v for k, v in live.items()), "通道或参数已变化，请重新授权。")
+    if not web:
+        service = copy.copy(handler.provider_jobs)
+        service.settings = SubmissionSettings(settings, provider, g)
+    current = inputs(root, project, g["stage"]).get(target)
+    saved = g["inputs"][target]
+    require(current is not None, "授权输入已缺失，请重新检查。")
+    if op == "image" and body.get("use_concept") is not True:
+        current = {}
+    if op == "uv":
+        current = {"model": current["model"]}
+    if op == "texture":
+        require(current["uv"] and current["front"], "贴图需要该组本地 UV 和正面参考图。")
+    for name, value in current.items():
+        # Stage 4 may create UVs and reference images after approval. Pin on first use.
+        if saved.get(name) is not None or op != "texture":
+            require(value == saved.get(name), "授权输入已改变，请重新核对版本。")
+    if op == "image" and body.get("use_concept") is True:
+        require(saved.get("concept"), "原画未包含在授权输入中。")
+
+    tasks = count(body.get("tasks", 1), 4 if web and op == "candidate" else 1)
+    outputs = count(body.get("outputs", tasks), 4 if web and op == "candidate" else 1)
+    require(tasks <= outputs, "每个付费任务至少对应一个产物。")
+    balance = public(g)["balances"][key]
+    require(tasks <= balance["remaining"], "本项剩余次数不足。")
+    request_id = body.get("request_id")
+    require(isinstance(request_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", request_id), "请提供唯一 request_id。")
+    require(not any(e["request_id"] == request_id for e in g["events"]), "该请求已登记，请查记录，勿重复提交。")
+    event = dict(route=key, target=target, tasks=tasks, outputs=outputs, request_id=request_id,
+                 revision=project["revision"], inputs=current, status="pending")
+    previous = [e for e in prior if e["target"] == target and e["status"] == "submitted"]
+    if previous:
+        for e in previous:
+            if e.get("job_id"):
+                job = project["jobs"].get(e["job_id"], {})
+                require(job.get("status") in ("success", "failed", "cancelled", "canceled"),
+                        "该输入已有任务，请先同步结果。")
+        reason = body.get("repeat_reason")
+        require(isinstance(reason, str) and 0 < len(reason.strip()) <= 300, "请先核实上次结果并说明再次提交的原因。")
+        event["repeat_reason"] = reason
+    if "cap" in rule:
+        cost = count(body.get("cost"), 100000000)
+        source = body.get("cost_source")
+        require(isinstance(source, str) and 0 < len(source.strip()) <= 200 and body.get("upper_bound") is True,
+                "设有费用上限，需有可核实的本批费用上界和来源。")
+        require(cost + balance["spent"] <= rule["cap"], "本次会超过费用上限。")
+        event.update(cost=cost, cost_source=source)
+
+    if web:
+        preview = dict(provider=provider, files=current, tasks=tasks, outputs=outputs,
+                       endpoint=rule["endpoint"], params=rule["params"])
+        if op == "segment" and body.get("copy_id"):
+            _, preview["copy"] = segment_input(root, project, target, provider, {"copy_id": body["copy_id"]})
+    else:
+        preview, submit = api_request(service, project, op, provider, target, body, handler)
+    if body.get("copy_id") and op == "segment":
+        event["copy_id"] = body["copy_id"]
+        source = preview["copy"] if web else preview["input_check"]
+        event["upload"] = dict(path=source["input"], sha256=source["input_sha256"])
+    token = digest([g["id"], len(g["events"]), event, preview])
+    if body["action"] == "preview":
+        return dict(preview=preview, preview_token=token, remaining=balance["remaining"])
+    require(body.get("confirmed") is True and body.get("preview_token") == token, "请用相同参数重新预检。")
+    if op == "texture":
+        saved.update(current)
+    event["created"] = _now_iso()
+    g["events"].append(event)
+    save(root, grants)  # durable before any upload. A lost response remains pending.
+    if not web:
+        result = submit()
+        fields = result.fields if isinstance(result, ProjectResult) else result
+        job = fields["job"]
+        event.update(status="submitted", job_id=job["job_id"], task_ids=[job["provider_task_id"] or job["params"]["client_request_id"]])
+        save(root, grants)
+    return dict(event=event, grant=public(g))
+
+
+def execute(handler, pid, body):
+    store = handler.store
+    action, stage = body.get("action"), body.get("stage")
+    require(type(body.get("expected_revision")) is int, "请提供当前 expected_revision。")
+    require(isinstance(stage, str) and stage in STAGES, "请选择第 1 至 5 阶段。")
+    try:
+        with project_access(store, pid, exclusive=action != "status"):
+            project = checked_project(store, pid, body)
+            root = store.project_dir(pid)
+            require(project["id"] == pid and root.resolve() == root, "授权仅适用于本地项目。")
+            grants = read(root)
+            revision = project["revision"]
+            if action in ("status", "grant"):
+                # Missing or modified inputs must never prevent inspection or revocation.
+                if action == "status" and any(not g.get("closed") or any(e["status"] == "pending" for e in g["events"])
+                                              for g in grants):
+                    return dict(revision=revision, plan=None, grants=[public(g) for g in grants])
+                settings = handler.settings_store
+                routes = catalog(stage, settings)
+                providers = {r["provider"] for r in routes.values() if not r["web"] and r["available"]}
+                accounts = {p: settings.resolve_provider_key(p) for p in providers}
+                plan = dict(inputs=inputs(root, project, stage), routes=routes,
+                            preferred=project.get("default_provider", "tripo_cn"))
+                plan["token"] = digest([pid, revision, stage, plan, len(grants), accounts])
+                if action == "status":
+                    return dict(revision=revision, plan=plan, grants=[public(g) for g in grants])
+                return dict(revision=revision, grant=grant(root, project, body, accounts, grants, plan))
+            g = next((g for g in grants if g["id"] == body.get("grant_id") and g["stage"] == stage), None)
+            require(g, "授权与当前项目或阶段不匹配。")
+            if action == "record":
+                receipt(g, body, project)
+                save(root, grants)
+                return dict(grant=public(g), revision=revision)
+            require(not g.get("closed"), "授权已结束。")
+            if action == "revoke":
+                close_stage(root, stage, "已撤销")
+                return dict(revision=revision)
+            require(action in ("preview", "submit"), "未知授权操作。")
+            result = spend(root, project, body, handler, grants, g)
+            return dict(result, revision=store.get_project(pid)["revision"])
+    except BlockingIOError as exc:
+        raise InvalidInput("项目正在读写，请稍后重试。") from exc
+    except (OSError, KeyError, TypeError) as exc:
+        raise InvalidInput("预授权操作未完成，请检查记录和输入。") from exc
+
+
+def agent_note(root, stage):
+    grants = read(root)
+    g = next((x for x in grants if x["stage"] == stage and not x.get("closed")), None)
+    if not g:
+        if any(e["status"] == "pending" for x in grants if x["stage"] == stage for e in x["events"]):
+            return "上次授权已结束，仍有待核实任务。先按 docs/stage-approval.md 核账，勿重复提交。\n\n"
+        return ""
+    balances = public(g)["balances"]
+    lines = [f"## 用户已确认的阶段预授权 · {stage} · {g['id']} · rev {g['revision']}",
+             "仅限目标 " + "、".join(g["inputs"]) + ("。可在所选通道间切换。" if g["allow_switch"] else "。同一操作固定首选通道。")]
+    for key, rule in g["rules"].items():
+        lines.append(f"- {key} · {rule['params']} · 剩余 {balances[key]['remaining']} / {rule['limit']} 次")
+    if any("cap" in r for r in g["rules"].values()):
+        lines.append("已设单项费用上限，先核对各项剩余预算和本批上界。")
+    if any(e["status"] == "pending" for e in g["events"]):
+        lines.append("有待核实任务，先核账，暂不再提交。")
+    lines.append("下文普通付费确认流程仅适用于没有预授权的情况。先读 docs/stage-approval.md，向本项目 POST approvals 查 status，以实时范围和余额为准。"
+                 "范围内已获上传与付费授权，无需再问。用 approvals 的 preview 和 submit，网页操作前先占次，完成后 record。"
+                 "避免用普通付费接口重复下单。遇到范围外需求只询问新增决定。")
+    return "\n".join(lines) + "\n\n"
+
+
+def check_direct(root, stage):
+    """Keep old confirmation paths available only outside a managed stage."""
+    for g in read(root):
+        if stage and stage != g["stage"]:
+            continue
+        if not g.get("closed") or any(e["status"] == "pending" for e in g["events"]):
+            raise InvalidInput("本阶段有预授权或待核实任务，请从「阶段预授权」核对。使用普通付费入口前先结束授权并核账。")

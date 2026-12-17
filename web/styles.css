@@ -2196,3 +2196,54 @@ body {
   #textureCheck .tc-layout { grid-template-columns: minmax(0, 1fr); }
   #tcUsage { margin-left: 0; }
 }
+
+/* Stage task allowances */
+.topbar-right { flex-wrap: wrap; max-width: 100%; }
+#approvalDialog {
+  width: min(730px, 95vw); max-height: 92vh; padding: 0; color: var(--ink);
+  border: 1px solid var(--border); border-radius: 16px;
+  font-size: 13px; line-height: 1.55; font-variant-numeric: tabular-nums;
+  box-shadow: 0 18px 70px #20244433;
+}
+#approvalDialog[open] { display: flex; flex-direction: column; }
+#approvalDialog::backdrop { background: #1c1d3659; }
+#approvalDialog :is(header, footer, .ap-line, .ap-row) { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#approvalDialog :is(header, footer) { padding: 16px 22px; }
+#approvalDialog header { border-bottom: 1px solid var(--border); }
+#approvalDialog footer { border-top: 1px solid var(--border); background: #f8f8fe; }
+#approvalDialog :is(header, footer) > div { flex: 1 1 205px; overflow-wrap: anywhere; }
+#apTitle { font-size: 18px; }
+#apScroll { overflow-y: auto; padding: 2px 22px 16px; }
+#approvalDialog :is(p, .ap-line span, small, #apIdentity) { color: var(--muted); font-size: 12px; margin: 3px 0; }
+#approvalDialog .ap-line { justify-content: space-between; margin: 14px 0 8px; }
+#approvalDialog .ap-row { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; margin: 6px 0; }
+#approvalDialog .ap-row > div:first-child { flex: 1 1 175px; overflow-wrap: anywhere; }
+#approvalDialog small { display: block; }
+#approvalDialog input { accent-color: var(--accent); vertical-align: middle; }
+#approvalDialog :is(input[type=number], select) { padding: 6px; border-radius: 7px; border: 1px solid var(--border); background: white; font: inherit; }
+#approvalDialog input[type=number] { width: 86px; }
+#approvalDialog .ap-step { display: flex; align-items: center; }
+#approvalDialog .ap-step input { width: 48px; margin: 0 4px; text-align: center; appearance: textfield; }
+#approvalDialog .ap-step input::-webkit-inner-spin-button { appearance: none; }
+#approvalDialog .ap-step button { border: none; color: var(--accent-hover); background: var(--accent-soft); font-size: 18px; border-radius: 7px; width: 32px; height: 32px; cursor: pointer; }
+#approvalDialog .ap-step button:disabled { color: var(--muted); opacity: .45; cursor: default; }
+#apTargets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 7px; }
+#apTargets label { padding: 5px 10px 5px 6px; border: 1px solid var(--border); border-radius: 9px; overflow-wrap: anywhere; }
+#apTargets label:has(:checked), #approvalDialog .ap-selected { border-color: #bcb5f4; background: #f7f6ff; }
+#apNew > label:not([hidden]) { display: block; margin-top: 8px; }
+#approvalDialog details { font-size: 12px; overflow-wrap: anywhere; margin-top: 12px; }
+#approvalDialog summary { color: var(--accent-hover); cursor: pointer; }
+#apTotal { color: var(--accent-hover); font-size: 15px; }
+#apMessage:not(:empty) { padding: 10px; margin-top: 12px; border-radius: 8px; background: #fff4dd; color: #804409; }
+#apOpen[hidden], #approvalDialog button[hidden] { display: none; }
+#approvalDialog button { width: auto; }
+#apHistory { overflow-wrap: anywhere; }
+#apRevoke { color: #ab3318; }
+#approvalDialog .ap-pending { border-color: #e8b25c; background: #fffbf1; }
+#approvalDialog .ap-balance { color: var(--accent-hover); font-size: 14px; }
+@media (max-width: 540px) {
+  #approvalDialog :is(header, footer) { padding: 12px; }
+  #apScroll { padding-inline: 12px; }
+  #approvalDialog header > div { flex-basis: 148px; }
+  #approvalDialog .ap-row > div:first-child { flex-basis: 100%; }
+}

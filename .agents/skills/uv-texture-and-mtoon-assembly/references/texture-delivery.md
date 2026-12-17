@@ -2,7 +2,7 @@
 
 # UV and texture handoff
 
-Use the Stage 4 bundle's selected route. Paths below are relative to the project. Local POST routes start at `/api/projects/<id>/`. Read `stage4_textures.groups` on the current project and compare the source, UV and textured files with the approved split. A populated slot does not prove that a later edit is included.
+With a [stage approval](../../../../docs/stage-approval.md), use the live authorized routes and submission protocol. Otherwise use the Stage 4 bundle's selected route. Paths below are relative to the project. Local POST routes start at `/api/projects/<id>/`. Read `stage4_textures.groups` on the current project and compare the source, UV and textured files with the approved split. A populated slot does not prove that a later edit is included.
 
 ## Before generating anything
 
@@ -18,7 +18,7 @@ Use the Stage 4 bundle's selected route. Paths below are relative to the project
 
 Check the reason, task history and charge status for the affected groups. Recover existing work. If submission or billing is uncertain, reconcile it before another upload or order. Respect service restrictions. For an explicit content violation, address the issue or seek review. Do not route around it.
 
-If the inputs are allowed and no order or charge occurred, consider a supported API on the same site for just the unfinished groups. Reuse verified UVs and references. Check the actual files, site and API availability with Local Core. Explain what would change and get separate approval for API uploads and charges. Web credits and permissions do not carry over.
+If the inputs are allowed and no order or charge occurred, consider a supported API on the same site for just the unfinished groups. Reuse verified UVs and references. Check the actual files, site and API availability with Local Core. If the stage approval covers API use and switching, proceed within its limits. Otherwise explain the change and request separate approval for API uploads and charges. Web credits and permissions do not carry over.
 
 Follow the [price lookup preference](../../../../AGENTS.md#制作时如何协作). Reuse reliable quotes within the same billing configuration. With lookup off, use available information and state unknown API costs plainly. Do not search for missing prices or assume the preview supplies them. Keep any explicit budget limit.
 
@@ -26,7 +26,7 @@ Follow the [price lookup preference](../../../../AGENTS.md#制作时如何协作
 
 Use Studio uploads or `textures/upload` with `group`, `kind` (`uv_glb`, `texture_glb`, `ref_front` or `ref_back`), `filename`, `content_base64` and `expected_revision`. Verify the resolved paths after each import. For web UV, wait for the selected site's GLB. Check the UV layer and compare the mesh with the original. Never switch to paid UV automatically.
 
-For API work preflight `textures/run-api` per group and step. Include `provider` (`tripo_cn` or `tripo_global`), `group`, `expected_revision` and `confirmed=false`. Group ready jobs in one proposal. Refresh the revision and verify each input before submission. New inputs or changed terms need a new preview and approval.
+Without a stage approval, preflight `textures/run-api` per group and step. Include `provider` (`tripo_cn` or `tripo_global`), `group`, `expected_revision` and `confirmed=false`. Group ready jobs in one proposal. Refresh the revision and verify each input before submission. New inputs or changed terms need a new preview and approval.
 
 | Step | Verify before confirmation |
 | --- | --- |

@@ -19,6 +19,7 @@ from server.blender_runner import BlenderRunner
 from server.release_service import find_blender_bin, run_release_export
 from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, history, impact, parts, rework, rigging, skirt_weights, texture_check
 from server.services.pricing import lookup_enabled
+from server.services.approvals import check_direct
 from server.settings_store import SettingsStore
 from server.services.jobs import ProviderJobs, download_to_slot
 
@@ -81,6 +82,10 @@ def cmd_job_submit(store: ProjectStore, args: argparse.Namespace) -> None:
         _print_json(preview)
         return
 
+    try:
+        check_direct(store.project_dir(args.id), None)
+    except InvalidInput as exc:
+        raise SystemExit(str(exc)) from exc
     request_params = params
     if args.provider in ("tripo_cn", "tripo_global") and (
         args.stage in ("candidates", "generation", "segment", "texture", "rig")
@@ -208,6 +213,8 @@ def cmd_segment_candidate(store: ProjectStore, args: argparse.Namespace) -> None
             raise SystemExit("Preflight does not match this project, revision, role or provider.")
         body["expected_input"] = preview["input_check"]
     try:
+        if body.get("confirmed") is True:
+            check_direct(store.project_dir(args.id), "groups")
         _print_json(parts.segment_parts(ProviderJobs(store, SettingsStore()), args.id, body))
     except (InvalidInput, StaleRevision) as exc:
         raise SystemExit(str(exc)) from exc

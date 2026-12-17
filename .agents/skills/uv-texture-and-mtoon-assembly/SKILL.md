@@ -6,6 +6,8 @@ description: Handle Stage 4 Smart UV, group texture references and 4K retexturin
 
 # Stage 4 textures, assembly and proportions
 
+With a [Studio stage approval](../../../docs/stage-approval.md), check live scope and use `approvals` for covered uploads and paid tasks without asking again. The ordinary approval and submission steps below apply when no grant is active.
+
 Identify the scope and current revision. For inspection alone, show observations and a recommendation. During production or a requested repair, try local changes on copies, verify the result and iterate. Use [rework files](../../../docs/rework.md) for accepted work. Leave acceptance to the user.
 
 Use the latest `expected_revision` for writes. Pause writes and reconcile conflicts. [Preview impact](../../../docs/stage-impact.md) before assembly, proportion saves and material updates. Check that approval covers the affected work, then submit matching options and `impact_token`. Protect originals before manual edits.
