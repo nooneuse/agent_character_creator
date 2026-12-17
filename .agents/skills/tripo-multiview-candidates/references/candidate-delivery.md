@@ -14,9 +14,11 @@ Check the returned path and hash. Give a repair a fresh slot even if it came fro
 
 ## Tripo Studio web
 
-1. Check existing tasks on the requested site. Match inputs by view label. When switching quantities, check each candidate's model, topology and face limit again. Compare whole-batch quotes against one candidate. For example, if 1 and 2 cost the same but 4 costs more, recommend 2 unless the user specifies otherwise.
+1. Check existing tasks and view labels. Use the requested count if specified. Otherwise reuse a verified comparison from this production run (conversation or project notes) when site, account, plan, model, topology, face limit and other billable options match. Switching from head to body alone does not require another comparison.
+   - Without a match, finish configuration first. Compare whole-batch totals for one and the largest available batch with identical settings. If 1 and 4 match, skip 2. If 4 costs more, try 2. Recommend the largest same-price batch.
+   - Keep the configuration, chosen count and total with the task record. A single paid receipt alone cannot establish which sizes share a price.
 2. Show the site, input revision, views, settings, task count, output count and total credits for approval before uploading or generating. If pricing requires an upload, request upload-only permission first, then get approval for the quoted batch.
-3. Verify the final quote and settings immediately before submitting. Do not generate without a clear price. Get fresh approval for any change. Submit once and record all returned task IDs. Recover the original batch after interruptions. Never repeat submissions or place API orders to fill a batch.
+3. Reuse only the comparison. Confirm this batch falls within the approved scope. Immediately before submitting, check the quantity, each model's settings and the live total together. Stop on unclear pricing. If the quote or plan changes, discard the stale comparison and obtain fresh approval. Submit once and record all returned task IDs. Recover the original batch after interruptions. Never repeat submissions or place API orders to fill a batch.
 
 ## API input and confirmation
 
