@@ -446,6 +446,7 @@ class TestLocalServices(unittest.TestCase):
         })["agent_instruction"]
         self.assertNotIn("旧版挂点", stale)
         self.assertIn("暂不引用", stale)
+        self.assertNotIn("可以上传并开始吗", stale)
 
     def test_texture_bundle_distinguishes_partial_views_and_reuses_imported_uv(self):
         (self.pdir / "parts/group_hair.glb").touch()

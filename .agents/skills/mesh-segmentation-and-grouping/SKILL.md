@@ -10,9 +10,12 @@ Read the project revision and `selected` slot for each requested role. Match the
 
 ## Obtain the correct split
 
-For new segmentation, compare the **actual input file and hash** with the approved candidate. Follow [input preflight](../../../docs/candidate-preflight.md) for cloud task reuse, local repairs or an optional upload copy. Keep originals. A provider task ID alone cannot identify a local repair.
+Match the selected version to the local file and its hash. Keep the original. A cloud generation ID alone cannot identify a local repair.
 
-Route external API calls and keys through Local Core. Preview with `confirmed=false`. Show provider, endpoint, parameters, input version and task count. Only submit the approved preflight with `confirmed=true`. Verify the recorded `provider_task_id` and sync before any retry. For web work confirm the file, site and cost before uploading or starting a task. For API jobs use `job-wait-download` with the local job ID and `parts_<role>_segmented` slot. Verify the resulting `parts/parts_<role>_segmented.glb` against the intended model.
+- **Tripo website**. Check history first. Get one clear approval covering the site, selected version, uploads (including any equivalent copies), settings, one split and its price. Follow [web recovery](references/web-segmentation.md) for format errors. After an explicit rejection with no split job and no charge, use the next authorized, verified equivalent without asking again. If submission or billing is uncertain, reconcile before sending anything else.
+- **API**. Keep calls and keys in Local Core. Follow [input preflight](../../../docs/candidate-preflight.md) with `confirmed=false`. Show provider, endpoint, parameters, exact input version and task count. Submit only the approved preflight with `confirmed=true`. A different file needs a fresh preflight and approval. Verify `provider_task_id`, sync interrupted jobs and use `job-wait-download` with the local job ID and `parts_<role>_segmented` slot.
+
+Inspect the returned GLB for silhouette, separation and motion boundaries before handoff as `parts/parts_<role>_segmented.glb`.
 
 ## Decide and verify assignments
 

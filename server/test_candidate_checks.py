@@ -42,6 +42,50 @@ class InputTests(unittest.TestCase):
     def inspect(self, runner, **kwargs):
         return inspect_candidate(self.store, "test", {**self.payload, "slot": self.slot, **kwargs}, runner)
 
+    def test_web_brief_keeps_the_quote_separate_from_technical_checks(self):
+        before = self.store.get_project("test")
+        for provider, site in (("tripo_web_cn", "国内站"), ("tripo_web_global", "国际站"), ("manual_web", "国内站")):
+            with self.subTest(provider=provider):
+                out = self.segment(provider=provider, confirmed=True)
+                prompt = out["agent_instruction"]
+                question, = [line for line in prompt.splitlines() if line.startswith("「")]
+                for item in (site, "头部 01", "档位", "1 次", "报价", "兼容副本", "上传"):
+                    self.assertIn(item, question)
+                for item in ("rev", "SHA", "FBX", "http", "任务号", "40 积分"):
+                    self.assertNotIn(item, question)
+                for item in ("已有匹配任务", "未创建拆件任务且未扣费", "已授权", "回读通过", "勿重复提交",
+                             "报价改变需重新确认", out["input_check"]["input_sha256"]):
+                    self.assertIn(item, prompt)
+                self.assertNotIn("split_by_connectivity=", prompt)
+                self.assertNotIn("impact protect", prompt)
+        (self.project / "parts/parts_head_segmented.glb").touch()
+        self.assertIn("impact protect", self.segment(provider="manual_web")["agent_instruction"])
+        self.assertEqual(self.store.get_project("test"), before)
+        self.assertFalse(self.client.mock_calls)
+
+    def test_web_can_delegate_a_missing_copy_without_nominating_the_source_for_upload(self):
+        before = self.store.get_project("test")
+        for mode in ("triangulated", "joined", "single"):
+            with self.subTest(mode=mode):
+                out = self.segment(provider="tripo_web_cn", web_copy_mode=mode)
+                self.assertIsNone(out["input_check"])
+                self.assertEqual(out["copy_request"]["mode"], mode)
+                source = out["copy_request"]["source"]
+                self.assertEqual(source["input_sha256"], sha256(self.path.read_bytes()).hexdigest())
+                prompt = out["agent_instruction"]
+                self.assertIn("本地转换源，勿直接上传", prompt)
+                self.assertIn("--slot candidate_head_01 --expected-revision 3 --copy " + mode, prompt)
+                self.assertNotIn("首选文件", prompt)
+        with self.assertRaises(StaleRevision):
+            self.segment(provider="manual_web", expected_revision=2, web_copy_mode="single")
+        with self.assertRaises(InvalidInput):
+            self.segment(provider="manual_web", web_copy_mode="bad")
+        api_check = self.segment()["input_check"]
+        with self.assertRaises(InvalidInput):
+            self.segment(confirmed=True, expected_input=api_check, web_copy_mode="single")
+        self.assertEqual(self.store.get_project("test"), before)
+        self.assertFalse(self.client.mock_calls)
+
     def test_reuse_requires_matching_download_and_channel(self):
         out = self.segment()["input_check"]
         self.assertEqual(out["input"], "task")
@@ -83,7 +127,13 @@ class InputTests(unittest.TestCase):
         self.assertEqual(self.store.get_project("test")["revision"], 3)
         src = self.segment(copy_id=copy_id)["input_check"]
         self.assertEqual(src["mode"], "upload_file")
-        bundle = self.segment(copy_id=copy_id, provider="manual_web")["agent_instruction"]
+        web = self.segment(copy_id=copy_id, provider="manual_web", web_copy_mode="single")
+        self.assertIsNone(web["copy_request"])
+        self.assertEqual(web["input_check"]["copy_mode"], "single")
+        bundle = web["agent_instruction"]
+        self.assertNotIn("inspect-candidate", bundle)
+        with self.assertRaises(InvalidInput):
+            self.segment(copy_id=copy_id, provider="manual_web", web_copy_mode="triangulated")
         self.assertIn(src["input_sha256"], bundle)
         self.assertIn(src["input"], bundle)
         with self.assertRaises(InvalidInput):
@@ -94,6 +144,8 @@ class InputTests(unittest.TestCase):
             self.segment(copy_id=copy_id)
         self.path.write_bytes(original)
         (self.project / src["input"]).write_bytes(b"bad")
+        with self.assertRaises(InvalidInput):
+            self.segment(copy_id=copy_id, provider="tripo_web_global", web_copy_mode="single")
         with self.assertRaises(InvalidInput):
             self.segment(copy_id=copy_id, confirmed=True)
         self.assertFalse(self.client.mock_calls)

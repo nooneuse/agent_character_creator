@@ -1197,25 +1197,36 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
         copyStatus.append(link, "　");
       }
     } catch (err) {
-      if (version === inputVersion) copyStatus.textContent = err.message;
+      if (version !== inputVersion) return;
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "暂时没能生成可用副本，查看详情";
+      details.append(summary, document.createTextNode(err.message));
+      copyStatus.replaceChildren(details);
     } finally {
       buildCopy.disabled = false;
     }
   });
 
   function buildSegmentPayload() {
-    if (copyMode.value && !uploadCopy) throw new Error("请先生成并回读当前副本。");
     const provider = providerSelect.value;
-    return {
+    const payload = {
       expected_revision: getRevision(),
       provider,
       role: roleSelect.value,
+      copy_id: uploadCopy,
+      confirmed: false,
+    };
+    if (!API_PROVIDERS.has(provider)) {
+      return { ...payload, input_mode: "upload_file", web_copy_mode: copyMode.value || undefined };
+    }
+    if (copyMode.value && !uploadCopy) throw new Error("请先生成并回读当前副本。");
+    return {
+      ...payload,
       model: "v2.0-20260430",
       segmentation_granularity: granularitySelect.value,
-      input_mode: API_PROVIDERS.has(provider) ? inputModeSelect.value : "upload_file",
-      copy_id: uploadCopy,
+      input_mode: inputModeSelect.value,
       split_by_connectivity: splitConnCheck.checked,
-      confirmed: false,
     };
   }
 
@@ -1676,7 +1687,9 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       if (version !== inputVersion) return;
       agentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
       copyAgentBtn?.classList.remove("hidden");
-      acquireStatus.textContent = "已生成拆件任务包，完成导出后直接把 .glb 拖入下方上传区即可。";
+      acquireStatus.textContent = out.copy_request
+        ? "已生成任务包，Agent 会先准备并核对所选副本。"
+        : "已生成拆件任务包，完成后可在下方导入拆件 GLB。";
       acquireStatus.className = "save-status ok";
     } catch (err) {
       agentOutput.textContent = `生成失败：${err.message || err}`;
