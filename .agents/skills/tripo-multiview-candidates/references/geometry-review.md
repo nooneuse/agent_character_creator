@@ -29,7 +29,7 @@ In [Astra's case](../../../../docs/astra-retrospective.md), one wing lost its fr
 
 Compare the design with oblique and profile views. Look for intended thickness, silhouette, attachment and independent motion. A printed planet and a dangling charm can share the same outline from the front. Check the connected surfaces in isolation. A separate island alone does not justify deletion. If intent is uncertain, show the user both interpretations.
 
-For an approved repair, keep the original. Check that the underlying surface is intact, compare retained geometry and inspect the same angles again. Preserve the original design reference for details deferred to painting.
+When a repair is in scope, keep the original and try the fix on a copy. Check that the underlying surface is intact, compare retained geometry and inspect the same angles again. Preserve the original design reference for details deferred to painting.
 
 ## Register the repair for later stages
 

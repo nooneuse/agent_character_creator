@@ -160,7 +160,8 @@ def parts_group_bundle(
         + "\n## 核对零件\n"
         + "\n".join(inspect_cmds)
         + "\n\n对照彩色 ID、原贴图四视图和清单，给 parts[].name 加对应来源前缀。"
-        "结合设计判断接缝、附着与运动边界，不能确定的归属请标出。\n\n"
+        "结合设计判断接缝、附着与运动边界。小件看不清就单独取景，明显悬空可试调 part_nudges 并复查。"
+        "只在影响外观或运动的取舍仍不明确时附图询问。\n\n"
         "## 分组与交接\n"
         "按 `.agents/skills/mesh-segmentation-and-grouping/references/group-draft.md` 准备完整草稿。"
         "新增纹理组可能增加 UV 和贴图任务。仅着色或运动方式不同，优先共享纹理，分别设置材质组或物理组。\n"
@@ -168,7 +169,7 @@ def parts_group_bundle(
         "可选 rig_groups 仅标注能确认的 upper_body 零件，按角色自身左右，每件至多一个用途"
         "（left_hand、right_hand、left_sleeve、right_sleeve、torso、waist_chain）。"
         "重新拆件后核对旧标注与 part_nudges，省略可能保留旧值，传对象整体替换，{} 清空。\n"
-        "核对项目版本后保存，冲突时停止并同步。此命令只保存分组。\n"
+        "核对版本后保存。替换已有分组前按 docs/stage-impact.md 保护原稿。此命令只保存分组。\n"
         f"python3 -m server.cli groups-set --id {shlex.quote(project_id)} --file {draft} "
         f"--expected-revision {proj['revision']}\n"
         "在第 3 页刷新分组，核对三种着色和未分配项。如要求导出，再检查覆盖范围并导出实际纹理组，核对文件、面数与警告。"

@@ -6,7 +6,7 @@ description: Verify Stage 3 segmentation inputs, inspect segmented head or body 
 
 # Stage 3 segmentation and grouping
 
-Check the project revision and `selected` slot for each requested role. Check selected candidates' `source_meta` repair, texture and rig notes against the actual inputs. Preserve intended movement boundaries and leave painted details for texturing. Reuse valid segmented inputs for a grouping-only task. Protect approved outputs before replacing them. Use the current `expected_revision` for writes. Stop and reconcile on conflict.
+Read the project revision and `selected` slot for each requested role. Match the `source_meta` repair, texture and rig notes to the actual inputs. Preserve intended movement boundaries and leave painted details for texturing. Reuse valid segmented inputs for a grouping-only task. Protect approved outputs before replacement. Use the current `expected_revision` for writes. Pause writes and reconcile conflicts.
 
 ## Obtain the correct split
 
@@ -16,7 +16,7 @@ Route external API calls and keys through Local Core. Preview with `confirmed=fa
 
 ## Decide and verify assignments
 
-Compare color-ID and textured views, the part inventory and approved design. Inspect seams, attachments and intended motion. For mixed regions, loose pieces, shared mesh instances or uncertain attachments, see [motion boundaries](references/motion-boundaries.md).
+Compare color-ID and textured views, inventory and design. Isolate unclear parts, inspect more angles and try reversible local fixes for gaps or floating details. Recheck [motion boundaries](references/motion-boundaries.md) against the intended movement. Show the user a close-up only when a consequential design choice remains.
 
 Give every mesh one texture, one material and one physics assignment. Keep head and body in separate texture groups until aligned. For shader or motion differences alone, prefer separate material or physics assignments on a shared texture. Extra texture groups can add UV and texture jobs. Add optional `rig_groups` only for unambiguous `upper_body` parts. Check the character's own left/right. Recheck old labels and offsets after a new split.
 

@@ -130,6 +130,45 @@ class TestHTTPBoundary(unittest.TestCase):
             self.assertEqual(len(json.loads(raw)["protection"]), 1)
             export.assert_called_once()
 
+    def test_bundle_history_follows_the_requested_work(self):
+        def bundle(path, **payload):
+            status, _, data = self.request("POST", "/api/projects/demo/" + path, json.dumps(payload).encode())
+            self.assertEqual(status, 200, data)
+            return json.loads(data)["agent_instruction"]
+
+        root = self.project_dir
+        (root / "images/head_front.png").touch()
+        (root / "parts/parts_head_segmented.glb").touch()
+        self.assertNotIn("## 覆盖保护", bundle("parts/group-bundle"))
+        (root / "parts/group_hair.glb").touch()
+        self.assertIn("## 覆盖保护", bundle("parts/group-bundle"))
+        self.assertNotIn("## 覆盖保护", bundle("textures/agent-bundle"))
+        (root / "work/character.blend").touch()
+        self.assertIn("## 覆盖保护", bundle("textures/agent-bundle"))
+        self.assertNotIn("## 覆盖保护", bundle("rig/agent-bundle"))
+        (root / "exports/avatar_preview.vrm").touch()
+        full = bundle("rig/agent-bundle")
+        self.assertIn("## 覆盖保护", full)
+        self.assertIn("rig/build-vrm", full)
+        self.assertIn("补齐匹配的输入", full)
+
+        # No full-project hash scan on a new draw, a review, or a repair on copies.
+        with patch("server.services.impact._observe") as observe:
+            image = bundle("images/generate", provider="manual_web", mode="image_to_image", confirmed=True,
+                           source_slots=["head_front"], target_slot="head_left", prompt="Keep the fringe")
+            candidate = bundle("candidates/generate", provider="tripo_web_cn", role="head")
+            review = bundle("rig/agent-bundle", inspection_only=True)
+            repair = bundle("proportion/neck-fix-bundle")
+            observe.assert_not_called()
+        self.assertIn("自行修正", image)
+        self.assertIn("只提交一批", candidate)
+        self.assertNotIn("rig/build-vrm", review)
+        self.assertNotIn("rig/run-api", review)
+        self.assertIn("返工副本", repair)
+        for brief in (image, candidate, review, repair):
+            self.assertNotIn("## 覆盖保护", brief)
+        self.assertFalse((root / ".history").exists())
+
     def test_rework_copy_and_stale_inspection(self):
         path = self.project_dir / "work/character.blend"
         path.write_bytes(b"BLENDER original")

@@ -6,15 +6,15 @@ description: Handle Stage 4 Smart UV, group texture references and 4K retexturin
 
 # Stage 4 textures, assembly and proportions
 
-Identify the requested scope and current project revision. **For inspection alone, report observations and stop.** For a local fix, preserve approved work and use the selected [rework files](../../../docs/rework.md). Do not restart earlier steps by default.
+Identify the scope and current revision. For inspection alone, show observations and a recommendation. During production or a requested repair, try local changes on copies, verify the result and iterate. Use [rework files](../../../docs/rework.md) for accepted work. Leave acceptance to the user.
 
-Use the latest `expected_revision` for project writes. Stop and reconcile conflicts. Before assembly, proportion saves or material updates, [preview the impact](../../../docs/stage-impact.md), show overwrites and downstream effects, then use the approved options and `impact_token`. Protect originals before manual edits.
+Use the latest `expected_revision` for writes. Pause writes and reconcile conflicts. [Preview impact](../../../docs/stage-impact.md) before assembly, proportion saves and material updates. Check that approval covers the affected work, then submit matching options and `impact_token`. Protect originals before manual edits.
 
 ## Texture only the required groups
 
 Check the approved Stage 3 split, `parts/groups.json`, actual `parts/group_*.glb` files and existing UVs and textures. Verify that each belongs to this mesh revision. Reuse valid results. Check `texture_handoff` against the design and current mesh for details intentionally deferred to paint. Follow the [UV and texture handoff](references/texture-delivery.md) for guide alignment, web imports, Local Core jobs and recovery. Check orientation, part placement and neighboring colors before spending credits and again on the returned model.
 
-Route external APIs and keys through Local Core. Preview with `confirmed=false`. Show provider, endpoint, input version, settings and task count. Submit only the approved request with `confirmed=true`. Verify the recorded `provider_task_id` and sync before retrying. Confirm site, files and costs before web uploads or generation.
+Keep external APIs and keys in Local Core. Preview each job with `confirmed=false`. Group known requests for approval with provider, endpoint, settings, input versions, known costs and task counts. Submit only matching, approved jobs with `confirmed=true`. Record each `provider_task_id` and sync interrupted jobs. Confirm site, inputs and costs before web uploads or generation.
 
 ## Check the assembled result
 
@@ -26,4 +26,4 @@ Compare front, side, back and total height with the approved design. After assem
 - For silhouettes, gaps or visible cavities, see [hair and neck](references/hair-and-neck.md).
 - For slider changes or making a repair survive the next save, see [proportions and rework](references/proportions.md).
 
-Report evidence by view, uncertainties and proposed scope before editing. Verify the saved `work/character.blend` against the intended result, identify the baseline and remaining issues, and hand off approved work for rigging. Reserve final shading, expression and motion checks for the actual VRM.
+Verify the saved `work/character.blend` against the intended result. Show matching views, what changed and any remaining issues. Hand off approved work for rigging. Reserve final shading, expression and motion checks for the actual VRM.

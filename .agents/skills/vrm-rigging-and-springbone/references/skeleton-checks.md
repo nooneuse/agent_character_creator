@@ -2,7 +2,7 @@
 
 # Skeleton checks and corrections
 
-For inspection use the Stage 5 button or the current task bundle's `inspect-rig` command from the repository root. Check the actual project root, ID, revision, FBX, alignment metadata and local scene. If inputs are missing, identify them and stop. A local inspection writes diagnostic files without rebuilding the preview or ordering a new rig.
+For inspection use the Stage 5 button or the current task bundle's `inspect-rig` command from the repository root. Check the actual project root, ID, revision, FBX, alignment metadata and local scene. For a skeleton-only task, report missing inputs. For a build, [recover the matching set](rig-delivery.md) and continue the check. A local inspection writes diagnostic files without rebuilding the preview or ordering a new rig.
 
 ## Read the evidence
 
@@ -12,7 +12,7 @@ For inspection use the Stage 5 button or the current task bundle's `inspect-rig`
 
 ## Apply a confirmed correction
 
-Only when authorized, protect the current rig and prepare a separate candidate JSON. Keep the source FBX and local meshes unchanged.
+When creating a rig or asked to correct one, protect the current rig and prepare a separate candidate JSON. Do not apply corrections for a review-only request. Keep the source FBX and local meshes unchanged.
 
 1. Copy `version`, `coordinate_space`, `source_fbx_sha256` and `source_geometry_sha256` from the fresh report. Never transplant a patch by substituting new hashes. If inputs changed, remeasure.
 2. In `bones` key edits by standard bone name. Include changed `head` or `tail` as three finite numbers in Blender world metres. Match both ends of continuous joints such as `leftLowerArm.tail` and `leftHand.head`. Carry forward any still-needed edits from the current matching patch.

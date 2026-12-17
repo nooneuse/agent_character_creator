@@ -407,7 +407,7 @@ def run(store, pid, body, operation, build):
         return dict(result, protection=backups, operation_sequence=event["sequence"], changed_files=changes)
 
 
-def agent_note(store, pid):
+def agent_note(store, pid, first_step="groups"):
     """Called by task bundle handlers under their existing shared lock."""
     root = history.checked_root(store, pid)
     project = store.get_project(pid)
@@ -415,6 +415,10 @@ def agent_note(store, pid):
     records, known = _ledger(root, observed)
     rows = _status(project, observed, known)
     pending = [r["label"] + "（" + "，".join(r["reasons"]) + "）" for r in rows if r["state"] == "review"]
+    # STEPS follows production order. Upstream inputs alone are normal on a first build.
+    affected = rows[list(STEPS).index(first_step):]
+    if not pending and not any(row["outputs"] for row in affected):
+        return ""
     last = _last_build(records)
     recent = ""
     if last:
@@ -423,7 +427,5 @@ def agent_note(store, pid):
                   + ("内容变化 · " + "、".join(changed) if changed else "未检测到受管成果变化"))
     return ("\n\n## 覆盖保护 · rev " + str(project["revision"]) + recent +
             ("\n待复核 · " + "；".join(pending) if pending else "") +
-            "\n先用 impact status 核对输入和待复核项。依赖未知的旧成果需单独检查。"
-            "本地重建先用 impact preview 查看覆盖与风险，确认后携带 impact_token。"
-            "直接运行 Blender 脚本前请先用 impact protect 保存所有受影响阶段，完成后重新检查 status。"
-            "复核通过后再标记 review。具体命令见 docs/stage-impact.md。")
+            "\n按 docs/stage-impact.md 核实相关旧成果。重建前用 impact preview 核对覆盖范围，按确认结果带 impact_token。"
+            "手工改写正式文件前用 impact protect 保存受影响阶段。")
