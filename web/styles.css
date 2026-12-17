@@ -2096,3 +2096,63 @@ body {
 #rgStats table { margin-top: 10px; width: 100%; font-variant-numeric: tabular-nums; text-align: left; }
 #rgStats :is(td, th) { border-bottom: 1px solid var(--border); padding: 4px; }
 #rgStats button { margin-left: 10px; padding: 3px 8px; }
+
+/* Stage 4 reference comparison */
+#textureCheck {
+  width: min(1230px, 96vw); max-width: 96vw; max-height: 94vh; padding: 18px;
+  border: 1px solid var(--border); border-radius: 16px; color: var(--ink);
+  font-size: 13px; line-height: 1.55; font-variant-numeric: tabular-nums;
+}
+#textureCheck::backdrop { background: #17183288; }
+#textureCheck .tc-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+#textureCheck header { margin-bottom: 12px; }
+#tcTitle { font-size: 18px; }
+#tcIdentity { margin-right: auto; overflow-wrap: anywhere; }
+#textureCheck :is(button, select) { width: auto; margin: 0; font: inherit; padding: 5px 11px; }
+#textureCheck button:disabled { opacity: .45; cursor: default; }
+#textureCheck :is(select, #tcSearch) { border: 1px solid var(--border); background: white; border-radius: 8px; padding: 7px; color: var(--ink); }
+#textureCheck select { max-width: 100%; }
+#textureCheck .tc-tools { border-bottom: 1px solid var(--border); padding-bottom: 12px; }
+#tcUsage { margin-left: auto; }
+#tcStatus:not(:empty) { padding: 10px 12px; border-radius: 8px; background: #fff6e7; color: #864b0a; margin: 10px 0; }
+#textureCheck .tc-layout { display: grid; grid-template-columns: minmax(0, 1fr) 306px; gap: 18px; margin-top: 14px; }
+#textureCheck .tc-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+#textureCheck .tc-pair section { display: flex; flex-direction: column; gap: 8px; justify-content: space-between; }
+#textureCheck .tc-pair section[hidden] { display: none; }
+#textureCheck .tc-pair .tc-only { grid-column: 1 / -1; width: min(100%, 480px); justify-self: center; }
+#textureCheck .tc-switch { display: flex; flex-wrap: wrap; border-radius: 9px; background: #f1f3f9; padding: 3px; }
+#textureCheck .tc-switch button { flex: 1; border: 0; background: none; border-radius: 7px; cursor: pointer; color: #454c69; white-space: nowrap; padding: 5px 9px; }
+#textureCheck .tc-switch button[aria-pressed=true] { background: white; color: var(--accent-hover); font-weight: 600; box-shadow: 0 1px 5px #30247620; }
+#textureCheck canvas { display: block; width: 100%; aspect-ratio: 1; border: 1px solid var(--border); border-radius: 10px; touch-action: none; cursor: crosshair; }
+#textureCheck .tc-zoom { margin: 10px 0; }
+#tcScale { max-width: 32%; margin: 0; accent-color: var(--accent); }
+#tcSelection { color: var(--accent-hover); overflow-wrap: anywhere; }
+#textureCheck :is(footer, #tcIdentity, #tcUsage, #tcCount, #tcLegend, .tc-cols) { color: #575e78; }
+#tcLegend, #tcMetrics { margin-top: 6px; min-height: 21px; }
+#tcMetrics { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 550; }
+#textureCheck #tcMetrics button {
+  font-size: 12px; padding: 3px 8px; border: none; border-radius: 6px; cursor: pointer;
+  color: #00697d; background: #e2f6f9;
+}
+#textureCheck #tcMetrics button:last-child { color: #99400a; background: #fff0e1; }
+#textureCheck #tcMetrics button:enabled:hover { text-decoration: underline; }
+#textureCheck aside { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+#tcSearch { width: 100%; }
+#tcParts { flex: 1 1 0; min-height: 195px; overflow-y: auto; scrollbar-gutter: stable; }
+#textureCheck .tc-cols, #tcParts button { display: grid; grid-template-columns: 1fr 72px 65px; text-align: right; padding: 6px; gap: 3px; }
+#textureCheck .tc-cols { background: #f2f4fa; padding-right: 16px; }
+#tcParts button { width: 100%; border: none; border-bottom: 1px solid var(--border); background: transparent; cursor: pointer; }
+#tcParts button[aria-pressed=true], #tcParts button:hover { background: var(--accent-soft); color: var(--accent-hover); }
+#tcParts button[data-empty=true] { color: #b3470b; font-weight: 600; }
+#textureCheck .tc-cols span:first-child, #tcParts button span:first-child { text-align: left; overflow-wrap: anywhere; }
+#textureCheck footer { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+@media (max-width: 970px) {
+  #textureCheck .tc-layout { grid-template-columns: 1fr; }
+  #tcParts { max-height: 230px; flex-basis: 210px; }
+}
+@media (max-width: 590px) {
+  #textureCheck { padding: 10px; }
+  #textureCheck .tc-switch button { font-size: 12px; padding-inline: 6px; }
+  #textureCheck .tc-layout { grid-template-columns: minmax(0, 1fr); }
+  #tcUsage { margin-left: 0; }
+}

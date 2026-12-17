@@ -444,6 +444,8 @@ class TestLocalServices(unittest.TestCase):
                 self.assertIn(note, prompt)
             self.assertNotIn("保留眼下印记", prompt)
         self.assertIn("重绘腰部印花", texture)
+        self.assertIn("/api/projects/demo/textures/inspect", texture)
+        self.assertIn("inspect-texture --id demo --group", texture)
         self.assertIn("保留眼下印记", texture)
         self.assertNotIn("尾根随髋部", texture)
         self.assertIn("尾根随髋部", rig)

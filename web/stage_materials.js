@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createTextureCheck } from "./texture_check.js";
 import { guardedFetch } from "./impact.js";
 
 const GROUP_LABELS = {
@@ -88,6 +89,9 @@ export function createMaterialsController({
   onReloaded,
   onVrmMaterialsHotSwapped,
 }) {
+  const check = createTextureCheck(getRevision);
+  const checkBtn = document.getElementById("matCheckRefsBtn");
+  checkBtn.addEventListener("click", () => check.open(projectId, stage4Textures.groups, groupSelect.value));
   const texDetails = document.getElementById("matTexDetails");
   const texSummaryPill = document.getElementById("matTexSummaryPill");
   const genGuidesBtn = document.getElementById("matGenGuidesBtn");
@@ -197,21 +201,22 @@ export function createMaterialsController({
     });
   }
 
-  function renderGroupMatrix() {
+  function renderGroupMatrix(collapseCompleted = false) {
     renderStaleBanner();
     if (!groupMatrix) return;
     const groupsObj = stage4Textures.groups || {};
     const rows = Object.values(groupsObj);
     const activeGroup = groupSelect?.value || "head";
     const exportedCount = rows.filter((r) => r.group_glb?.exists).length;
-    const texturedCount = rows.filter((r) => r.texture_glb?.exists).length;
+    const texturedCount = rows.filter((r) => r.group_glb?.exists && r.texture_glb?.exists).length;
+    checkBtn.disabled = !exportedCount;
 
     if (texSummaryPill) {
-      texSummaryPill.textContent = `${texturedCount}/${Math.max(exportedCount, rows.length)} 已贴图`;
+      texSummaryPill.textContent = `${texturedCount}/${exportedCount} 已贴图`;
       texSummaryPill.className = texturedCount > 0 && texturedCount >= exportedCount ? "badge" : "status-pill";
     }
     if (
-      texDetails
+      collapseCompleted && texDetails
       && stage4Textures.character_blend_exists
       && !stage4Textures.preview_stale
       && texturedCount >= exportedCount
@@ -499,7 +504,7 @@ export function createMaterialsController({
   genGuidesBtn?.addEventListener("click", async () => {
     if (!projectId) return;
     genGuidesBtn.disabled = true;
-    texStatus.textContent = "正在调用 Blender 渲染 5 组灰模白底正交引导图…";
+    texStatus.textContent = "正在调用 Blender 渲染分组灰模白底正交引导图…";
     texStatus.className = "save-status";
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/textures/guides`, {
@@ -821,6 +826,7 @@ export function createMaterialsController({
 
   return {
     loadProjectData(data) {
+      check.close();
       stopPolling();
       projectData = data;
       projectId = data.project.id;
@@ -838,7 +844,7 @@ export function createMaterialsController({
       syncChannelVisibility();
       syncGroupSelectOptions();
       renderProviderBanner();
-      renderGroupMatrix();
+      renderGroupMatrix(true);
       renderJobs();
       renderStyleControls();
     },
