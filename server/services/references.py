@@ -545,6 +545,8 @@ def _manual_image_bundle(
         for i, slot in enumerate(slots)
     )
     reg_hint = "用每次返回的版本号逐张登记。" if len(slots) > 1 else "登记前核对当前版本。"
+    if any(find_image_rel(pdir, proj["assets"], slot) for slot in slots):
+        reg_hint += "替换已有目标图前用 impact protect 保护 refs 阶段。"
     reg_hint += f"\n\n```sh\n{commands}\n```"
     side_check = ""
     if "head_left" in slots or "head_right" in slots:

@@ -403,7 +403,8 @@ class ProviderJobTests(unittest.TestCase):
                 self.assertIn("同价即选最大批次", prompt)
                 self.assertIn("更贵时再看中间档", prompt)
                 self.assertIn("沿用已验证的数量和报价", prompt)
-                self.assertIn("不继承授权", prompt)
+                self.assertIn("比价只决定推荐数量", prompt)
+                self.assertIn("已获准的批次无需再问", prompt)
                 self.assertNotIn("与各档", prompt)
                 self.assertIn("只提交一批", prompt)
                 self.assertIn("实际任务数、候选数量和总积分", prompt)
@@ -425,6 +426,7 @@ class ProviderJobTests(unittest.TestCase):
         image = references.generate_image(self.jobs, "demo", dict(
             request, provider="manual_web", mode="image_to_image", target_slot="head_left",
             source_slots=["head_front"], prompt="Keep the badge"), self.lock)
+        self.assertIn("保护 refs 阶段", image["agent_instruction"])
         web = candidates.generate_candidate(self.jobs, "demo", request)
         self.assertIn("印花是否误生成实体", web["agent_instruction"])
         self.assertIn("立体饰件是否变平", web["agent_instruction"])

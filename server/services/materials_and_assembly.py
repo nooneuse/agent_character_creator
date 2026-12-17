@@ -499,7 +499,7 @@ def texture_agent_bundle(
         f"仅对需贴图且已有匹配 UV 的组用 `POST {texture_api}`，指定 `stage=texture`、`provider={texture_provider}`、`group`、"
         "`require_uv=true`、`texture_quality=detailed`。核对 `resolved_input` 为当前 UV 文件或对应的同站点任务 ID，"
         "网页导入使用本地 GLB。检查实际参考图，head 仅用正面，其他组核对背面缺失提示。\n"
-        "需要组装时先按 `docs/stage-impact.md` 预览覆盖范围，确认后带 `impact_token` 调用 "
+        "需要组装时按 `docs/stage-impact.md` 预览影响。范围已获准时直接带 `impact_token` 调用 "
         f"`POST /api/projects/{project_id}/assemble`。报告缺组、`clay_fallback_groups` 和 `assembly_params.warnings`。"
         "在第 4 页刷新并做局部视觉检查。"
     )
@@ -932,7 +932,7 @@ def proportion_agent_bundle(store: ProjectStore, project_id: str, body: Dict[str
         "复查面部、发型、耳下、后颈和领口。只请求评估时停在建议。\n"
         "保存会从基准重建当前场景。先核实基准、比例状态和未回写的局部修补。基准或状态缺失时停止保存。"
         "将改动合入最新保存的全部 12 个参数，漏项会恢复默认值。按 `docs/stage-impact.md` 预览影响。"
-        f"确认后向 `POST /api/projects/{project_id}/proportion` 提交相同的顶层参数、当前 `expected_revision` 和 `impact_token`。"
+        f"范围已获准时向 `POST /api/projects/{project_id}/proportion` 提交相同的顶层参数、当前 `expected_revision` 和 `impact_token`。"
         "刷新并对照保存结果，说明变化和待复核项。"
     )
     return {

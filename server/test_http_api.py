@@ -151,6 +151,7 @@ class TestHTTPBoundary(unittest.TestCase):
         self.assertIn("## 覆盖保护", full)
         self.assertIn("rig/build-vrm", full)
         self.assertIn("补齐匹配的输入", full)
+        self.assertIn("POST /api/projects/demo/rig/inspect", full)
 
         # No full-project hash scan on a new draw, a review, or a repair on copies.
         with patch("server.services.impact._observe") as observe:
@@ -161,6 +162,7 @@ class TestHTTPBoundary(unittest.TestCase):
             repair = bundle("proportion/neck-fix-bundle")
             observe.assert_not_called()
         self.assertIn("自行修正", image)
+        self.assertNotIn("impact protect", image)
         self.assertIn("只提交一批", candidate)
         self.assertNotIn("rig/build-vrm", review)
         self.assertNotIn("rig/run-api", review)

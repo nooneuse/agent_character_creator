@@ -104,7 +104,7 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
             "缺少 FBX 时先同步已有任务或导入。需要新输入时用 `rig/export-input`，核对无发模型四视图。",
             "新付费任务经 Local Core `rig/run-api` 用 `confirmed=false` 预检。展示供应商、接口、输入版本、参数与任务数，"
             "获确认后才用 `confirmed=true`，核对 `provider_task_id` 并同步下载。",
-            "导出输入和重建均按 `docs/stage-impact.md` 分别预览覆盖影响，确认后用相同参数、当前 `expected_revision` 和 `impact_token`。"
+            "导出输入和重建各自按 `docs/stage-impact.md` 预览影响。仅需用户决定新增的覆盖风险。用相同参数、当前 `expected_revision` 和 `impact_token` 提交。"
             "注意阶段 5、6 共用场景与预览，手调权重、物理、表情和视线可能被覆盖。",
         ])
 
@@ -114,10 +114,12 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
             "python3", "-m", "server.cli", "--projects-root", str(store.projects_root),
             "inspect-rig", "--id", project_id, "--expected-revision", str(revision),
         ])
-        lines.append(f"在仓库根目录运行 `{command}`。版本变化后先重新核对并刷新任务包。")
+        lines.append(f"在仓库根目录运行 `{command}`。版本变化时先同步，核实输入仍匹配后更新命令中的版本。")
+    elif inspection_only:
+        lines.append("本地检查需要场景、对齐信息和 FBX。")
     else:
-        lines.append("本地检查需要场景、对齐信息和 FBX。" if inspection_only else
-                     "制作时先找回或按上面的流程补齐匹配的输入，再刷新任务包继续。")
+        lines.append("制作时按上面的流程补齐匹配的输入，再带最新 `expected_revision` 调用 "
+                     f"`POST /api/projects/{project_id}/rig/inspect` 继续检查。")
     lines.extend([
         "对照 `work/rig_diagnostics.json`、全身四视图与双手正侧图。检查 `rig_group_coverage`、`mesh_issues` 和手部标注，"
         "区分骨架错位、分件歧义与远处碎片。无异常时保留现状。",
