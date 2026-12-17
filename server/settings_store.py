@@ -97,6 +97,7 @@ def _default_settings_doc() -> Dict[str, Any]:
         "defaults": {
             "image_provider": "tripo_cn",
             "model_provider": "tokenhub",
+            "agent_price_lookup": False,
         },
         "blender_bin": "",
         "providers": {
@@ -160,6 +161,7 @@ class SettingsStore:
 
         raw_defs = raw.get("defaults")
         if isinstance(raw_defs, dict):
+            doc["defaults"]["agent_price_lookup"] = raw_defs.get("agent_price_lookup") is True
             if raw_defs.get("image_provider") in ALLOWED_IMAGE_PROVIDERS:
                 doc["defaults"]["image_provider"] = raw_defs["image_provider"]
             if raw_defs.get("model_provider") in ALLOWED_MODEL_PROVIDERS:
@@ -191,6 +193,10 @@ class SettingsStore:
         doc = self.load()
         if "defaults" in updates and isinstance(updates["defaults"], dict):
             d = updates["defaults"]
+            if "agent_price_lookup" in d:
+                if not isinstance(d["agent_price_lookup"], bool):
+                    raise ValueError("agent_price_lookup 必须为布尔值。")
+                doc["defaults"]["agent_price_lookup"] = d["agent_price_lookup"]
             if "image_provider" in d:
                 ip = str(d["image_provider"]).strip()
                 if ip not in ALLOWED_IMAGE_PROVIDERS:

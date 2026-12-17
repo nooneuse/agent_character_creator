@@ -218,6 +218,66 @@ class TestWebServerRelease(unittest.TestCase):
         self.assertEqual(dry_body["revision"], 7)
         self.assertIn("--confirmed", dry_body["cli_command"])
 
+    def test_price_preference_is_local_opt_in_and_survives_partial_saves(self):
+        path = self.settings_store.config_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for defaults in ({}, {"agent_price_lookup": "false"}, {"agent_price_lookup": 1}):
+            path.write_text(json.dumps({"defaults": defaults}))
+            status, data = self._request_json("/api/settings")
+            self.assertEqual(status, 200)
+            self.assertIs(data["settings"]["defaults"]["agent_price_lookup"], False)
+        status, _ = self._request_json("/api/settings", {"defaults": {"agent_price_lookup": True}})
+        self.assertEqual(status, 200)
+        for invalid in ("false", 1, None, {}):
+            status, _ = self._request_json("/api/settings", {"defaults": {"agent_price_lookup": invalid}})
+            self.assertEqual(status, 400)
+        self._request_json("/api/settings", {"defaults": {"model_provider": "tripo_web_cn"}})
+        saved = SettingsStore(path).load()["defaults"]
+        self.assertIs(saved["agent_price_lookup"], True)
+        self.assertEqual(saved["model_provider"], "tripo_web_cn")
+        _, data = self._request_json("/api/projects/demo")
+        self.assertIs(data["settings_defaults"]["agent_price_lookup"], True)
+
+    def test_price_preference_reaches_new_briefs_without_granting_permission(self):
+        root = self.store.project_dir("demo")
+        (root / "images/head_front.png").touch()
+        (root / "parts/group_head.glb").touch()
+        candidate = root / "candidates/candidate_head_01.fbx"
+        candidate.write_bytes(b"head")
+        self.store.register_asset("demo", candidate.stem, candidate, expected_revision=1)
+        before = self.store.select_candidates("demo", {"head": candidate.stem}, expected_revision=2)
+
+        def post(route, **body):
+            status, result = self._request_json("/api/projects/demo/" + route, {"expected_revision": 3, **body})
+            self.assertEqual(status, 200, result)
+            return result
+
+        for enabled in (False, True, False):
+            status, _ = self._request_json("/api/settings", {"defaults": {"agent_price_lookup": enabled}})
+            self.assertEqual(status, 200)
+            web = dict(provider="tripo_web_cn", role="head")
+            candidates = post("candidates/generate", **web)["agent_instruction"]
+            segment = post("parts/segment", **web)["agent_instruction"]
+            texture = post("textures/agent-bundle", uv_provider="tripo_web_cn")["agent_instruction"]
+            rig = post("rig/agent-bundle")["agent_instruction"]
+            for prompt in (candidates, segment, texture, rig):
+                self.assertIn("只查一次供应商官方定价" if enabled else "不另行搜索价格", prompt)
+                self.assertNotIn("主动查价已关闭" if enabled else "主动查价已开启", prompt)
+                self.assertIn("无法核实符合用户预算时不提交", prompt)
+                self.assertIn("可靠报价", prompt)
+            self.assertIn("同价即选最大批次", candidates)
+            self.assertIn("网页授权不含 API", segment)
+            for text in ("未完成组", "状态不明先核账", "网页授权不含 API", "confirmed=false", "confirmed=true"):
+                self.assertIn(text, texture)
+            self.assertNotIn("主动查价", post("rig/agent-bundle", inspection_only=True)["agent_instruction"])
+            for route, extra in (("candidates/generate", {}), ("parts/segment", {}),
+                                 ("textures/run-api", {"group": "head"}), ("rig/run-api", {})):
+                preview = post(route, provider="tripo_cn", agent_price_lookup=not enabled, **extra)
+                self.assertIs(preview["agent_price_lookup"], enabled)
+                self.assertIs(preview["confirmed"], False)
+                self.assertTrue(preview["dry_run"])
+        self.assertEqual(self.store.get_project("demo"), before)
+
     def test_settings_center_key_file_and_import_isolation(self) -> None:
         clean_env = {
             k: v

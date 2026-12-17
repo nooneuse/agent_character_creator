@@ -18,6 +18,7 @@ from server.services import (
     references, register_upload, skirt_weights,
 )
 from server.services.candidates import format_handoff
+from server.services.pricing import price_guidance
 
 
 _inspection_lock = threading.Lock()
@@ -57,7 +58,8 @@ def export_input(store: ProjectStore, project_id: str, runner: BlenderRunner) ->
     })
 
 
-def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any], *,
+                 price_lookup: bool = False) -> Dict[str, Any]:
     proj = read_project(store, project_id)
     pdir = store.project_dir(project_id)
     assets = proj.get("assets") or {}
@@ -102,7 +104,8 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
             "成对更新场景和预览，核对差异并等待用户验收。以下重建流程仅用于新建或明确要求重绑。",
             "复用与当前场景匹配的 FBX 和对齐信息。仅取骨骼位置，保留本地网格、UV 和材质。"
             "缺少 FBX 时先同步已有任务或导入。需要新输入时用 `rig/export-input`，核对无发模型四视图。",
-            "新付费任务经 Local Core `rig/run-api` 用 `confirmed=false` 预检。先说明供应商、输入版本、任务数和预计费用，费用条件、接口与参数在同一消息下方单列。"
+            price_guidance(price_lookup),
+            "新付费任务经 Local Core `rig/run-api` 用 `confirmed=false` 预检。先说明供应商、输入版本、任务数和已知费用，费用条件、接口与参数在同一消息下方单列。"
             "获确认后才用 `confirmed=true`，核对 `provider_task_id` 并同步下载。",
             "导出输入和重建各自按 `docs/stage-impact.md` 预览影响。仅需用户决定新增的覆盖风险。用相同参数、当前 `expected_revision` 和 `impact_token` 提交。"
             "注意阶段 5、6 共用场景与预览，手调权重、物理、表情和视线可能被覆盖。",

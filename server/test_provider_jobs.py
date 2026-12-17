@@ -466,11 +466,17 @@ class ProviderJobTests(unittest.TestCase):
     def test_cli_submit_defaults_and_caller_model_then_sync_without_download(self):
         args = ("job-submit", "--id", "demo", "--stage", "candidates", "--provider", "tripo_global",
                 "--params", '{"model":"from-params"}')
-        code, preview = self.cli(*args)
-        self.assertEqual((code, preview), (0, {
-            "confirmed": False, "project_id": "demo", "input_revision": 1, "stage": "candidates",
-            "provider": "tripo_global", "model": "tripo-3d-p2", "params": {"model": "from-params"},
-        }))
+        config = self.root / "cli-config.json"
+        with patch.dict("os.environ", ACC_CONFIG_FILE=str(config)):
+            for enabled in (False, True):
+                if enabled:
+                    config.write_text(json.dumps({"defaults": {"agent_price_lookup": True}}))
+                code, preview = self.cli(*args)
+                self.assertEqual((code, preview), (0, {
+                    "confirmed": False, "project_id": "demo", "input_revision": 1, "stage": "candidates",
+                    "provider": "tripo_global", "model": "tripo-3d-p2", "params": {"model": "from-params"},
+                    "agent_price_lookup": enabled,
+                }))
         self.tripo.assert_not_called()
         resp = {"data": {"task_id": "cli-task"}}
         self.client.submit_multiview.return_value = resp

@@ -14,6 +14,14 @@ Use the Stage 4 bundle's selected route. Paths below are relative to the project
 - Run the local [reference check](../../../../docs/texture-check.md) for the affected group via `inspect-texture` or `textures/inspect` with `group` and the current `expected_revision`. Compare both views and zoom in on suspect parts. Check tiny or hidden pieces from the other side. Inspect pale areas and colors inside the silhouette against the design. Use the numbers to locate issues, without chasing a score or asking the user to resolve ordinary edge noise.
 - The current texture service uses the front alone for `head`. Other groups use front and back when available. It can accept front alone with a warning. Check what the unseen side needs before proceeding.
 
+## When a web task is blocked
+
+Check the reason, task history and charge status for the affected groups. Recover existing work. If submission or billing is uncertain, reconcile it before another upload or order. Respect service restrictions. For an explicit content violation, address the issue or seek review. Do not route around it.
+
+If the inputs are allowed and no order or charge occurred, consider a supported API on the same site for just the unfinished groups. Reuse verified UVs and references. Check the actual files, site and API availability with Local Core. Explain what would change and get separate approval for API uploads and charges. Web credits and permissions do not carry over.
+
+Follow the [price lookup preference](../../../../AGENTS.md#制作时如何协作). Reuse reliable quotes within the same billing configuration. With lookup off, use available information and state unknown API costs plainly. Do not search for missing prices or assume the preview supplies them. Keep any explicit budget limit.
+
 ## Import, submit or resume
 
 Use Studio uploads or `textures/upload` with `group`, `kind` (`uv_glb`, `texture_glb`, `ref_front` or `ref_back`), `filename`, `content_base64` and `expected_revision`. Verify the resolved paths after each import. For web UV, wait for the selected site's GLB. Check the UV layer and compare the mesh with the original. Never switch to paid UV automatically.

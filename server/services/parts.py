@@ -20,6 +20,7 @@ from server.services import (
 )
 from server.services.candidate_checks import COPY_MODES, segment_input
 from server.services.candidates import format_handoff
+from server.services.pricing import lookup_enabled, price_guidance
 from server.services.references import find_image_rel, format_profile_for_prompt, load_character_profile
 
 if TYPE_CHECKING:
@@ -314,7 +315,8 @@ def export_part_groups(
     })
 
 
-def _web_segment_bundle(proj, pdir, role, source, *, granularity, split_by_connectivity, requested_copy):
+def _web_segment_bundle(proj, pdir, role, source, *, granularity, split_by_connectivity,
+                        requested_copy, price_lookup):
     """Prepare an Agent brief only. A requested conversion is never an upload-ready file."""
     project_id, revision = proj["id"], proj["revision"]
     slot = source["slot"]
@@ -364,8 +366,8 @@ def _web_segment_bundle(proj, pdir, role, source, *, granularity, split_by_conne
         f"# {label} · 拆件 · {project_id} · rev {revision}\n"
         f"为当前定稿制作可用于分组的 GLB，首选 {site}。按 `.agents/skills/mesh-segmentation-and-grouping/SKILL.md` 完成拆件、复验和登记。"
         f"先核实定稿、本轮授权和网页历史，已有匹配任务直接找回。{protect}\n"
-        f"{approval}"
-        "提交前核对实价，输入版本、站点、参数或报价改变需重新确认。记录任务号，状态或扣费不明时先查清，勿重复提交。\n"
+        f"{price_guidance(price_lookup)}\n{approval}"
+        "网页总价不明不提交。提交前核对实价，输入版本、站点、参数或报价改变需重新确认。记录任务号，状态或扣费不明时先查清，勿重复提交。\n"
         "网页明确拒绝格式、未创建拆件任务且未扣费时，可根据报错换用已授权、回读通过的等价副本。"
         "反复受阻或预计要花很多时间时，参照 web-segmentation.md 按用户偏好比较网页、本地试切和可用的 API，权衡质量、耗时和费用。"
         "网页授权不含 API 上传或付费。\n\n"
@@ -414,7 +416,8 @@ def segment_parts(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> 
         if requested_copy is not None and (not isinstance(requested_copy, str) or requested_copy not in COPY_MODES):
             raise InvalidInput("未知的拆件副本类型。")
         return _web_segment_bundle(proj, pdir, role, source, granularity=granularity,
-                                   split_by_connectivity=split_by_connectivity, requested_copy=requested_copy)
+                                   split_by_connectivity=split_by_connectivity, requested_copy=requested_copy,
+                                   price_lookup=lookup_enabled(jobs.settings))
     if requested_copy is not None:
         raise InvalidInput("API 拆件请先生成并回读副本，使用 copy_id 预检。")
 
