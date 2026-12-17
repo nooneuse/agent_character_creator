@@ -490,6 +490,9 @@ def texture_agent_bundle(
         + format_handoff(proj, stage=4)
         + "\n\n## 本轮范围与费用\n"
         "核对版本和实际分组，复用匹配的结果，只处理需要更新的组。要重绘的组需有正面参考图。对齐引导图，白底、原位，排除邻组串色。缺图或错位时在副本上补齐、修正并复查。\n"
+        f"贴图前用 `POST /api/projects/{project_id}/textures/inspect`（group、当前 expected_revision）或 "
+        f"`python3 -m server.cli inspect-texture --id {project_id} --group <组名> --expected-revision <当前版本> --out <新目录>` 检查目标组。"
+        "查看正背面叠图、漏画与越界位置和可见小件。浅色、遮挡及同轮廓内的串色需对照设定判断，按需局部复查。\n"
         "先同步已有任务。API 经 Local Core，带当前 `expected_revision` 和 `confirmed=false` 预检。"
         "已知任务一次问清站点、输入版本、任务数、总费用和重大风险，费用条件、接口与参数在同一消息下方单列。获准后逐项核对并用 `confirmed=true` 提交。"
         "核对 `provider_task_id` 并同步下载，每步刷新版本。\n"

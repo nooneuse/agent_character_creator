@@ -23,7 +23,7 @@ from server.project_store import ProjectNotFoundError, ProjectStore, RevisionCon
 from server.release_service import save_release_meta
 from server.services import (
     SAFE_SLOT_RE, BlenderStepError, ImageProviderError, InvalidInput, MissingAsset, ProjectResult, StaleRevision,
-    candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, parts, references, rework, rigging, skirt_weights,
+    candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, parts, references, rework, rigging, skirt_weights, texture_check,
 )
 from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
 
@@ -51,6 +51,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/stage_refs.js": ("stage_refs.js", "application/javascript; charset=utf-8"),
     "/stage_candidates.js": ("stage_candidates.js", "application/javascript; charset=utf-8"),
     "/stage_groups.js": ("stage_groups.js", "application/javascript; charset=utf-8"),
+    "/texture_check.js": ("texture_check.js", "application/javascript; charset=utf-8"),
     "/stage_materials.js": ("stage_materials.js", "application/javascript; charset=utf-8"),
     "/stage_vrm_pipeline.js": ("stage_vrm_pipeline.js", "application/javascript; charset=utf-8"),
     "/settings_modal.js": ("settings_modal.js", "application/javascript; charset=utf-8"),
@@ -597,6 +598,10 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     def _handle_generate_texture_guides(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         result = materials_and_assembly.generate_texture_guides(self.store, project_id, body, self.blender_runner)
         return self._with_project_views(project_id, result, "stage4_textures")
+
+    @local_endpoint()
+    def _handle_inspect_texture(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return texture_check.inspect_texture(self.store, project_id, body, self.blender_runner)
 
     @local_endpoint()
     def _handle_texture_agent_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

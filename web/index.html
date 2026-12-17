@@ -655,14 +655,15 @@
       <div class="card">
         <details id="matTexDetails" class="grp-details" open>
           <summary class="grp-details-summary">
-            <span>① 5 组 UV / 4K 贴图与组装</span>
-            <span id="matTexSummaryPill" class="badge">0/5 已贴图</span>
+            <span>① 分组 UV / 4K 贴图与组装</span>
+            <span id="matTexSummaryPill" class="badge">0/0 已贴图</span>
           </summary>
           <div class="grp-details-body">
             <div class="actions-row-tight" style="margin-bottom:6px;">
-              <button id="matGenGuidesBtn" type="button" class="ghost-btn small-btn">导出 5 组灰模白底引导图</button>
+              <button id="matGenGuidesBtn" type="button" class="ghost-btn small-btn">导出分组引导图</button>
               <button id="matReloadBtn" type="button" class="ghost-btn small-btn">↻ 刷新状态</button>
             </div>
+            <button id="matCheckRefsBtn" type="button" disabled class="ghost-btn small-btn" style="width:100%;margin:0 0 8px">打开贴图参考图检查台</button>
             <div id="matGroupMatrix" class="mat-matrix"></div>
 
             <div class="sub-box" style="margin-top:8px;">
@@ -1846,6 +1847,62 @@
       </div>
     </div>
   </div>
+
+  <dialog id="textureCheck" aria-labelledby="tcTitle">
+    <header class="tc-row">
+      <strong id="tcTitle">贴图参考图检查</strong>
+      <span id="tcIdentity"></span>
+      <button id="tcSave" class="primary-btn" disabled>导出对照图</button>
+      <button id="tcClose" class="ghost-btn">关闭</button>
+    </header>
+    <div class="tc-row tc-tools">
+      <select id="tcGroup" aria-label="纹理组"></select>
+      <div class="tc-switch" aria-label="观察方向" role="group">
+        <button data-side="front" aria-pressed="true">正面</button>
+        <button data-side="back" aria-pressed="false">背面</button>
+      </div>
+      <button id="tcRefresh" class="ghost-btn">重新检查</button>
+      <span id="tcUsage"></span>
+    </div>
+    <div id="tcStatus" role="status"></div>
+    <div id="tcContent" hidden>
+      <div class="tc-layout">
+        <div>
+          <div class="tc-pair">
+            <section>
+              <div class="tc-switch" role="group" aria-label="左侧预览">
+                <button data-left="guide">引导图</button><button data-left="projection">模型投影</button>
+              </div>
+              <canvas id="tcLeft" aria-label="引导图或当前模型投影"></canvas>
+            </section>
+            <section>
+              <div class="tc-switch" role="group" aria-label="右侧预览">
+                <button data-right="reference">参考图</button><button data-right="overlay">叠加</button>
+                <button data-right="difference">差异</button><button data-right="parts">分件</button>
+                <button id="tcProjectionOnly" data-right="projection" hidden>模型投影</button>
+              </div>
+              <canvas id="tcRight" aria-label="参考图、叠加、差异或分件视图"></canvas>
+            </section>
+          </div>
+          <div class="tc-row tc-zoom">
+            <button id="tcReset" class="ghost-btn">全图</button>
+            <input id="tcScale" type="range" min="1" max="16" step="0.1" value="1" aria-label="同步缩放"/>
+            <span id="tcFactor"></span>
+            <span id="tcSelection"></span>
+          </div>
+          <div id="tcLegend"></div>
+          <div id="tcMetrics"></div>
+        </div>
+        <aside>
+          <div class="tc-row"><strong>零件覆盖</strong><span id="tcCount"></span></div>
+          <input id="tcSearch" placeholder="搜索名称或编号" aria-label="搜索零件"/>
+          <div class="tc-cols"><span>零件</span><span>可见像素</span><span title="可见区域少于 16 像素时显示覆盖数 / 可见数">覆盖率</span></div>
+          <div id="tcParts"></div>
+        </aside>
+      </div>
+      <footer>点击零件放大，拖动或滚轮同步查看。覆盖率按可见区域内的非白像素估算，浅色、透明和高光可能被误判。轮廓内的串色仍需对照设定。</footer>
+    </div>
+  </dialog>
 
   <script type="module" src="/app.js"></script>
 </body>

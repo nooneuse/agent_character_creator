@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import time
 from functools import partial
@@ -16,7 +17,7 @@ from server.providers.tokenhub import TokenHubClient
 from server.providers.tripo_v3 import TripoV3Client
 from server.blender_runner import BlenderRunner
 from server.release_service import find_blender_bin, run_release_export
-from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, history, impact, parts, rework, rigging, skirt_weights
+from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, history, impact, parts, rework, rigging, skirt_weights, texture_check
 from server.settings_store import SettingsStore
 from server.services.jobs import ProviderJobs, download_to_slot
 
@@ -210,6 +211,32 @@ def cmd_segment_candidate(store: ProjectStore, args: argparse.Namespace) -> None
         raise SystemExit(str(exc)) from exc
 
 
+def cmd_inspect_texture(store: ProjectStore, args: argparse.Namespace) -> None:
+    if args.out and args.out.exists():
+        raise SystemExit("请选择新的输出目录，保留已有检查结果。")
+    try:
+        report = texture_check.inspect_texture(
+            store, args.id, vars(args), BlenderRunner(lambda: find_blender_bin(args.blender)),
+        )
+    except BlenderStepError as exc:
+        raise SystemExit(f"{exc}\n{exc.detail or ''}") from exc
+    except (InvalidInput, StaleRevision) as exc:
+        raise SystemExit(str(exc)) from exc
+    if args.out:
+        args.out.mkdir(parents=True)
+    for side, view in report["views"].items():
+        images = view.pop("images")
+        if args.out:
+            view["images"] = {}
+            for kind, data in images.items():
+                name = f"{side}-{kind}.png"
+                (args.out / name).write_bytes(base64.b64decode(data))
+                view["images"][kind] = name
+    if args.out:
+        (args.out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    _print_json(report)
+
+
 def cmd_inspect_skirt(store: ProjectStore, args: argparse.Namespace) -> None:
     try:
         result = skirt_weights.inspect_skirt(store, args.id, vars(args))
@@ -391,6 +418,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_segment.add_argument("--preflight")
     p_segment.add_argument("--confirmed", action="store_true")
     p_segment.set_defaults(func=cmd_segment_candidate)
+
+    p_texture = sub.add_parser("inspect-texture", help="Check Stage 4 reference alignment and visible parts")
+    p_texture.add_argument("--id", required=True)
+    p_texture.add_argument("--expected-revision", type=int, required=True)
+    p_texture.add_argument("--group", required=True)
+    p_texture.add_argument("--out", type=Path, help="New directory for comparison PNGs and report.json")
+    p_texture.add_argument("--blender")
+    p_texture.set_defaults(func=cmd_inspect_texture)
 
     p_skirt = sub.add_parser("inspect-skirt")
     p_skirt.add_argument("--id", required=True)
