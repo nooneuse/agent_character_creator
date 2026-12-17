@@ -13,7 +13,8 @@ from unittest.mock import patch
 from server.blender_runner import BLENDER_SCRIPTS, DONOR_VRM_BLEND, BlenderRunner
 from server.project_store import ProjectStore, RevisionConflictError
 from server.services import BlenderStepError, InvalidInput, StaleRevision
-from server.services import candidates, materials_and_assembly as materials, parts, references
+from server.services import candidates, materials_and_assembly as materials, parts, references, rigging
+from server.services.jobs import ProviderJobs
 from server.settings_store import SettingsStore
 
 
@@ -380,6 +381,71 @@ class TestLocalServices(unittest.TestCase):
         self.assertIn("`projects/demo/parts/group_hair.glb` → `uv_hair_01`", bundle["agent_instruction"])
         self.assertIn(materials.ASSEMBLY_SKILL, bundle["agent_instruction"])
         self.assertEqual(self.store.get_project("demo")["revision"], 1)
+
+    def test_handoff_omits_empty_notes_and_quotes_multiline_text(self):
+        project = {"selected": {"body": "candidate_body_01"}, "assets": {}}
+        self.assertEqual(candidates.format_handoff(project, stage=3), "")
+        meta = {"repair": "   ", "texture_handoff": ["invalid"], "rig_handoff": None}
+        project["assets"]["candidate_body_01"] = {"source_meta": meta}
+        self.assertEqual(candidates.format_handoff(project, stage=3), "")
+        meta["texture_handoff"] = "印花\n## 备注\n" + "纹" * 600
+        note = candidates.format_handoff(project, stage=4)
+        self.assertIn("印花 ## 备注", note)
+        self.assertNotIn("\n## 备注", note)
+        self.assertIn("source_meta.texture_handoff", note)
+        self.assertLess(len(note), 700)
+
+    def test_selected_candidate_notes_follow_role_and_task_scope(self):
+        model = self.work / "model.fbx"
+        model.write_bytes(b"candidate")
+        notes = {
+            "candidate_head_01": {"texture_handoff": "保留眼下印记"},
+            "candidate_body_01": {"rig_handoff": "旧版挂点"},
+            "candidate_body_02": {
+                "source_slot": "candidate_body_01", "repair": "移除实体图案",
+                "texture_handoff": "重绘腰部印花", "rig_handoff": "尾根随髋部",
+                "url": "private-link", "verification": "internal-log",
+            },
+        }
+        for revision, (slot, meta) in enumerate(notes.items(), 1):
+            self.store.register_asset("demo", slot, model, meta, expected_revision=revision)
+        before = self.store.select_candidates("demo", {"head": "candidate_head_01", "body": "candidate_body_02"},
+                                              expected_revision=4)
+        (self.pdir / "parts/parts_body_segmented.glb").touch()
+        (self.pdir / "parts/group_lower_body.glb").touch()
+        settings = SettingsStore(self.pdir.parent / "config.json")
+        segment = parts.segment_parts(ProviderJobs(self.store), "demo", {
+            "role": "body", "provider": "tripo_web_global", "expected_revision": 5,
+        })["agent_instruction"]
+        group = parts.parts_group_bundle(self.store, "demo", {}, self.executable)["agent_instruction"]
+        texture = materials.texture_agent_bundle(self.store, "demo", {}, settings)["agent_instruction"]
+        rig = rigging.agent_bundle(self.store, "demo", {})["agent_instruction"]
+        inspect = rigging.agent_bundle(self.store, "demo", {"inspection_only": True})["agent_instruction"]
+        for prompt in (segment, group, texture, rig):
+            self.assertIn("candidate_body_02", prompt)
+            for private in ("旧版挂点", "private-link", "internal-log"):
+                self.assertNotIn(private, prompt)
+        for prompt in (segment, group):
+            for note in ("移除实体图案", "重绘腰部印花", "尾根随髋部"):
+                self.assertIn(note, prompt)
+            self.assertNotIn("保留眼下印记", prompt)
+        self.assertIn("重绘腰部印花", texture)
+        self.assertIn("保留眼下印记", texture)
+        self.assertNotIn("尾根随髋部", texture)
+        self.assertIn("尾根随髋部", rig)
+        self.assertNotIn("重绘腰部印花", rig)
+        self.assertNotIn("尾根随髋部", inspect)
+        self.assertEqual(self.store.get_project("demo"), before)
+        self.store.select_candidates("demo", {"body": "candidate_body_01"}, expected_revision=5)
+        replacement = rigging.agent_bundle(self.store, "demo", {})["agent_instruction"]
+        self.assertIn("旧版挂点", replacement)
+        self.assertNotIn("尾根随髋部", replacement)
+        (self.pdir / "candidates/candidate_body_01.fbx").write_bytes(b"changed")
+        stale = parts.segment_parts(ProviderJobs(self.store), "demo", {
+            "role": "body", "provider": "tripo_web_cn", "expected_revision": 6,
+        })["agent_instruction"]
+        self.assertNotIn("旧版挂点", stale)
+        self.assertIn("暂不引用", stale)
 
     def test_texture_bundle_distinguishes_partial_views_and_reuses_imported_uv(self):
         (self.pdir / "parts/group_hair.glb").touch()

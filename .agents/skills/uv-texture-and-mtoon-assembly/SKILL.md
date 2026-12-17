@@ -12,7 +12,7 @@ Use the latest `expected_revision` for project writes. Stop and reconcile confli
 
 ## Texture only the required groups
 
-Check the approved Stage 3 split, `parts/groups.json`, actual `parts/group_*.glb` files and existing UVs and textures. Verify that each belongs to this mesh revision. Reuse valid results. Follow the [UV and texture handoff](references/texture-delivery.md) for guide alignment, web imports, Local Core jobs and recovery. Check orientation, part placement and neighboring colors before spending credits and again on the returned model.
+Check the approved Stage 3 split, `parts/groups.json`, actual `parts/group_*.glb` files and existing UVs and textures. Verify that each belongs to this mesh revision. Reuse valid results. Check `texture_handoff` against the design and current mesh for details intentionally deferred to paint. Follow the [UV and texture handoff](references/texture-delivery.md) for guide alignment, web imports, Local Core jobs and recovery. Check orientation, part placement and neighboring colors before spending credits and again on the returned model.
 
 Route external APIs and keys through Local Core. Preview with `confirmed=false`. Show provider, endpoint, input version, settings and task count. Submit only the approved request with `confirmed=true`. Verify the recorded `provider_task_id` and sync before retrying. Confirm site, files and costs before web uploads or generation.
 

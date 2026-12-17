@@ -17,6 +17,7 @@ from server.services import (
     BlenderStepError, InvalidInput, ProjectResult, checked_project, publish_outputs, read_project,
     references, register_upload, skirt_weights,
 )
+from server.services.candidates import format_handoff
 
 
 _inspection_lock = threading.Lock()
@@ -86,6 +87,9 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
         lines.append(f"- `{path.relative_to(pdir).as_posix()}` · {'已有' if path.is_file() else '缺少'}")
     lines.append("对照 `parts/groups.json` 的可选 `rig_groups` 和已有的 `work/rig_corrections.json`。")
     if not inspection_only:
+        handoff = format_handoff(proj, stage=5)
+        if handoff:
+            lines.append(handoff)
         preview = skirt_weights.preview_path(pdir, assets)
         lines.append("\n## 绑骨与表情资产")
         lines.append(f"当前 Studio 选用 `{preview}`" if preview else "当前没有可供验收的 VRM。")

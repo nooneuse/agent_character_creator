@@ -18,6 +18,7 @@ from server.services import (
     SAFE_SLOT_RE, UV_POLYGON_WARNING, BlenderStepError, InvalidInput, ProjectResult, StaleRevision,
     checked_project, decode_base64_bytes, read_project, register_upload,
 )
+from server.services.candidates import format_handoff
 from server.services.references import find_image_rel, format_profile_for_prompt, load_character_profile
 from server.settings_store import SettingsStore
 
@@ -486,6 +487,7 @@ def texture_agent_bundle(
         + "\n".join(lines)
         + notes_block
         + (f"\n{prof_block}" if prof_block else "")
+        + format_handoff(proj, stage=4)
         + "\n\n## 本轮范围与费用\n"
         "核对版本和实际分组，复用匹配的结果，只处理需要更新的组。核对面数与引导图，参考图保持原位、白底，排除邻组串色。要重绘的组需有正面参考图。\n"
         "先同步已有任务。API 经 Local Core，带当前 `expected_revision` 和 `confirmed=false` 预检。"

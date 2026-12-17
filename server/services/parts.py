@@ -19,6 +19,7 @@ from server.services import (
     UV_POLYGON_WARNING, project_write, read_project, register_upload,
 )
 from server.services.candidate_checks import segment_input
+from server.services.candidates import format_handoff
 from server.services.references import find_image_rel, format_profile_for_prompt, load_character_profile
 
 if TYPE_CHECKING:
@@ -120,11 +121,13 @@ def parts_group_bundle(
 
     file_lines = []
     inspect_cmds = []
+    roles = []
     for role, label, model, count in (
         ("head", "头部", head_glb, head_count), ("body", "身体", body_glb, body_count)
     ):
         if not model.is_file():
             continue
+        roles.append(role)
         path = f"projects/{project_id}/parts/{model.name}"
         qa = f"projects/{project_id}/work/qa_parts/parts_{role}"
         file_lines.append(f"- {label}拆件 GLB `{path}` ({count} 个 mesh，前缀 `{role}__`)")
@@ -153,6 +156,7 @@ def parts_group_bundle(
         + "\n".join(file_lines)
         + notes_block
         + (f"\n{prof_block}" if prof_block else "")
+        + format_handoff(proj, stage=3, roles=roles)
         + "\n## 核对零件\n"
         + "\n".join(inspect_cmds)
         + "\n\n对照彩色 ID、原贴图四视图和清单，给 parts[].name 加对应来源前缀。"
@@ -338,6 +342,9 @@ def segment_parts(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> 
                      if source.get("copy_id") else "")
         profile = load_character_profile(pdir)
         prof_block = format_profile_for_prompt(profile, focus_role=role, heading="## 角色外观核对要点（来自角色特征档案）")
+        handoff = format_handoff(proj, stage=3, roles=(role,))
+        if handoff and source["registered_sha256"] != source["local_sha256"]:
+            handoff = "定稿文件与登记指纹不符，暂不引用修复备注。请先核实实际版本。\n"
         instruction = (
             f"# Agent 浏览器 / Tripo 网页端智能拆件任务包 ({project_id} · {role_zh})\n"
             f"- 目标网址: {site_url}（{provider}）\n"
@@ -346,6 +353,7 @@ def segment_parts(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> 
             f"- 上传文件 {src_desc}，SHA-256 `{source['input_sha256']}`。{source['reason']}。\n"
             f"- 拆件建议参数: model=`{model}`, granularity=`{granularity}`, split_by_connectivity=`{split_by_connectivity}`, 导出格式 `.glb`\n"
             f"{prof_block}\n"
+            f"{handoff}"
             "核对版本、指纹和已有任务。输入变化时重新预检。向用户展示站点、文件、拆件参数、任务数和页面计费，"
             "获准后才上传并执行智能拆件。记录任务号，中断先同步，避免重复扣费。\n"
             "回读拆件 GLB 核对轮廓和运动边界。通过第 3 页导入或使用以下命令，版本冲突时停止并同步。\n"

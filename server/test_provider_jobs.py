@@ -418,6 +418,8 @@ class ProviderJobTests(unittest.TestCase):
             request, provider="manual_web", mode="image_to_image", target_slot="head_left",
             source_slots=["head_front"], prompt="Keep the badge"), self.lock)
         web = candidates.generate_candidate(self.jobs, "demo", request)
+        self.assertIn("印花是否误生成实体", web["agent_instruction"])
+        self.assertIn("立体饰件是否变平", web["agent_instruction"])
         segment = parts.segment_parts(self.jobs, "demo", request)
         self.assertEqual(self.project()["revision"], 3)
         self.assertEqual(self.project()["jobs"], {})
