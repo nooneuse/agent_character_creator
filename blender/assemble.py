@@ -19,7 +19,8 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 from blender.render_preview import _import_glb_baked, _render_4view_sheet, _setup_world_and_lights
-from blender.upper_body_parts import RESTORE_WARNING, restore_upper_body
+from blender import texture_parts
+from blender.upper_body_parts import restore_upper_body
 
 SKIN_MATERIAL_GROUPS = {"head", "upper_skin", "lower_skin"}
 
@@ -53,7 +54,7 @@ def _part_center_dims(obj: bpy.types.Object) -> Tuple[Vector, Vector]:
     return 0.5 * (pmin + pmax), (pmax - pmin)
 
 
-def _extract_classified_metadata(classified_blend: str) -> Dict[str, Any]:
+def _extract_classified_metadata(classified_blend: str, *, assembly=False) -> Dict[str, Any]:
     bpy.ops.wm.open_mainfile(filepath=classified_blend)
     meta: Dict[str, Any] = {}
     for col in bpy.data.collections:
@@ -80,6 +81,9 @@ def _extract_classified_metadata(classified_blend: str) -> Dict[str, Any]:
                     "polys": len(o.data.polygons),
                 }
             )
+            if assembly:
+                parts[-1].update(geometry=texture_parts.snapshot(o), shape_keys=bool(o.data.shape_keys),
+                                 loose_edges=any(e.is_loose for e in o.data.edges))
             if grp == "upper_body" and len(objs) > 1:
                 # Match the same triangles GLB exports, without changing the source polygons.
                 points = [o.matrix_world @ v.co for v in o.data.vertices]
@@ -464,7 +468,8 @@ def main() -> None:
         with open(args.material_styles_json, "r", encoding="utf-8") as f:
             styles_cfg = json.load(f) or {}
 
-    ref_meta = _extract_classified_metadata(args.classified_blend)
+    ref_meta = _extract_classified_metadata(args.classified_blend, assembly=True)
+    recovery = {}
 
     bpy.ops.wm.read_homefile(use_empty=True)
     for obj in list(bpy.data.objects):
@@ -492,24 +497,35 @@ def main() -> None:
             else:
                 kept.append(obj)
 
-        orig_min = ref_meta[grp]["bbox_min"]
-        orig_max = ref_meta[grp]["bbox_max"]
-        _fit_objects_bbox(kept, t_min, t_max, orig_min, orig_max)
-        parts = ref_meta[grp]["parts"]
-        restored = restore_upper_body(kept, parts) if grp == "upper_body" else None
-        if restored:
-            kept = restored
+        ref = ref_meta[grp]
+        parts = ref["parts"]
+        if not kept:
+            raise ValueError(f"{grp} 没有可用于组装的网格，请检查返回件与排除列表。")
+        report = recovery[grp] = {}
+        pieces = texture_parts.recover(kept, grp, parts, report)
+        if pieces is None or report["status"] == "retained":
+            _fit_objects_bbox(kept, t_min, t_max, ref["bbox_min"], ref["bbox_max"])
+        if (pieces is None and grp == "upper_body" and len(kept) == 1 and not kept[0].data.shape_keys
+                and len(kept) == len(imported) and report.get("topology_changed")):
+            # The older path can keep a local neck repair on the incoming mesh.
+            pieces = restore_upper_body(kept, parts)
+            if pieces:
+                report["status"] = "local_edit"
+        if pieces is not None:
+            kept = pieces
         else:
-            if grp == "upper_body" and len(kept) == 1 and len(parts) > 1:
-                warnings.append(RESTORE_WARNING)
-                print(f"WARNING: {RESTORE_WARNING}", file=sys.stderr)
             _assign_physics_metadata(kept, grp, parts)
-            if len(kept) != len(parts) and any(p["physics_group"] == "swing_wings" for p in parts):
-                warnings.append(f"{grp} 中的翅膀分件数量与阶段 3 不符。绑骨前请恢复翼面与固定件的独立网格。")
-            if grp == "upper_body" and len(kept) != len(parts):
-                # An approximate material match is insufficient for a whole-object rig override.
+            if len(parts) > 1:
                 for obj in kept:
                     obj["acc_rig_unresolved"] = True
+                    obj["acc_recovery_review"] = True
+                    if "acc_rig_group" in obj:
+                        del obj["acc_rig_group"]
+        if report.get("reason"):
+            action = "按局部修模恢复，请复核" if pieces else "已保留返回网格，请复核分件归属"
+            warnings.append(f"{grp} · {report['reason']}。{action}。")
+            print(f"WARNING: {warnings[-1]}", file=sys.stderr)
+        report["output_parts"] = len(kept)
 
         fallback_mat = None
         for o in kept:
@@ -572,8 +588,7 @@ def main() -> None:
     # Rotate +X facing -> VRM -Y facing
     rot_mat = Matrix.Rotation(math.radians(args.rotate_z_deg), 4, "Z")
     for o in all_meshes:
-        for v in o.data.vertices:
-            v.co = rot_mat @ v.co
+        o.data.transform(rot_mat)
         o.data.update()
 
     # Center X around body midline, ground Z = 0, scale skull top to target_skull_height
@@ -662,6 +677,34 @@ def main() -> None:
                     else:
                         mtoon_fallback_used += 1
 
+    for grp, objs in group_objs.items():
+        # Check the slots actually used by polygons, after per-part material overrides.
+        materials = set()
+        missing = 0
+        for obj in objs:
+            for index in {p.material_index for p in obj.data.polygons}:
+                mat = obj.data.materials[index] if index < len(obj.data.materials) else None
+                if mat:
+                    materials.add(mat)
+                else:
+                    missing += 1
+        images = set()
+        for mat in materials:
+            mtoon = getattr(getattr(mat, "vrm_addon_extension", None), "mtoon1", None)
+            image = (mtoon.pbr_metallic_roughness.base_color_texture.index.source
+                     if mtoon and mtoon.enabled else _find_base_color_image(mat))
+            if image and min(image.size) > 0:
+                images.add(image)
+            else:
+                missing += 1
+        recovery[grp].update(
+            uv_parts=sum(o.data.uv_layers.active is not None for o in objs),
+            materials=len(materials), base_images=len(images), missing_base_color=missing,
+            physics_groups=sorted({o["acc_physics_group"] for o in objs}),
+            material_groups=sorted({o["acc_material_group"] for o in objs}),
+            rig_parts=sum(bool(o.get("acc_rig_group")) for o in objs),
+        )
+
     # Pack images & save character.blend
     bpy.ops.file.pack_all()
     os.makedirs(os.path.dirname(os.path.abspath(args.out_blend)), exist_ok=True)
@@ -706,6 +749,7 @@ def main() -> None:
         "pbr_materials_kept": kept_pbr,
         "material_styles": styles_cfg,
         "texture_groups": tex_stats,
+        "part_recovery": recovery,
         "material_groups": mat_stats,
         "physics_groups": phys_stats,
         "warnings": warnings + (

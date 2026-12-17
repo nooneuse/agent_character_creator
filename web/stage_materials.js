@@ -71,6 +71,64 @@ const MATERIAL_PRESETS = {
   },
 };
 
+const RECOVERY_LABELS = { head: "头部", hair: "头发", upper_body: "上身", lower_body: "下身", accessories: "配饰" };
+
+export function renderPartRecovery(params) {
+  const panel = document.getElementById("matRecovery");
+  const groups = Object.entries(params?.part_recovery || {});
+  panel.replaceChildren();
+  panel.hidden = !groups.length;
+  if (!groups.length) return false;
+
+  function append(parent, tag, text, className = "") {
+    const child = document.createElement(tag);
+    child.className = className;
+    child.textContent = text;
+    parent.append(child);
+    return child;
+  }
+  const summary = append(panel, "summary", "上次组装 · 分件恢复");
+  const notes = [];
+  const table = append(panel, "table", "");
+  const head = table.createTHead().insertRow();
+  for (const title of ["纹理组", "返回 → 输出", "三角面匹配", "结果"]) append(head, "th", title);
+  const body = table.createTBody();
+  let total = 0, attention = 0;
+  for (const [group, r] of groups) {
+    const label = RECOVERY_LABELS[group] || group;
+    const clay = params.clay_fallback_groups?.includes(group);
+    const issues = [];
+    if (r.reason) {
+      const action = r.status === "local_edit" ? "沿用局部修模结果" : "保留了返回网格";
+      issues.push(r.reason + "，" + action);
+    }
+    if (!clay && r.uv_parts < r.output_parts) issues.push("缺少 UV");
+    if (!clay && r.missing_base_color) issues.push("未找到部分底色贴图");
+    if (clay) issues.push("灰模占位");
+    const review = issues.length || !["restored", "retained"].includes(r.status);
+    const row = body.insertRow();
+    const matched = r.matched_triangles === r.source_triangles && r.source_triangles === r.returned_triangles;
+    const coverage = r.topology_changed ? "面数变化" : matched
+      ? r.matched_triangles.toLocaleString() : r.matched_triangles + "/" + r.source_triangles;
+    const result = review ? "复核" : r.status === "restored" ? "已恢复" : "已保留";
+    append(row, "th", label);
+    append(row, "td", r.input_meshes + " → " + r.output_parts);
+    append(row, "td", coverage);
+    append(row, "td", result, review ? "pr-review" : "pr-ok");
+    if (review) {
+      attention++;
+      notes.push(label + " · " + (issues.join("，") || "检查归属") + "。阶段 3 共 " + r.expected_parts + " 件。");
+    }
+    total += r.output_parts;
+  }
+  append(summary, "span", attention ? attention + " 组待复核" : total + " 件", attention ? "pr-review" : "pr-ok");
+  append(panel, "p", attention ? "请对照阶段 3 分件与贴图检查下列组。" : "各组三角面均一一对应，已检测到 UV 和底色贴图。");
+  for (const text of notes) append(panel, "p", text, "pr-review");
+  append(panel, "p", "详细记录保存在 assembly_params.json。");
+  panel.open = true;
+  return attention > 0;
+}
+
 function readFileAsBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -740,13 +798,14 @@ export function createMaterialsController({
       onMutated(out.revision, false);
       const texCnt = (out.textured_groups || []).length;
       const clayCnt = (out.clay_fallback_groups || []).length;
+      const review = renderPartRecovery(out.assembly_params);
       const vrmMissing = out.assembly_params && out.assembly_params.vrm_addon_available === false;
       const warnSuffix = vrmMissing
         ? " · ⚠️ 未检测到 Blender VRM Add-on，卡通组已暂用哑光预览占位（导出 VRM 前需先安装插件）"
         : "";
       if (statusEl) {
         statusEl.textContent = `组装并刷新完成！(${texCnt} 组已贴图 / ${clayCnt} 组灰模占位 · rev ${out.revision})${warnSuffix}`;
-        statusEl.className = vrmMissing ? "save-status" : "save-status ok";
+        statusEl.className = vrmMissing || review ? "save-status" : "save-status ok";
       }
       await onAssembled?.(out);
     } catch (err) {
@@ -838,6 +897,7 @@ export function createMaterialsController({
       });
       if (texStatus) texStatus.textContent = "";
       if (assembleStatus) assembleStatus.textContent = "";
+      renderPartRecovery(data.assembly_params);
       if (styleStatus) styleStatus.textContent = "";
       dryRunOutput?.classList.add("hidden");
       agentBox?.classList.add("hidden");

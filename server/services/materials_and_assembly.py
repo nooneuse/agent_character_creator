@@ -518,7 +518,7 @@ def texture_agent_bundle(
         "网页受阻先核对原因、任务和扣费，状态不明先核账。确认未下单且未扣费、输入合规时，可为未完成组建议同站点 API，复用匹配的 UV 和参考图。"
         + instructions
         + "需要组装时按 `docs/stage-impact.md` 预览影响。范围已获准时直接带 `impact_token` 调用 "
-        f"`POST /api/projects/{project_id}/assemble`。报告缺组、`clay_fallback_groups` 和 `assembly_params.warnings`。"
+        f"`POST /api/projects/{project_id}/assemble`。检查 `assembly_params.part_recovery` 的分件数、三角面匹配、UV、底色图及物理标注，按 `docs/texture-recovery.md` 复核异常。报告缺组、`clay_fallback_groups` 和 `assembly_params.warnings`。"
         "在第 4 页刷新并做局部视觉检查。"
     )
     return {
