@@ -434,6 +434,9 @@ class TestLocalServices(unittest.TestCase):
         self.assertNotIn("尾根随髋部", texture)
         self.assertIn("尾根随髋部", rig)
         self.assertNotIn("重绘腰部印花", rig)
+        for prompt in (texture, rig):
+            self.assertIn("费用条件、接口与参数在同一消息下方", prompt)
+        self.assertNotIn("费用条件", inspect)
         self.assertNotIn("尾根随髋部", inspect)
         self.assertEqual(self.store.get_project("demo"), before)
         self.store.select_candidates("demo", {"body": "candidate_body_01"}, expected_revision=5)
@@ -446,7 +449,7 @@ class TestLocalServices(unittest.TestCase):
         })["agent_instruction"]
         self.assertNotIn("旧版挂点", stale)
         self.assertIn("暂不引用", stale)
-        self.assertNotIn("可以上传并开始吗", stale)
+        self.assertNotIn("〈报价〉", stale)
 
     def test_texture_bundle_distinguishes_partial_views_and_reuses_imported_uv(self):
         (self.pdir / "parts/group_hair.glb").touch()
