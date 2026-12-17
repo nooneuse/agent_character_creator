@@ -388,7 +388,7 @@ class ProviderJobTests(unittest.TestCase):
         self.assertEqual(self.project()["jobs"], {})
         self.tripo.assert_not_called()
 
-    def test_tripo_web_bundle_compares_batch_credits_before_generation(self):
+    def test_tripo_web_bundle_reuses_batch_comparison_but_checks_each_submission(self):
         self.prepare_stage_inputs()
         for provider in ("tripo_web_cn", "tripo_web_global", "manual_web"):
             with self.subTest(provider=provider):
@@ -398,11 +398,17 @@ class ProviderJobTests(unittest.TestCase):
                 self.assertIn("face_limit=18000", prompt)
                 self.assertIn("整批总积分", prompt)
                 self.assertIn("与单个候选同价", prompt)
-                self.assertIn("最大数量（通常为 4 个）", prompt)
+                self.assertIn("用户已指定数量时直接用该数量", prompt)
+                self.assertIn("首次只比 1 个与最大批次", prompt)
+                self.assertIn("同价即停止比价", prompt)
+                self.assertIn("更贵时再看中间档", prompt)
+                self.assertIn("沿用已验证的数量和报价", prompt)
+                self.assertIn("不继承授权", prompt)
+                self.assertNotIn("与各档", prompt)
                 self.assertIn("只提交一批", prompt)
                 self.assertIn("实际任务数、候选数量和总积分", prompt)
                 self.assertIn("获准后才上传、生成", prompt)
-                self.assertIn("生成前复核数量、每个模型的设置和总积分", prompt)
+                self.assertIn("生成前一次核对数量、每个模型的设置和总积分", prompt)
                 self.assertIn("报价不明时停止生成", prompt)
                 self.assertIn("停止并重新确认", prompt)
                 self.assertNotIn("仅扣 1 份", prompt)
