@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from server.rig_groups import rig_roles_by_part
+from server.rig_groups import rig_roles_by_part, wing_mounts_by_part
 
 
 SUBDIRS = ("images", "candidates", "parts", "textures", "work", "exports")
@@ -229,6 +229,7 @@ class ProjectStore:
                 if kept:
                     rig_groups[role] = {**entry, "parts": kept}
         rig_roles_by_part(rig_groups, upper)
+        wing_mounts_by_part(physics_groups)
         if rig_groups:
             groups_payload["rig_groups"] = rig_groups
         if cleaned_nudges:

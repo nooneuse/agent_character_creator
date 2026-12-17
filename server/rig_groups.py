@@ -25,3 +25,21 @@ def rig_roles_by_part(groups, upper_parts):
                 raise ValueError(f"Duplicate rig_groups assignment for {name}: {by_part[name]}, {role}")
             by_part[name] = role
     return by_part
+
+
+def wing_mounts_by_part(physics):
+    """Validate optional wing -> rigid mount links without guessing from names."""
+    if "swing_wings" not in physics:
+        return {}
+    wings = physics["swing_wings"]
+    if not isinstance(wings, dict) or not isinstance(wings.get("parts"), list):
+        raise ValueError("physics_groups.swing_wings.parts must be a list")
+    mounts = wings.get("fixed_mounts", {})
+    if not isinstance(mounts, dict):
+        raise ValueError("swing_wings.fixed_mounts must be an object")
+    fixed = (physics.get("fixed") or {}).get("parts", [])
+    for wing, mount in mounts.items():
+        if (wing not in wings["parts"] or wing in fixed or not isinstance(mount, str)
+                or mount not in fixed or mount in wings["parts"]):
+            raise ValueError(f"swing_wings.fixed_mounts requires a wing and a fixed part: {wing!r} -> {mount!r}")
+    return mounts

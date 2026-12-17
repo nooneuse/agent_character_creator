@@ -154,6 +154,20 @@ class TestLocalServices(unittest.TestCase):
         self.assertNotIn("rig_groups", cleared["groups"])
         self.assertEqual(json.loads((self.pdir / "parts/groups.json").read_text()), cleared["groups"])
 
+    def test_wing_mounts_require_current_wing_and_fixed_part(self):
+        wings = {"parts": ["body__wing"]}
+        groups = {"expected_revision": 1, "texture_groups": {},
+                  "physics_groups": {"swing_wings": wings, "fixed": {"parts": ["body__ring"]}}}
+        for bad in ([], {"body__missing": "body__ring"}, {"body__wing": "body__missing"},
+                    {"body__wing": "body__wing"}):
+            wings["fixed_mounts"] = bad
+            with self.subTest(bad=bad), self.assertRaisesRegex(InvalidInput, "fixed_mounts"):
+                parts.save_groups(self.store, "demo", groups)
+        self.assertFalse((self.pdir / "parts/groups.json").exists())
+        wings["fixed_mounts"] = {"body__wing": "body__ring"}
+        saved = parts.save_groups(self.store, "demo", groups)
+        self.assertEqual(saved["groups"]["physics_groups"]["swing_wings"], wings)
+
     def test_reject_invalid_rig_groups_before_writing(self):
         hand = {"parts": ["body__hand"]}
         for bad in ([], {"unknown": hand}, {"left_hand": {"parts": "body__hand"}},

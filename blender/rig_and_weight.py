@@ -25,7 +25,7 @@ from blender.donor_build import VRM1_CAMEL_TO_SNAKE
 from blender.render_preview import _render_4view_sheet, _setup_world_and_lights
 from blender.rig_diagnostics import corrected_bones, inspect_rig
 from blender.upper_body_parts import RESTORE_WARNING, distant_islands, restore_upper_body
-from server.rig_groups import RIG_ROLES, rig_roles_by_part
+from server.rig_groups import RIG_ROLES, rig_roles_by_part, wing_mounts_by_part
 
 
 CORE_RIG_COLLECTIONS = ("Tex_head", "Tex_upper_body", "Tex_lower_body")
@@ -1080,6 +1080,28 @@ def _audit_fingertips(counts, bone_names, group_counts):
         )
 
 
+def _wing_mounts(meshes, physics):
+    """Only explicitly paired fixed pieces share the upper-back anchor."""
+    mounts = wing_mounts_by_part(physics)
+    moving = set(physics.get("swing_wings", {}).get("parts", []))
+    if not moving:
+        return set()
+    expected = {key: "swing_wings" for key in moving}
+    expected.update({key: "fixed" for key in mounts.values()})
+    found = {}
+    for obj in meshes:
+        source, original = obj.get("acc_source"), obj.get("acc_orig_name")
+        key = f"{source}__{original}" if source and original else obj.name
+        if key not in expected:
+            continue
+        if key in found or obj.get("acc_rig_unresolved") or obj.get("acc_physics_group") != expected[key]:
+            raise RuntimeError(f"swing_wings: ambiguous or stale assembly for {key}")
+        found[key] = obj.name
+    if expected.keys() - found.keys():
+        raise RuntimeError(f"swing_wings: missing assembled parts {sorted(expected.keys() - found.keys())}")
+    return {found[key] for key in mounts.values()}
+
+
 def _resolve_rig_groups(meshes, character_blend, *, inspection_issues=None, coverage=None):
     """Prefer the current project mapping over a standalone Blend's embedded snapshot."""
     upper = [o for o in meshes if o.get("acc_texture_group") == "upper_body"]
@@ -1087,6 +1109,9 @@ def _resolve_rig_groups(meshes, character_blend, *, inspection_issues=None, cove
     path = work.parent / "parts" / "groups.json"
     if work.name == "work" and path.is_file():
         groups = json.loads(path.read_text(encoding="utf-8"))
+        wing_mounts = _wing_mounts(meshes, groups.get("physics_groups", {}))
+        if coverage is not None and wing_mounts:
+            coverage["wing_mounts"] = sorted(wing_mounts)
         parts = (groups.get("texture_groups", {}).get("upper_body") or {}).get("parts", [])
         by_part = rig_roles_by_part(groups.get("rig_groups", {}), parts)
         candidates = {}
@@ -1200,7 +1225,11 @@ def cmd_transfer(args: argparse.Namespace) -> None:
         tex_grp = str(obj.get("acc_texture_group", ""))
         phys_grp = str(obj.get("acc_physics_group", "fixed"))
 
-        if tex_grp in ("head", "hair"):
+        if phys_grp == "swing_wings" or obj.name in coverage.get("wing_mounts", ()):
+            # Begin with a rigid attachment. Only the wing surface is reweighted
+            # when its SpringBone is constructed, never the fixed ring.
+            _assign_rigid_weight(obj, {"upperChest": 1.0})
+        elif tex_grp in ("head", "hair"):
             _assign_rigid_weight(obj, {"head": 1.0})
         elif tex_grp == "lower_body" and phys_grp == "swing_skirt":
             thigh_side = _is_thigh_ring_mesh(obj, avatar_arm)

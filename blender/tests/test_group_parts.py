@@ -77,6 +77,27 @@ class SharedMeshTests(unittest.TestCase):
             self.assertIsNone(obj.parent)
             self.assertTrue(obj.matrix_world.is_identity)
 
+    def test_fixed_mount_survives_group_export(self):
+        draft = self.root / "groups.json"
+        # Reuse the two shared-mesh nodes as a wing panel and its separate mount.
+        mount = {"body__palm": "body__cuff"}
+        draft.write_text(json.dumps({
+            "texture_groups": {"upper_body": {"parts": ["body__palm", "body__cuff"]}},
+            "physics_groups": {"swing_wings": {"parts": ["body__palm"], "fixed_mounts": mount},
+                               "fixed": {"parts": ["body__cuff"]}},
+        }))
+        blend = str(self.root / "parts_classified.blend")
+        with patch.object(sys, "argv", ["group_parts.py", "--", "--body-glb", self.source,
+                                        "--from-groups-json", str(draft), "--out-dir", str(self.root),
+                                        "--work-blend", blend, "--groups-json", str(draft),
+                                        "--strict-coords", "--skip-qa"]):
+            group_parts.main()
+        physics = json.loads(draft.read_text())["physics_groups"]
+        self.assertEqual(physics["swing_wings"]["fixed_mounts"], mount)
+        parts = assemble._extract_classified_metadata(blend)["upper_body"]["parts"]
+        self.assertEqual({p["orig_name"]: p["physics_group"] for p in parts},
+                         {"palm": "swing_wings", "cuff": "fixed"})
+
     def test_nudge_group_export_and_stage4_restore(self):
         original = Path(self.source).read_bytes()
         draft = self.root / "groups.json"

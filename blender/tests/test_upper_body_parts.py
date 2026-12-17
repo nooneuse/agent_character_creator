@@ -15,12 +15,29 @@ from mathutils import Matrix, Vector
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from blender.rig_and_weight import (
     _audit_fingertips, _classify_upper_body_mesh, _finish_transfer, _limit_and_audit_weights,
-    _resolve_rig_groups, _restore_legacy_upper_body,
+    _resolve_rig_groups, _restore_legacy_upper_body, _wing_mounts,
 )
 from blender.upper_body_parts import restore_upper_body
 
 
 class UpperBodyTests(unittest.TestCase):
+    def test_only_explicit_fixed_wing_mount_is_locked(self):
+        wing = {"acc_source": "body", "acc_orig_name": "wing", "acc_physics_group": "swing_wings"}
+        ring = {"acc_source": "body", "acc_orig_name": "ring", "acc_physics_group": "fixed"}
+        class Part(dict):
+            name = "ring_mesh"
+        objects = [Part(wing), Part(ring)]
+        objects[0].name = "wing_mesh"
+        physics = {"swing_wings": {"parts": ["body__wing"], "fixed_mounts": {"body__wing": "body__ring"}},
+                   "fixed": {"parts": ["body__ring", "body__other"]}}
+        self.assertEqual(_wing_mounts(objects, {}), set())
+        self.assertEqual(_wing_mounts(objects, physics), {"ring_mesh"})
+        with self.assertRaisesRegex(RuntimeError, "missing assembled"):
+            _wing_mounts(objects[:1], physics)
+        objects[1]["acc_physics_group"] = "swing_ribbons"
+        with self.assertRaisesRegex(RuntimeError, "stale assembly"):
+            _wing_mounts(objects, physics)
+
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         mesh = bpy.data.meshes.new("joined")
