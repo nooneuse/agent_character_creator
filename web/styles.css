@@ -2137,6 +2137,26 @@ body {
 #rgStats :is(td, th) { border-bottom: 1px solid var(--border); padding: 4px; }
 #rgStats button { margin-left: 10px; padding: 3px 8px; }
 
+#visualCheck {
+  width: min(1240px,96vw); max-width: 96vw; max-height: 94vh; border: 1px solid var(--border);
+  border-radius: 16px; color: var(--ink); font-size: 13px; padding: 18px; font-variant-numeric: tabular-nums;
+}
+#visualCheck::backdrop { background: #17183288; }
+#visualCheck :is(header, footer) { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+#visualCheck :is(form, button, select, input) { margin: 0; width: auto; font: inherit; }
+#vcTitle { font-size: 18px; }
+#vcIdentity { margin-right: auto; overflow-wrap: anywhere; }
+#visualCheck .vc-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; margin: 14px 0; }
+#visualCheck section { display: flex; flex-direction: column; gap: 8px; color: var(--muted); }
+#visualCheck select { border: 1px solid var(--border); border-radius: 8px; padding: 7px; background: white; }
+#visualCheck canvas { width: auto; max-width: 100%; max-height: 62vh; align-self: center; cursor: crosshair; touch-action: none; border-radius: 10px; }
+#vcPick { color: var(--accent-hover); overflow-wrap: anywhere; }
+#tcBudget { background: #f4f4fc; padding: 10px; border-radius: 10px; line-height: 1.65; }
+#tcBudget .tc-row { gap: 12px; margin: 6px 0; }
+#tcBudget input { padding: 4px; width: 62px; margin: 0; font: inherit; border: 1px solid var(--border); border-radius: 6px; }
+#tcSourceNote { color: #575e78; }
+#tcEstimate { color: var(--accent-hover); }
+#tcParts i { display:inline-block; width:9px; height:9px; border-radius:3px; margin-right:6px; }
 /* Stage 4 reference comparison */
 #textureCheck {
   width: min(1230px, 96vw); max-width: 96vw; max-height: 94vh; padding: 18px;

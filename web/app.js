@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { guardedFetch, setupImpact } from "./impact.js";
+import { setupVisualInspection } from "/visual_inspection.js";
 import { createAssemblyInspection } from "/assembly_inspection.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -496,6 +497,13 @@ function defaultMaterialGroupForTexture(texGrp) {
   return texGrp || "";
 }
 
+function clonePreviewMaterial(source) {
+  if (!source?.clone) return source;
+  const copy = source.clone();
+  copy.userData.previewSource = source.uuid;
+  return copy;
+}
+
 function applyMaterialStylesLive(root, styles) {
   const grpStyles = styles?.groups || {};
   root.traverse((obj) => {
@@ -505,9 +513,9 @@ function applyMaterialStylesLive(root, styles) {
     const cfg = (matGrp && grpStyles[matGrp]) || (texGrp && grpStyles[texGrp]) || null;
     if (!obj.userData._accMatCloned) {
       if (Array.isArray(obj.material)) {
-        obj.material = obj.material.map((m) => (m && typeof m.clone === "function" ? m.clone() : m));
+        obj.material = obj.material.map(clonePreviewMaterial);
       } else if (typeof obj.material.clone === "function") {
-        obj.material = obj.material.clone();
+        obj.material = clonePreviewMaterial(obj.material);
       }
       obj.userData._accMatCloned = true;
     }
@@ -538,6 +546,12 @@ function applyMaterialStylesLive(root, styles) {
   });
 }
 
+const visualButton = document.getElementById("propVisual");
+const inspecting = setupVisualInspection(visualButton, renderer, scene, () => ({
+  camera: activeCam, roots: [bodyGroup, headGroup], id: currentProjectId, revision: currentRevision,
+  label: "组装预览 · 当前比例", inspectUV: materialsController.inspectUV,
+}));
+
 const inspection = createAssemblyInspection({
   renderer, scene, headGroup, bodyGroup, transformPreview,
   snapshot: () => ({
@@ -549,6 +563,7 @@ const inspection = createAssemblyInspection({
 let previewGeneration = 0;
 async function loadProportionMeshesFromData(data) {
   const generation = ++previewGeneration;
+  visualButton.disabled = true;
   inspection.setReady(false);
   if (!data.files?.body_glb || !data.files?.head_glb || !propState?.pivot_three) {
     clearGroup(bodyGroup);
@@ -589,6 +604,7 @@ async function loadProportionMeshesFromData(data) {
   lastSavedPropJson = JSON.stringify(readParams());
   updateOverlayStyle();
   inspection.setReady(true);
+  visualButton.disabled = false;
   loadingBanner.classList.add("hidden");
 }
 
@@ -602,6 +618,7 @@ function loadGlb(url) {
 
 async function loadProject(projectId) {
   ++previewGeneration;
+  visualButton.disabled = true;
   inspection.setReady(false);
   currentProjectId = projectId;
   showError("");
@@ -1081,6 +1098,7 @@ projectSelect.addEventListener("change", () => {
 function animate() {
   if (activeTab !== "proportion") return;
   propRafId = requestAnimationFrame(animate);
+  if (inspecting()) return;
   (activeCameraMode === "ortho" ? orbitOrtho : orbitPersp).update();
   renderer.render(scene, activeCam);
 }

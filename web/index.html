@@ -629,6 +629,7 @@
         </div>
         <button id="cameraModeBtn" class="ghost-btn" title="正交适合对齐三视图，透视适合自然观察">当前：正交视图（点击切换透视）</button>
         <button id="inspectAssembly" class="secondary-btn small-btn" disabled>局部视觉检查</button>
+        <button id="propVisual" class="secondary-btn small-btn" disabled>同帧诊断</button>
         <label class="toggle-chip">
           <input type="checkbox" id="overlayToggle" />
           <span>叠放三视图参考</span>
@@ -664,7 +665,7 @@
               <button id="matGenGuidesBtn" type="button" class="ghost-btn small-btn">导出分组引导图</button>
               <button id="matReloadBtn" type="button" class="ghost-btn small-btn">↻ 刷新状态</button>
             </div>
-            <button id="matCheckRefsBtn" type="button" disabled class="ghost-btn small-btn" style="width:100%;margin:0 0 8px">打开贴图参考图检查台</button>
+            <button id="matCheckRefsBtn" type="button" disabled class="ghost-btn small-btn" style="width:100%;margin:0 0 8px">参考图与 UV 清晰度检查</button>
             <div id="matGroupMatrix" class="mat-matrix"></div>
 
             <div class="sub-box" style="margin-top:8px;">
@@ -1281,6 +1282,7 @@
         </div>
         <button id="skInspect" class="secondary-btn small-btn" disabled>裙摆权重检查</button>
         <button id="sdOpen" class="secondary-btn small-btn" disabled>裙摆动态验收</button>
+        <button id="vrmVisual" class="secondary-btn small-btn" disabled>同帧诊断</button>
         <div id="vrmFaceCamGroup" class="btn-group hidden" role="group" aria-label="面部检视相机">
           <button class="vrm-cam-btn active" data-focus="head">正面特写</button>
           <button class="vrm-cam-btn" data-focus="head_up">微仰角检视</button>
@@ -1891,9 +1893,26 @@
     </footer>
   </dialog>
 
+  <dialog id="visualCheck" aria-labelledby="vcTitle">
+    <header><strong id="vcTitle">同帧诊断</strong><span id="vcIdentity"></span>
+      <button id="vcSave" class="primary-btn">导出对照图</button>
+      <form method="dialog"><button class="ghost-btn">关闭</button></form>
+    </header>
+    <div class="vc-pair">
+      <section><select id="vcLeftMode" aria-label="左侧诊断模式"></select>
+        <canvas id="vcLeft" aria-label="左侧诊断画面"></canvas><span></span></section>
+      <section><select id="vcRightMode" aria-label="右侧诊断模式"></select>
+        <canvas id="vcRight" aria-label="右侧诊断画面"></canvas><span></span></section>
+    </div>
+    <footer><button class="ghost-btn" id="vcReset">全图</button>
+      <input id="vcZoom" aria-label="同帧放大倍率" type="range" min="1" max="16" step=".1">
+      <strong id="vcFactor"></strong><span id="vcPick" role="status"></span>
+      <button id="vcUV" class="secondary-btn" hidden>查看该件 UV</button></footer>
+  </dialog>
+
   <dialog id="textureCheck" aria-labelledby="tcTitle">
     <header class="tc-row">
-      <strong id="tcTitle">贴图参考图检查</strong>
+      <strong id="tcTitle">参考图与 UV 清晰度</strong>
       <span id="tcIdentity"></span>
       <button id="tcSave" class="primary-btn" disabled>导出对照图</button>
       <button id="tcClose" class="ghost-btn">关闭</button>
@@ -1904,6 +1923,10 @@
         <button data-side="front" aria-pressed="true">正面</button>
         <button data-side="back" aria-pressed="false">背面</button>
       </div>
+      <select id="tcSource" aria-label="检查内容">
+        <option value="">参考图对齐</option><option value="model">展开前 · 分配估算</option>
+        <option value="uv">展开后 · UV 文件</option><option value="texture">贴图后 · 返回文件</option>
+      </select>
       <button id="tcRefresh" class="ghost-btn">重新检查</button>
       <span id="tcUsage"></span>
     </div>
@@ -1920,6 +1943,7 @@
             </section>
             <section>
               <div class="tc-switch" role="group" aria-label="右侧预览">
+                <button data-right="atlas" hidden>UV</button>
                 <button data-right="reference">参考图</button><button data-right="overlay">叠加</button>
                 <button data-right="difference">差异</button><button data-right="parts">分件</button>
                 <button id="tcProjectionOnly" data-right="projection" hidden>模型投影</button>
@@ -1937,13 +1961,22 @@
           <div id="tcMetrics"></div>
         </div>
         <aside>
-          <div class="tc-row"><strong>零件覆盖</strong><span id="tcCount"></span></div>
+          <div id="tcBudget" hidden>
+            <strong id="tcAllocation"></strong>
+            <div id="tcSourceNote"></div>
+            <div class="tc-row">
+              <label>距离 <input id="tcDistance" type="number" min=".05" max="100" value="1" step=".1"> m</label>
+              <label>细节 <input id="tcDetail" type="number" min=".01" max="1000" value="1" step=".1"> mm</label>
+            </div>
+            <div id="tcEstimate"></div>
+          </div>
+          <div class="tc-row"><strong id="tcHeading">零件覆盖</strong><span id="tcCount"></span></div>
           <input id="tcSearch" placeholder="搜索名称或编号" aria-label="搜索零件"/>
-          <div class="tc-cols"><span>零件</span><span>可见像素</span><span title="可见区域少于 16 像素时显示覆盖数 / 可见数">覆盖率</span></div>
+          <div class="tc-cols" id="tcColumns"><span>零件</span><span>可见像素</span><span title="可见区域少于 16 像素时显示覆盖数 / 可见数">覆盖率</span></div>
           <div id="tcParts"></div>
         </aside>
       </div>
-      <footer>点击零件放大，拖动或滚轮同步查看。覆盖率按可见区域内的非白像素估算，浅色、透明和高光可能被误判。轮廓内的串色仍需对照设定。</footer>
+      <footer>点击零件放大，拖动或滚轮同步查看正交图。覆盖率按可见区域内的非白像素估算，浅色、透明和高光可能被误判。轮廓内的串色仍需对照设定。</footer>
     </div>
   </dialog>
 

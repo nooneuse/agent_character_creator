@@ -14,13 +14,15 @@ from server.services import SAFE_SLOT_RE, BlenderStepError, InvalidInput, checke
 from server.services.materials_and_assembly import inspect_texture_groups
 
 
-def _sources(root, project, group):
+def _sources(root, project, group, uv_source):
     groups = project.get("groups") or {}
     rows, _, _ = inspect_texture_groups(root, project.get("assets") or {}, groups)
     row = rows.get(group)
     if not row or not row["group_glb"]["exists"]:
         raise InvalidInput("请先在阶段 3 导出该纹理组的 GLB。")
     paths = {"model": row["group_glb"]["path"], "classified": "work/parts_classified.blend"}
+    if uv_source in ("uv", "texture"):
+        paths[uv_source] = row[uv_source + "_glb"]["path"]
     for side in ("front", "back"):
         paths["reference_" + side] = row[f"ref_{side}_path"]
         paths["guide_" + side] = row[f"guide_{side}"]
@@ -43,12 +45,15 @@ def inspect_texture(store, project_id, body, runner):
         raise InvalidInput("请提供当前 expected_revision。")
     project = checked_project(store, project_id, body)
     root = store.project_dir(project_id).resolve()
-    files = _sources(root, project, group)
+    uv_source = body.get("uv_source")
+    if uv_source not in (None, "model", "uv", "texture"):
+        raise InvalidInput("请选择分组模型、UV 或贴图结果。")
+    files = _sources(root, project, group, uv_source)
     parts = ((project.get("groups") or {}).get("texture_groups", {}).get(group) or {}).get("parts", [])
     with tempfile.TemporaryDirectory() as folder:
         temp = Path(folder)
         inputs = {key: str(root / entry["path"]) for key, entry in files.items()}
-        inputs.update(group=group, parts=parts)
+        inputs.update(group=group, parts=parts, uv_source=uv_source)
         (temp / "input.json").write_text(json.dumps(inputs), encoding="utf-8")
         try:
             proc = runner.run(BLENDER_SCRIPTS / "texture_check.py", [folder], factory_startup=True, timeout=180)
@@ -59,8 +64,11 @@ def inspect_texture(store, project_id, body, runner):
                                    (proc.stdout + proc.stderr)[-1500:])
         report = json.loads((temp / "report.json").read_text(encoding="utf-8"))
         current = checked_project(store, project_id, body)
-        if files != _sources(root, current, group):
-            raise InvalidInput("检查期间分组、引导图或参考图已更新，请重新检查。")
+        if files != _sources(root, current, group, uv_source):
+            raise InvalidInput("检查期间模型或图片已更新，请重新检查。")
+        if report.get("uv", {}).get("atlas"):
+            for key in ("atlas", "atlas-ids"):
+                report["uv"][key] = base64.b64encode((temp / f"{key}.png").read_bytes()).decode("ascii")
         for side, view in report["views"].items():
             for kind, label in (("guide", "引导图"), ("reference", "参考图")):
                 source = files.get(kind + "_" + side)

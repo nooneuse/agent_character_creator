@@ -4,6 +4,7 @@ import { showRegression } from "./regression.js";
 import { walkPose, handPose } from "./skirt_motion.js";
 import { createSkirtDynamics } from "./skirt_dynamics.js";
 import { createSkirtInspection } from "./skirt_weights.js";
+import { setupVisualInspection } from "/visual_inspection.js";
 import { createGazePanel } from "./gaze.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -164,6 +165,12 @@ export function createVrmPreviewController(els) {
   const helperRoot = new THREE.Group();
   helperRoot.visible = false;
   scene.add(helperRoot);
+
+  const visualButton = document.getElementById("vrmVisual");
+  const inspecting = setupVisualInspection(visualButton, renderer, scene, () => ({
+    ...els.getProject(), camera, roots: [vrmRoot],
+    label: viewMode === "expressions" ? "表情与眼神" : "动作与物理",
+  }));
 
   const clock = new THREE.Clock();
 
@@ -503,6 +510,7 @@ export function createVrmPreviewController(els) {
     }
     syncReleaseUi(data);
 
+    visualButton.disabled = true;
     const vrmUrl = data?.files?.vrm_preview;
     skirtInspection.setSource(vrmUrl);
     dynamics.setSource(vrmUrl);
@@ -529,6 +537,7 @@ export function createVrmPreviewController(els) {
     }
 
     if (!forceReload && currentVrmUrl === vrmUrl && currentVrm) {
+      visualButton.disabled = false;
       loadingBanner.classList.add("hidden");
       return;
     }
@@ -643,6 +652,7 @@ export function createVrmPreviewController(els) {
         `<strong>MToon：</strong>${shownMtoon} · ` +
         `<strong>PBR：</strong>${shownPbr}</div>`;
 
+      visualButton.disabled = false;
       if (!keepCamera) focusCamera(viewMode === "expressions" ? "head" : "front");
     } catch (err) {
       showError(`VRM 加载失败：${err.message || err}`);
@@ -987,7 +997,7 @@ export function createVrmPreviewController(els) {
   function renderLoop() {
     if (!active) return;
     rafId = requestAnimationFrame(renderLoop);
-    if (dynamics.isOpen()) { clock.getDelta(); return; }
+    if (inspecting() || dynamics.isOpen()) { clock.getDelta(); return; }
 
     const dt = Math.min(clock.getDelta(), 0.05);
     if (currentVrm) {
@@ -1024,6 +1034,7 @@ export function createVrmPreviewController(els) {
 
   function setMode(nextMode) {
     if (nextMode !== "expressions") gaze.reset();
+    visualButton.hidden = nextMode === "vrm";
     viewMode = nextMode === "expressions" || nextMode === "vrm" ? nextMode : "rig";
     document.getElementById("sdOpen").hidden = viewMode !== "rig";
     document.getElementById("skInspect").hidden = viewMode !== "rig";
