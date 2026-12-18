@@ -25,6 +25,12 @@ for (const [side, label] of Object.entries({front: "正面", back: "背面", lef
 }
 const targets = inputs => Object.keys(inputs).map(t => names[t] || t).join("、");
 
+export function syncApprovalButton(tab) {
+  // The read-only rework viewer replaces the toolbar before selecting a tab.
+  const button = ui("Open");
+  if (button) button.hidden = !Object.hasOwn(stages, tab);
+}
+
 export function setupApprovals(getProject) {
   const dialog = document.getElementById("approvalDialog");
   let session, plan, active, rows, sequence = 0;
