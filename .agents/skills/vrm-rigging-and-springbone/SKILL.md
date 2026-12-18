@@ -21,7 +21,7 @@ Reuse matching FBX and alignment metadata. For missing inputs or job recovery se
 
 Use only bone positions from the external rig. Preserve local geometry, UVs, materials and groups. Run [skeleton checks](references/skeleton-checks.md) against the body and both hands **before** transfer. Resolve missing or ambiguous matches and investigate mesh issues. For a build, correct verified alignment problems on copies, recheck and proceed to transfer. Use the CC0 donor and standard VRM humanoid mapping.
 
-Check [weight and pose evidence](references/deformation.md) for zero unweighted or fallback vertices, dominant weights on all ten fingertip bones and sleeve isolation. Check [SpringBone and attachment evidence](references/springs-and-attachments.md) for actual collider links, chain centers and intended motion.
+Check [weight and pose evidence](references/deformation.md) for zero unweighted or fallback vertices, dominant weights on all ten fingertip bones and sleeve isolation. For pulling or gaps, inspect [hand strain and seams](../../../docs/deformation.md) during motion. Check [SpringBone and attachment evidence](references/springs-and-attachments.md) for actual collider links, chain centers and intended motion.
 
 ## Verify the exported result
 

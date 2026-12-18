@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { createAttachmentPanel } from "./attachment_panel.js";
 import { loadSimulation } from "./skirt_simulation.js";
-import { FPS, scenarios, sheetFrames } from "./skirt_motion.js";
+import { FPS, scenarios, sheetFrames, deformationActions } from "./skirt_motion.js";
 
 const el = id => document.getElementById("sd" + id);
 const selected = select => select.selectedOptions[0].text;
@@ -21,6 +21,7 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
   const chain = el("Chain"), overlay = el("Overlay"), slider = el("Range"), play = el("Play");
   const sheet = el("Sheet"), bundle = el("Bundle"), result = el("Result");
   let url, session, sim, take, raf, generation = 0, following = false;
+  let heat = false, local = null;
   const panel = createAttachmentPanel({
     canvas: el("Canvas"), seek,
     refresh() { stop(); invalidate(); render(); },
@@ -29,32 +30,75 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
       return sim.pick(take, Number(slider.value), physics, renderView(), pointer);
     },
   });
-  function showPanel(active) {
+  function showPanel(active, strain = false) {
+    heat = strain;
+    el("Strain").setAttribute("aria-pressed", heat);
+    el("StrainGuide").hidden = el("StrainPanel").hidden = !heat;
+    el("Pitch").hidden = !heat && !active;
+    overlay.parentElement.hidden = heat;
+    el("Canvas").setAttribute("aria-label", heat ? "同帧对照，左侧正常材质，右侧拉伸热力图" : "同帧对照，左侧物理关，右侧物理开");
+    for (const opt of action.options) {
+      opt.hidden = !active && Object.hasOwn(deformationActions, opt.value) !== heat;
+    }
     stop();
     following = active;
-    el("Contacts").setAttribute("aria-pressed", !active);
+    el("Contacts").setAttribute("aria-pressed", !active && !heat);
     el("Follow").setAttribute("aria-pressed", active);
-    el("Guide").hidden = el("ContactPanel").hidden = active;
+    el("Guide").hidden = el("ContactPanel").hidden = active || heat;
     el("FollowGuide").hidden = el("Attachment").hidden = !active;
   }
-  function setMode(active) {
-    showPanel(active);
+  function setMode(active, strain = false, seam = false) {
+    if (following === active && heat === strain) return;
+    const wasHeat = heat;
+    showPanel(active, strain);
+    if (!seam) {
+      if (wasHeat !== heat) angle.value = heat ? "0" : "135";
+      if (!active || wasHeat) el("Tilt").value = "0";
+      local?.dispose();
+      local = null;
+    }
+    panel.local(seam);
+    if (action.selectedOptions[0].hidden) {
+      action.value = heat ? "grasp" : "walk";
+      if (heat) focusForAction();
+      run();
+      return;
+    }
+    if (heat) {
+      focusForAction();
+      analyze();
+    }
     panel.activate(active ? take : null);
     invalidate();
     render();
   }
   el("Contacts").onclick = () => setMode(false);
   el("Follow").onclick = () => setMode(true);
+  el("Strain").onclick = () => setMode(false, true);
+  el("Seam").onclick = () => {
+    panel.seam();
+    setMode(true, false, true);
+  };
+
+  el("Gap").onclick = () => {
+    const pair = local.report.seam.peak;
+    panel.seam(pair);
+    setMode(true, false, true);
+    seek(pair.frame);
+  };
 
   for (const [id, [label]] of Object.entries(scenarios)) action.add(new Option(label, id));
 
   function view() {
     return { angle: Number(angle.value), chain: chain.value ? Number(chain.value) : null,
-      overlay: overlay.checked, frames: sheetFrames(action.value, Number(slider.value), sheet.selectedIndex) };
+      tilt: heat || following ? Number(el("Tilt").value) : 0,
+      overlay: !heat && overlay.checked, frames: sheetFrames(action.value, Number(slider.value), sheet.selectedIndex) };
   }
 
   function renderView() {
-    return { ...view(), tracking: following ? panel.setup() : null };
+    const tracking = following ? panel.setup() : null;
+    return { ...view(), local: heat || tracking?.zoom === 0 ? local : null,
+      zoom: Number(el("Zoom").value), marker: heat && local && el("Marker").checked, tracking };
   }
 
   // The live preview yields its renderer only while this dialog is open.
@@ -75,15 +119,18 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
         for (const [index, frame] of frames.entries()) {
           const x = size * (exportSheet ? index : physics);
           const y = exportSheet ? physics * (size + header) : 0;
-          sim.draw(ctx, take, frame, physics, x, y + header, size, config, renderer);
+          config.heat = heat && !!physics && !!local;
+          sim.draw(ctx, take, frame, heat ? 0 : physics, x, y + header, size, config, renderer);
           ctx.font = "600 21px system-ui";
           ctx.fillStyle = physics ? "#087765" : "#505675";
-          ctx.fillText(physics ? "物理开" : "物理关", x + 16, y + 38);
+          const caption = heat ? (physics ? (local ? "伸长率" : "无数据") : "原材质") : physics ? "物理开" : "物理关";
+          ctx.fillText(caption, x + 16, y + 38);
           ctx.fillStyle = "#303856";
           ctx.font = "19px system-ui";
           const title = exportSheet ? selected(action) + " · " + selected(angle) : selected(angle);
           const label = scenarios[action.value][2][frame] || "";
-          const metric = following ? panel.value(physics, frame) : "";
+          const metric = following ? panel.value(physics, frame) : heat && local ?
+            selected(el("Side")) + " >50% · " + local.report.frames[frame].above + " 边" : "";
           ctx.fillText(title + "   F" + frame + " " + label, x + 105, y + 38, metric ? 220 : size - 117);
           if (metric) {
             ctx.fillStyle = "#565e75";
@@ -103,6 +150,7 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
     const f = Number(slider.value);
     draw(el("Canvas"), false);
     if (following) panel.update(f);
+    if (heat && local) showStrain(f);
     el("Time").textContent = "F" + f + " / " + slider.max + " · " + (f / FPS).toFixed(2) + " s";
     const hits = [];
     take.report.chains.forEach((c, i) => {
@@ -117,7 +165,7 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
   function invalidate() {
     generation++;
     result.hidden = true;
-    bundle.disabled = el("Png").disabled = following && !panel.valid();
+    bundle.disabled = el("Png").disabled = following && !panel.valid() || heat && !local;
     status.textContent = "";
   }
 
@@ -157,11 +205,66 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
     render();
   }
 
+  function analyze() {
+    local?.dispose();
+    local = null;
+    el("Numbers").hidden = true;
+    try {
+      local = sim.strain(take, { side: el("Side").value, focus: el("Focus").value, minMm: Number(el("Min").value) });
+    } catch (err) {
+      el("Issue").textContent = err.message;
+      return;
+    }
+    const { radiusMm, parts, frames, missing, seam } = local.report;
+    el("PairCount").textContent = seam.count === null ? "同位点过多，请手工测量接缝。" :
+      seam.count ? "跨图元同位点 " + seam.count + " 对" : "采样区内没有跨图元同位点。";
+    el("Gap").hidden = !seam.peak;
+    if (seam.peak) el("Gap").textContent = "最大间距 " + mm(seam.peak.gapMm) + " · F" + seam.peak.frame + " ↗";
+    el("Issue").textContent = missing.length ? "缺少指骨，部分动作可能不完整 · " + missing.join("、") : "";
+    el("Scope").textContent = "物理关 F0 选区半径 " + radiusMm.toFixed(1) + " mm · " + parts.length +
+      " 个图元。曲线为伸长超过 50% 的边数，点击跳帧。读数用于定位，需目视判断。";
+    const peak = value => frames.reduce((best, f, i) => value(f) > value(frames[best]) ? i : best, 0);
+    const many = peak(f => f.above), high = peak(f => f.worst?.ratio ?? 0);
+    el("Peaks").replaceChildren(
+      button("边数峰值 " + frames[many].above + " · F" + many, () => seek(many)),
+      button("最大伸长 · F" + high, () => seek(high)));
+    el("Numbers").hidden = false;
+  }
+
+  function showStrain(f) {
+    const { frames, parts } = local.report;
+    const { count, above, worst } = frames[f];
+    el("Count").textContent = above + " / " + count + " 边";
+    el("Max").textContent = worst ? (Math.max(0, worst.ratio-1)*100).toFixed(1) + "%" : "—";
+    el("Worst").textContent = worst ? parts.find(p => p.id === worst.id).name + " · " + worst.id +
+      " · 顶点 " + worst.a + " ↔ " + worst.b + " · " + worst.restMm.toFixed(2) + " → " + mm(worst.currentMm) : "无有效边";
+    const plot = el("Plot"), ctx = plot.getContext("2d"), w = plot.width, h = plot.height;
+    const max = Math.max(1, ...frames.map(row => row.above));
+    ctx.fillStyle = "#f5f6fb";
+    ctx.fillRect(0, 0, w, h);
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "#6a58d9";
+    ctx.beginPath();
+    frames.forEach((row, i) => ctx.lineTo(i*w/(frames.length-1), h-6-(h-12)*row.above/max));
+    ctx.stroke();
+    ctx.fillStyle = "#292957";
+    ctx.fillRect(f*w/(frames.length-1)-2, 0, 4, h);
+  }
+  el("Plot").onclick = e => seek(Math.round(e.offsetX / el("Plot").clientWidth * take.report.end));
+  for (const id of ["Side", "Focus", "Min"]) el(id).onchange = () => {
+    stop(); analyze(); invalidate(); render();
+  };
+  for (const id of ["Zoom", "Tilt", "Marker"]) el(id).onchange = () => {
+    stop(); invalidate(); render();
+  };
+
   function run() {
     stop();
     invalidate();
     const [, end, keys] = scenarios[action.value];
     take = sim.simulate(action.value);
+    if (heat) analyze();
+    else if (!following) { local?.dispose(); local = null; }
     panel.activate(following ? take : null);
     slider.max = end;
     slider.value = Object.keys(keys)[1];
@@ -197,7 +300,10 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
   function close() {
     session?.abort.abort();
     stop();
-    following = false;
+    following = heat = false;
+    local?.dispose();
+    local = null;
+    panel.local(false);
     panel.load(null);
     el("Modes").hidden = true;
     sim?.dispose();
@@ -219,15 +325,21 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
       panel.load(sim.tracker);
       el("Source").textContent += " · SHA-256 " + sim.sha256.slice(0, 12);
       chain.value = "";
-      run();
+      if (Object.hasOwn(deformationActions, action.value)) action.value = "walk";
+      el("Tilt").value = "0";
       showPanel(false);
+      run();
       el("Body").hidden = el("Modes").hidden = false;
     } catch (err) {
       if (active === session) status.textContent = err.message;
     }
   };
   dialog.onclose = () => { if (!dialog.open) close(); };
+  function focusForAction() {
+    el("Focus").value = action.value === "raise" ? "shoulder" : action.value === "wrist" ? "wrist" : "palm";
+  }
   action.onchange = () => {
+    if (heat) focusForAction();
     try { run(); }
     catch (err) { el("Modes").hidden = el("Body").hidden = true; status.textContent = err.message; }
   };
@@ -262,7 +374,7 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
   }
   el("Png").onclick = () => {
     const link = document.createElement("a");
-    link.download = session.id + (following ? "-attachment-" : "-") + action.value + "-" + angle.value + ".png";
+    link.download = session.id + (following ? "-attachment-" : heat ? "-strain-" : "-") + action.value + "-" + angle.value + ".png";
     link.href = snapshot();
     link.click();
   };
@@ -275,7 +387,9 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
       const response = await fetch(base + "/rig/skirt-dynamics", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ expected_revision: session.revision, report: { ...take.report, view: view(),
-          attachment: following ? panel.report() : undefined },
+          strain: heat ? { ...local.report, zoom: Number(el("Zoom").value), marker: el("Marker").checked } : undefined,
+          attachment: following ? { ...panel.report(), local: local && { side: local.report.side,
+            focus: local.report.focus, zoom: Number(el("Zoom").value) } } : undefined },
           png: snapshot() }),
       });
       const out = await response.json();
@@ -284,7 +398,7 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
       const path = location.origin + base + "/files/" + out.directory;
       el("Text").value = out.agent_instruction + "\n本机对照图 " + path + "/frames.png\n本机报告 " + path + "/report.json";
       result.hidden = false;
-      status.textContent = "已保存对照图和接触报告。";
+      status.textContent = "已保存对照图和检查报告。";
     } catch (err) {
       if (captured === generation) status.textContent = err.message;
     } finally {

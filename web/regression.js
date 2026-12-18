@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as THREE from "three";
 import { loadSimulation } from "./skirt_simulation.js";
-import { scenarios, pairedChains } from "./skirt_motion.js";
+import { dynamicsActions as scenarios, pairedChains } from "./skirt_motion.js";
 
 const ui = suffix => document.getElementById("rg" + suffix);
 const stills = {

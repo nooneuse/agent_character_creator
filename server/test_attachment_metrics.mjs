@@ -28,6 +28,8 @@ test("sliding at constant separation changes the relative vector", () => {
   const result = measureTrack([rest, slipped, rest], rest.offset);
   near(result.frames[0].gapMm, result.frames[1].gapMm);
   near(result.peakMm, Math.sqrt(18));
+  near(result.maxGapMm, 3);
+  assert.equal(result.gapFrame, 0);
   assert.equal(result.peakFrame, 1);
 });
 

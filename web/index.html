@@ -1115,10 +1115,11 @@
 
   <dialog id="sdDialog" aria-labelledby="sdTitle">
     <div class="sk-row">
-      <strong id="sdTitle">裙摆动态验收</strong><span id="sdSource"></span>
+      <strong id="sdTitle">动态验收</strong><span id="sdSource"></span>
       <div id="sdModes" hidden role="group" aria-label="动态验收视图">
         <button class="ghost-btn small-btn" id="sdContacts" aria-pressed="true">裙链接触</button>
-        <button class="ghost-btn small-btn" id="sdFollow" aria-pressed="false">饰品跟随</button>
+        <button class="ghost-btn small-btn" id="sdFollow" aria-pressed="false">跟随与接缝</button>
+        <button class="ghost-btn small-btn" id="sdStrain" aria-pressed="false">手部与肩部</button>
       </div>
       <form method="dialog"><button class="ghost-btn small-btn">关闭</button></form>
     </div>
@@ -1130,7 +1131,9 @@
           <option value="135">左后方</option><option value="-135">右后方</option>
           <option value="90">左侧</option><option value="-90">右侧</option>
           <option value="180">背面</option><option value="0">正面</option>
+          <option value="45">左前方</option><option value="-45">右前方</option>
         </select></label>
+        <label id="sdPitch" hidden>仰俯 <select id="sdTilt"><option value="0">平视</option><option value="35">俯视</option><option value="85">近顶视</option><option value="-35">仰视</option><option value="-85">近底视</option></select></label>
         <label><input type="checkbox" id="sdOverlay"> 叠加检测点与碰撞体</label>
         <select id="sdSheet" aria-label="导出范围"><option>动作关键帧</option><option>当前附近连续 4 帧</option></select>
         <button class="ghost-btn small-btn" id="sdPng">导出对照图</button>
@@ -1149,25 +1152,55 @@
           <input type="range" id="sdRange" min="0" step="1" aria-label="回放帧号">
           <div id="sdKeys" class="sk-row"></div>
           <p id="sdGuide">固定 60 帧/秒 · 镜头跟随横移 · 对照全部 SpringBone 开关。先看裙片与腿的相对运动，再叠加检测点复查。</p>
-          <p id="sdFollowGuide" hidden>实心点 A 为饰品，圆环 B 为参考。标记可透视遮挡。局部视图跟随 B，放大后可切换机位核对挂点。</p>
+          <p id="sdFollowGuide" hidden>A 为根部或接缝一侧，B 为参考面，C 可选末端。标记可透视遮挡。局部放大后镜头跟随 B。</p>
+          <p id="sdStrainGuide" hidden>同帧对照 · 物理关闭。以蒙皮前边长为基准，圆圈标记本帧伸长比例最大的边，可透视遮挡。换机位复核手型与袖口。</p>
           <div id="sdResult" hidden>
             <textarea id="sdText" readonly rows="4" aria-label="Agent 任务包"></textarea>
             <button id="sdCopy" class="secondary-btn small-btn">复制任务包</button>
           </div>
         </section>
         <section>
+          <div id="sdStrainPanel" hidden>
+            <div class="sk-row">
+              <strong>拉伸热力图</strong>
+              <select id="sdSide" aria-label="角色侧"><option value="left">左侧</option><option value="right">右侧</option></select>
+              <select id="sdFocus" aria-label="检查部位"><option value="palm">手掌与手指</option><option value="wrist">手腕与袖口</option><option value="shoulder">肩口</option></select>
+            </div>
+            <div id="sdScale"></div>
+            <div class="sd-ticks"><span>≤ 原长</span><span>+10%</span><span>+25%</span><span>+50%</span><span>≥ +100%</span></div>
+            <p>顶点按相邻测量边的最大伸长着色。灰色区域未采样。</p>
+            <div class="sk-row">
+              <label>忽略短边 <select id="sdMin"><option value="0">仅零长</option><option value="0.5">≤ 0.5 mm</option><option value="1.2" selected>≤ 1.2 mm</option><option value="2">≤ 2 mm</option></select></label>
+              <label>镜头 <select id="sdZoom"><option value=".7">0.7×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>
+            </div>
+            <div id="sdNumbers" hidden>
+              <div class="sd-values">
+                <div>伸长超过 50%<strong id="sdCount"></strong></div>
+                <div>最大伸长<strong id="sdMax"></strong></div>
+              </div>
+              <canvas id="sdPlot" width="800" height="140" aria-label="伸长超过 50% 的边数，点击定位"></canvas>
+              <div class="sk-row" id="sdPeaks"></div>
+              <p id="sdWorst"></p>
+              <div class="sk-row"><label><input type="checkbox" id="sdMarker" checked> 标出最大伸长</label>
+                <button class="secondary-btn small-btn" id="sdSeam">测量接缝间距</button></div>
+              <div id="sdPairs"><span id="sdPairCount"></span> <button id="sdGap" class="ghost-btn small-btn"></button></div>
+              <p id="sdScope"></p>
+            </div>
+            <p id="sdIssue" role="status"></p>
+          </div>
           <div id="sdAttachment" hidden>
             <div class="sk-row">
               <label>预期 <select id="atIntent">
                 <option value="unspecified">待判断</option><option value="fixed">贴合</option>
-                <option value="swing">挂点固定 · 独立悬摆</option><option value="leg">跟腿</option>
+                <option value="seam">接缝两侧</option><option value="swing">挂点固定 · 独立悬摆</option><option value="leg">跟腿</option>
               </select></label>
+              <label><input type="checkbox" id="atTip"> 加测末端</label>
               <button id="atReset" class="ghost-btn small-btn">清空</button>
             </div>
-            <p>依次点选两侧任一画面，或按节点、图元和顶点编号指定。悬摆件请选挂点，跟腿件请选腿面作参考。</p>
+            <p>点击画面或输入顶点编号。A、C 相对同一参考面 B 测量。</p>
             <div class="at-point">
               <div class="sk-row">
-                <button id="atPickA" class="ghost-btn small-btn" aria-pressed="false">点选 A · 饰品</button>
+                <button id="atPickA" class="ghost-btn small-btn" aria-pressed="false">点选 A · 根部</button>
                 <label>顶点 <input id="atVertexA" type="number" min="0" step="1" disabled></label>
               </div>
               <select id="atPartA" aria-label="A 饰品分件"></select>
@@ -1181,18 +1214,29 @@
               <select id="atPartB" aria-label="B 参考分件"></select>
               <div class="at-weight" id="atWeightB"></div>
             </div>
+            <div class="at-point" id="atTipCard" hidden>
+              <div class="sk-row">
+                <button id="atPickC" class="ghost-btn small-btn" aria-pressed="false">点选 C · 末端</button>
+                <label>顶点 <input id="atVertexC" type="number" min="0" step="1" disabled></label>
+              </div>
+              <select id="atPartC" aria-label="C 末端分件"></select>
+              <div class="at-weight" id="atWeightC"></div>
+            </div>
             <div class="sk-row">
               <button id="atNearest" class="secondary-btn small-btn" disabled>在 B 表面找最近点</button>
               <label><input id="atOnly" type="checkbox"> 只看所选</label>
               <select id="atZoom" aria-label="局部放大">
-                <option value="1">全身</option><option value="4">局部 4×</option>
+                <option value="1">全身</option><option value="0" hidden>部位跟随</option><option value="4">局部 4×</option>
                 <option value="10">局部 10×</option><option value="24">局部 24×</option>
               </select>
             </div>
             <p id="atHint" role="status"></p>
             <div id="atStats" hidden>
-              <table><thead><tr><th>物理</th><th>间距</th><th>相对位移</th><th>峰值定位</th></tr></thead>
+              <table><thead><tr><th>物理</th><th>间距</th><th>相对位移</th><th>位移峰值</th></tr></thead>
                 <tbody id="atRows"></tbody></table>
+              <div class="sk-row" id="atMetricRow"><label>曲线与峰值 <select id="atMetric">
+                <option value="driftMm">相对位移</option><option value="gapMm">间距</option>
+              </select></label><span id="atLegend"></span></div>
               <canvas id="atPlot" width="800" height="112" aria-label="相对位移曲线，点击跳转到对应帧"></canvas>
               <p id="atNote"></p>
             </div>
@@ -1282,7 +1326,7 @@
           <button class="vrm-cam-btn" data-focus="right_hand">右手特写</button>
         </div>
         <button id="skInspect" class="secondary-btn small-btn" disabled>裙摆权重检查</button>
-        <button id="sdOpen" class="secondary-btn small-btn" disabled>裙摆动态验收</button>
+        <button id="sdOpen" class="secondary-btn small-btn" disabled>动态验收 · 手部 / 裙摆 / 跟随</button>
         <button id="vrmVisual" class="secondary-btn small-btn" disabled>同帧诊断</button>
         <div id="vrmFaceCamGroup" class="btn-group hidden" role="group" aria-label="面部检视相机">
           <button class="vrm-cam-btn active" data-focus="head">正面特写</button>

@@ -104,3 +104,22 @@ test("hand comparison uses the live preview endpoints for both hands", () => {
   assert.ok(pose.leftLittleDistal.every(angle => angle === 0));
   assert.ok(pose.rightThumbProximal.every(angle => angle === 0));
 });
+
+test("hand inspection preserves the live pose and isolates each digit", () => {
+  for (const [frame, fist] of [[30,0], [65,1]]) {
+    const bones = {};
+    handPose((name, ...angles) => { bones[name] = angles; }, fist);
+    assert.deepEqual(pose("grasp", frame).bones, bones);
+  }
+  const digits = ["Thumb", "Index", "Middle", "Ring", "Little"];
+  for (const digit of digits) {
+    const { bones } = pose(digit, 65);
+    for (const side of ["left", "right"]) for (const name of digits) {
+      assert.equal(bones[side+name+"Distal"].some(v => v !== 0), digit === name);
+    }
+  }
+  assert.ok(pose("wrist", 60).bones.leftHand[1] * pose("wrist", 90).bones.leftHand[1] < 0);
+  assert.ok(pose("wrist", 120).bones.leftHand[0] < 0);
+  const arm = f => pose("raise", f).bones.leftUpperArm[2];
+  assert.ok(arm(48) < 0 && arm(96) > 0 && Math.abs(arm(144)) < 1e-9);
+});
