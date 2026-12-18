@@ -211,7 +211,16 @@ def build_stage4_textures_payload(
     assets: Dict[str, Any],
     groups: Dict[str, Any],
 ) -> Dict[str, Any]:
-    group_rows, textured_count, latest_texture_mtime = inspect_texture_groups(pdir, assets, groups)
+    from server.services import InvalidInput
+    try:
+        group_rows, textured_count, latest_texture_mtime = inspect_texture_groups(pdir, assets, groups)
+    except InvalidInput as exc:
+        # A damaged manifest must not prevent opening the project to restore a milestone.
+        group_rows = {"texturePlan": dict(group="texturePlan", problem=str(exc),
+                      group_glb=dict(path=None, exists=False), uv_glb=dict(path=None, exists=False),
+                      texture_glb=dict(path=None, exists=False), guide_front=None, guide_back=None,
+                      ref_front_path=None, ref_back_path=None)}
+        textured_count, latest_texture_mtime = 0, 0
     file_url = f"/api/projects/{project_id}/files/"
     for row in group_rows.values():
         for key in ("group_glb", "uv_glb", "texture_glb"):
@@ -254,6 +263,10 @@ def build_stage4_textures_payload(
         )
     )
 
+    plan = pdir / "textures/texturePlan.json"
+    if plan.is_file() and "texturePlan" in assets and preview_exists:
+        preview_stale |= plan.stat().st_mtime > preview_mtime
+    preview_stale |= any(row.get("problem") for row in group_rows.values())
     return {
         "groups": group_rows,
         "classified_blend_exists": (pdir / "work" / "parts_classified.blend").is_file(),

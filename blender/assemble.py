@@ -121,6 +121,13 @@ def _fit_objects_bbox(
         obj.data.update()
 
 
+def _place_batch(objects, parts, src_min, src_max):
+    # Keep already separated meshes (including split UV seam vertices). A
+    # normalized return covers the selected pieces, never the full parent.
+    vertices = np.concatenate([p["geometry"][0] for p in parts])
+    _fit_objects_bbox(objects, src_min, src_max, Vector(vertices.min(axis=0)), Vector(vertices.max(axis=0)))
+
+
 def _assign_physics_metadata(
     objs: List[bpy.types.Object],
     grp: str,
@@ -438,6 +445,7 @@ def main() -> None:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]
     parser = argparse.ArgumentParser(description="Assemble textured group GLBs into MToon character.blend")
     parser.add_argument("--classified-blend", required=True)
+    parser.add_argument("--batches", default="{}", help="Independent texture tasks mapped to classified parts")
     parser.add_argument("--group-glb", action="append", required=True, help="GROUP=PATH pairs")
     parser.add_argument("--exclude-submeshes", default="", help="Comma-separated sub-mesh names to drop")
     parser.add_argument("--head-scale", type=float, default=0.70)
@@ -480,7 +488,18 @@ def main() -> None:
     warnings = []
     all_meshes: List[bpy.types.Object] = []
 
-    for grp, path in group_paths.items():
+    batches = json.loads(args.batches)
+    for parent in {batch["parent"] for batch in batches.values()}:
+        assigned = [name for batch in batches.values() if batch["parent"] == parent for name in batch["parts"]]
+        expected = [p["name"] for p in ref_meta[parent]["parts"]]
+        if parent in group_paths or sorted(assigned) != sorted(expected) or not batches.keys() <= group_paths.keys():
+            raise ValueError(f"{parent} 的分图输入重复或不完整，请核对第 4 页方案。")
+
+    collections = {}
+    task_objects = {}
+    for task, path in group_paths.items():
+        batch = batches.get(task)
+        grp = batch["parent"] if batch else task
         if grp not in ref_meta:
             raise KeyError(f"Group {grp!r} not found in classified blend ({sorted(ref_meta.keys())})")
         imported = _import_glb_baked(path)
@@ -501,9 +520,16 @@ def main() -> None:
         parts = ref["parts"]
         if not kept:
             raise ValueError(f"{grp} 没有可用于组装的网格，请检查返回件与排除列表。")
-        report = recovery[grp] = {}
-        pieces = texture_parts.recover(kept, grp, parts, report)
-        if pieces is None or report["status"] == "retained":
+        report = recovery[task] = {}
+        if batch:
+            parts = [p for p in parts if p["name"] in batch["parts"]]
+            report.update(parent=grp, name=batch.get("name", task))
+        pieces = texture_parts.recover(kept, grp, parts, report, batch=bool(batch))
+        if batch and pieces is None:
+            raise ValueError(f"{grp} / {task} 分图归属不确定，停止组装。{report.get('reason', '')}")
+        if batch and report["status"] == "retained":
+            _place_batch(kept, parts, t_min, t_max)
+        elif pieces is None or report["status"] == "retained":
             _fit_objects_bbox(kept, t_min, t_max, ref["bbox_min"], ref["bbox_max"])
         if (pieces is None and grp == "upper_body" and len(kept) == 1 and not kept[0].data.shape_keys
                 and len(kept) == len(imported) and report.get("topology_changed")):
@@ -538,14 +564,19 @@ def main() -> None:
                         bsdf.inputs["Base Color"].default_value = (0.76, 0.78, 0.84, 1.0)
                 o.data.materials.append(fallback_mat)
 
-        col = bpy.data.collections.new(f"Tex_{grp}")
-        bpy.context.scene.collection.children.link(col)
+        if grp not in collections:
+            collections[grp] = bpy.data.collections.new(f"Tex_{grp}")
+            bpy.context.scene.collection.children.link(collections[grp])
+        col = collections[grp]
         for o in kept:
+            if batch:
+                o["acc_texture_batch"] = task
             for c in list(o.users_collection):
                 c.objects.unlink(o)
             col.objects.link(o)
 
-        group_objs[grp] = kept
+        group_objs.setdefault(grp, []).extend(kept)
+        task_objects[task] = kept
         all_meshes.extend(kept)
 
     # Seat head + hair rigidly onto body neck (still in Tripo +X-facing coordinates)
@@ -677,7 +708,7 @@ def main() -> None:
                     else:
                         mtoon_fallback_used += 1
 
-    for grp, objs in group_objs.items():
+    for grp, objs in task_objects.items():
         # Check the slots actually used by polygons, after per-part material overrides.
         materials = set()
         missing = 0

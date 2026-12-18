@@ -50,6 +50,8 @@ def _graph(root, project):
     assets = project["assets"]
     rows, _, _ = materials_and_assembly.inspect_texture_groups(root, assets, project.get("groups"))
     selected = [r["texture_glb"]["path"] or r["group_glb"]["path"] for r in rows.values()]
+    if "texturePlan" in assets:
+        selected.append("textures/texturePlan.json")
     fbx = rigging.resolve_rig_fbx_path(root, assets) or root / "work/rig_tripo_vrm.fbx"
     groups = [p.relative_to(root).as_posix() for p in (root / "parts").glob("group_*.glb")]
     # Each pair contains watched input and result paths. Shared preview files

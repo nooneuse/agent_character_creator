@@ -50,6 +50,8 @@ def geometry(inputs):
     if not col:
         return fallback
     objects = sorted((o for o in col.objects if o.type == "MESH"), key=lambda o: o.name)
+    if inputs.get("subset"):
+        objects = [o for o in objects if o.name in inputs["parts"]]
     keys = [o.name for o in objects]
     if not keys or sorted(inputs["parts"]) != keys:
         return fallback

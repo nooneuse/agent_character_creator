@@ -275,18 +275,30 @@ export function setupRework(getProject) {
   }
 
   for (const [stage, title] of Object.entries(stages)) ui("Stage").add(new Option(title, stage));
-  ui("Open").onclick = () => {
+  ui("Open").onclick = () => openForm();
+  document.addEventListener("texture-polish", event => openForm(event.detail));
+  async function openForm(hint) {
     session = getProject();
     if (!session.id) return;
     ui("Project").textContent = session.id + " · rev " + session.revision;
-    ui("Stage").value = stages[session.tab] ? session.tab : "rig";
+    ui("Stage").value = hint ? "proportion" : stages[session.tab] ? session.tab : "rig";
     ui("Goal").value = ui("Preserve").value = ui("Feedback").value = "";
     ui("Form").hidden = ui("Review").hidden = true;
     ui("Tasks").replaceChildren();
     current = null;
     dialog.showModal();
-    run("list", { stage: ui("Stage").value }, true);
-  };
+    await run("list", { stage: ui("Stage").value }, !hint);
+    if (!hint || ui("Form").hidden) return;
+    const boxes = [...ui("Files").querySelectorAll("input[type=checkbox]")];
+    for (const box of boxes) box.checked = box.value === hint.path;
+    if (session.revision !== hint.revision || !boxes.some(box => box.checked)) {
+      message("贴图已更新或不在可返工范围，请重新检查。", true);
+      return;
+    }
+    ui("Goal").value = "精修 " + hint.group + " 中 " + hint.part + " 的底色细节，复查接缝、背面和邻件色差。";
+    ui("Preserve").value = "保留其他零件、非目标像素、几何、UV 与其他材质通道。";
+    message("只接回选中的贴图。已组装角色需另行同步，请先保护手调成果。");
+  }
   dialog.oncancel = event => { if (ui("Controls").disabled) event.preventDefault(); };
   ui("Close").onclick = () => dialog.close();
   ui("New").onclick = () => {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { openBatches, taskLabel } from "./texture_batches.js";
 import { createTextureCheck } from "./texture_check.js";
 import { guardedFetch } from "./impact.js";
 
@@ -95,7 +96,8 @@ export function renderPartRecovery(params) {
   const body = table.createTBody();
   let total = 0, attention = 0;
   for (const [group, r] of groups) {
-    const label = RECOVERY_LABELS[group] || group;
+    const label = r.parent ? (RECOVERY_LABELS[r.parent] || r.parent) + " / " + r.name
+      : RECOVERY_LABELS[group] || group;
     const clay = params.clay_fallback_groups?.includes(group);
     const issues = [];
     if (r.reason) {
@@ -111,7 +113,7 @@ export function renderPartRecovery(params) {
     const coverage = r.topology_changed ? "面数变化" : matched
       ? r.matched_triangles.toLocaleString() : r.matched_triangles + "/" + r.source_triangles;
     const result = review ? "复核" : r.status === "restored" ? "已恢复" : "已保留";
-    append(row, "th", label);
+    append(row, "th", label).title = group;
     append(row, "td", r.input_meshes + " → " + r.output_parts);
     append(row, "td", coverage);
     append(row, "td", result, review ? "pr-review" : "pr-ok");
@@ -150,6 +152,18 @@ export function createMaterialsController({
   const check = createTextureCheck(getRevision);
   const checkBtn = document.getElementById("matCheckRefsBtn");
   checkBtn.addEventListener("click", () => check.open(projectId, stage4Textures.groups, groupSelect.value));
+  document.getElementById("matBatchesBtn").onclick = () => {
+    if (!projectId || !projectData?.groups?.texture_groups) return;
+    openBatches(projectId, getRevision(), projectData.groups, stage4Textures.groups, groupSelect.value, (data, next) => {
+      stage4Textures = data.stage4_textures;
+      onMutated(data.revision, false);
+      syncGroupSelectOptions();
+      groupSelect.value = uploadGroupSelect.value = next;
+      renderGroupMatrix();
+      if (agentOutput) agentOutput.textContent = "";
+      texStatus.textContent = "分图方案已更新。请按当前任务准备引导图、参考图和贴图。";
+    });
+  };
   const texDetails = document.getElementById("matTexDetails");
   const texSummaryPill = document.getElementById("matTexSummaryPill");
   const genGuidesBtn = document.getElementById("matGenGuidesBtn");
@@ -252,7 +266,7 @@ export function createMaterialsController({
       keys.forEach((k) => {
         const opt = document.createElement("option");
         opt.value = k;
-        opt.textContent = GROUP_LABELS[k] || k;
+        opt.textContent = GROUP_LABELS[k] || taskLabel(stage4Textures.groups[k]);
         sel.appendChild(opt);
       });
       if (keys.includes(prev)) sel.value = prev;
@@ -276,6 +290,7 @@ export function createMaterialsController({
     if (
       collapseCompleted && texDetails
       && stage4Textures.character_blend_exists
+      && !rows.some(r => r.problem)
       && !stage4Textures.preview_stale
       && texturedCount >= exportedCount
       && exportedCount > 0
@@ -289,7 +304,9 @@ export function createMaterialsController({
       row.className = `mat-matrix-row${r.group === activeGroup ? " active" : ""}`;
       const left = document.createElement("div");
       left.style.fontWeight = "600";
-      left.textContent = r.group;
+      left.textContent = r.problem || taskLabel(r);
+      left.title = r.group;
+      left.style.overflowWrap = "anywhere";
       const pills = document.createElement("div");
       pills.className = "mat-pills";
       const pillHtml = [
@@ -885,10 +902,11 @@ export function createMaterialsController({
 
   return {
     inspectUV(group, name) {
-      const row = stage4Textures.groups[group];
+      const row = Object.values(stage4Textures.groups).find(r => r.parent === group && r.parts?.includes(name))
+        || stage4Textures.groups[group];
       if (!row?.group_glb?.exists) return false;
       const source = row.texture_glb?.exists ? "texture" : row.uv_glb?.exists ? "uv" : "model";
-      return () => check.open(projectId, stage4Textures.groups, group, source, name);
+      return () => check.open(projectId, stage4Textures.groups, row.group, source, name);
     },
     loadProjectData(data) {
       check.close();

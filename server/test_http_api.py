@@ -29,7 +29,7 @@ class TestRouteTable(unittest.TestCase):
             "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
             "candidates/inspect", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
             "parts/segment", "parts/upload", "parts/group-bundle", "parts/export-groups",
-            "textures/inspect", "textures/guides", "textures/agent-bundle", "textures/run-api", "textures/upload",
+            "textures/batches", "textures/inspect", "textures/guides", "textures/agent-bundle", "textures/run-api", "textures/upload",
             "material-styles", "materials/reapply", "assemble", "rig/export-input", "rig/agent-bundle",
             "rig/run-api", "rig/upload-fbx", "rig/inspect", "rig/skirt-weights", "rig/skirt-dynamics", "rig/build-vrm", "expressions/agent-bundle",
             "expressions/build", "provider", "jobs/submit", "jobs/sync",

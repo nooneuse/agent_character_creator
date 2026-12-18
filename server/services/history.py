@@ -68,6 +68,8 @@ def _belongs(scope, rel, registered=False):
         return name == "groups.json" or (name.startswith(("parts_", "group_", "part_group_")) and name.endswith(".glb"))
     if folder == "candidates":
         return name.startswith("candidate_") and name.lower().endswith((".glb", ".gltf", ".fbx", ".obj", ".png", ".jpg", ".jpeg", ".webp"))
+    if re.fullmatch(r"batch[0-9a-f]{20}\.glb", name):
+        return True
     return name.startswith(("uv_", "texture_")) and name.endswith((".glb", ".gltf"))
 
 

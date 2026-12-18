@@ -34,7 +34,7 @@ def _sources(root, project, group, uv_source):
         if root.resolve() not in path.parents:
             raise InvalidInput("检查文件必须位于当前项目内。")
         files[name] = dict(path=rel, sha256=_sha256_file(path), mtime_ns=str(path.stat().st_mtime_ns))
-    return files
+    return files, row.get("parent", group), row.get("parts")
 
 
 def inspect_texture(store, project_id, body, runner):
@@ -48,12 +48,12 @@ def inspect_texture(store, project_id, body, runner):
     uv_source = body.get("uv_source")
     if uv_source not in (None, "model", "uv", "texture"):
         raise InvalidInput("请选择分组模型、UV 或贴图结果。")
-    files = _sources(root, project, group, uv_source)
-    parts = ((project.get("groups") or {}).get("texture_groups", {}).get(group) or {}).get("parts", [])
+    files, parent, subset = _sources(root, project, group, uv_source)
+    parts = subset or ((project.get("groups") or {}).get("texture_groups", {}).get(group) or {}).get("parts", [])
     with tempfile.TemporaryDirectory() as folder:
         temp = Path(folder)
         inputs = {key: str(root / entry["path"]) for key, entry in files.items()}
-        inputs.update(group=group, parts=parts, uv_source=uv_source)
+        inputs.update(group=parent, parts=parts, subset=bool(subset), uv_source=uv_source)
         (temp / "input.json").write_text(json.dumps(inputs), encoding="utf-8")
         try:
             proc = runner.run(BLENDER_SCRIPTS / "texture_check.py", [folder], factory_startup=True, timeout=180)
@@ -64,7 +64,7 @@ def inspect_texture(store, project_id, body, runner):
                                    (proc.stdout + proc.stderr)[-1500:])
         report = json.loads((temp / "report.json").read_text(encoding="utf-8"))
         current = checked_project(store, project_id, body)
-        if files != _sources(root, current, group, uv_source):
+        if (files, parent, subset) != _sources(root, current, group, uv_source):
             raise InvalidInput("检查期间模型或图片已更新，请重新检查。")
         if report.get("uv", {}).get("atlas"):
             for key in ("atlas", "atlas-ids"):
@@ -83,11 +83,11 @@ def inspect_texture(store, project_id, body, runner):
         report["warnings"].append("缺少正面参考图，暂不能提交贴图。")
     else:
         views.append("front")
-        if group != "head":
+        if parent != "head":
             if "reference_back" in files:
                 views.append("back")
             else:
                 report["warnings"].append("未提供背面参考图，贴图只会使用正面。")
-    report.update(project_id=project_id, revision=project["revision"], group=group,
+    report.update(project_id=project_id, revision=project["revision"], group=group, parent=parent,
                   sources=files, texture_views=views)
     return report

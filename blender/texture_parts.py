@@ -181,7 +181,7 @@ def _transfer(objects, group, parts, chosen, order):
     return pieces
 
 
-def recover(objects, group, parts, report):
+def recover(objects, group, parts, report, *, batch=False):
     """Match before the assembly bbox fit, which can mask a change in proportions."""
     original = [p["geometry"] for p in parts]
     returned = [snapshot(o) for o in objects]
@@ -210,7 +210,13 @@ def recover(objects, group, parts, report):
         groups = np.split(owners, np.cumsum([len(f) for _, f in original])[:-1])
         if (len(objects) == len(parts) and len({g[0] for g in groups}) == len(parts)
                 and all(np.all(g == g[0]) for g in groups)):
+            if batch:
+                # Providers may return generic or swapped node names.
+                for obj in objects:
+                    obj.name = "_batch_import"
             for g, part in zip(groups, parts):
+                if batch:
+                    objects[g[0]].name = part["name"]
                 _annotate(objects[g[0]], group, part)
             report["status"] = "retained"
             return objects

@@ -8,7 +8,7 @@ import unittest
 from http.client import HTTPConnection
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from server.project_store import ProjectStore
 from server.services import InvalidInput, StaleRevision, approvals, history
@@ -100,6 +100,23 @@ class AllowanceTests(unittest.TestCase):
         with self.assertRaises(InvalidInput):
             self.run_action("submit", **args)
         self.assertEqual(self.client.method_calls, [])
+
+    def test_batch_approval_is_bound_to_each_input_and_charged_per_task(self):
+        from server.services import texture_batches
+        rows = {}
+        for key, name in (("batch1", "刘海"), ("batch2", "后发")):
+            rows[key] = dict(group=key, parent="hair", name=name, parts=[name])
+            (self.root / f"textures/{key}.glb").write_bytes(key.encode())
+        with patch.object(texture_batches, "active", return_value=rows):
+            grant = self.grant(targets=list(rows))
+            self.assertEqual(grant["labels"]["batch1"], "hair / 刘海")
+            self.assertNotIn("hair", grant["inputs"])
+            self.assertRaises(InvalidInput, self.preview, target="hair")
+            self.submit(target="batch1")
+            self.client.upload_file.assert_called_once_with(self.root / "textures/batch1.glb")
+            with self.assertRaises(InvalidInput):
+                self.preview(target="batch2", rid="second")
+            self.client.submit_uv.assert_called_once()
 
     def test_only_previewed_payload_can_be_submitted_and_replayed_once(self):
         self.grant(limit=2)
