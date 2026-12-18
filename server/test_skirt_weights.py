@@ -172,6 +172,31 @@ class TestSkirtWeights(unittest.TestCase):
         self.assertEqual(len(list(dest.parent.iterdir())), 2)
         self.assertEqual(self.store.get_project("demo")["revision"], 1)
 
+    def test_strain_bundle_requires_complete_motion_and_consistent_counts(self):
+        frame = dict(count=2, above=1, worst=dict(id="2:0", a=0, b=1, ratio=2, restMm=3, currentMm=6))
+        data = dict(side="left", focus="palm", baseline="bind", physics=False,
+                    radiusMm=130, minMm=1.2, frames=[frame] * 121)
+        report = dict(action="grasp", fps=60, end=120, sha256=self.check()["report"]["sha256"],
+                      view={"frames": [0, 30, 65, 100]}, chains=[], strain=data)
+
+        def save(**updates):
+            return save_dynamics(self.store, "demo", dict(
+                expected_revision=1, report={**report, **updates},
+                png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="))
+
+        for update in [dict(action="walk"), dict(action="raise"), dict(attachment={}), dict(strain=None)]:
+            with self.assertRaises(InvalidInput):
+                save(**update)
+        for update in [dict(side="both"), dict(physics=True), dict(baseline="F0"), dict(frames=[frame]),
+                       dict(frames=[dict(frame, above=3)] * 121), dict(frames=[dict(frame, count=-1)] * 121)]:
+            with self.assertRaises(InvalidInput):
+                save(strain=dict(data, **update))
+        result = save()
+        self.assertIn("docs/deformation.md", result["agent_instruction"])
+        doc = json.loads((self.root / result["directory"] / "report.json").read_text())
+        self.assertEqual(doc["strain"], data)
+        self.assertEqual(self.store.get_project("demo")["revision"], 1)
+
     def test_attachment_bundle_keeps_anchors_and_rejects_invalid_pair(self):
         a = dict(node=5, primitive=0, vertex=2)
         b = dict(node=6, primitive=0, face=[0, 1, 2], barycentric=[0.1, 0.2, 0.7])
@@ -194,5 +219,13 @@ class TestSkirtWeights(unittest.TestCase):
         self.assertIn("docs/attachment-tracking.md", result["agent_instruction"])
         doc = json.loads((self.root / result["directory"] / "report.json").read_text())
         self.assertEqual(doc["attachment"], data)
+        tip = dict(c=dict(a, vertex=9), on=track, off=track)
+        result = save(tip=tip)
+        doc = json.loads((self.root / result["directory"] / "report.json").read_text())
+        self.assertEqual(doc["attachment"]["tip"], tip)
+        for invalid in [dict(tip, c=a), dict(tip, on=dict(frames=[])), None]:
+            with self.assertRaises(InvalidInput):
+                save(tip=invalid)
+        self.assertIn("接缝", save(intent="seam")["agent_instruction"])
         self.assertIn("饰品跟随", save(b=dict(a, vertex=1))["agent_instruction"])
         self.assertEqual(self.store.get_project("demo")["revision"], 1)

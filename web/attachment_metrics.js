@@ -17,9 +17,10 @@ export function localOffset(a, b, origin, c, d) {
 }
 
 export function measureTrack(samples, baseline) {
-  let peakFrame = null, peakMm = null;
+  let peakFrame = null, peakMm = null, gapFrame = null, maxGapMm = null;
   const frames = samples.map(({ a, b, offset }, frame) => {
     const gapMm = length(minus(a, b)) * 1000;
+    if (maxGapMm === null || gapMm > maxGapMm) { maxGapMm = gapMm; gapFrame = frame; }
     const driftMm = baseline && offset ? length(minus(offset, baseline)) * 1000 : null;
     if (driftMm !== null && (peakMm === null || driftMm > peakMm)) {
       peakFrame = frame;
@@ -27,5 +28,5 @@ export function measureTrack(samples, baseline) {
     }
     return { gapMm, driftMm };
   });
-  return { frames, peakFrame, peakMm };
+  return { frames, peakFrame, peakMm, gapFrame, maxGapMm };
 }

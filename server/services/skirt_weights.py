@@ -277,19 +277,59 @@ def _attachment_instruction(data, end):
                 and all(type(x) in (int, float) and -1e-6 <= x <= 1.000001 for x in bary)
                 and abs(sum(bary) - 1) <= 1e-6)
 
-    if (not isinstance(data, dict) or data.get("intent") not in ("unspecified", "fixed", "swing", "leg")
+    if (not isinstance(data, dict) or data.get("intent") not in ("unspecified", "fixed", "swing", "leg", "seam")
             or not valid_point(data.get("a"), False) or not valid_point(data.get("b"), True)
             or all(data["a"].get(k) == data["b"].get(k) for k in ("node", "primitive", "vertex"))):
         raise InvalidInput("请指定两个不同的附着点及预期关系。")
-    for mode in ("off", "on"):
-        track = data.get(mode)
-        if not isinstance(track, dict) or not isinstance(track.get("frames"), list) or len(track["frames"]) != end + 1:
-            raise InvalidInput("附着点回放记录不完整。")
+    tracks = [data]
+    if "tip" in data:
+        tip = data["tip"]
+        if (not isinstance(tip, dict) or not valid_point(tip.get("c"), False)
+                or any(all(tip["c"].get(k) == data[label].get(k) for k in ("node", "primitive", "vertex"))
+                       for label in ("a", "b"))):
+            raise InvalidInput("请选择独立的末端 C。")
+        tracks.append(tip)
+    for pair in tracks:
+        for mode in ("off", "on"):
+            track = pair.get(mode)
+            if not isinstance(track, dict) or not isinstance(track.get("frames"), list) or len(track["frames"]) != end + 1:
+                raise InvalidInput("附着点回放记录不完整。")
     return (
         "检查 attachment 的预期关系、饰品 A 与参考 B 的位置和局部权重。先核对选点是否符合设计。"
         "对照物理关和开时的间距 gapMm 与相对物理关 F0 的局部位移 driftMm，定位峰值及邻帧。"
-        "区分挂点偏移、局部形变和允许的末端摆动。必要时补拍其他角度或更换参考点。"
+        "测接缝时比较同一对点在起始、过渡和最大间距帧的变化。含 tip 时分别核对根部 A 与末端 C 相对 B 的位移，"
+        "复看回落，区分挂点偏移、局部形变和允许的末端摆动。必要时补拍其他角度或更换参考点。"
         "只分析，不修改角色。"
+    )
+
+
+HAND_ACTIONS = {"grasp": 120, "raise": 144, "wrist": 150, "Thumb": 120, "Index": 120,
+                "Middle": 120, "Ring": 120, "Little": 120}
+
+
+def _strain_instruction(data, end):
+    def valid(value):
+        return type(value) in (int, float) and 0 <= value < math.inf
+
+    if (not isinstance(data, dict) or data.get("side") not in ("left", "right")
+            or data.get("focus") not in ("palm", "wrist", "shoulder")
+            or data.get("baseline") != "bind" or data.get("physics") is not False
+            or not valid(data.get("minMm")) or not valid(data.get("radiusMm"))
+            or not isinstance(data.get("frames"), list) or len(data["frames"]) != end + 1):
+        raise InvalidInput("请提供完整的拉伸检查记录。")
+    for frame in data["frames"]:
+        if (not isinstance(frame, dict) or type(frame.get("count")) is not int
+                or type(frame.get("above")) is not int or not 0 <= frame["above"] <= frame["count"]):
+            raise InvalidInput("拉伸边数无效。")
+        edge = frame.get("worst")
+        if frame["count"] and (not isinstance(edge, dict) or not valid(edge.get("ratio"))
+                               or not valid(edge.get("restMm")) or not valid(edge.get("currentMm"))):
+            raise InvalidInput("缺少当前帧最大伸长边的数据。")
+    return (
+        "核对 strain 中的侧别、部位、采样范围与缺失指骨。按物理关闭的同帧原材质和热力图，复查 T 姿势与动作过渡。"
+        "结合 frames 的 above 数量峰值、worst 的图元和顶点、原长与当前长度定位。伸长超过 50% 仅用于提示。"
+        "结合 seam.peak 核对同位点是否本应相连，跨版本按部件和 bindPositionM 复核选点。"
+        "区分自然弯曲与异常尖角、拉丝，必要时换角度或补测接缝。只分析，不修改角色。"
     )
 
 
@@ -299,7 +339,7 @@ def save_dynamics(store: ProjectStore, project_id: str, body: dict):
     report = body.get("report")
     if (not isinstance(report, dict) or not isinstance(report.get("chains"), list)
             or not isinstance(report.get("view"), dict) or report.get("fps") != 60
-            or report.get("action") not in ("walk", "wide", "recover", "stop", "drag", "brake", "jump", "turn")):
+            or report.get("action") not in ("walk", "wide", "recover", "stop", "drag", "brake", "jump", "turn", *HAND_ACTIONS)):
         raise InvalidInput("缺少动态验收记录。")
     frames = report["view"].get("frames")
     if (not isinstance(frames, list) or len(frames) != 4 or type(report.get("end")) is not int
@@ -307,8 +347,17 @@ def save_dynamics(store: ProjectStore, project_id: str, body: dict):
         raise InvalidInput("请提供有效的关键帧。")
     report = dict(report, source=source, project=project_id, revision=project["revision"], origin="studio-playback")
 
-    if "attachment" in report:
-        title = "饰品跟随检查"
+    if report["action"] in HAND_ACTIONS and (report["end"] != HAND_ACTIONS[report["action"]]
+                                              or not ("strain" in report or "attachment" in report)):
+        raise InvalidInput("请核对手部与肩部的动作记录。")
+    if "strain" in report:
+        if "attachment" in report or report["action"] not in HAND_ACTIONS:
+            raise InvalidInput("请核对拉伸检查动作。")
+        title = "手部与肩部拉伸检查"
+        guide = "docs/deformation.md"
+        review = _strain_instruction(report["strain"], report["end"])
+    elif "attachment" in report:
+        title = "饰品跟随与接缝检查"
         guide = "docs/attachment-tracking.md"
         review = _attachment_instruction(report["attachment"], report["end"])
     else:

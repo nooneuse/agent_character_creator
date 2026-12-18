@@ -29,7 +29,9 @@ function describe({ part, vertex, face, barycentric }) {
   }
   const weights = [...influences].map(([joint, weight]) => ({ joint, bone: mesh.skeleton.bones[joint].name, weight }));
   weights.sort((a, b) => b.weight - a.weight);
-  return { node, primitive, name, vertex, face, barycentric, weights };
+  const bindPositionM = mesh.isSkinnedMesh && !face ? new THREE.Vector3()
+    .fromBufferAttribute(mesh.geometry.attributes.position, vertex).applyMatrix4(mesh.bindMatrix).toArray() : undefined;
+  return { node, primitive, name, vertex, face, barycentric, weights, bindPositionM };
 }
 
 function triangles(part) {
@@ -104,19 +106,23 @@ export function createTracker(gltf, restore) {
     return closest ? { ...closest, info: describe(closest) } : null;
   }
 
-  function measure(take, a, b) {
+  function measure(take, a, b, c) {
     restore(take.frames[0][0]);
     const face = b.face || referenceFace(b);
     const sample = pose => {
       restore(pose);
       const p = position(a).toArray(), q = position(b).toArray();
-      const offset = face && localOffset(p, q, ...face.map(i => vertexPosition(b.part, i).toArray()));
-      return { a: p, b: q, offset };
+      const surface = face?.map(i => vertexPosition(b.part, i).toArray());
+      const relative = a => ({ a, b: q, offset: surface && localOffset(a, q, ...surface) });
+      return { root: relative(p), tip: c && relative(position(c).toArray()) };
     };
     const off = take.frames[0].map(sample), on = take.frames[1].map(sample);
-    const baseline = off[0].offset;
-    return { a: a.info, b: b.info, referenceFace: face,
-      off: measureTrack(off, baseline), on: measureTrack(on, baseline) };
+    const pair = key => {
+      const baseline = off[0][key].offset;
+      return { off: measureTrack(off.map(s => s[key]), baseline), on: measureTrack(on.map(s => s[key]), baseline) };
+    };
+    return { a: a.info, b: b.info, referenceFace: face, ...pair("root"),
+      tip: c ? { c: c.info, ...pair("tip") } : undefined };
   }
 
   function pick(camera, pointer, selected) {
@@ -167,7 +173,7 @@ export function drawAnchors(ctx, camera, x, y, size, setup) {
   ctx.beginPath();
   ctx.rect(0, 0, size, size);
   ctx.clip();
-  const [a, b] = anchors;
+  const [a, b, c] = anchors;
   if (a && b) {
     ctx.beginPath();
     ctx.moveTo(...a);
@@ -179,9 +185,19 @@ export function drawAnchors(ctx, camera, x, y, size, setup) {
     ctx.strokeStyle = "#262b50";
     ctx.stroke();
   }
+  if (a && c) {
+    ctx.beginPath();
+    ctx.moveTo(...a);
+    ctx.lineTo(...c);
+    ctx.strokeStyle = "#6341b3";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
   anchors.forEach((p, i) => {
     if (!p) return;
-    const color = i ? "#006c84" : "#c43b65";
+    const color = ["#c43b65", "#006c84", "#6341b3"][i];
     ctx.fillStyle = color;
     ctx.strokeStyle = "white";
     ctx.lineWidth = 2;
@@ -202,8 +218,8 @@ export function drawAnchors(ctx, camera, x, y, size, setup) {
     ctx.textAlign = "center";
     ctx.strokeStyle = "white";
     ctx.lineWidth = 4;
-    ctx.strokeText(i ? "B" : "A", tx, ty);
-    ctx.fillText(i ? "B" : "A", tx, ty);
+    ctx.strokeText("ABC"[i], tx, ty);
+    ctx.fillText("ABC"[i], tx, ty);
   });
   ctx.restore();
 }

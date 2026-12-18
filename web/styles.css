@@ -1954,6 +1954,15 @@ body {
 @media (max-width: 960px) { .sd-main { grid-template-columns: minmax(0,1fr); } }
 
 /* Attachment review shares the dynamics timeline and export controls. */
+#sdScale { height: 10px; border-radius: 8px; margin-top: 14px; background: linear-gradient(to right,#3866ad,#16c2bc,#ffdf75,#ff8837,#c91b52); }
+.sd-ticks, #sdPeaks { display: flex; justify-content: space-between; font-size: 12px; margin: 5px 0; }
+.sd-values { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 12px; color: var(--muted); }
+.sd-values div { background: #f1f4fc; padding: 10px; border-radius: 10px; }
+.sd-values strong { display: block; margin-top: 5px; color: #353769; font-size: 17px; font-variant-numeric: tabular-nums; }
+#sdPlot { width: 100%; height: 70px; display: block; cursor: crosshair; margin: 12px 0; }
+#sdPairs { min-height: 32px; }
+#sdWorst { height: 2lh; overflow: auto; font-variant-numeric: tabular-nums; }
+#sdStrainPanel #sdIssue { color: #ad461c; }
 #sdModes { display: flex; gap: 3px; margin-left: auto; background: #eef0fa; padding: 3px; border-radius: 10px; }
 #sdModes button { padding: 6px 10px; }
 #sdModes button[aria-pressed="true"] { background: white; color: var(--accent); box-shadow: 0 1px 4px #30247620; }
@@ -1970,7 +1979,14 @@ body {
 #atZoom { max-width: 100px; }
 #atPlot { display: block; width: 100%; height: 56px; cursor: crosshair; margin-top: 6px; }
 #atStats table { table-layout: fixed; }
-#atStats th:first-child { width: 13%; }
+#atStats th:first-child { width: 17%; }
+#atStats tr:nth-child(3) td:first-child, #atPickC { color: #6840b2; }
+#atStats tr:nth-child(2) td:first-child { color: #006c84; }
+#atStats tr:nth-child(4) td:first-child { color: #bb6220; }
+#atMetricRow { margin-top: 8px; font-size: 12px; }
+#atTipCard[hidden] { display: none; }
+#sdAttachment:has(#atTip:checked) .at-point { padding-block: 4px; margin-block: 4px; }
+#sdAttachment:has(#atTip:checked) .at-weight { font-size: 11px; height: 1.3em; }
 #atStats th:last-child { width: 35%; }
 #atStats td { overflow: auto; }
 #atHint { color: var(--accent); }

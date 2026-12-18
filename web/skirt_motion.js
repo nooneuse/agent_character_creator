@@ -35,7 +35,14 @@ export function walkPose(phase, setRot, hips, hipsRestY, stride = 1) {
 // Frame zero follows a neutral warm-up. All positions are in metres.
 export const FPS = 60;
 export const WARMUP = 30;
-export const scenarios = {
+export const deformationActions = {
+  grasp: ["摊手与握拳", 120, { 0: "T 姿势", 30: "摊手", 65: "握拳", 100: "松开" }],
+  wrist: ["手腕弯曲与旋转", 150, { 30: "摊手", 60: "屈腕", 90: "伸腕", 120: "旋转" }],
+  raise: ["放下与抬臂", 144, { 0: "平举", 48: "放下", 96: "抬高", 144: "平举" }],
+  ...Object.fromEntries(Object.entries({ Thumb: "拇指", Index: "食指", Middle: "中指", Ring: "无名指", Little: "小指" })
+    .map(([digit, name]) => [digit, ["单指 · " + name, 120, { 30: "摊手", 48: "半弯", 65: "弯曲", 100: "松开" }]])),
+};
+export const dynamicsActions = {
   walk: ["自然行走 · 两周期", 184, { 98: "抬脚", 119: "左迈", 141: "收脚", 163: "右迈" }],
   wide: ["大步行走 · 两周期", 184, { 98: "抬脚", 119: "左迈", 141: "收脚", 163: "右迈" }],
   recover: ["抬腿与收脚", 120, { 36: "抬腿", 47: "收脚中", 54: "收回", 90: "回落" }],
@@ -45,6 +52,7 @@ export const scenarios = {
   jump: ["轻跳与落地", 120, { 18: "屈膝", 39: "腾空", 54: "落地", 102: "回落" }],
   turn: ["左右转身", 168, { 36: "左转", 72: "转回", 108: "右转", 156: "回落" }],
 };
+export const scenarios = { ...dynamicsActions, ...deformationActions };
 
 function ease(t) {
   t = Math.max(0, Math.min(1, t));
@@ -52,7 +60,23 @@ function ease(t) {
 }
 
 export function poseAt(action, f, root, hips, restY, rotate) {
-  if (["walk", "wide", "stop"].includes(action)) {
+  if (action === "raise") {
+    const z = -1.42 * ease(f/48) + 2.3 * ease((f-48)/48) - .88 * ease((f-96)/48);
+    rotate("leftUpperArm", 0, 0, z);
+    rotate("rightUpperArm", 0, 0, -z);
+  } else if (Object.hasOwn(deformationActions, action)) {
+    const wrist = action === "wrist";
+    const ready = ease(f/30) * ease(((wrist ? 150 : 120) - f)/20);
+    const curl = wrist ? 0 : ease((f-30)/35) * ease((100-f)/35);
+    const pulse = mid => ease((f-mid+30)/30) * ease((mid+30-f)/30);
+    handPose((name, x, y, z) => {
+      if (wrist && name.endsWith("Hand")) {
+        x -= 1.2 * pulse(120);
+        y += (name.startsWith("left") ? 1 : -1) * .78 * (pulse(60)-pulse(90));
+      }
+      rotate(name, x*ready, y*ready, z*ready);
+    }, curl, action === "grasp" ? null : action);
+  } else if (["walk", "wide", "stop"].includes(action)) {
     const amount = ease(f / 12) * (action === "stop" ? ease((110 - f) / 12) : 1);
     const phase = Math.max(0, f - 12) * Math.PI / 43;
     walkPose(phase, (name, x, y, z) => rotate(name, x * amount, y * amount, z * amount),
@@ -152,7 +176,7 @@ export function pairedChains(reports) {
   }));
 }
 
-export function handPose(setRot, fist) {
+export function handPose(setRot, fist, digit = null) {
   // Bring forearms forward (-ry on left, +ry on right) and supinate palms (+rx) toward camera
   setRot("leftUpperArm", 0.15, -0.30, -0.95);
   setRot("rightUpperArm", 0.15, 0.30, 0.95);
@@ -165,12 +189,13 @@ export function handPose(setRot, fist) {
 
   ["Index", "Middle", "Ring", "Little"].forEach((finger) => {
     ["Proximal", "Intermediate", "Distal"].forEach((seg, sIdx) => {
-      const ang = fist * curlAngles[sIdx];
+      const ang = digit && finger !== digit ? 0 : fist * curlAngles[sIdx];
       setRot(`left${finger}${seg}`, 0.0, 0.0, -ang);
       setRot(`right${finger}${seg}`, 0.0, 0.0, ang);
     });
   });
 
+  if (digit && digit !== "Thumb") fist = 0;
   // Sweep thumb across (+X) and toward (-Z) over curled index & middle fingers
   setRot("leftThumbMetacarpal", 0.58 * fist, 0.72 * fist, -0.20 * fist);
   setRot("leftThumbProximal", 0.25 * fist, 0.48 * fist, -0.32 * fist);
