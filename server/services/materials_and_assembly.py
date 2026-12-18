@@ -18,6 +18,7 @@ from server.services import (
     SAFE_SLOT_RE, UV_POLYGON_WARNING, BlenderStepError, InvalidInput, ProjectResult, StaleRevision,
     checked_project, decode_base64_bytes, read_project, register_upload,
 )
+from server.services import texture_batches
 from server.services.candidates import format_handoff
 from server.services.pricing import price_guidance
 from server.services.references import find_image_rel, format_profile_for_prompt, load_character_profile
@@ -112,7 +113,8 @@ def find_latest_group_asset(
         return max(cands, key=lambda x: x[0])
     tex_dir = pdir / "textures"
     if tex_dir.is_dir():
-        matches = sorted(p for p in tex_dir.glob(f"{prefix}*.glb") if p.is_file())
+        matches = sorted(p for p in tex_dir.glob(f"{prefix}*.glb")
+                         if p.is_file() and (p.stem == prefix or p.stem.startswith(prefix + "_")))
         if matches:
             fp = matches[-1]
             return fp.stem, fp, {}
@@ -139,8 +141,12 @@ def inspect_texture_groups(
     group_rows: Dict[str, Any] = {}
     textured_count = 0
     latest_texture_mtime = 0.0
-    for grp in canonical + extra_groups:
-        grp_glb = parts_dir / f"group_{grp}.glb"
+    batches = texture_batches.active(pdir, assets, tex_meta_map)
+    split = {b["parent"] for b in batches.values()}
+    for grp in [g for g in canonical + extra_groups if g not in split] + list(batches):
+        batch = batches.get(grp, {})
+        grp_glb = pdir / "textures" / f"{grp}.glb" if batch else parts_dir / f"group_{grp}.glb"
+        present = not batch.get("problem") and grp_glb.is_file()
         guide_f = pdir / "textures" / "guides" / f"guide_{grp}_front.png"
         guide_b = pdir / "textures" / "guides" / f"guide_{grp}_back.png"
 
@@ -156,6 +162,8 @@ def inspect_texture_groups(
             pdir, assets, f"uv_{grp}", by_registration=True
         )
         tex_slot, tex_fp, _ = find_latest_group_asset(pdir, assets, f"texture_{grp}")
+        if batch.get("problem"):
+            tex_fp = uv_fp = None
         if tex_fp:
             textured_count += 1
             try:
@@ -168,11 +176,12 @@ def inspect_texture_groups(
         polys = int((tex_meta_map.get(grp) or {}).get("polygons") or 0) if isinstance(tex_meta_map.get(grp), dict) else 0
         group_rows[grp] = {
             "group": grp,
-            "polygons": polys,
+            "polygons": batch.get("polygons", polys),
+            **batch,
             "group_glb": {
-                "exists": grp_glb.is_file(),
-                "path": f"parts/group_{grp}.glb" if grp_glb.is_file() else None,
-                "bytes": grp_glb.stat().st_size if grp_glb.is_file() else 0,
+                "exists": present,
+                "path": grp_glb.relative_to(pdir).as_posix() if present else None,
+                "bytes": grp_glb.stat().st_size if present else 0,
             },
             "guide_front": guide_f.relative_to(pdir).as_posix() if guide_f.is_file() else None,
             "guide_back": guide_b.relative_to(pdir).as_posix() if guide_b.is_file() else None,
@@ -339,22 +348,12 @@ def generate_texture_guides(
     proj = read_project(store, project_id)
 
     pdir = store.project_dir(project_id)
-    parts_dir = pdir / "parts"
-    req_groups = body.get("groups")
-    targets: List[Tuple[str, Path]] = []
-    if isinstance(req_groups, list) and req_groups:
-        for g in req_groups:
-            gs = str(g).strip()
-            if not SAFE_SLOT_RE.match(gs):
-                continue
-            fp = parts_dir / f"group_{gs}.glb"
-            if fp.is_file():
-                targets.append((gs, fp))
-    else:
-        if parts_dir.is_dir():
-            for fp in sorted(parts_dir.glob("group_*.glb")):
-                if fp.is_file():
-                    targets.append((fp.stem.removeprefix("group_"), fp))
+    rows, _, _ = inspect_texture_groups(pdir, proj["assets"], proj.get("groups"))
+    requested = body.get("groups")
+    if requested and not isinstance(requested, list):
+        raise InvalidInput("请选择需要生成引导图的任务。")
+    targets = [(key, pdir / row["group_glb"]["path"]) for key, row in rows.items()
+               if row["group_glb"]["exists"] and (not requested or key in requested)]
 
     if not targets:
         raise InvalidInput("尚未找到 parts/group_*.glb，请先在第 3 页点击「导出 5 组纹理 GLB」。")
@@ -410,6 +409,9 @@ def texture_agent_bundle(
     assets = proj.get("assets") or {}
     groups = proj.get("groups") or {}
     group_rows, _, _ = inspect_texture_groups(pdir, assets, groups)
+    for row in group_rows.values():
+        if row.get("problem"):
+            raise InvalidInput(row["problem"])
     existing = [r for r in group_rows.values() if r["group_glb"]["exists"]]
     if not existing:
         raise InvalidInput("尚未找到已导出的 parts/group_*.glb，请先完成第 3 页导出。")
@@ -428,6 +430,8 @@ def texture_agent_bundle(
     review_uv: List[str] = []
     for r in existing:
         g = r["group"]
+        if r.get("parent"):
+            lines.append(f"- {r['parent']} / {r['name']} · 独立任务 `{g}`，仅含 {', '.join(r['parts'])}")
         polys = f"{r['polygons']:,}" if r["polygons"] else "?"
         guides = [label for side, label in (("front", "正"), ("back", "背")) if r[f"guide_{side}"]]
         refs = [label for side, label in (("front", "正"), ("back", "背")) if r[f"ref_{side}_path"]]
@@ -513,6 +517,7 @@ def texture_agent_bundle(
         "核对版本和实际分组，复用匹配的结果，只处理需要更新的组。要重绘的组需有正面参考图。对齐引导图，白底、原位，排除邻组串色。缺图或错位时在副本上补齐、修正并复查。\n"
         f"贴图前用 `POST /api/projects/{project_id}/textures/inspect`（group、当前 expected_revision）或 "
         f"`python3 -m server.cli inspect-texture --id {project_id} --group <组名> --expected-revision <当前版本> --out <新目录>` 检查目标组。"
+        "分图时按各自编号准备参考图、UV 并逐任务计次，head 的分图也仅用正面。保留原组归属。局部高清化与跨组校色见 `docs/texture-batches.md`。"
         "查看正背面叠图、漏画与越界位置和可见小件。浅色、遮挡及同轮廓内的串色需对照设定判断。"
         "细节不清时可加 `--uv-source model|uv|texture` 检查分配，用「同帧诊断」对照底色与材质，见 `docs/texture-check.md`。\n"
         f"{price_guidance(defaults.get('agent_price_lookup') is True)}\n"
@@ -552,6 +557,10 @@ def upload_stage4_asset(store: ProjectStore, project_id: str, body: Dict[str, An
         raise InvalidInput(str(exc)) from exc
 
     pdir = store.project_dir(project_id)
+    if "texturePlan" in proj["assets"]:
+        rows, _, _ = inspect_texture_groups(pdir, proj["assets"], proj.get("groups"))
+        if group not in rows or rows[group].get("problem"):
+            raise InvalidInput("分图任务已变化，请刷新后选择当前任务。")
     if kind in ("ref_front", "ref_back"):
         if ext not in (".png", ".jpg", ".jpeg", ".webp"):
             raise InvalidInput(f"参考图仅支持 PNG/JPG/WEBP: {fname}")
@@ -727,9 +736,14 @@ def assemble_character(
     group_rows, _, _ = inspect_texture_groups(pdir, assets, groups)
 
     group_args: List[str] = []
+    subsets = {}
     textured_groups: List[str] = []
     clay_fallback_groups: List[str] = []
     for grp, row in group_rows.items():
+        if row.get("problem"):
+            raise InvalidInput(row["problem"])
+        if row.get("parent"):
+            subsets[grp] = dict(parent=row["parent"], name=row["name"], parts=row["parts"])
         if row["texture_glb"]["exists"] and row["texture_glb"]["path"]:
             group_args.append(f"{grp}={pdir / row['texture_glb']['path']}")
             textured_groups.append(grp)
@@ -757,6 +771,8 @@ def assemble_character(
     for pair in group_args:
         cmd_asm.extend(["--group-glb", pair])
 
+    if subsets:
+        cmd_asm.extend(["--batches", json.dumps(subsets, ensure_ascii=False)])
     proc_asm = runner.run(BLENDER_SCRIPTS / "assemble.py", cmd_asm)
     if proc_asm.returncode != 0:
         raise BlenderStepError(f"Blender 组装失败 (exit {proc_asm.returncode})", proc_asm.stderr[-1200:])

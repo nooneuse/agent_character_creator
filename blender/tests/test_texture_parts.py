@@ -154,6 +154,22 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn("顶点色", self.report["reason"])
         self.assertEqual(len(obj.data.color_attributes), 1)
 
+    def test_normalized_single_part_batch_returns_to_its_own_position(self):
+        p = self.parts[1]
+        p.update(physics_group="swing_wings", rig_group="torso")
+        obj = mesh([(10 + 50*x, 50*y, -20) for x, y, _ in TRI])
+        obj.data.uv_layers.new()
+        piece, = texture_parts.recover([obj], "upper_body", [p], self.report, batch=True)
+        self.assertEqual(piece, obj)
+        self.assertEqual(piece.name, "pin")
+        assemble._place_batch([piece], [p], *assemble._bbox_of_objects([piece]))
+        np.testing.assert_allclose(texture_parts.snapshot(piece)[0], OTHER)
+        self.assertEqual(piece["acc_texture_group"], "upper_body")
+        self.assertEqual(piece["acc_rig_group"], "torso")
+        self.assertEqual(piece["acc_physics_group"], "swing_wings")
+        self.assertEqual(piece["acc_material_group"], "gold")
+        self.assertEqual(self.report["status"], "retained")
+
     def test_real_glb_assembly_and_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

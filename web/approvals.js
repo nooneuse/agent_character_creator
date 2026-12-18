@@ -23,7 +23,7 @@ const amount = (rule, value) => (rule.web ? value : (value / 100).toFixed(2)) + 
 for (const [side, label] of Object.entries({front: "正面", back: "背面", left: "左侧", right: "右侧"})) {
   for (const role of ["head", "body"]) names[role + "_" + side] = names[role] + label;
 }
-const targets = inputs => Object.keys(inputs).map(t => names[t] || t).join("、");
+const targets = grant => Object.keys(grant.inputs).map(t => grant.labels?.[t] || names[t] || t).join("、");
 
 export function syncApprovalButton(tab) {
   // The read-only rework viewer replaces the toolbar before selecting a tab.
@@ -112,7 +112,7 @@ export function setupApprovals(getProject) {
     ui("Details").replaceChildren();
     for (const [key, files] of Object.entries(plan.inputs)) {
       const paths = Object.values(files).filter(Boolean).map(f => f.path + " (" + f.sha256.slice(0, 10) + ")");
-      ui("Details").append(node("p", (names[key] || key) + " · " + (paths.join("、") || "文字生成")));
+      ui("Details").append(node("p", (plan.labels?.[key] || names[key] || key) + " · " + (paths.join("、") || "文字生成")));
     }
     rows = [];
     for (const [key, rule] of Object.entries(plan.routes)) {
@@ -150,7 +150,7 @@ export function setupApprovals(getProject) {
     for (const key of Object.keys(plan.inputs)) {
       const label = node("label"), box = node("input");
       Object.assign(box, { type: "checkbox", checked: true, value: key });
-      label.append(box, " " + (names[key] || key));
+      label.append(box, " " + (plan.labels?.[key] || names[key] || key));
       ui("Targets").append(label);
     }
     ui("Inputs").textContent = Object.keys(plan.inputs).length ? notes[session.tab] : empty[session.tab];
@@ -166,7 +166,7 @@ export function setupApprovals(getProject) {
   function renderActive(g) {
     const section = ui("Active");
     section.replaceChildren(node("h3", "授权中 · " + stages[g.stage]), node("p",
-      "rev " + g.revision + " · " + targets(g.inputs) + (g.allow_switch ? " · 可在已选通道之间切换" : " · 每项操作固定首个通道")));
+      "rev " + g.revision + " · " + targets(g) + (g.allow_switch ? " · 可在已选通道之间切换" : " · 每项操作固定首个通道")));
     const limits = {};
     for (const [key, rule] of Object.entries(g.rules)) {
       const balance = g.balances[key];
@@ -204,7 +204,7 @@ export function setupApprovals(getProject) {
       for (const e of [...g.events].reverse()) {
         const r = g.rules[e.route], pending = e.status === "pending";
         const line = node("div", "", "ap-row" + (pending ? " ap-pending" : ""));
-        const info = node("div", [providerName(r), r.label, names[e.target] || e.target, e.tasks + " 次", e.outputs + " 个产物"].join(" · "));
+        const info = node("div", [providerName(r), r.label, g.labels?.[e.target] || names[e.target] || e.target, e.tasks + " 次", e.outputs + " 个产物"].join(" · "));
         info.append(node("small", [e.created, "rev " + e.revision, e.request_id, e.job_id, ...(e.task_ids || []), e.repeat_reason, e.evidence].filter(Boolean).join(" · ")));
         line.append(info, node("strong", pending ? "待核实" : e.status === "submitted" ? "已提交" : "未下单 · 已退回"));
         if (pending) {

@@ -173,7 +173,7 @@ export function createTextureCheck(getRevision) {
     el("Left").parentElement.classList.toggle("tc-only", el("Right").parentElement.hidden);
     const notes = [...report.warnings, ...warnings, ...(report.uv?.warnings || [])];
     if (!images.guide) notes.push("暂无引导图，按当前模型投影检查。");
-    if (report.group === "head" && side === "back") notes.push("头部贴图仅使用正面，背面供观察。");
+    if (report.parent === "head" && side === "back") notes.push("头部贴图仅使用正面，背面供观察。");
     el("Status").textContent = notes.join(" ");
     const bar = el("Metrics");
     bar.textContent = metrics
@@ -248,6 +248,7 @@ export function createTextureCheck(getRevision) {
     x = y = n/2;
     zoom = 1;
     const p = part();
+    el("Polish").hidden = !(p && report.uv?.source === "texture" && report.uv.resolution);
     if (p?.box) {
       const [a, b, c, d] = p.box;
       x = (a+c)/2;
@@ -372,6 +373,11 @@ export function createTextureCheck(getRevision) {
   el("Distance").oninput = el("Detail").oninput = budget;
   el("Refresh").onclick = () => inspect();
   el("Reset").onclick = () => focus(null);
+  el("Polish").onclick = () => {
+    const detail = {path: report.sources.texture.path, group: report.group, part: part().name, revision: report.revision};
+    close();
+    document.dispatchEvent(new CustomEvent("texture-polish", {detail}));
+  };
   el("Save").onclick = save;
   el("Scale").oninput = e => { zoom = Number(e.target.value); draw(); };
   el("Search").oninput = listParts;
@@ -386,7 +392,8 @@ export function createTextureCheck(getRevision) {
       side = "front";
       changeSide(side);
       const rows = Object.values(groups).filter(row => row.group_glb?.exists);
-      el("Group").replaceChildren(...rows.map(({group}) => new Option(label[group] || group, group)));
+      el("Group").replaceChildren(...rows.map(({group, parent, name}) =>
+        new Option(name ? parent + " / " + name : label[group] || group, group)));
       if (rows.some(r => r.group === active)) el("Group").value = active;
       dialog.showModal();
       inspect(target);

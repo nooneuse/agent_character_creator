@@ -41,7 +41,8 @@ def _mirrors(state):
 
 
 def _choices(state):
-    return sorted(state["files"].keys() - set(_mirrors(state).values()) - {impact.GROUPS})
+    return sorted(p for p in state["files"].keys() - set(_mirrors(state).values()) - {impact.GROUPS}
+                  if p != "textures/texturePlan.json" and not re.fullmatch(r"textures/batch[0-9a-f]{20}\.glb", p))
 
 
 def _require_text(body, key):
@@ -118,6 +119,8 @@ def _create(root, base, project, body):
 
 def _instruction(task, directory, revision):
     paths = "\n".join(f"- {p} · SHA-256 {task['origin']['files'][p]}" for p in task["paths"])
+    if any(p.startswith("textures/texture_") and p.endswith(".glb") for p in task["paths"]):
+        paths += "\n可用 blender/texture_polish.py 导出独占掩码并合成底色，记录非目标像素、接缝和体积。见 docs/texture-batches.md。"
     return (f"# 局部返工 · {STAGES[task['stage']]} · {task['project']} · 基线 rev {task['base_revision']}\n"
             f"工作区 {task['workspace']} · 当前项目 rev {revision}\n"
             f"修改目标 · {task['goal']}\n必须保留 · {task['preserve']}\n"

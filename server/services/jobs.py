@@ -273,7 +273,7 @@ def run_texture_api(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -
     uv_file_rel = g_row["uv_glb"]["path"] if g_row["uv_glb"]["exists"] else None
     group_file_rel = g_row["group_glb"]["path"]
     ref_f_rel = g_row["ref_front_path"]
-    ref_b_rel = g_row["ref_back_path"]
+    ref_b_rel = None if g_row.get("parent", group) == "head" else g_row["ref_back_path"]
 
     if stage == "texture" and body.get("require_uv") is True and not uv_file_rel:
         raise InvalidInput(f"{group} 组缺少已登记的 UV GLB，请先展开或导入 UV 后再提交贴图。")
@@ -293,7 +293,7 @@ def run_texture_api(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -
         warnings: List[str] = []
         if polys > UV_POLYGON_WARNING:
             warnings.append(f"该组面数 {polys:,} > {UV_POLYGON_WARNING:,}，Tripo UV 可能失败或自动降面")
-        if stage == "texture" and group != "head" and not ref_b_rel:
+        if stage == "texture" and g_row.get("parent", group) != "head" and not ref_b_rel:
             warnings.append("未检测到背面参考图，将仅用正面参考图进行重绘")
         return {
             **jobs.preview(proj, provider, prov_info),
@@ -330,7 +330,7 @@ def run_texture_api(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -
                 src_rel = uv_file_rel or group_file_rel
                 mesh_input = v3.upload_file(pdir / src_rel)
             tok_f = v3.upload_file(pdir / ref_f_rel)
-            if group == "head" or not ref_b_rel:
+            if g_row.get("parent", group) == "head" or not ref_b_rel:
                 tex_prompt: Any = {"image": tok_f}
             else:
                 tok_b = v3.upload_file(pdir / ref_b_rel)

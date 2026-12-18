@@ -665,6 +665,7 @@
               <button id="matGenGuidesBtn" type="button" class="ghost-btn small-btn">导出分组引导图</button>
               <button id="matReloadBtn" type="button" class="ghost-btn small-btn">↻ 刷新状态</button>
             </div>
+            <button id="matBatchesBtn" type="button" class="ghost-btn small-btn" style="width:100%;margin-bottom:8px">按零件分图（可选）</button>
             <button id="matCheckRefsBtn" type="button" disabled class="ghost-btn small-btn" style="width:100%;margin:0 0 8px">参考图与 UV 清晰度检查</button>
             <div id="matGroupMatrix" class="mat-matrix"></div>
 
@@ -775,7 +776,7 @@
           </div>
         </details>
         <div id="matPreviewStaleBanner" class="stale-preview-banner hidden">
-          检测到已有新的贴图产物尚未装配进左侧 3D 预览，请点击下方按钮刷新全彩模型。
+          贴图或分图方案有变化。请核对当前任务，缺少贴图的零件会以灰模组装。
         </div>
         <div>
           <button id="matAssembleBtn" type="button" class="primary-btn" style="margin-top:8px;">一键组装并刷新 3D 预览</button>
@@ -1908,6 +1909,7 @@
       <input id="vcZoom" aria-label="同帧放大倍率" type="range" min="1" max="16" step=".1">
       <strong id="vcFactor"></strong><span id="vcPick" role="status"></span>
       <button id="vcUV" class="secondary-btn" hidden>查看该件 UV</button></footer>
+    <div id="vcPalette"><button class="ghost-btn" id="vcSample">两点校色</button><div id="vcSamples"></div></div>
   </dialog>
 
   <dialog id="textureCheck" aria-labelledby="tcTitle">
@@ -1964,6 +1966,7 @@
           <div id="tcBudget" hidden>
             <strong id="tcAllocation"></strong>
             <div id="tcSourceNote"></div>
+            <button class="ghost-btn" id="tcPolish" hidden>在副本精修选中件</button>
             <div class="tc-row">
               <label>距离 <input id="tcDistance" type="number" min=".05" max="100" value="1" step=".1"> m</label>
               <label>细节 <input id="tcDetail" type="number" min=".01" max="1000" value="1" step=".1"> mm</label>
@@ -1981,5 +1984,17 @@
   </dialog>
 
   <script type="module" src="/app.js"></script>
+  <dialog id="tbDialog" aria-labelledby="tbTitle">
+    <fieldset id="tbControls">
+      <header><strong id="tbTitle">按零件分图</strong><select id="tbParent" aria-label="原纹理组"></select>
+        <span id="tbCount"></span><button class="ghost-btn" id="tbClose">关闭</button></header>
+      <p>想让翅膀、刺绣等细节更清晰？可以给整件独立的 UV 和贴图。材质、物理与绑骨分组保持不变。</p>
+      <section><div><header><b>贴图任务</b><button class="secondary-btn" id="tbAdd">＋ 加一张</button></header>
+        <div id="tbNames"></div><button class="ghost-btn" id="tbWhole">全部放回整组</button></div>
+        <div id="tbParts"></div></section>
+      <footer><div><strong id="tbCost"></strong><p>同一分配可复用已有结果。新任务需单独准备参考图并核对授权。</p>
+        <span id="tbStatus" role="status"></span></div><button class="primary-btn" id="tbSave">保存</button></footer>
+    </fieldset>
+  </dialog>
 </body>
 </html>

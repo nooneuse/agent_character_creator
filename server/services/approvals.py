@@ -79,7 +79,7 @@ def close_stage(root, stage, reason):
             save(root, grants)
 
 
-def inputs(root, project, stage):
+def inputs(root, project, stage, labels=None):
     assets = project["assets"]
 
     def file(rel):
@@ -115,8 +115,10 @@ def inputs(root, project, stage):
         rel = "work/rig_input_hairless.glb"
         return {"rig": {"model": file(rel)}} if (root / rel).is_file() else {}
     rows = materials_and_assembly.inspect_texture_groups(root, assets, project.get("groups") or {})[0]
+    if labels is not None:
+        labels.update({key: f"{row['parent']} / {row['name']}" for key, row in rows.items() if row.get("name")})
     return {key: dict(model=file(row["group_glb"]["path"]), uv=file(row["uv_glb"]["path"]),
-                      front=file(row["ref_front_path"]), back=file(row["ref_back_path"]) if key != "head" else None)
+                      front=file(row["ref_front_path"]), back=file(row["ref_back_path"]) if row.get("parent", key) != "head" else None)
             for key, row in rows.items() if row["group_glb"]["exists"] and SAFE_SLOT_RE.fullmatch(key)}
 
 
@@ -187,6 +189,7 @@ def grant(root, project, body, accounts, grants, plan):
     require(isinstance(rules, dict) and rules, "请选择至少一项任务。")
     stage = body["stage"]
     g = dict(id=uuid4().hex, stage=stage, revision=project["revision"], created=_now_iso(), events=[],
+             labels={t: plan["labels"][t] for t in targets if t in plan.get("labels", {})},
              inputs={t: plan["inputs"][t] for t in targets}, rules={}, accounts={},
              allow_switch=body.get("allow_switch") is True)
     for key, options in rules.items():
@@ -388,7 +391,8 @@ def execute(handler, pid, body):
                 routes = catalog(stage, settings)
                 providers = {r["provider"] for r in routes.values() if not r["web"] and r["available"]}
                 accounts = {p: settings.resolve_provider_key(p) for p in providers}
-                plan = dict(inputs=inputs(root, project, stage), routes=routes,
+                labels = {}
+                plan = dict(inputs=inputs(root, project, stage, labels), routes=routes, labels=labels,
                             preferred=project.get("default_provider", "tripo_cn"))
                 plan["token"] = digest([pid, revision, stage, plan, len(grants), accounts])
                 if action == "status":

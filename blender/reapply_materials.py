@@ -396,6 +396,7 @@ def main() -> None:
         mat_grp = str(obj.get("acc_material_group") or _default_mat_group(tex_grp))
         obj["acc_material_group"] = mat_grp
         mode, rough, metal = _resolve_style_for_obj(obj, tex_grp, mat_grp, styles_cfg)
+        texture_task = str(obj.get("acc_texture_batch") or tex_grp)
         is_skin = mat_grp in SKIN_MATERIAL_GROUPS
 
         for slot in obj.material_slots:
@@ -409,7 +410,7 @@ def main() -> None:
             normal_img = imgs["normal"]
 
             if mode == "pbr_gloss" and (mr_img is None or normal_img is None or base_img is None) and args.textures_dir:
-                recovered = _recover_pbr_maps(os.path.abspath(args.textures_dir), tex_grp, pbr_cache)
+                recovered = _recover_pbr_maps(os.path.abspath(args.textures_dir), texture_task, pbr_cache)
                 if base_img is None:
                     base_img = recovered.get("base")
                 if mr_img is None:
@@ -418,7 +419,7 @@ def main() -> None:
                     normal_img = recovered.get("normal")
 
             base_key = base_img.name if base_img is not None else "no_base"
-            sig = (tex_grp, mat_grp, base_key, mode, round(rough, 3), round(metal, 3))
+            sig = (texture_task, mat_grp, base_key, mode, round(rough, 3), round(metal, 3))
 
             target_mat = styled_mats.get(sig)
             if target_mat is None:

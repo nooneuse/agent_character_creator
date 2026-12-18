@@ -74,7 +74,7 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
       if (!pending) pending = requestAnimationFrame(paint);
     }
 
-    function paint() {
+    function paint(showMarkers = true) {
       cancelAnimationFrame(pending);
       pending = null;
       const limit = .5 / zoom;
@@ -97,9 +97,72 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
             renderer.autoClear = autoClear;
           }
         } else renderMode(meshes, select.value, draw);
-        canvas.getContext("2d").drawImage(renderer.domElement, 0, 0, width, height);
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(renderer.domElement, 0, 0, width, height);
+        if (showMarkers) markers.forEach(([u, v], index) => {
+          const px = ((u-x)*zoom+.5)*width, py = ((v-y)*zoom+.5)*height;
+          if (px < 0 || px >= width || py < 0 || py >= height) return;
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.scale(width/600, width/600);
+          ctx.beginPath();
+          ctx.arc(0, 0, 5, 0, 2*Math.PI);
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = "white";
+          ctx.stroke();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = ctx.fillStyle = index ? "#a32e55" : "#4031b9";
+          ctx.stroke();
+          ctx.font = "bold 14px sans-serif";
+          ctx.strokeStyle = "white";
+          ctx.strokeText("AB"[index], 7, -6);
+          ctx.fillText("AB"[index], 7, -6);
+          ctx.restore();
+        });
         canvas.nextElementSibling.textContent = modes[select.value][1];
       }
+    }
+
+    let sampling = false, first;
+    const markers = [];
+    const samples = el("Samples");
+    function resetSamples() {
+      first = null;
+      markers.length = 0;
+      samples.textContent = sampling ? "依次点击 A、B 两处表面，建议选正常材质和无光照底色。取屏幕 5 × 5 均值，避开轮廓。" : "";
+      el("Sample").textContent = sampling ? "结束取色" : "两点校色";
+    }
+    resetSamples();
+    el("Sample").onclick = () => { sampling = !sampling; resetSamples(); paint(); };
+
+    function sample(u, v, name) {
+      // Read the clean image even if B overlaps the A marker.
+      if (markers.length) paint(false);
+      if (!first) markers.length = 0;
+      markers.push([x+(u-.5)/zoom, y+(v-.5)/zoom]);
+      const colors = panes.map(([canvas]) => {
+        const x = Math.max(0, Math.min(width-5, Math.floor(u*width)-2));
+        const y = Math.max(0, Math.min(height-5, Math.floor(v*height)-2));
+        const pixels = canvas.getContext("2d").getImageData(x, y, 5, 5).data;
+        return [0,1,2].map(c => {
+          let sum = 0;
+          for (let i = c; i < pixels.length; i += 4) sum += pixels[i];
+          return Math.round(sum/25);
+        });
+      });
+      if (!first) samples.replaceChildren();
+      const row = document.createElement("div");
+      row.append((first ? "B  " : "A  ") + name);
+      colors.forEach((rgb,i) => {
+        const chip = document.createElement("i");
+        chip.style.background = "rgb(" + rgb + ")";
+        row.append("　" + modes[panes[i][1].value][0], chip, rgb.join(" / "));
+        if (first) row.append("　Δ " + rgb.map((c,j) => c-first[i][j]).join(" / "));
+      });
+      samples.append(row);
+      if (first) samples.append("Δ 为 B − A 的屏幕 RGB 差值，受光照和材质影响。再次点击重新取样。");
+      first = first ? null : colors;
+      paint();
     }
 
     function pick(u, v) {
@@ -114,6 +177,7 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
       const data = node.userData, image = mat.map?.image;
       const group = data.acc_texture_group;
       const name = data.name || node.name;
+      if (sampling) sample(u, v, [group, name || mat.name].filter(Boolean).join(" · "));
       const openUV = group && inspectUV?.(group, name);
       if (openUV) {
         el("UV").hidden = false;
@@ -129,7 +193,7 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
     for (const [canvas, select] of panes) {
       select.replaceChildren(...Object.entries(modes).map(([value, [title]]) => new Option(title, value)));
       select.value = canvas === el("Left") ? "studio" : "base";
-      select.onchange = paint;
+      select.onchange = () => { resetSamples(); paint(); };
       canvas.width = width;
       canvas.height = height;
       canvas.onpointerdown = e => {
@@ -164,7 +228,7 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
       if (pending) paint();
       const out = document.createElement("canvas");
       out.width = width*2+36;
-      out.height = height+96;
+      out.height = height+96+markers.length*28;
       const ctx = out.getContext("2d");
       ctx.fillStyle = "#fff";
       ctx.fillRect(0, 0, out.width, out.height);
@@ -176,6 +240,9 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
         ctx.fillText(modes[select.value][0], pos, 62);
         ctx.drawImage(canvas, pos, 76);
       });
+      Array.from(samples.children).forEach((row, i) => {
+        ctx.fillText(row.textContent, 12, height+102+28*i, out.width-24);
+      });
       const a = document.createElement("a");
       a.download = [id, revision, ...panes.map(([, s]) => s.value)].join("-") + ".png";
       a.href = out.toDataURL();
@@ -183,6 +250,7 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
     };
     dialog.onclose = () => {
       cancelAnimationFrame(pending);
+      el("Sample").onclick = null;
       for (const [canvas, select] of panes) {
         canvas.width = canvas.height = 1;
         select.onchange = canvas.onpointerdown = canvas.onpointermove = canvas.onpointerup =

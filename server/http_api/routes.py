@@ -69,6 +69,7 @@ PROJECT_POST_ROUTES = {
     "parts/upload": PostRoute("_handle_upload_segmented_part", UPLOAD_BODY_LIMIT),
     "parts/group-bundle": PostRoute("_handle_parts_group_bundle"),
     "parts/export-groups": PostRoute("_handle_export_part_groups"),
+    "textures/batches": PostRoute("_handle_texture_batches"),
     "textures/inspect": PostRoute("_handle_inspect_texture"),
     "textures/guides": PostRoute("_handle_generate_texture_guides"),
     "textures/agent-bundle": PostRoute("_handle_texture_agent_bundle"),
