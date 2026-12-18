@@ -66,6 +66,26 @@ class TestTextureCheck(unittest.TestCase):
         (self.refs / "ref_hair_back.webp").touch()
         self.assertEqual(self.inspect()["texture_views"], ["front", "back"])
 
+    def test_uv_inputs_are_opt_in_and_checked_again_after_render(self):
+        uv = self.root / "textures/uv_head_01.glb"
+        uv.write_bytes(b"before")
+        (self.root / "textures/texture_head_01.glb").touch()
+        self.assertNotIn("uv", self.inspect()["sources"])
+        self.body["uv_source"] = "unknown"
+        with self.assertRaises(InvalidInput):
+            self.inspect()
+        self.body["uv_source"] = "uv"
+        sources = self.inspect()["sources"]
+        self.assertIn("uv", sources)
+        self.assertNotIn("texture", sources)
+
+        def change(*args, **kwargs):
+            uv.write_bytes(b"after")
+            return self.render(*args, **kwargs)
+        self.runner.run.side_effect = change
+        with self.assertRaisesRegex(InvalidInput, "重新检查"):
+            self.inspect()
+
     def test_reject_unknown_group_and_stale_revision(self):
         for group in ("../head", "", "missing", None):
             self.body["group"] = group

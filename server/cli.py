@@ -233,6 +233,11 @@ def cmd_inspect_texture(store: ProjectStore, args: argparse.Namespace) -> None:
         raise SystemExit(str(exc)) from exc
     if args.out:
         args.out.mkdir(parents=True)
+    for key in ("atlas", "atlas-ids"):
+        image = report.get("uv", {}).pop(key, None)
+        if args.out and image:
+            (args.out / f"{key}.png").write_bytes(base64.b64decode(image))
+            report["uv"][key] = f"{key}.png"
     for side, view in report["views"].items():
         images = view.pop("images")
         if args.out:
@@ -433,6 +438,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_texture.add_argument("--expected-revision", type=int, required=True)
     p_texture.add_argument("--group", required=True)
     p_texture.add_argument("--out", type=Path, help="New directory for comparison PNGs and report.json")
+    p_texture.add_argument("--uv-source", choices=("model", "uv", "texture"),
+                           help="Also inspect surface allocation, unwrapped UVs or returned textures")
     p_texture.add_argument("--blender")
     p_texture.set_defaults(func=cmd_inspect_texture)
 

@@ -11,6 +11,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from blender.render_preview import _import_glb_baked
+from blender.uv_inspection import atlas_preview, inspect_uv
 
 SIZE = 1024
 SIDES = ("front", "back")
@@ -212,6 +213,13 @@ def run(folder):
             write_png(folder / f"{side}-{kind}.png", image)
         view["images"] = list(images)
         report["views"][side] = view
+    if inputs.get("uv_source"):
+        report["uv"], atlas = inspect_uv(inputs, tris, owners, keys, SIZE)
+        if atlas is not None:
+            write_png(folder / "atlas.png", atlas_preview(atlas, report["uv"]["parts"]))
+            # Same RGB IDs as front/back. 0xffffff denotes multiple hits.
+            ids = ((atlas[:, :, None] >> [0, 8, 16]) & 255).astype(np.uint8)
+            write_png(folder / "atlas-ids.png", ids)
     (folder / "report.json").write_text(json.dumps(report, ensure_ascii=False))
 
 

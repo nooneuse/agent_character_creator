@@ -37,7 +37,7 @@ def _normalized(triangles):
     return (triangles - (low + high) / 2) / scale
 
 
-def _correspondence(source, target, report):
+def correspondence(source, target, report):
     """Find a bijection without letting the iteration order settle competing claims."""
     src, dst = _normalized(source), _normalized(target)
     tree = KDTree(len(dst))
@@ -203,8 +203,8 @@ def recover(objects, group, parts, report):
         if src_count != dst_count:
             report["topology_changed"] = True
             raise Uncertain(f"三角面数量变化，阶段 3 有 {src_count} 面，返回 {dst_count} 面")
-        chosen, order = _correspondence(np.concatenate([v[f] for v, f in original]),
-                                        np.concatenate([v[f] for v, f in returned]), report)
+        chosen, order = correspondence(np.concatenate([v[f] for v, f in original]),
+                                       np.concatenate([v[f] for v, f in returned]), report)
         # Exact part boundaries already present, possibly in a different object order.
         owners = np.repeat(np.arange(len(objects)), [len(f) for _, f in returned])[chosen]
         groups = np.split(owners, np.cumsum([len(f) for _, f in original])[:-1])

@@ -513,7 +513,8 @@ def texture_agent_bundle(
         "核对版本和实际分组，复用匹配的结果，只处理需要更新的组。要重绘的组需有正面参考图。对齐引导图，白底、原位，排除邻组串色。缺图或错位时在副本上补齐、修正并复查。\n"
         f"贴图前用 `POST /api/projects/{project_id}/textures/inspect`（group、当前 expected_revision）或 "
         f"`python3 -m server.cli inspect-texture --id {project_id} --group <组名> --expected-revision <当前版本> --out <新目录>` 检查目标组。"
-        "查看正背面叠图、漏画与越界位置和可见小件。浅色、遮挡及同轮廓内的串色需对照设定判断，按需局部复查。\n"
+        "查看正背面叠图、漏画与越界位置和可见小件。浅色、遮挡及同轮廓内的串色需对照设定判断。"
+        "细节不清时可加 `--uv-source model|uv|texture` 检查分配，用「同帧诊断」对照底色与材质，见 `docs/texture-check.md`。\n"
         f"{price_guidance(defaults.get('agent_price_lookup') is True)}\n"
         "网页受阻先核对原因、任务和扣费，状态不明先核账。确认未下单且未扣费、输入合规时，可为未完成组建议同站点 API，复用匹配的 UV 和参考图。"
         + instructions

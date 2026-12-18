@@ -139,7 +139,7 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any], *,
             "\n## 动作验收",
             "在第 5 页核对文件与 SHA-256，检查 T-Pose、双手握拳、行走、物理开关与重置。"
             "有裙摆时核对 `center = hips` 和裙摆权重，对照收脚、静止左右横拖、急停的同帧网格。"
-            "饰品按设计核对挂点与参考面，记录机位、帧号、峰值附近变化和未验证项。",
+            "饰品按设计核对挂点与参考面，记录机位、帧号、峰值附近变化和未验证项。遇到亮线时可用「同帧诊断」对照底色、材质和线框。",
             "制作时发现局部拉扯或穿模，自行在副本上试修并复测同一动作。交接同版工作场景与预览。制作表情前核对已有的表情前备份是否仍匹配当前骨架。",
         ])
     instruction = "\n".join(lines) + notes_block + (f"\n{prof_block}" if prof_block else "")

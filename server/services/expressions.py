@@ -47,7 +47,7 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
         "在 Studio 第 6 页验收导出的预览。按改动范围检查表情过渡和相关联动，核对 13 个预设绑定。"
         "有视线时检查四向极限、四个对角极限（横纵同时拉满）和回正。"
         "在完全睁眼及半眨眼、微笑等不同开合状态下复查对角视线。正面和斜侧面看双眼，"
-        "确认虹膜和高光不穿出眼睑，也不被眼白异常遮挡。注明缺失方向或未验证项。\n"
+        "确认虹膜和高光不穿出眼睑，也不被眼白异常遮挡。遇到残线时可用「同帧诊断」对照底色、灰模和线框。注明缺失方向或未验证项。\n"
         "验收后登记 `work_character_vrm_ready` 和 `export_avatar_preview`，每次使用最新 `--expected-revision`，冲突时停止写入并同步。"
     )
     return {

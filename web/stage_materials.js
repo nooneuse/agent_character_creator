@@ -884,6 +884,12 @@ export function createMaterialsController({
   });
 
   return {
+    inspectUV(group, name) {
+      const row = stage4Textures.groups[group];
+      if (!row?.group_glb?.exists) return false;
+      const source = row.texture_glb?.exists ? "texture" : row.uv_glb?.exists ? "uv" : "model";
+      return () => check.open(projectId, stage4Textures.groups, group, source, name);
+    },
     loadProjectData(data) {
       check.close();
       stopPolling();
