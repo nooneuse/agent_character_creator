@@ -29,6 +29,7 @@ from server.rig_groups import RIG_ROLES, rig_roles_by_part, wing_mounts_by_part
 
 
 CORE_RIG_COLLECTIONS = ("Tex_head", "Tex_upper_body", "Tex_lower_body")
+HAND_FINGER_PATTERNS = ("Hand", "Thumb", "Index", "Middle", "Ring", "Little")
 FINGERTIPS = {
     side: tuple(f"{side}{finger}Distal" for finger in ("Thumb", "Index", "Middle", "Ring", "Little"))
     for side in ("left", "right")
@@ -1066,6 +1067,19 @@ def _restore_legacy_upper_body(meshes, reference):
     print(f"WARNING: {RESTORE_WARNING}", file=sys.stderr)
 
 
+def _sleeve_violations(obj, side):
+    """Count each vertex once per problem, even when both occur together."""
+    allowed = {side + name for name in ("Shoulder", "UpperArm", "LowerArm")}
+    names = {g.index: g.name for g in obj.vertex_groups}
+    hands = {name for name in names.values() if any(pattern in name for pattern in HAND_FINGER_PATTERNS)}
+    non_arm = hand = 0
+    for vertex in obj.data.vertices:
+        active = {names[g.group] for g in vertex.groups if g.weight > 1e-4}
+        non_arm += bool(active - allowed - hands)
+        hand += bool(active & hands)
+    return non_arm, hand
+
+
 def _audit_fingertips(counts, bone_names, group_counts):
     if not group_counts.get("upper_body"):
         return
@@ -1273,8 +1287,6 @@ def cmd_transfer(args: argparse.Namespace) -> None:
     per_group_counts: Dict[str, int] = {}
 
     distal_counts = {name: 0 for tips in FINGERTIPS.values() for name in tips}
-    banned_sleeve_pats = ("hips", "spine", "chest", "upperChest", "Leg", "Foot", "Toes")
-    hand_finger_pats = ("Hand", "Thumb", "Index", "Middle", "Ring", "Little")
 
     for obj in char_meshes:
         tex_grp = str(obj.get("acc_texture_group", ""))
@@ -1330,7 +1342,7 @@ def cmd_transfer(args: argparse.Namespace) -> None:
                 )
                 audit_totals["shield_fixed"] += _zero_groups_with_fallback(
                     obj,
-                    hand_finger_pats,
+                    HAND_FINGER_PATTERNS,
                     "upperChest",
                 )
                 _smooth_shoulder_zone(obj, avatar_arm)
@@ -1371,19 +1383,12 @@ def cmd_transfer(args: argparse.Namespace) -> None:
         per_group_counts[tex_grp or "unknown"] = per_group_counts.get(tex_grp or "unknown", 0) + 1
 
         # Post-cap audit for sleeves & distal fingertips
-        vg_names = {vg.index: vg.name for vg in obj.vertex_groups}
         if obj.name in audit_totals["sleeve_meshes"]:
-            for v in obj.data.vertices:
-                for g in v.groups:
-                    if g.weight > 1e-4:
-                        bn = vg_names[g.group]
-                        if any(pat in bn for pat in banned_sleeve_pats):
-                            audit_totals["sleeve_non_arm_verts"] += 1
-                            break
-                        if any(pat in bn for pat in hand_finger_pats):
-                            audit_totals["sleeve_hand_or_finger_verts"] += 1
-                            break
+            non_arm, hand = _sleeve_violations(obj, upper_roles[obj.name][1])
+            audit_totals["sleeve_non_arm_verts"] += non_arm
+            audit_totals["sleeve_hand_or_finger_verts"] += hand
         elif obj.name in audit_totals["hand_meshes"]:
+            vg_names = {vg.index: vg.name for vg in obj.vertex_groups}
             for v in obj.data.vertices:
                 if v.groups:
                     top_g = max(v.groups, key=lambda g: g.weight)

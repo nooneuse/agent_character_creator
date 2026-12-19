@@ -10,6 +10,9 @@ from server.services import InvalidInput, StaleRevision, impact, rig_trials, rig
 
 
 class Runner:
+    def __init__(self, **audit):
+        self.audit = audit
+
     def run(self, script, args):
         def path(arg):
             return Path(args[args.index(arg) + 1])
@@ -18,6 +21,7 @@ class Runner:
             assert path("--rig-plan").is_file()
             audit = dict(operations=[], unweighted=0, zero_fixed=0, sleeve_non_arm_verts=0,
                          sleeve_hand_or_finger_verts=0, distal_finger_dominant_counts={})
+            audit.update(self.audit)
             path("--out-report-json").write_text(json.dumps(dict(audit=audit)))
             path("--qa-pose-png").write_bytes(b"pose")
         else:
@@ -43,8 +47,8 @@ class RigTrialTests(unittest.TestCase):
         self.preview = self.root / rig_trials.OUTPUTS[-1]
         self.plan = self.call("list")["template"]
 
-    def call(self, action, **kw):
-        return rig_trials.run(self.store, "demo", dict(expected_revision=1, action=action, **kw), Runner())
+    def call(self, action, runner=None, **kw):
+        return rig_trials.run(self.store, "demo", dict(expected_revision=1, action=action, **kw), runner or Runner())
 
     def trial(self):
         t = self.call("try", plan=self.plan)["trial"]
@@ -103,6 +107,18 @@ class RigTrialTests(unittest.TestCase):
         result = self.call("list")
         self.assertEqual(result["unreadable"], [bad["trial_id"]])
         self.assertEqual([row["id"] for row in result["trials"]], [good["trial_id"]])
+
+    def test_sleeve_errors_allow_review_but_prevent_adoption(self):
+        for non_arm, hand in [(1964, 0), (0, 1964), (1964, 1964)]:
+            with self.subTest(non_arm=non_arm, hand=hand):
+                runner = Runner(sleeve_non_arm_verts=non_arm, sleeve_hand_or_finger_verts=hand)
+                trial = self.call("try", plan=self.plan, runner=runner)["trial"]
+                with self.assertRaisesRegex(InvalidInput, "袖口"):
+                    self.adopt(trial_id=trial["id"], trial_digest=trial["digest"])
+                listed = next(t for t in self.call("list")["trials"] if t["id"] == trial["id"])
+                self.assertIn("袖口", listed["adoption_error"])
+                self.assertEqual(self.preview.read_bytes(), b"old")
+                self.assertEqual((self.root / "work/character_vrm_ready.blend").read_bytes(), b"old")
 
     def test_wrong_digest_does_not_publish(self):
         opts = self.trial()

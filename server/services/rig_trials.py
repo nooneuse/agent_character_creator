@@ -78,10 +78,18 @@ def _read(root, key):
         raise InvalidInput("无法读取绑定候选，请重新试做。") from exc
 
 
+def _adoption_error(audit):
+    if audit["unweighted"] or audit["zero_fixed"]:
+        return "请先解决未赋权或兜底赋权的问题。"
+    if audit["sleeve_non_arm_verts"] or audit["sleeve_hand_or_finger_verts"]:
+        return "请先修正袖口权重。袖口只应跟随同侧肩、上臂和前臂。"
+    return ""
+
+
 def _summary(record, fingerprint):
     return dict(id=record["id"], revision=record["revision"], intent=record["intent"],
                 stale=record["input_sha256"] != fingerprint, sha=record["files"][OUTPUTS[-1]],
-                digest=history._hash(record), audit=record["audit"])
+                digest=history._hash(record), audit=record["audit"], adoption_error=_adoption_error(record["audit"]))
 
 
 def run(store, pid, body, runner):
@@ -158,8 +166,9 @@ def publish(store, project, body):
     if (history._hash(record) != body.get("trial_digest") or inputs != record["inputs"]
             or history._hash(inputs) != record["input_sha256"]):
         raise InvalidInput("绑定候选或输入已变化，请刷新后重新试做。")
-    if any(record["audit"][field] for field in ("unweighted", "zero_fixed", "sleeve_hand_or_finger_verts")):
-        raise InvalidInput("请先解决未赋权、兜底赋权或袖口跟随手指的问题。")
+    error = _adoption_error(record["audit"])
+    if error:
+        raise InvalidInput(error)
     if not (root / "exports").exists():
         (root / "exports").mkdir()
     with tempfile.TemporaryDirectory(dir=root) as tmp:

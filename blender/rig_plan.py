@@ -73,7 +73,8 @@ def inventory(meshes):
                 continue
             ids = _walk(links, pts, [seed], math.inf, unseen)
             unseen.difference_update(ids)
-            bounds = [[round(fn(pts[i][axis] for i in ids), 3) for axis in range(3)] for fn in (min, max)]
+            # These endpoints are executable box_mm inputs. Rounding inward drops boundary vertices.
+            bounds = [[fn(pts[i][axis] for i in ids) for axis in range(3)] for fn in (min, max)]
             islands.append(dict(seed=seed, vertices=len(ids), box_mm=bounds))
         rows.append(dict(mesh=obj.name, texture=obj.get("acc_texture_group"),
                          physics=obj.get("acc_physics_group"), components=islands))
@@ -82,6 +83,23 @@ def inventory(meshes):
 
 def _weights(obj, i):
     return {obj.vertex_groups[g.group].name: g.weight for g in obj.data.vertices[i].groups if g.weight > 0}
+
+
+def _smooth_links(obj, pts):
+    # A UV split has one surface neighbourhood. Count each neighbouring sample
+    # once, without merging overlapping layers that have different bindings.
+    first = {}
+    roots = []
+    for i, point in enumerate(pts):
+        key = tuple(point), tuple(sorted(_weights(obj, i).items()))
+        roots.append(first.setdefault(key, i))
+    neighbours = defaultdict(set)
+    for edge in obj.data.edges:
+        a, b = (roots[i] for i in edge.vertices)
+        if a != b:
+            neighbours[a].add(b)
+            neighbours[b].add(a)
+    return [neighbours[root] for root in roots]
 
 
 def _write(obj, i, row):
@@ -127,12 +145,11 @@ def apply(steps, meshes, arm, protected=()):
             _require(isinstance(box, list) and len(box) == 2, "expected box endpoints")
             lo, hi = map(_vector, box)
             mask = {i: strength for i, p in enumerate(pts) if all(a <= t <= b for a,t,b in zip(lo,p,hi))}
-        links = _links(obj, pts)
         if "seed" in step or "radius_mm" in step:
             seed = step.get("seed")
             _require(type(seed) is int and seed in mask, "invalid seed in selection")
             radius = _number(step["radius_mm"], .001, 100000) if "radius_mm" in step else math.inf
-            dist = _walk(links, pts, [seed], radius, mask)
+            dist = _walk(_links(obj, pts), pts, [seed], radius, mask)
             mask = {i: strength*_smooth(1-d/radius) for i,d in dist.items() if d < radius}
         if mode == "seam":
             source = target(step.get("source"))
@@ -158,6 +175,8 @@ def apply(steps, meshes, arm, protected=()):
         if mode == "shift":
             _require(not obj.data.shape_keys, "cannot shift a mesh with shape keys")
             delta = obj.matrix_world.inverted().to_3x3() @ (_vector(step.get("delta_mm"), 50) * .001)
+        if mode == "smooth":
+            links = _smooth_links(obj, pts)
         updates = {}
         for i, a in mask.items():
             if mode == "shift":

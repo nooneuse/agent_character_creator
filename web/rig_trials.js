@@ -46,10 +46,12 @@ export function setupRigTrials(project, revision, build) {
     const audit = t.audit;
     ui("Audit").textContent = [
       t.intent, "rev " + t.revision + " · " + t.sha.slice(0, 12),
-      "未赋权 " + audit.unweighted + " · 兜底 " + audit.zero_fixed + " · 袖口串手 " + audit.sleeve_hand_or_finger_verts,
+      "未赋权 " + audit.unweighted + " · 兜底 " + audit.zero_fixed,
+      "袖口串手 " + audit.sleeve_hand_or_finger_verts + " · 袖口误跟其他骨骼 " + audit.sleeve_non_arm_verts,
+      t.adoption_error,
       ...audit.operations.map(op => op.mesh + " · " + op.op + " × " + op.selected),
       t.stale ? "输入已变化，只能查看。请重新检查选区。" : "",
-    ].join("\n");
+    ].filter(Boolean).join("\n");
     link();
   }
 
@@ -93,7 +95,7 @@ export function setupRigTrials(project, revision, build) {
   ui("Copy").onclick = () => show(selected().plan);
   view.onclick = () => {
     const t = selected();
-    adopt.disabled = t.stale || !!t.audit.unweighted || !!t.audit.zero_fixed || !!t.audit.sleeve_hand_or_finger_verts;
+    adopt.disabled = t.stale || t.adoption_error !== "";
   };
   adopt.onclick = async () => {
     const t = selected();
