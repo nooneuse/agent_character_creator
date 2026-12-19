@@ -1376,8 +1376,33 @@
 
             <div id="rigAgentPanel">
               <input id="rigAgentNotesInput" type="text" placeholder="补充绑骨或物理要求（如长发/百褶裙摆动强度，可选）" style="margin-bottom:6px;" />
+              <label><input type="checkbox" id="rigTrialMode"> 只试做绑定候选，验收后再采用</label>
               <button id="rigAgentBundleBtn" type="button" class="secondary-btn small-btn" style="width:100%;">✨ 生成 Agent 绑骨与物理任务包</button>
             </div>
+
+            <details id="rigTrials" style="margin:10px 0">
+              <summary>角色绑定方案 · 实验</summary>
+              <p class="hint">已有骨架后可试做。让 Agent 准备方案，或在下方用模板试做基线。候选保存在本机，生成时不覆盖预览。</p>
+              <button type="button" class="secondary-btn small-btn" id="rtRefresh">刷新候选</button>
+              <p id="rtStatus" class="save-status" role="status"></p>
+              <div id="rtSelection" hidden>
+                <label class="release-field">候选<select id="rtChoose"></select></label>
+                <label class="release-field">对照<select id="rtBaseline"></select></label>
+                <pre class="code-preview" id="rtAudit"></pre>
+                <div class="actions-row-tight">
+                  <a class="secondary-btn small-btn" id="rtView" target="_blank" rel="noopener">只读验收 ↗</a>
+                  <button type="button" class="ghost-btn small-btn" id="rtAdopt" disabled>采用候选</button>
+                </div>
+                <p class="hint">采用将替换当前绑定与预览，可能覆盖已有表情和物理。只修局部请用返工副本。</p>
+              </div>
+              <details id="rtEdit" hidden>
+                <summary>编辑方案 JSON</summary>
+                <button id="rtTemplate" class="ghost-btn small-btn" type="button">载入空白模板</button>
+                <button id="rtCopy" class="ghost-btn small-btn" type="button">载入所选方案</button>
+                <textarea aria-label="角色绑定方案" id="rtPlan" rows="9" spellcheck="false" style="width:100%;font-family:monospace"></textarea>
+                <button type="button" class="secondary-btn small-btn" id="rtTry">试做新候选</button>
+              </details>
+            </details>
 
             <div id="rigApiPanel" class="hidden">
               <button id="rigExportInputBtn" type="button" class="secondary-btn small-btn" style="width:100%; margin-bottom:6px;">1) 导出无发/无饰绑骨体 (rig_input_hairless.glb)</button>

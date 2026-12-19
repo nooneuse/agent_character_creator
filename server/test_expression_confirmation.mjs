@@ -4,8 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const source = await readFile(new URL("../web/stage_vrm_pipeline.js", import.meta.url));
-const { createVrmPipelineController } = await import("data:text/javascript;base64," + source.toString("base64"));
+import { createVrmPipelineController } from "../web/stage_vrm_pipeline.js";
 
 const guard = await readFile(new URL("../web/impact.js", import.meta.url));
 const { guardedFetch } = await import("data:text/javascript;base64," + guard.toString("base64"));

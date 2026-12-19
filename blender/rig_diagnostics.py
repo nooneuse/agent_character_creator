@@ -156,7 +156,9 @@ def inspect_rig(args, meshes, groups, issues, raw, parents, fingertips, bounds, 
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     height = bounds[1].z - bounds[0].z
+    from blender.rig_plan import inventory
     report = {
+        "mesh_inventory": inventory(meshes),
         **identity, "correction": correction, "height_m": height, "rig_groups": groups,
         "rig_group_coverage": coverage or None,
         "hand_vertices": {side: len(points) for side, points in hands.items()}, "mesh_issues": issues,
