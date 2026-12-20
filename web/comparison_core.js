@@ -12,6 +12,23 @@ export function readViews(raw) {
   return views;
 }
 
+// Fragment-only navigation (including browser back/forward) reuses the viewer.
+export function watchViews(page, apply) {
+  function sync() {
+    const raw = new URLSearchParams(page.location.hash.slice(1)).get("views");
+    let views;
+    try {
+      views = readViews(raw);
+    } catch {
+      apply([], "链接里的机位无效，已切回全身。");
+      return;
+    }
+    apply(views, "");
+  }
+  page.addEventListener("hashchange", sync);
+  sync();
+}
+
 export function framing(min, max, pivot) {
   const [w, h, d] = max.map((v, i) => v - min[i]);
   const [x, y, z] = max.map((v, i) => (v + min[i]) / 2);

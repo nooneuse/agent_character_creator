@@ -18,6 +18,7 @@ footer span { margin:0 auto 0 0; }
 #mode button { background-color:transparent; }
 #mode button[aria-pressed=true] { background:#d3c5ff; }
 #pair { max-width:min(100%,270px); }
+#warning { padding:7px 12px; border-radius:8px; color:#ffdb98; background:#3d3023; }
 #angles { border-left:1px solid #53576a; padding-left:8px; }
 #regions button { max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #workspace { position:relative; display:flex; gap:10px; min-height:260px; flex:1; }

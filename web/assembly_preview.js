@@ -1,7 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as THREE from "three";
 
-export function transformPreview(bodyGroup, headGroup, pivot, p) {
+// Older saves can omit individual axes or the entire params object.
+const defaults = {
+  scale_mul: 1, head_scale_width: 1, head_scale_depth: 1, head_scale_height: 1,
+  body_scale_mul: 1, body_scale_width: 1, body_scale_depth: 1, body_scale_height: 1,
+  offset_right_m: 0, offset_up_m: 0, offset_front_m: 0, pitch_deg: 0,
+};
+
+export function previewParams(saved) {
+  const params = { ...defaults };
+  for (const key of Object.keys(defaults)) {
+    const value = saved?.[key];
+    if (value == null || value === "") continue;
+    const n = Number(value);
+    if (Number.isFinite(n)) params[key] = n;
+  }
+  return params;
+}
+
+export function transformPreview(bodyGroup, headGroup, pivot, saved) {
+  const p = previewParams(saved);
   const [px, py, pz] = pivot;
   const bW = p.body_scale_mul * p.body_scale_width;
   const bD = p.body_scale_mul * p.body_scale_depth;

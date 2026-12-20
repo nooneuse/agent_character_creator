@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { applyMaterialStylesLive, transformPreview } from "./assembly_preview.js";
+import { applyMaterialStylesLive, previewParams, transformPreview } from "./assembly_preview.js";
 import { connectLights, setupLightingControls } from "/preview_lighting.js";
 import { guardedFetch, setupImpact } from "./impact.js";
 import { setupVisualInspection } from "/visual_inspection.js";
@@ -325,19 +325,20 @@ function readParams() {
   };
 }
 
-function writeParamsToUi(p) {
-  controlsMap.scale.slider.value = controlsMap.scale.num.value = Number(p.scale_mul ?? 1.0).toFixed(2);
-  controlsMap.headW.slider.value = controlsMap.headW.num.value = Number(p.head_scale_width ?? 1.0).toFixed(2);
-  controlsMap.headD.slider.value = controlsMap.headD.num.value = Number(p.head_scale_depth ?? 1.0).toFixed(2);
-  controlsMap.headH.slider.value = controlsMap.headH.num.value = Number(p.head_scale_height ?? 1.0).toFixed(2);
-  controlsMap.bodyScale.slider.value = controlsMap.bodyScale.num.value = Number(p.body_scale_mul ?? 1.0).toFixed(2);
-  controlsMap.bodyW.slider.value = controlsMap.bodyW.num.value = Number(p.body_scale_width ?? 1.0).toFixed(2);
-  controlsMap.bodyD.slider.value = controlsMap.bodyD.num.value = Number(p.body_scale_depth ?? 1.0).toFixed(2);
-  controlsMap.bodyH.slider.value = controlsMap.bodyH.num.value = Number(p.body_scale_height ?? 1.0).toFixed(2);
-  controlsMap.front.slider.value = controlsMap.front.num.value = ((p.offset_front_m ?? 0) * 100).toFixed(1);
-  controlsMap.up.slider.value = controlsMap.up.num.value = ((p.offset_up_m ?? 0) * 100).toFixed(1);
-  controlsMap.right.slider.value = controlsMap.right.num.value = ((p.offset_right_m ?? 0) * 100).toFixed(1);
-  controlsMap.pitch.slider.value = controlsMap.pitch.num.value = Number(p.pitch_deg ?? 0).toFixed(1);
+function writeParamsToUi(saved) {
+  const p = previewParams(saved);
+  controlsMap.scale.slider.value = controlsMap.scale.num.value = p.scale_mul.toFixed(2);
+  controlsMap.headW.slider.value = controlsMap.headW.num.value = p.head_scale_width.toFixed(2);
+  controlsMap.headD.slider.value = controlsMap.headD.num.value = p.head_scale_depth.toFixed(2);
+  controlsMap.headH.slider.value = controlsMap.headH.num.value = p.head_scale_height.toFixed(2);
+  controlsMap.bodyScale.slider.value = controlsMap.bodyScale.num.value = p.body_scale_mul.toFixed(2);
+  controlsMap.bodyW.slider.value = controlsMap.bodyW.num.value = p.body_scale_width.toFixed(2);
+  controlsMap.bodyD.slider.value = controlsMap.bodyD.num.value = p.body_scale_depth.toFixed(2);
+  controlsMap.bodyH.slider.value = controlsMap.bodyH.num.value = p.body_scale_height.toFixed(2);
+  controlsMap.front.slider.value = controlsMap.front.num.value = (p.offset_front_m * 100).toFixed(1);
+  controlsMap.up.slider.value = controlsMap.up.num.value = (p.offset_up_m * 100).toFixed(1);
+  controlsMap.right.slider.value = controlsMap.right.num.value = (p.offset_right_m * 100).toFixed(1);
+  controlsMap.pitch.slider.value = controlsMap.pitch.num.value = p.pitch_deg.toFixed(1);
   applyTransformLive();
 }
 

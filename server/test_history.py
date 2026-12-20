@@ -35,6 +35,27 @@ class StageHistory(unittest.TestCase):
         diff = self.call("compare", snapshot=key, **args)
         return self.call("restore", snapshot=key, token=diff["token"], **args)
 
+    def test_scene_change_with_identical_preview_keeps_link_but_warns(self):
+        key = self.save()
+        self.blend.write_bytes(b"scene edited without exporting a new preview")
+        result = self.call("compare", snapshot=key)
+        self.assertEqual([f["path"] for f in result["changes"]], ["work/character_vrm_ready.blend"])
+        view = result["static_comparison"]
+        self.assertIn(key, view["url"])
+        self.assertIn("预览文件相同", view["warning"])
+        pair, = view["pairs"]
+        self.assertFalse(pair["changed"])
+
+    def test_mixed_history_prioritizes_changed_files_and_keeps_identical_pairs(self):
+        source = self.root / "work/rig_input_hairless.glb"
+        source.write_bytes(b"input")
+        key = self.save()
+        source.write_bytes(b"updated")
+        view = self.call("compare", snapshot=key)["static_comparison"]
+        self.assertNotIn("warning", view)
+        self.assertEqual([(p["label"], p["changed"]) for p in view["pairs"]],
+                         [("work/rig_input_hairless.glb", True), ("exports/avatar_preview.vrm", False)])
+
     def test_static_snapshot_never_substitutes_current_files_for_missing_history(self):
         work = self.root / "work"
         (work / "preview_head.glb").write_bytes(b"head")

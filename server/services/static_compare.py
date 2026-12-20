@@ -50,4 +50,7 @@ def comparison(project, stage, original, current, *, workspace=None, snapshot=No
     fingerprint = hashlib.sha256(json.dumps(pairs, sort_keys=True).encode()).hexdigest()
     query = dict(project=project["id"], revision=project["revision"], stage=stage, pair=fingerprint)
     query.update(dict(workspace=workspace) if workspace else dict(snapshot=snapshot))
-    return dict(url="/compare.html?" + urlencode(query), fingerprint=fingerprint, pairs=pairs)
+    result = dict(url="/compare.html?" + urlencode(query), fingerprint=fingerprint, pairs=pairs)
+    if not any(pair["changed"] for pair in pairs):
+        result["warning"] = "两版预览文件相同。如果改过模型，请确认预览已更新。"
+    return result

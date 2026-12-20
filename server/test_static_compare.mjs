@@ -1,7 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readViews, framing, unmatchedFaces, cameraRect } from "../web/comparison_core.js";
+import { readViews, watchViews, framing, unmatchedFaces, cameraRect } from "../web/comparison_core.js";
+
+test("same-tab camera links replace the list on navigation and recover from invalid fragments", () => {
+  const page = new EventTarget();
+  const ear = ["左耳下", 0, 1.367, .007, .184, 90, 0], neck = ["后颈", 0, 1.367, .007, .184, 180, 0];
+  const hash = views => "#" + new URLSearchParams({ views: JSON.stringify(views) });
+  page.location = { hash: hash([ear]) };
+  let current;
+  watchViews(page, (views, message) => { current = { views, message }; });
+  assert.deepEqual(current.views, [ear]);
+  function navigate(fragment) {
+    page.location.hash = fragment;
+    page.dispatchEvent(new Event("hashchange"));
+  }
+  navigate(hash([neck, ear]));
+  assert.deepEqual(current.views, [neck, ear]);
+  navigate(hash([ear]));
+  assert.deepEqual(current.views, [ear]);
+  navigate("#views=invalid");
+  assert.deepEqual(current.views, []);
+  assert.match(current.message, /机位无效/);
+  navigate(hash([neck]));
+  assert.deepEqual(current, { views: [neck], message: "" });
+  navigate("");
+  assert.deepEqual(current, { views: [], message: "" });
+});
 
 test("custom cameras use bounded inert data and survive URL round trips", () => {
   const v = [["耳后 & #1", 0, 1.35, 0, 0.15, -110, 20], ["侧面", 0, 1, 0, 1, 90, 0]];

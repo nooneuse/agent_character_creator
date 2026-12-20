@@ -2171,6 +2171,7 @@ dialog #lightPanel {
 #histList .hist-entry strong { color: var(--accent); }
 .hist-entry span, .hist-entry small:last-child { grid-column: 1 / -1; overflow-wrap: anywhere; }
 #histNote { width: 100%; border-radius: 8px; border: 1px solid var(--border); padding: 10px; font: inherit; margin-top: 6px; resize: vertical; }
+#historyDialog #histStaticWarning { color: #944414; margin: 6px 0; }
 #histNoteView { overflow-wrap: anywhere; margin-bottom: 12px; }
 #histFiles { margin-top: 15px; }
 #histFiles summary { color: var(--accent); cursor: pointer; }

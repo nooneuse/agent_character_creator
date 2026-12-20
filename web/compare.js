@@ -4,7 +4,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { createLights } from "./preview_lighting.js";
 import { presets } from "./lighting_settings.js";
 import { readPair, localPair, partsFor } from "./comparison_models.js";
-import { framing, readViews, cameraRect } from "./comparison_core.js";
+import { framing, watchViews, cameraRect } from "./comparison_core.js";
 
 const ui = id => document.getElementById(id);
 const stage = ui("stage"), line = ui("line"), canvas = stage.querySelector("canvas");
@@ -79,8 +79,10 @@ function components(parts, refresh) {
   sync();
 }
 
-function viewer({ labels, models, pairs, index }) {
+function viewer({ labels, models, pairs, index, warning }) {
   if (pairs) {
+    ui("warning").hidden = !warning;
+    ui("warning").textContent = warning;
     ui("project").textContent = query.get("project");
     pairs.forEach((p, i) => ui("pair").add(new Option((p.changed ? "● " : "") + p.label, i)));
     ui("pair").value = index;
@@ -90,7 +92,7 @@ function viewer({ labels, models, pairs, index }) {
       location.assign("/compare.html?" + query);
     };
   }
-  const views = readViews(new URLSearchParams(location.hash.slice(1)).get("views"));
+  let views = [];
   const bounds = new T.Box3();
   for (const { model } of models) {
     const box = new T.Box3().setFromObject(model, true);
@@ -185,7 +187,6 @@ function viewer({ labels, models, pairs, index }) {
     b.view = view;
     b.title = view[0];
   }
-  for (const view of [...Object.values(frames), ...views]) addView(view);
   for (const [name, a, e] of [["正面",0,0],["左侧",90,0],["左后",135,0],["背面",180,0],
     ["右后",-135,0],["右侧",-90,0],["俯视",0,55],["仰视",0,-55]]) {
     const b = button(ui("angles"), name, () => { az = a; el = e; request(); });
@@ -219,15 +220,24 @@ function viewer({ labels, models, pairs, index }) {
     saveViews(list);
     try {
       await navigator.clipboard.writeText(location.href);
-      status("机位链接已复制。打开时显示两版原始材质与全部组件。");
+      status("机位链接已复制。新开页面时显示两版原始材质与全部组件。");
     } catch { status("机位已写入地址栏，请复制当前网址。"); }
   };
   ui("png").onclick = () => {
     draw();
     const output = document.createElement("canvas");
     output.width = canvas.width;
-    output.height = canvas.height;
+    const noteHeight = warning ? Math.round(32 * canvas.height / height) : 0;
+    output.height = canvas.height + noteHeight;
     const ctx = output.getContext("2d");
+    if (warning) {
+      ctx.fillStyle = "#3d3023";
+      ctx.fillRect(0, 0, canvas.width, noteHeight);
+      ctx.fillStyle = "#ffdb98";
+      ctx.font = Math.round(noteHeight * 0.44) + "px sans-serif";
+      ctx.fillText(warning, 12, noteHeight * 0.66, canvas.width - 24);
+    }
+    ctx.translate(0, noteHeight);
     ctx.drawImage(canvas, 0, 0);
     ctx.scale(canvas.width / width, canvas.height / height);
     const root = stage.getBoundingClientRect();
@@ -264,7 +274,7 @@ function viewer({ labels, models, pairs, index }) {
   for (const b of ui("mode").children) b.onclick = () => choose(b.value);
   ui("left").textContent = labels[0];
   ui("right").textContent = labels[1];
-  function reset() {
+  function resetDisplay() {
     divider = 0.5;
     gray = mark = false;
     ui("bg").selectedIndex = ui("light").selectedIndex = 0;
@@ -273,9 +283,8 @@ function viewer({ labels, models, pairs, index }) {
     ui("parts").hidden = true;
     ui("partsButton").setAttribute("aria-expanded", "false");
     choose("split");
-    setView(views[0] || frames.full);
   }
-  ui("reset").onclick = reset;
+  ui("reset").onclick = () => { resetDisplay(); setView(views[0] || frames.full); };
   canvas.ondblclick = () => setView(frame);
   function zoom(value) {
     span = scale / 2 ** clamp(value, -3, 7);
@@ -326,9 +335,15 @@ function viewer({ labels, models, pairs, index }) {
   ui("choose").hidden = !local;
   ui("choose").onclick = () => location.assign("/compare.html");
   for (const el of [ui("workspace"), stage, ui("tools"), ui("controls"), document.querySelector("footer")]) el.hidden = false;
-  reset();
+  resetDisplay();
   new ResizeObserver(request).observe(stage);
-  status("");
+  watchViews(window, (linked, message) => {
+    views = linked;
+    ui("regions").replaceChildren();
+    for (const view of [...Object.values(frames), ...views]) addView(view);
+    setView(views[0] || frames.full);
+    status(message);
+  });
 }
 
 async function start(load) {

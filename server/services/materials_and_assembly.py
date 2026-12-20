@@ -968,7 +968,7 @@ def proportion_agent_bundle(store: ProjectStore, project_id: str, body: Dict[str
         "保存会从基准重建当前场景。先核实基准、比例状态和未回写的局部修补。基准或状态缺失时停止保存。"
         "将改动合入最新保存的全部 12 个参数，漏项会恢复默认值。按 `docs/stage-impact.md` 预览影响。"
         f"范围已获准时向 `POST /api/projects/{project_id}/proportion` 提交相同的顶层参数、当前 `expected_revision` 和 `impact_token`。"
-        "有匹配的保存前保护点时，按 docs/static-compare.md 主动交付 history compare 的 static_comparison.url。"
+        "有匹配的保存前保护点时，运行 history compare。确认头身组装配对 changed=true 后按 docs/static-compare.md 交付 static_comparison.url。预览相同时先核对导出。"
         "刷新并对照保存结果，说明变化和待复核项。"
     )
     return {

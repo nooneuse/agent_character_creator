@@ -51,6 +51,9 @@ export async function readPair(query) {
       bytes(files.head).then(loadScene), bytes(files.body).then(loadScene),
       json(files.state), files.styles && json(files.styles),
     ]);
+    if (!Array.isArray(state?.pivot_three) || state.pivot_three.length !== 3 || !state.pivot_three.every(Number.isFinite)) {
+      throw Error("比例记录缺少有效的头颈定位坐标，请检查组装预览。");
+    }
     const model = new T.Group();
     model.add(body, head);
     transformPreview(body, head, state.pivot_three, state.params);
@@ -61,7 +64,8 @@ export async function readPair(query) {
   const record = data.records?.find(r => r.id === snapshot);
   const labels = workspace ? ["原件 · rev " + revision, "返工副本"] :
     ["历史 #" + record.sequence + " · rev " + record.revision, "当前 · rev " + revision];
-  return { labels, index, pairs: info.pairs, models: await Promise.all([side(pair.before), side(pair.after)]) };
+  const warning = pair.changed ? "" : info.warning || "这组预览文件相同。选择带 ● 的文件查看变化。";
+  return { labels, index, pairs: info.pairs, warning, models: await Promise.all([side(pair.before), side(pair.after)]) };
 }
 
 export async function localPair(files) {
