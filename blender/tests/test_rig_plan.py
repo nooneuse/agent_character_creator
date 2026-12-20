@@ -33,6 +33,14 @@ class EditTests(unittest.TestCase):
     def edit(self, op, **kw):
         return plan.apply([dict(op=op, mesh=self.a.name, why="test", **kw)], [self.a, self.b], self.arm)[0]
 
+    def test_waist_chain_report_counts_changed_vertices_once(self):
+        self.assertIsNone(rig._waist_chain_deviation(self.a))
+        self.edit("bind", seed=0, radius_mm=20, weights={"chest": .5, "spine": .5})
+        self.assertEqual(rig._waist_chain_deviation(self.a),
+                         {"vertices": 3, "other_bones": ["chest", "spine"]})
+        self.edit("bind", weights={"hips": 1})
+        self.assertIsNone(rig._waist_chain_deviation(self.a))
+
     def test_components_and_surface_distance(self):
         parts = plan.inventory([self.a])[0]["components"]
         self.assertEqual([c["vertices"] for c in parts], [4, 1])

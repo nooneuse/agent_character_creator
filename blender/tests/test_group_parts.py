@@ -137,6 +137,38 @@ class SharedMeshTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "body__pin"):
             _resolve_rig_groups(merged + [pin], path)
 
+    def test_partial_join_cannot_hide_a_skirt_panel_in_a_waist_chain(self):
+        path = self.root / "work/character.blend"
+        draft = self.root / "parts/groups.json"
+        draft.parent.mkdir()
+        draft.write_text(json.dumps({
+            "texture_groups": {"lower_body": {"parts": ["chain", "skirt", "leg"]},
+                               "upper_body": {"parts": ["buckle"]}},
+            "physics_groups": {"swing_skirt": {"parts": ["skirt"]}},
+            "rig_groups": {"waist_chain": {"parts": ["chain", "buckle"]}},
+        }))
+        chain, skirt = assemble._import_glb_baked(self.source)
+        for obj, name in ((chain, "chain"), (skirt, "skirt")):
+            obj.name = name
+            obj["acc_texture_group"] = "lower_body"
+            obj.select_set(True)
+        bpy.context.view_layer.objects.active = chain
+        bpy.ops.object.join()
+        # The patch restores the object count, but not the skirt's identity.
+        meshes = [chain]
+        for name in ("leg", "patch", "buckle"):
+            obj = chain.copy()
+            obj.name = name
+            obj["acc_texture_group"] = "upper_body" if name == "buckle" else "lower_body"
+            meshes.append(obj)
+        coverage = {}
+        result = _resolve_rig_groups(meshes, path, coverage=coverage, inspection_issues=[])
+        self.assertEqual(result, {"buckle": "waist_chain"})
+        self.assertEqual(coverage["ambiguous"], ["chain"])
+        self.assertEqual(coverage["waist_chain_unresolved"], {"lower_body": ["skirt"]})
+        with self.assertRaisesRegex(RuntimeError, "waist_chain.*lower_body.*skirt"):
+            _resolve_rig_groups(meshes, path)
+
     def test_lower_chain_survives_joined_texture_and_rigid_transfer(self):
         # Treat the two independent test pieces as a waist ornament and a leg.
         draft = self.root / "parts/groups.json"
@@ -191,6 +223,7 @@ class SharedMeshTests(unittest.TestCase):
             self.assertEqual(sampler.return_value.prepare.call_args.args[0], [leg])
             sampler.return_value.apply.assert_called_once_with(leg)
             self.assertEqual(finish.call_args.args[1]["audit"]["waist_chain_meshes"], ["renamed"])
+            self.assertEqual(finish.call_args.args[1]["audit"]["waist_chain_deviations"], {})
         self.assertEqual(chain["acc_rig_group"], "waist_chain")
         self.assertEqual(list(chain.vertex_groups.keys()), ["hips"])
         for v in chain.data.vertices:

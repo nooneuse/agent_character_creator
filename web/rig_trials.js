@@ -49,6 +49,9 @@ export function setupRigTrials(project, revision, build) {
       "未赋权 " + audit.unweighted + " · 兜底 " + audit.zero_fixed,
       "袖口串手 " + audit.sleeve_hand_or_finger_verts + " · 袖口误跟其他骨骼 " + audit.sleeve_non_arm_verts,
       t.adoption_error,
+      ...Object.entries(audit.waist_chain_deviations || {}).map(([mesh, info]) =>
+        `请复核腰饰 ${mesh} · ${info.vertices} 个顶点未完全跟随髋骨` +
+        (info.other_bones.length ? " · 涉及 " + info.other_bones.join("、") : "")),
       ...audit.operations.map(op => op.mesh + " · " + op.op + " × " + op.selected),
       t.stale ? "输入已变化，只能查看。请重新检查选区。" : "",
     ].filter(Boolean).join("\n");

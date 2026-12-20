@@ -14,6 +14,16 @@ def rig_part_allowed(role, name, upper_parts, lower_parts):
     return name in upper_parts
 
 
+def waist_chain_conflict(name, physics, mounts):
+    # As in the group exporter, an unassigned part defaults to fixed.
+    for group, meta in physics.items():
+        if group != "fixed" and name in meta.get("parts", []):
+            return f"must be fixed, got {group}"
+    if name in mounts:
+        return "cannot also be a wing mount"
+    return None
+
+
 def rig_roles_by_part(groups, upper_parts, lower_parts=(), physics=None):
     """Validate a sparse assignment. Missing parts keep the legacy classifier."""
     if not isinstance(groups, dict):
@@ -30,12 +40,10 @@ def rig_roles_by_part(groups, upper_parts, lower_parts=(), physics=None):
             if not isinstance(name, str) or not name or not rig_part_allowed(role, name, upper_parts, lower_parts):
                 allowed = "upper_body or lower_body" if role == "waist_chain" else "upper_body"
                 raise ValueError(f"rig_groups.{role}: {name!r} must belong to {allowed}")
-            if role == "waist_chain" and physics:
-                for group, meta in physics.items():
-                    if group != "fixed" and name in meta.get("parts", []):
-                        raise ValueError(f"rig_groups.waist_chain: {name!r} must be fixed, got {group}")
-                if name in mounts:
-                    raise ValueError(f"rig_groups.waist_chain: {name!r} cannot also be a wing mount")
+            if role == "waist_chain":
+                conflict = waist_chain_conflict(name, physics or {}, mounts)
+                if conflict:
+                    raise ValueError(f"rig_groups.waist_chain: {name!r} {conflict}")
             if name in by_part:
                 raise ValueError(f"Duplicate rig_groups assignment for {name}: {by_part[name]}, {role}")
             by_part[name] = role

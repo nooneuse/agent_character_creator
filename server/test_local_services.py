@@ -170,6 +170,22 @@ class TestLocalServices(unittest.TestCase):
         pruned = parts.save_groups(self.store, "demo", {**groups, "expected_revision": 3})
         self.assertEqual(pruned["groups"]["rig_groups"], {"waist_chain": {"parts": ["drop"]}})
 
+    def test_studio_physics_edits_prune_only_conflicting_inherited_chains(self):
+        roles = {"waist_chain": {"parts": ["chain", "ring", "drop"]}, "torso": {"parts": ["vest"]}}
+        groups = {"texture_groups": {"upper_body": {"parts": ["vest", "wing", "ring"]},
+                                     "lower_body": {"parts": ["chain", "drop"]}},
+                  "physics_groups": {"fixed": {"parts": ["vest", "wing", "ring", "chain", "drop"]}}}
+        parts.save_groups(self.store, "demo", {**groups, "expected_revision": 1, "rig_groups": roles})
+        groups["physics_groups"] = {"fixed": {"parts": ["vest", "ring", "chain"]},
+                                    "swing_skirt": {"parts": ["drop"]},
+                                    "swing_wings": {"parts": ["wing"], "fixed_mounts": {"wing": "ring"}}}
+        with self.assertRaisesRegex(InvalidInput, "waist_chain"):
+            parts.save_groups(self.store, "demo", {**groups, "expected_revision": 2, "rig_groups": roles})
+        saved = parts.save_groups(self.store, "demo", {**groups, "expected_revision": 2})
+        self.assertEqual(saved["groups"]["rig_groups"],
+                         {"waist_chain": {"parts": ["chain"]}, "torso": roles["torso"]})
+        self.assertEqual(json.loads((self.pdir / "parts/groups.json").read_text()), saved["groups"])
+
     def test_lower_body_rejects_other_roles_and_conflicting_waist_chain_labels(self):
         lower = {"parts": ["chain"]}
         groups = {"texture_groups": {"lower_body": lower}, "physics_groups": {}, "expected_revision": 1}

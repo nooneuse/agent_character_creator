@@ -108,6 +108,16 @@ class RigTrialTests(unittest.TestCase):
         self.assertEqual(result["unreadable"], [bad["trial_id"]])
         self.assertEqual([row["id"] for row in result["trials"]], [good["trial_id"]])
 
+    def test_waist_chain_deviation_is_visible_without_blocking_adoption(self):
+        deviations = {"pendant": {"vertices": 39, "other_bones": ["leftUpperLeg"]}}
+        runner = Runner(waist_chain_deviations=deviations)
+        trial = self.call("try", plan=self.plan, runner=runner)["trial"]
+        listed = self.call("list")["trials"][0]
+        self.assertEqual(listed["audit"]["waist_chain_deviations"], deviations)
+        self.assertFalse(listed["adoption_error"])
+        self.adopt(trial_id=trial["id"], trial_digest=trial["digest"])
+        self.assertEqual(self.preview.read_bytes(), b"trial")
+
     def test_sleeve_errors_allow_review_but_prevent_adoption(self):
         for non_arm, hand in [(1964, 0), (0, 1964), (1964, 1964)]:
             with self.subTest(non_arm=non_arm, hand=hand):

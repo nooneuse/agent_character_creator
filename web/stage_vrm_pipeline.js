@@ -122,7 +122,10 @@ export function createVrmPipelineController({
     }
     const coverage = info.rig_group_coverage;
     if (coverage?.requested) {
-      messages.push(`阶段 3 上身标注匹配 ${coverage.matched}/${coverage.requested}`);
+      messages.push(`阶段 3 绑骨标注匹配 ${coverage.matched}/${coverage.requested}`);
+      if (coverage.waist_chain_unresolved) {
+        messages.push("腰饰同组有分件无法独立匹配，请检查腰饰和相邻衣片是否合并");
+      }
       if (coverage.matched !== coverage.requested) {
         messages.push(`缺失 ${coverage.missing.length} 件，归属不明 ${coverage.ambiguous.length} 件，请查看诊断 JSON 并在传权重前修正`);
       }
