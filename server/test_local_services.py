@@ -606,6 +606,7 @@ class TestLocalServices(unittest.TestCase):
         neck = materials.neck_fix_agent_bundle(self.store, "demo", {})["agent_instruction"]
         self.assertIn("[0, 0, 1.21]", neck)
         self.assertIn("自主试修", neck)
+        self.assertIn("static_comparison.url", neck)
         self.assertNotIn("未确认修法", neck)
         for prompt in (prop, neck):
             self.assertIn(materials.ASSEMBLY_SKILL, prompt)

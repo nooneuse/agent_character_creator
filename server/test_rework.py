@@ -58,6 +58,38 @@ class ReworkTests(unittest.TestCase):
     def accept(self, report, rev=1):
         return self.call("accept", rev, workspace=self.key, token=report["token"])
 
+    def test_static_pair_reuses_unchanged_body_and_rejects_drift(self):
+        work = self.root / "work"
+        for name, data in [("preview_head.glb", b"old"), ("preview_body.glb", b"body"),
+                           ("proportion_state.json", b"{}"), ("material_styles.json", b"{}")]:
+            (work / name).write_bytes(data)
+        fresh = self.start(stage="proportion", paths=["work/preview_head.glb"])
+        self.assertNotIn("static_comparison", fresh)
+        head = self.files / "work/preview_head.glb"
+        head.write_bytes(b"patched")
+        result = self.inspect()
+        view = result["static_comparison"]
+        self.assertIn(view["url"], result["agent_instruction"])
+        self.assertNotIn(result["token"], view["url"])
+        pair, = view["pairs"]
+        self.assertEqual(pair["before"]["head"]["path"], "work/preview_head.glb")
+        self.assertIn(self.key, pair["after"]["head"]["path"])
+        for key in ("body", "state", "styles"):
+            self.assertEqual(pair["before"][key], pair["after"][key])
+        self.assertEqual(view, self.inspect()["static_comparison"])
+        head.write_bytes(b"patched again")
+        self.assertNotEqual(view["url"], self.inspect()["static_comparison"]["url"])
+        (work / "preview_body.glb").write_bytes(b"other")
+        self.assertNotIn("static_comparison", self.inspect())
+
+    def test_static_and_dynamic_vrm_reviews_coexist(self):
+        self.start()
+        report = self.change()
+        self.assertIn("viewer", report)
+        pair, = report["static_comparison"]["pairs"]
+        self.assertEqual(pair["label"], rework.PREVIEW)
+        self.assertNotIn("avatar.vrm", str(pair))
+
     def test_scope_and_isolation(self):
         self.assertFalse((self.root / ".rework").exists())
         choices = self.call("list", stage="expressions")["choices"]

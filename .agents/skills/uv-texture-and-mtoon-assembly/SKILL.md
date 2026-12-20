@@ -28,4 +28,6 @@ Compare front, side, back and total height with the approved design. After assem
 - For silhouettes, gaps or visible cavities, see [hair and neck](references/hair-and-neck.md).
 - For slider changes or making a repair survive the next save, see [proportions and rework](references/proportions.md).
 
+For visible changes, proactively share the [interactive static comparison](../../../docs/static-compare.md) from rework inspection or checkpoint comparison. Choose the relevant pair with `changed=true` and include useful close-up cameras. If previews are missing or identical, check the export and explain what can be verified. Provide matching views when a pair is unavailable.
+
 Verify the saved `work/character.blend` against the intended result. Show matching views, what changed and any remaining issues. Hand off approved work for rigging. Reserve final shading, expression and motion checks for the actual VRM.

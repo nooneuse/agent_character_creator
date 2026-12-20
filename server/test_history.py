@@ -35,6 +35,49 @@ class StageHistory(unittest.TestCase):
         diff = self.call("compare", snapshot=key, **args)
         return self.call("restore", snapshot=key, token=diff["token"], **args)
 
+    def test_scene_change_with_identical_preview_keeps_link_but_warns(self):
+        key = self.save()
+        self.blend.write_bytes(b"scene edited without exporting a new preview")
+        result = self.call("compare", snapshot=key)
+        self.assertEqual([f["path"] for f in result["changes"]], ["work/character_vrm_ready.blend"])
+        view = result["static_comparison"]
+        self.assertIn(key, view["url"])
+        self.assertIn("预览文件相同", view["warning"])
+        pair, = view["pairs"]
+        self.assertFalse(pair["changed"])
+
+    def test_mixed_history_prioritizes_changed_files_and_keeps_identical_pairs(self):
+        source = self.root / "work/rig_input_hairless.glb"
+        source.write_bytes(b"input")
+        key = self.save()
+        source.write_bytes(b"updated")
+        view = self.call("compare", snapshot=key)["static_comparison"]
+        self.assertNotIn("warning", view)
+        self.assertEqual([(p["label"], p["changed"]) for p in view["pairs"]],
+                         [("work/rig_input_hairless.glb", True), ("exports/avatar_preview.vrm", False)])
+
+    def test_static_snapshot_never_substitutes_current_files_for_missing_history(self):
+        work = self.root / "work"
+        (work / "preview_head.glb").write_bytes(b"head")
+        (work / "proportion_state.json").write_bytes(b"{}")
+        partial = self.save(stage="proportion")
+        (work / "preview_body.glb").write_bytes(b"body")
+        complete = self.save(stage="proportion")
+        (work / "material_styles.json").write_bytes(b"{}")
+        (work / "preview_head.glb").write_bytes(b"updated")
+        def view(key):
+            return self.call("compare", stage="proportion", snapshot=key)["static_comparison"]
+        self.assertIsNone(view(partial))
+        result = view(complete)
+        self.assertIn(complete, result["url"])
+        pair, = result["pairs"]
+        self.assertTrue(pair["changed"])
+        self.assertNotIn("styles", pair["before"])
+        self.assertIn("styles", pair["after"])
+        for source in pair["before"].values():
+            self.assertEqual(source["path"], ".history/objects/" + source["sha256"])
+        self.assertEqual((work / "preview_head.glb").read_bytes(), b"updated")
+
     def test_old_project_read_only_list_and_dedup(self):
         self.assertEqual(self.call("list")["records"], [])
         self.assertFalse((self.root / ".history").exists())

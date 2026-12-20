@@ -1076,7 +1076,11 @@
             <p id="rwBase"></p>
             <div id="rwKeep"></div>
             <div id="rwIssues"></div>
-            <div class="hist-row"><strong>工作副本</strong><a id="rwView" target="_blank" rel="noopener">打开只读验收 ↗</a></div>
+            <div class="hist-row">
+              <strong>工作副本</strong>
+              <a id="rwStatic" target="_blank" rel="noopener" hidden>静态版本对照 ↗</a>
+              <a id="rwView" target="_blank" rel="noopener">打开只读验收 ↗</a>
+            </div>
             <div id="rwChanges"></div>
             <p id="rwSync"></p>
             <div id="rwDiffActions">
@@ -1105,7 +1109,9 @@
   </dialog>
   <dialog id="historyDialog" aria-labelledby="histTitle">
     <header class="hist-head">
-      <strong id="histTitle">定稿与历史</strong><span id="histProject"></span>
+      <strong id="histTitle">定稿与历史</strong>
+      <span id="histProject"></span>
+      <a href="/compare.html" target="_blank" rel="noopener">对照本地模型 ↗</a>
       <button id="histClose" class="ghost-btn small-btn">关闭</button>
     </header>
     <div id="histMessage" role="status"></div>
@@ -1129,6 +1135,8 @@
             <button id="histSave" class="primary-btn">保存阶段定稿</button>
           </div>
           <div id="histCompare" hidden>
+            <a id="histStatic" target="_blank" rel="noopener" hidden>静态版本对照 ↗</a>
+            <p id="histStaticWarning" hidden></p>
             <div id="histNoteView"></div>
             <div id="histDiff"></div>
             <div id="histProtection" hidden>

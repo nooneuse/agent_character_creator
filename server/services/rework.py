@@ -11,6 +11,7 @@ import uuid
 from urllib.parse import urlencode
 from pathlib import Path
 
+from server.services.static_compare import comparison
 from server.project_store import _now_iso, _sha256_file
 from server.services import InvalidInput, history, impact, rework_diff, skirt_weights
 
@@ -131,7 +132,7 @@ def _instruction(task, directory, revision):
             "如含角色场景与预览 VRM，请从同一场景导出并核对动作、物理与表情。"
             "涉及裙摆时复查行走与静止左右横拖。逐条说明保护要求的验证结果与未验证项。\n"
             "完成后用 rework inspect 核对文件。含 VRM 或场景时运行 rework diff，复查范围外变化、缺失和未验证项。"
-            "在只读验收中做同帧对照，记录两版摘要、机位、动作、帧号和观察结果，交由用户验收。见 docs/rework.md。")
+            "有 static_comparison 时主动交付 Studio 地址加其 url，可按 docs/static-compare.md 附上局部机位。含预览 VRM 时在只读验收中做同帧对照，记录两版摘要、机位、动作、帧号和观察结果，交由用户验收。见 docs/rework.md。")
 
 
 def _scan(directory, paths):
@@ -203,6 +204,11 @@ def _inspect(root, project, task, directory):
         report["viewer"] = "/?" + urlencode(dict(project=project["id"], rework=task["workspace"],
             revision=project["revision"], sha=report["preview"], original=report["original"], tab=task["stage"]))
         report["agent_instruction"] += "\n当前只读验收（相对 Studio，副本更新后重新 inspect） · " + report["viewer"]
+    if not problems:
+        view = comparison(project, task["stage"], state["files"], files, workspace=task["workspace"])
+        if view:
+            report["static_comparison"] = view
+            report["agent_instruction"] += "\n向用户提供静态版本对照链接（相对 Studio，修改后重新 inspect） · " + view["url"]
     return state, files, report
 
 

@@ -223,6 +223,9 @@ export function setupRework(getProject) {
     }
     const copies = Object.keys(data.mirrors);
     ui("Sync").textContent = copies.length ? "接受时同步登记副本 · " + copies.join("、") : "只接回已变化的选定文件。";
+    ui("Static").hidden = !data.static_comparison;
+    if (data.static_comparison) ui("Static").href = data.static_comparison.url;
+    else ui("Static").removeAttribute("href");
     ui("View").hidden = !data.preview;
     if (data.preview) ui("View").href = data.viewer;
     ui("Blend").parentElement.hidden = !task.paths.some(p => p.endsWith(".blend"));

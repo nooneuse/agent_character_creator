@@ -4,6 +4,7 @@
 - 参考图查看与单张重做/替换；
 - 3D 候选模型多视角对比与选用；
 - 比例三视图叠加对齐与身高调整，可进行[面部、发型和头颈的局部视觉检查](../docs/assembly-inspection.md)；
+- [静态版本对照](../docs/static-compare.md)，支持返工、历史保护点和本地双文件；
 - [裙摆权重报告与热力图](../docs/skirt-weights.md)，可隔离检查导出 VRM 中的分件；
 - 动作预览（默认行走、自定义 VRMA、**静止左右横拖**、物理开关、物理重置）；
 - 一键导出同版本 `avatar.vrm`、`avatar.blend` 与 `bundle.zip`。

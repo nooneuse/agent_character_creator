@@ -968,6 +968,7 @@ def proportion_agent_bundle(store: ProjectStore, project_id: str, body: Dict[str
         "保存会从基准重建当前场景。先核实基准、比例状态和未回写的局部修补。基准或状态缺失时停止保存。"
         "将改动合入最新保存的全部 12 个参数，漏项会恢复默认值。按 `docs/stage-impact.md` 预览影响。"
         f"范围已获准时向 `POST /api/projects/{project_id}/proportion` 提交相同的顶层参数、当前 `expected_revision` 和 `impact_token`。"
+        "有匹配的保存前保护点时，运行 history compare。确认头身组装配对 changed=true 后按 docs/static-compare.md 交付 static_comparison.url。预览相同时先核对导出。"
         "刷新并对照保存结果，说明变化和待复核项。"
     )
     return {
@@ -1021,7 +1022,7 @@ def neck_fix_agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, 
         "只要求检查时给出观察和建议。\n"
         "要求修复时按 `docs/rework.md` 在 `proportion` 返工副本中自主试修、复验，保留已验收的比例、发丝轮廓、材质和分组。"
         "核对基准与当前场景的差异，避免下次保存丢失修补。未经同意不重设基准或重置滑杆。\n"
-        "在 `scratch/` 交付同机位前后对照，复查预览、重复应用比例后的接缝与变化文件，等待用户验收。"
+        "完成后 rework inspect，主动给出 Studio 地址加 static_comparison.url 的可旋转对照链接，按 docs/static-compare.md 附上耳下与后颈机位。无可用预览时说明原因。在 `scratch/` 交付同机位前后对照，复查预览、重复应用比例后的接缝与变化文件，等待用户验收。"
         "重新组装可能覆盖本次修复，转头和抬头时的表现留待实机复查。"
     )
     return {
