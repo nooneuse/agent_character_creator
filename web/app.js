@@ -118,7 +118,6 @@ const vrmController = createVrmPreviewController({
   errorBanner: document.getElementById("vrmErrorBanner"),
   metaSummary: document.getElementById("vrmMetaSummary"),
   downloadLink: document.getElementById("vrmDownloadLink"),
-  motionButtons: Array.from(document.querySelectorAll(".motion-btn")),
   cameraButtons: Array.from(document.querySelectorAll(".vrm-cam-btn")),
   pauseBtn: document.getElementById("vrmPauseBtn"),
   speedSlider: document.getElementById("vrmSpeedSlider"),

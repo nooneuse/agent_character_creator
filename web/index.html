@@ -1000,6 +1000,9 @@
       <div id="rgOptions">
         <select id="rgMode" aria-label="验收项目"></select>
         <select id="rgAngle" aria-label="机位"></select>
+        <select id="rgRegion" aria-label="取景范围" hidden>
+          <option value="">全身</option><option value="hips">髋腿近景</option><option value="shoulders">肩臂近景</option>
+        </select>
         <select id="rgFrame" aria-label="画面"></select>
         <input type="range" id="rgSeek" min="0" value="0" aria-label="同帧定位">
       </div>
@@ -1133,6 +1136,9 @@
           <option value="180">背面</option><option value="0">正面</option>
           <option value="45">左前方</option><option value="-45">右前方</option>
         </select></label>
+        <select id="sdRegion" aria-label="取景范围" hidden>
+          <option value="">全身</option><option value="hips">髋腿近景</option><option value="shoulders">肩臂近景</option>
+        </select>
         <label id="sdPitch" hidden>仰俯 <select id="sdTilt"><option value="0">平视</option><option value="35">俯视</option><option value="85">近顶视</option><option value="-35">仰视</option><option value="-85">近底视</option></select></label>
         <label><input type="checkbox" id="sdOverlay"> 叠加检测点与碰撞体</label>
         <select id="sdSheet" aria-label="导出范围"><option>动作关键帧</option><option>当前附近连续 4 帧</option></select>
@@ -1467,17 +1473,12 @@
 
         <div class="card">
           <div class="card-title">② 动作与权重检验</div>
-          <div class="motion-grid">
-            <button class="motion-btn active" data-motion="walk">自然行走</button>
-            <button class="motion-btn" data-motion="idle">站立待机</button>
-            <button class="motion-btn" data-motion="tpose">原始 T-Pose</button>
-            <button class="motion-btn" data-motion="head_shake">左右摇头</button>
-            <button class="motion-btn" data-motion="hand_check">抬手看手指</button>
-            <button class="motion-btn" data-motion="jump">轻跳重力</button>
-          </div>
-
+          <div id="motionGroups" role="group" aria-label="动作类别"></div>
+          <div class="motion-grid" id="motionGrid"></div>
+          <div id="motionCaption" class="slider-tip" role="status"></div>
           <div class="inline-controls-row">
-            <button id="vrmPauseBtn" class="ghost-btn">暂停动作（方便静态拖拽）</button>
+            <button id="vrmPauseBtn" class="ghost-btn">暂停动作</button>
+            <button id="motionReview" class="secondary-btn small-btn" disabled>检查当前动作 ↗</button>
           </div>
 
           <div class="slider-row" style="margin-top: 10px; margin-bottom: 10px;">
@@ -1498,6 +1499,12 @@
             </div>
             <div id="vrmVrmaStatus" class="slider-tip" style="margin-top:4px;">可导入 VRM Animation (.vrma) 文件检验复杂舞蹈与极值动作</div>
           </div>
+          <details class="motion-credits slider-tip">
+            <summary>动作来源与许可</summary>
+            <p><a href="https://accad.osu.edu/research/motion-lab/mocap-system-and-data" target="_blank" rel="noopener noreferrer">Open Motion Project · ACCAD / The Ohio State University</a> · <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener noreferrer">CC BY 3.0</a></p>
+            <p><a href="https://www.ianxmason.com/100style/" target="_blank" rel="noopener noreferrer">The 100STYLE Dataset · Ian Mason</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></p>
+            本地片段经裁切、调速、骨骼适配和位移校准，部分动作另行编排。仅用于预览和验收。
+          </details>
         </div>
 
         <div class="card">
@@ -1508,7 +1515,7 @@
           </label>
           <button id="vrmResetPhysicsBtn" class="primary-btn" style="margin-top: 2px;">重置物理并归位</button>
           <div class="slider-tip" style="margin-top: 8px;">
-            小提示：可先点「站立待机」或「暂停动作」，再用鼠标水平快速左右拖曳角色，观察长发、飘带、尾饰与裙摆等柔性部件的惯性与回弹是否自然。
+            小提示：可先点「自然站立」或「暂停动作」，再用鼠标水平快速左右拖曳角色，观察长发、飘带、尾饰与裙摆等柔性部件的惯性与回弹是否自然。
           </div>
         </div>
       </div>

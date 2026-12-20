@@ -7,6 +7,7 @@
 | 目录 / 模块 | 适用许可证 | 许可文本位置 | 说明 |
 | --- | --- | --- | --- |
 | 仓库根目录及 `server/`、`mcp/`、`web/`、`.agents/`、`docs/` | **Apache-2.0** | [LICENSE](LICENSE) | 主套件逻辑、协议接口、前端界面、CLI、MCP 与工作流文档。 |
+| `web/motions/*.bin` | **CC BY 3.0 / CC BY 4.0** | [分文件署名与改编说明](web/motions/README.md) | ACCAD 与 100STYLE 动作数据独立授权，随 Studio 本地加载，不写入角色发布包。 |
 | `blender/` | **GPL-3.0-or-later** | [blender/LICENSE-GPL-3.0.txt](blender/LICENSE-GPL-3.0.txt) | 依赖 Blender `bpy` API 的独立 Python 脚本与扩展模块，由本地服务通过独立子进程调用。 |
 | `assets/donor/` | **CC0-1.0** | [assets/donor/LICENSE-CC0.txt](assets/donor/LICENSE-CC0.txt) | 基于 MPFB2 / MakeHuman CC0 基础资产独立制作的开源权重素体及元数据。 |
 | `gallery/` | **各角色模型自带 VRM Meta 许可** | 各角色目录下的 `README.md` 与 `.vrm` 元数据 | 示范角色资产遵循其作者指定的 VRM 授权条款（非 `Apache-2.0`）。 |

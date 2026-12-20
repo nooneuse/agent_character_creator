@@ -13,7 +13,7 @@ Use the matching `work/rig_weight_report.json` and `work/rig_pose_qa_4panel.png`
 
 ## Reproduce the symptom
 
-Start with physics off. Compare rest, T-pose, stride and both hand close-ups. Repeat with physics on. Identify the first pose and affected vertices before choosing a repair.
+Use the [motion library](../../../../docs/motion-library.md) to replay the failing frame and a related pose on both versions. Record the motion ID, frame, camera and crop. Start with physics off. Compare rest, T-pose, stride and both hand close-ups. Repeat with physics on. Identify the first pose and affected vertices before choosing a repair.
 
 | Symptom | Evidence and possible response |
 | --- | --- |
