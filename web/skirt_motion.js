@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Shared with the live walk preview.
+import { libraryActions } from "./motion_library.js";
+
+// Preserve the original procedural tests and their published frame numbers.
 export function walkPose(phase, setRot, hips, hipsRestY, stride = 1) {
   const s = Math.sin(phase);
   const c = Math.cos(phase);
@@ -43,7 +45,7 @@ export const deformationActions = {
     .map(([digit, name]) => [digit, ["单指 · " + name, 120, { 30: "摊手", 48: "半弯", 65: "弯曲", 100: "松开" }]])),
 };
 export const dynamicsActions = {
-  walk: ["自然行走 · 两周期", 184, { 98: "抬脚", 119: "左迈", 141: "收脚", 163: "右迈" }],
+  walk: ["基准行走 · 两周期", 184, { 98: "抬脚", 119: "左迈", 141: "收脚", 163: "右迈" }],
   wide: ["大步行走 · 两周期", 184, { 98: "抬脚", 119: "左迈", 141: "收脚", 163: "右迈" }],
   recover: ["抬腿与收脚", 120, { 36: "抬腿", 47: "收脚中", 54: "收回", 90: "回落" }],
   stop: ["行走后停步", 168, { 77: "迈步", 98: "收脚", 110: "站定", 150: "回落" }],
@@ -52,7 +54,7 @@ export const dynamicsActions = {
   jump: ["轻跳与落地", 120, { 18: "屈膝", 39: "腾空", 54: "落地", 102: "回落" }],
   turn: ["左右转身", 168, { 36: "左转", 72: "转回", 108: "右转", 156: "回落" }],
 };
-export const scenarios = { ...dynamicsActions, ...deformationActions };
+export const scenarios = { ...libraryActions, ...dynamicsActions, ...deformationActions };
 
 function ease(t) {
   t = Math.max(0, Math.min(1, t));

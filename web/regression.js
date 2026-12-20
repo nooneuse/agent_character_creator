@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as THREE from "three";
 import { loadSimulation } from "./skirt_simulation.js";
-import { dynamicsActions as scenarios, pairedChains } from "./skirt_motion.js";
+import { dynamicsActions, pairedChains } from "./skirt_motion.js";
+import { library, libraryActions, addMotionOptions } from "./motion_library.js";
+
+const scenarios = { ...dynamicsActions, ...libraryActions };
 
 const ui = suffix => document.getElementById("rg" + suffix);
 const stills = {
@@ -58,6 +61,7 @@ function download(url, name) {
 // Two private VRMs and a single shared camera, pinned to the verified blobs.
 export async function showRegression(renderer, lighting, links, initial, project) {
   const dialog = ui("Dialog"), mode = ui("Mode"), angle = ui("Angle"), frame = ui("Frame");
+  const region = ui("Region");
   const slider = ui("Seek"), canvas = ui("Sheet"), message = ui("Message");
   const abort = new AbortController(), sims = [];
   const size = 680, header = 60;
@@ -66,7 +70,7 @@ export async function showRegression(renderer, lighting, links, initial, project
   canvas.hidden = true;
   const ctx = canvas.getContext("2d");
   let takes = [], record, items;
-  const controls = [mode, angle, frame, slider, ui("Save"), ui("Json")];
+  const controls = [mode, angle, region, frame, slider, ui("Save"), ui("Json")];
   controls.forEach(el => { el.disabled = true; });
   const labels = links.map((l, i) => l.label || (i ? "副本" : "原件"));
   ui("Title").textContent = project + " · " + labels.join("与");
@@ -83,8 +87,9 @@ export async function showRegression(renderer, lighting, links, initial, project
   };
 
   function draw() {
-    const id = mode.value, f = Number(slider.value), view = { angle: Number(angle.value) };
+    const id = mode.value, f = Number(slider.value), view = { angle: Number(angle.value), region: region.hidden ? "" : region.value };
     const shot = items?.[f], label = shot?.label || "F" + f;
+    const crop = view.region ? " · " + region.selectedOptions[0].text : "";
     const original = renderer.getSize(new THREE.Vector2()), ratio = renderer.getPixelRatio();
     const warnings = [];
     let camera;
@@ -96,7 +101,7 @@ export async function showRegression(renderer, lighting, links, initial, project
         ctx.fillRect(x, 0, size, header);
         ctx.fillStyle = i ? "#086855" : "#30376c";
         ctx.font = "bold 22px system-ui";
-        ctx.fillText(side + " · " + mode.selectedOptions[0].text + " · " + label, x + 18, 38);
+        ctx.fillText(side + " · " + mode.selectedOptions[0].text + " · " + label + crop, x + 18, 38, size - 265);
         ctx.font = "18px monospace";
         ctx.fillText(view.angle + "° · " + sim.sha256.slice(0, 12), x + size - 229, 37);
         if (shot) {
@@ -115,7 +120,7 @@ export async function showRegression(renderer, lighting, links, initial, project
       }
       ctx.fillStyle = "#fff";
       ctx.fillRect(size - 1, 0, 2, canvas.height);
-      record = { project, mode: id, angle: view.angle, shot: shot ? { ...shot, angle: view.angle } : null, frame: shot ? null : f, warnings,
+      record = { project, mode: id, ...view, shot: shot ? { ...shot, angle: view.angle } : null, frame: shot ? null : f, warnings,
         sources: sims.map((sim, i) => ({ side: i ? "copy" : "original", sha256: sim.sha256, report: takes[i]?.report })) };
       message.textContent = warnings.join("　") || (shot ? "同机位 · 静置姿态 · " + label :
         "物理开启 · 60 帧/秒 · " + label + " / " + slider.max);
@@ -136,15 +141,16 @@ export async function showRegression(renderer, lighting, links, initial, project
   function update() {
     const id = mode.value;
     items = stills[id]?.[1];
+    region.hidden = !library[id];
     takes = items ? [] : sims.map(sim => sim.simulate(id));
     const choices = items ? items.map(s => s.label) : scenarios[id][2];
     frame.replaceChildren();
     for (const [key, label] of Object.entries(choices)) frame.add(new Option(items ? label : label + " · F" + key, key));
     if (!items) frame.add(new Option("自选帧", "-1", false, false));
     slider.max = items ? items.length - 1 : scenarios[id][1];
-    angle.value = items ? 0 : 135;
+    angle.value = items ? 0 : library[id]?.angle ?? 135;
     contacts(takes.map(t => t.report), seek, labels);
-    seek(Number(frame.value));
+    seek(Number(library[id] ? frame.options[1].value : frame.value));
   }
 
   try {
@@ -154,14 +160,17 @@ export async function showRegression(renderer, lighting, links, initial, project
       sims.push(sim);
     }
     mode.replaceChildren();
-    for (const [key, [label]] of Object.entries({ ...stills, ...scenarios })) mode.add(new Option(label, key));
-    mode.value = Object.hasOwn(stills, initial) || Object.hasOwn(scenarios, initial) ? initial : "head";
+    for (const [key, [label]] of Object.entries(stills)) mode.add(new Option(label, key));
+    if (sims.every(s => s.hasLibrary)) addMotionOptions(mode);
+    for (const [key, [label]] of Object.entries(dynamicsActions)) mode.add(new Option(label, key));
+    mode.value = Array.from(mode.options).some(o => o.value === initial) ? initial : "head";
     angle.replaceChildren();
     for (const n of [0, 45, 90, 135, 180, -135, -90, -45]) angle.add(new Option("机位 " + n + "°", n));
     mode.onchange = update;
     frame.onchange = () => seek(frame.value === "-1" ? Number(slider.value) : Number(frame.value));
     slider.oninput = () => seek(Number(slider.value));
-    angle.onchange = draw;
+    region.value = "";
+    region.onchange = angle.onchange = draw;
     const name = () => [project, record.mode, record.shot?.label || "F" + record.frame, record.angle].join("-");
     ui("Save").onclick = () => download(canvas.toDataURL(), name() + ".png");
     ui("Json").onclick = () => download(URL.createObjectURL(new Blob([JSON.stringify(record, null, 2)],

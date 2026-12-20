@@ -5,10 +5,13 @@ import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 import { createTracker, attachmentCenter, drawAnchors, renderSelection } from "./attachment_tracking.js";
 import { inspectDeformation } from "./deformation.js";
 import { gazeSupport } from "./gaze.js";
+import { library, bindMotions, loadMotions } from "./motion_library.js";
 import { FPS, WARMUP, handPose, scenarios, poseAt, observeContacts, contactStats, record } from "./skirt_motion.js";
 
 export async function loadSimulation(url, lighting, signal) {
-  const response = await fetch(url, { cache: "no-store", signal });
+  const [response, banks] = await Promise.all([
+    fetch(url, { cache: "no-store", signal }), loadMotions().catch(() => null),
+  ]);
   if (!response.ok) throw Error("无法读取当前 VRM，请刷新。");
   const bytes = await response.arrayBuffer();
   const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -33,6 +36,7 @@ export async function loadSimulation(url, lighting, signal) {
     const origin = hips.getWorldPosition(new THREE.Vector3());
     const height = origin.y;
     const restY = hips.position.y;
+    const playMotion = banks && bindMotions(vrm.humanoid, banks);
     const nodes = [];
     root.traverse(node => {
       if (node.isMesh) node.frustumCulled = false;
@@ -120,6 +124,9 @@ export async function loadSimulation(url, lighting, signal) {
 
     function simulate(action) {
       resetPose();
+      const clip = library[action];
+      if (clip && !playMotion) throw Error("内置动作数据未载入，请刷新。");
+      const warmup = clip ? FPS : WARMUP;
       const end = scenarios[action][1];
       const frames = [[], []];
       const hits = Array.from({ length: end + 1 }, () => new Set());
@@ -157,7 +164,8 @@ export async function loadSimulation(url, lighting, signal) {
         restore(rest);
         manager?.reset();
         const step = f => {
-          poseAt(action, f, root, hips, restY, rotate);
+          if (clip) playMotion(action, f);
+          else poseAt(action, f, root, hips, restY, rotate);
           root.updateMatrixWorld(true);
           if (physics) vrm.update(1 / FPS);
           else {
@@ -166,7 +174,13 @@ export async function loadSimulation(url, lighting, signal) {
           }
           stage.updateMatrixWorld(true);
         };
-        for (let i = 0; i < WARMUP; i++) step(0);
+        if (clip) {
+          playMotion(action, 0);
+          vrm.humanoid.update();
+          stage.updateMatrixWorld(true);
+          manager?.reset();
+        }
+        for (let i = 0; i < warmup; i++) step(0);
         observeContacts(physics ? tracking.keys() : [], sample, () => {
           for (frame = 0; frame <= end; frame++) {
             step(frame);
@@ -174,7 +188,8 @@ export async function loadSimulation(url, lighting, signal) {
           }
         });
       }
-      return { frames, hits, report: { sha256, action, fps: FPS, warmup: WARMUP, end, chains: stats,
+      return { frames, hits, report: { sha256, action, fps: FPS, warmup, end, chains: stats,
+        ...(clip && { motion: { version: 1, label: clip.label, source: clip.source } }),
         colliders: colliders.map(c => ({ bone: c.parent.name, node: nodeId(c.parent),
           type: c.shape.type, radius: c.shape.radius, inside: !!c.shape.inside,
           offset: c.shape.offset?.toArray(), tail: c.shape.tail?.toArray() })),
@@ -183,13 +198,27 @@ export async function loadSimulation(url, lighting, signal) {
 
     const tracker = createTracker(gltf, restore);
 
+    function regionCenter(region) {
+      if (region === "hips") {
+        const p = hips.getWorldPosition(new THREE.Vector3());
+        p.y -= height * .10;
+        return p;
+      }
+      if (region === "shoulders") {
+        const arm = side => vrm.humanoid.getNormalizedBoneNode(side + "UpperArm").getWorldPosition(new THREE.Vector3());
+        return arm("left").lerp(arm("right"), .5);
+      }
+    }
+
     function frameCamera(take, frame, physics, view) {
       restore(take.frames[physics][frame]);
       const setup = view.tracking;
       const anchor = setup?.zoom > 1 && attachmentCenter(setup);
-      const center = anchor || view.local?.center();
-      const span = view.local && !anchor ? view.local.span / view.zoom : Math.max(0.5, height) * (center ? 2.25 / setup.zoom :
-        setup ? 2.25 : take.report.action === "jump" ? 1.67 : 1.44);
+      const center = anchor || view.local?.center() || regionCenter(view.region);
+      let scale = take.report.action === "jump" ? 1.67 : 1.44;
+      if (setup) scale = anchor ? 2.25 / setup.zoom : 2.25;
+      else if (take.report.motion) scale = view.region ? 1.05 : 2.4;
+      const span = view.local && !anchor ? view.local.span / view.zoom : Math.max(0.5, height) * scale;
       const camera = new THREE.OrthographicCamera(-span/2, span/2, span/2, -span/2, 0.01, 12);
       const angle = view.angle * Math.PI / 180;
       const target = origin.clone().applyMatrix4(root.matrixWorld);
@@ -235,8 +264,8 @@ export async function loadSimulation(url, lighting, signal) {
       if (view.tracking) drawAnchors(ctx, camera, x, y, size, view.tracking);
       return camera;
     }
-    const strain = (take, options) => inspectDeformation(vrm, tracker, restore, take, options);
-    return { sha256, simulate, still, draw, tracker, pick, strain, dispose: () => VRMUtils.deepDispose(vrm.scene) };
+    const strain = (take, options) => inspectDeformation(vrm, tracker, restore, take, options, rest);
+    return { sha256, hasLibrary: !!banks, simulate, still, draw, tracker, pick, strain, dispose: () => VRMUtils.deepDispose(vrm.scene) };
   } catch (error) {
     VRMUtils.deepDispose(gltf.scene);
     throw error;

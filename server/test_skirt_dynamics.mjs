@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const source = await readFile(new URL("../web/skirt_motion.js", import.meta.url));
-const { pairedChains, handPose, scenarios, poseAt, sheetFrames, observeContacts, contactStats, record } =
-  await import("data:text/javascript;base64," + source.toString("base64"));
+import { pairedChains, handPose, scenarios, poseAt, sheetFrames, observeContacts, contactStats, record }
+  from "../web/skirt_motion.js";
+import { library } from "../web/motion_library.js";
 
 function pose(action, frame) {
   const root = { position: { x: 0 }, rotation: { y: 0 } };
@@ -22,6 +21,7 @@ test("fixed keys and four adjacent frames stay in the recording at both ends", (
     assert.ok(keys.every(f => f >= 0 && f <= end));
     assert.deepEqual(sheetFrames(id, 0, true), [0, 1, 2, 3]);
     assert.deepEqual(sheetFrames(id, end, true), [end - 3, end - 2, end - 1, end]);
+    if (library[id]) continue; // Motion capture starts in the recorded pose.
     const start = pose(id, 0);
     assert.equal(start.height, 1);
     assert.equal(start.x, 0);

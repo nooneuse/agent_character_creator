@@ -481,6 +481,34 @@ body {
   width: 100%;
 }
 
+#motionGroups {
+  display: flex;
+  padding: 3px;
+  background: var(--bg);
+  border-radius: 10px;
+  margin: 10px 0;
+}
+#motionGroups button {
+  flex: 1;
+  border: none;
+  padding: 6px 0;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+}
+#motionGroups button[aria-pressed="true"] {
+  background: var(--panel);
+  box-shadow: 0 1px 4px #27285120;
+  color: var(--accent-hover);
+  font-weight: 650;
+}
+#motionCaption { margin-top: 8px; }
+.motion-credits { margin-top: 9px; line-height: 1.5; }
+.motion-credits summary { cursor: pointer; }
+.motion-credits a { color: var(--accent-hover); }
 .motion-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

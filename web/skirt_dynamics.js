@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { createAttachmentPanel } from "./attachment_panel.js";
 import { loadSimulation } from "./skirt_simulation.js";
+import { library, addMotionOptions } from "./motion_library.js";
 import { FPS, scenarios, sheetFrames, deformationActions } from "./skirt_motion.js";
 
 const el = id => document.getElementById("sd" + id);
@@ -35,10 +36,11 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
     el("Strain").setAttribute("aria-pressed", heat);
     el("StrainGuide").hidden = el("StrainPanel").hidden = !heat;
     el("Pitch").hidden = !heat && !active;
+    el("Region").hidden = heat || active || !library[action.value];
     overlay.parentElement.hidden = heat;
     el("Canvas").setAttribute("aria-label", heat ? "同帧对照，左侧正常材质，右侧拉伸热力图" : "同帧对照，左侧物理关，右侧物理开");
     for (const opt of action.options) {
-      opt.hidden = !active && Object.hasOwn(deformationActions, opt.value) !== heat;
+      opt.hidden = !library[opt.value] && !active && Object.hasOwn(deformationActions, opt.value) !== heat;
     }
     stop();
     following = active;
@@ -52,7 +54,7 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
     const wasHeat = heat;
     showPanel(active, strain);
     if (!seam) {
-      if (wasHeat !== heat) angle.value = heat ? "0" : "135";
+      if (wasHeat !== heat) angle.value = heat ? "0" : library[action.value]?.angle ?? "135";
       if (!active || wasHeat) el("Tilt").value = "0";
       local?.dispose();
       local = null;
@@ -87,10 +89,14 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
     seek(pair.frame);
   };
 
-  for (const [id, [label]] of Object.entries(scenarios)) action.add(new Option(label, id));
+  addMotionOptions(action);
+  for (const [id, [label]] of Object.entries(scenarios)) {
+    if (!library[id]) action.add(new Option(label, id));
+  }
 
   function view() {
-    return { angle: Number(angle.value), chain: chain.value ? Number(chain.value) : null,
+    return { angle: Number(angle.value), region: el("Region").hidden ? "" : el("Region").value,
+      chain: chain.value ? Number(chain.value) : null,
       tilt: heat || following ? Number(el("Tilt").value) : 0,
       overlay: !heat && overlay.checked, frames: sheetFrames(action.value, Number(slider.value), sheet.selectedIndex) };
   }
@@ -127,7 +133,8 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
           ctx.fillText(caption, x + 16, y + 38);
           ctx.fillStyle = "#303856";
           ctx.font = "19px system-ui";
-          const title = exportSheet ? selected(action) + " · " + selected(angle) : selected(angle);
+          const title = (exportSheet ? selected(action) + " · " : "") + selected(angle) +
+            (config.region ? " · " + selected(el("Region")) : "");
           const label = scenarios[action.value][2][frame] || "";
           const metric = following ? panel.value(physics, frame) : heat && local ?
             selected(el("Side")) + " >50% · " + local.report.frames[frame].above + " 边" : "";
@@ -221,7 +228,7 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
     el("Gap").hidden = !seam.peak;
     if (seam.peak) el("Gap").textContent = "最大间距 " + mm(seam.peak.gapMm) + " · F" + seam.peak.frame + " ↗";
     el("Issue").textContent = missing.length ? "缺少指骨，部分动作可能不完整 · " + missing.join("、") : "";
-    el("Scope").textContent = "物理关 F0 选区半径 " + radiusMm.toFixed(1) + " mm · " + parts.length +
+    el("Scope").textContent = (take.report.motion ? "静置姿态" : "物理关 F0") + " 选区半径 " + radiusMm.toFixed(1) + " mm · " + parts.length +
       " 个图元。曲线为伸长超过 50% 的边数，点击跳帧。读数用于定位，需目视判断。";
     const peak = value => frames.reduce((best, f, i) => value(f) > value(frames[best]) ? i : best, 0);
     const many = peak(f => f.above), high = peak(f => f.worst?.ratio ?? 0);
@@ -261,6 +268,7 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
   function run() {
     stop();
     invalidate();
+    el("Region").hidden = heat || following || !library[action.value];
     const [, end, keys] = scenarios[action.value];
     take = sim.simulate(action.value);
     if (heat) analyze();
@@ -312,7 +320,8 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
     el("Body").hidden = true;
   }
 
-  el("Open").onclick = async () => {
+  el("Open").onclick = () => open();
+  async function open(initial) {
     close();
     const active = session = { ...getProject(), abort: new AbortController() };
     dialog.showModal();
@@ -325,7 +334,11 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
       panel.load(sim.tracker);
       el("Source").textContent += " · SHA-256 " + sim.sha256.slice(0, 12);
       chain.value = "";
-      if (Object.hasOwn(deformationActions, action.value)) action.value = "walk";
+      for (const opt of action.options) opt.disabled = !!library[opt.value] && !sim.hasLibrary;
+      el("Region").value = "";
+      if (initial && sim.hasLibrary) action.value = initial;
+      if (Object.hasOwn(deformationActions, action.value) || action.selectedOptions[0].disabled) action.value = "walk";
+      if (library[action.value]) angle.value = String(library[action.value].angle);
       el("Tilt").value = "0";
       showPanel(false);
       run();
@@ -333,17 +346,20 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
     } catch (err) {
       if (active === session) status.textContent = err.message;
     }
-  };
+  }
   dialog.onclose = () => { if (!dialog.open) close(); };
   function focusForAction() {
-    el("Focus").value = action.value === "raise" ? "shoulder" : action.value === "wrist" ? "wrist" : "palm";
+    const id = action.value;
+    if (["wave", "waveHigh", "reach"].includes(id)) el("Side").value = "right";
+    el("Focus").value = library[id] || id === "raise" ? "shoulder" : id === "wrist" ? "wrist" : "palm";
   }
   action.onchange = () => {
+    if (library[action.value] && !following && !heat) angle.value = String(library[action.value].angle);
     if (heat) focusForAction();
     try { run(); }
     catch (err) { el("Modes").hidden = el("Body").hidden = true; status.textContent = err.message; }
   };
-  angle.onchange = overlay.onchange = chain.onchange = focusChain;
+  el("Region").onchange = angle.onchange = overlay.onchange = chain.onchange = focusChain;
   sheet.onchange = invalidate;
   el("Prev").onclick = () => seek(Number(slider.value) - 1);
   el("Next").onclick = () => seek(Number(slider.value) + 1);
@@ -410,6 +426,7 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
     catch { el("Text").select(); }
   };
   return {
+    open,
     isOpen: () => dialog.open,
     setSource(source) {
       url = source;

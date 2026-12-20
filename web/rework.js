@@ -26,7 +26,7 @@ async function request(session, action, args = {}) {
 const groups = { mesh: "网格", skin: "蒙皮", skeleton: "骨架", physics: "物理",
   expression: "表情", gaze: "视线", material: "材质" };
 const checks = { head: "头发与头颈", hands: "手部与袖口", face: "表情口型",
-  gaze: "八向视线", walk: "自然行走", drag: "静止横拖", stop: "停步回落" };
+  gaze: "八向视线", walk: "基准行走", drag: "静止横拖", stop: "停步回落" };
 
 function scopeInputs() {
   const list = ui("Expected");

@@ -228,6 +228,13 @@ class TestHTTPBoundary(unittest.TestCase):
         self.assertEqual(request("restore", snapshot=key, token=diff["token"])[0], 409)
         self.assertEqual(request("list", expected_revision=2)[1]["records"][0]["before"], key)
 
+    def test_motion_library_assets(self):
+        for path in ("/motion_library.js", "/motions/accad.bin", "/motions/100style.bin"):
+            status, _, payload = self.request("GET", path)
+            self.assertEqual(status, 200)
+            self.assertEqual(payload, (StudioHandler.web_root / path[1:]).read_bytes())
+        self.assertEqual(self.request("GET", "/motions/other.bin")[0], 404)
+
     def test_static_file_allowlist(self):
         (self.root / "index.html").write_bytes(b"studio")
         (self.root / "unlisted.js").touch()

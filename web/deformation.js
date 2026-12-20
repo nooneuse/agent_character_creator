@@ -46,10 +46,11 @@ function region(part, center, radius, minMm) {
   return { ...part, bind, ids, edges, geometry, color, positions, values: new Float32Array(n) };
 }
 
-export function inspectDeformation(vrm, tracker, restore, take, options) {
+export function inspectDeformation(vrm, tracker, restore, take, options, rest) {
   const { side, focus, minMm } = options;
   const poses = take.frames[0];
-  restore(poses[0]);
+  // The first motion-capture frame can already be bent. Select the region at rest.
+  restore(take.report.motion ? rest : poses[0]);
   const bone = name => vrm.humanoid.getRawBoneNode(side + name);
   const hand = bone("Hand"), middle = bone("MiddleProximal"), elbow = bone("LowerArm");
   const joint = focus === "shoulder" ? bone("UpperArm") : hand;

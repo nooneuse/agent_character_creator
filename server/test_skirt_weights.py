@@ -172,6 +172,24 @@ class TestSkirtWeights(unittest.TestCase):
         self.assertEqual(len(list(dest.parent.iterdir())), 2)
         self.assertEqual(self.store.get_project("demo")["revision"], 1)
 
+    def test_library_review_preserves_view_and_checks_length(self):
+        report = dict(action="pickup", fps=60, end=299, sha256=self.check()["report"]["sha256"],
+                      view={"frames": [86, 122, 168, 212], "region": "hips"}, chains=[])
+
+        def save(**updates):
+            return save_dynamics(self.store, "demo", dict(
+                expected_revision=1, report={**report, **updates},
+                png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="))
+
+        result = save()
+        self.assertIn("docs/motion-library.md", result["agent_instruction"])
+        doc = json.loads((self.root / result["directory"] / "report.json").read_text())
+        self.assertEqual(doc["view"], report["view"])
+        for change in [dict(action="unknown"), dict(action="run"), dict(end=300)]:
+            with self.assertRaises(InvalidInput):
+                save(**change)
+        self.assertEqual(self.store.get_project("demo")["revision"], 1)
+
     def test_strain_bundle_requires_complete_motion_and_consistent_counts(self):
         frame = dict(count=2, above=1, worst=dict(id="2:0", a=0, b=1, ratio=2, restMm=3, currentMm=6))
         data = dict(side="left", focus="palm", baseline="bind", physics=False,
@@ -195,6 +213,11 @@ class TestSkirtWeights(unittest.TestCase):
         self.assertIn("docs/deformation.md", result["agent_instruction"])
         doc = json.loads((self.root / result["directory"] / "report.json").read_text())
         self.assertEqual(doc["strain"], data)
+        with self.assertRaises(InvalidInput):
+            save(action="reach", end=299)
+        instruction = save(action="reach", end=299, strain=dict(data, frames=[frame] * 300))["agent_instruction"]
+        self.assertIn("docs/motion-library.md", instruction)
+        self.assertIn("docs/deformation.md", instruction)
         self.assertEqual(self.store.get_project("demo")["revision"], 1)
 
     def test_attachment_bundle_keeps_anchors_and_rejects_invalid_pair(self):

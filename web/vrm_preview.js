@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { guardedFetch } from "./impact.js";
 import { showRegression } from "./regression.js";
-import { walkPose, handPose } from "./skirt_motion.js";
+import { library, bindMotions, loadMotions } from "./motion_library.js";
+import { FPS, handPose } from "./skirt_motion.js";
 import { createSkirtDynamics } from "./skirt_dynamics.js";
 import { createSkirtInspection } from "./skirt_weights.js";
 import { setupVisualInspection } from "/visual_inspection.js";
@@ -45,7 +46,6 @@ export function createVrmPreviewController(els) {
     errorBanner,
     metaSummary,
     downloadLink,
-    motionButtons,
     cameraButtons,
     pauseBtn,
     speedSlider,
@@ -100,8 +100,9 @@ export function createVrmPreviewController(els) {
   let vrmaAction = null;
   let activeProjectId = null;
   let activeProjectRevision = null;
-  let hipsRestY = 0;
-  let activeMotion = "walk";
+  const hipsRest = new THREE.Vector3();
+  let playMotion = null;
+  let activeMotion = "stride";
   let paused = false;
   let animTime = 0;
   let animSpeed = 1.0;
@@ -211,7 +212,7 @@ export function createVrmPreviewController(els) {
     }
     const hips = getBone("hips");
     if (hips) {
-      hips.position.y = hipsRestY;
+      hips.position.copy(hipsRest);
     }
   }
 
@@ -220,29 +221,19 @@ export function createVrmPreviewController(els) {
     if (n) n.rotation.set(rx, ry, rz);
   }
 
-  function applyProceduralMotion(t) {
+  function applyBuiltin(t) {
     if (!currentVrm?.humanoid) return;
     resetAllHumanoidBones();
 
     const hips = getBone("hips");
 
-    if (activeMotion === "tpose") {
+    if (viewMode === "expressions") {
+      // Keep the face in frame even after inspecting a deep crouch or a turn.
+      playMotion?.("idle", 0);
       return;
     }
-
-    if (activeMotion === "idle") {
-      const breath = Math.sin(t * 2.1);
-      setRot("leftUpperArm", 0.06, -0.20, -0.96);
-      setRot("rightUpperArm", 0.06, 0.20, 0.96);
-      setRot("leftLowerArm", 0.62, -0.18, -0.04);
-      setRot("rightLowerArm", 0.62, 0.18, 0.04);
-      setRot("chest", breath * 0.025, 0.0, 0.0);
-      setRot("head", breath * 0.015, Math.sin(t * 0.9) * 0.05, 0.0);
-      return;
-    }
-
-    if (activeMotion === "walk") {
-      walkPose(t * 4.4, setRot, hips, hipsRestY);
+    if (library[activeMotion]) {
+      playMotion?.(activeMotion, t * FPS);
       return;
     }
 
@@ -280,7 +271,7 @@ export function createVrmPreviewController(els) {
         yOff = -0.04 * crouch;
       }
       if (hips) {
-        hips.position.y = hipsRestY + yOff;
+        hips.position.y = hipsRest.y + yOff;
       }
       setRot("leftUpperLeg", -0.38 * crouch, 0.0, 0.04);
       setRot("rightUpperLeg", -0.38 * crouch, 0.0, -0.04);
@@ -293,21 +284,14 @@ export function createVrmPreviewController(els) {
 
   function focusCamera(preset) {
     const rootOffset = vrmRoot.position;
-    if (preset === "front") {
-      camera.position.set(rootOffset.x, 0.90, rootOffset.z + 2.75);
-      orbit.target.set(rootOffset.x, 0.80, rootOffset.z);
-      orbit.update();
-      return;
-    }
-    if (preset === "back") {
-      camera.position.set(rootOffset.x, 0.90, rootOffset.z - 2.75);
-      orbit.target.set(rootOffset.x, 0.80, rootOffset.z);
-      orbit.update();
-      return;
-    }
-    if (preset === "side") {
-      camera.position.set(rootOffset.x + 2.65, 0.90, rootOffset.z + 0.25);
-      orbit.target.set(rootOffset.x, 0.80, rootOffset.z);
+    if (["front", "back", "side"].includes(preset)) {
+      // Fit overhead gestures without changing the user's orbit between clips.
+      const height = hipsRest.y || .9;
+      const distance = height * Math.max(1.24, 1.04 / camera.aspect) /
+        Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      orbit.target.copy(rootOffset).y += height * 1.10;
+      const yaw = preset === "front" ? 0 : preset === "back" ? Math.PI : Math.PI / 2;
+      camera.position.set(distance * Math.sin(yaw), height * .1, distance * Math.cos(yaw)).add(orbit.target);
       orbit.update();
       return;
     }
@@ -405,6 +389,7 @@ export function createVrmPreviewController(els) {
 
   function disposeCurrentVrm() {
     gaze.load(null);
+    playMotion = null;
     stopExternalVrma();
     if (currentVrm) {
       vrmRoot.remove(currentVrm.scene);
@@ -516,6 +501,7 @@ export function createVrmPreviewController(els) {
     dynamics.setSource(vrmUrl);
     if (!vrmUrl) {
       disposeCurrentVrm();
+      syncMotion();
       metaSummary.textContent = "尚未生成预览 VRM，请先在第 5 页「绑骨物理」完成装配导出。";
       if (downloadLink) downloadLink.classList.add("hidden");
       loadingBanner.textContent =
@@ -545,6 +531,7 @@ export function createVrmPreviewController(els) {
     loadingBanner.classList.remove("hidden");
     if (vrmUrl.startsWith("blob:")) disposeCurrentVrm();
     try {
+      const banks = await loadMotions().catch(() => null);
       let springsMeta = null;
       if (data?.files?.springs_json) {
         try {
@@ -600,11 +587,13 @@ export function createVrmPreviewController(els) {
       helperRoot.visible = Boolean(helpersToggle?.checked);
 
       const hipsNode = getBone("hips");
-      hipsRestY = hipsNode ? hipsNode.position.y : 0;
+      if (hipsNode) hipsRest.copy(hipsNode.position);
+      playMotion = banks && hipsNode ? bindMotions(vrm.humanoid, banks) : null;
+      syncMotion();
 
       // Reset pose & spring state cleanly on first frame
       animTime = 0;
-      applyProceduralMotion(0);
+      applyBuiltin(0);
       applyExpressions(0);
       vrm.update(0);
       vrm.springBoneManager?.reset();
@@ -661,24 +650,66 @@ export function createVrmPreviewController(els) {
     }
   }
 
-  // Bind UI controls
-  motionButtons.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      stopExternalVrma();
-      if (vrmaStatus) vrmaStatus.textContent = "正在使用内置动作检验";
-      activeMotion = btn.dataset.motion || "walk";
-      motionButtons.forEach((b) => b.classList.toggle("active", b === btn));
-      animTime = 0;
-      applyProceduralMotion(0);
-    });
-  });
+  const groups = document.getElementById("motionGroups");
+  const gridButtons = document.getElementById("motionGrid");
+  const review = document.getElementById("motionReview");
+  const caption = document.getElementById("motionCaption");
+  const motions = { ...library };
+  for (const [id, label] of Object.entries({
+    tpose: "原始 T-Pose", head_shake: "左右摇头", hand_check: "抬手看手指", jump: "轻跳重力",
+  })) motions[id] = { label, group: "专项" };
 
-  clearVrmaBtn?.addEventListener("click", () => {
+  function showGroup(group) {
+    for (const btn of groups.children) btn.setAttribute("aria-pressed", btn.textContent === group);
+    for (const btn of gridButtons.children) btn.hidden = motions[btn.dataset.motion].group !== group;
+  }
+
+  function syncMotion() {
+    for (const btn of gridButtons.children) {
+      const active = !vrmaMixer && activeMotion === btn.dataset.motion;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active);
+    }
+    const c = motions[activeMotion];
+    const arranged = ["wave", "waveHigh", "reach", "squat"].includes(activeMotion);
+    const source = arranged ? "编排 · 100STYLE 底姿" :
+      c.source === "accad" ? "ACCAD" : c.source ? "100STYLE" : "专项检查";
+    const hint = c.transition === "once" ? " · 单次，点动作重播" : "";
+    caption.textContent = vrmaMixer ? "外部动作 · 点任一动作切回" :
+      currentVrm && c.source && !playMotion ? "动作库未载入，请刷新或使用专项检查。" :
+      c.label + " · " + source + hint;
+    review.disabled = !playMotion || !c.source || !!vrmaMixer;
+  }
+
+  function selectMotion(id) {
     stopExternalVrma();
-    if (vrmaStatus) vrmaStatus.textContent = "已切回内置动作";
+    activeMotion = id;
     animTime = 0;
-    applyProceduralMotion(0);
-  });
+    showGroup(motions[id].group);
+    syncMotion();
+    if (vrmaStatus) vrmaStatus.textContent = "正在使用内置动作检验";
+    applyBuiltin(0);
+    currentVrm?.update(0);
+    currentVrm?.springBoneManager?.reset();
+  }
+  for (const name of new Set(Object.values(motions).map(m => m.group))) {
+    const btn = document.createElement("button");
+    btn.textContent = name;
+    btn.onclick = () => showGroup(name);
+    groups.append(btn);
+  }
+  for (const [id, c] of Object.entries(motions)) {
+    const btn = document.createElement("button");
+    btn.className = "motion-btn";
+    btn.dataset.motion = id;
+    btn.textContent = c.label;
+    btn.onclick = () => selectMotion(id);
+    gridButtons.append(btn);
+  }
+  showGroup(motions[activeMotion].group);
+  syncMotion();
+  review.onclick = () => dynamics.open(activeMotion);
+  clearVrmaBtn?.addEventListener("click", () => selectMotion(activeMotion));
 
   vrmaInput?.addEventListener("change", async () => {
     const file = vrmaInput.files?.[0];
@@ -708,7 +739,7 @@ export function createVrmPreviewController(els) {
       vrmaMixer = new THREE.AnimationMixer(currentVrm.scene);
       vrmaAction = vrmaMixer.clipAction(clip);
       vrmaAction.play();
-      motionButtons.forEach((b) => b.classList.remove("active"));
+      syncMotion();
       clearVrmaBtn?.classList.remove("hidden");
       if (vrmaStatus) vrmaStatus.textContent = `正在播放外部动作：${file.name}`;
     } catch (err) {
@@ -727,7 +758,7 @@ export function createVrmPreviewController(els) {
 
   pauseBtn.addEventListener("click", () => {
     paused = !paused;
-    pauseBtn.textContent = paused ? "继续动作" : "暂停动作（方便静态拖拽）";
+    pauseBtn.textContent = paused ? "继续动作" : "暂停动作";
   });
 
   speedSlider.addEventListener("input", () => {
@@ -1006,10 +1037,10 @@ export function createVrmPreviewController(els) {
           vrmaMixer.update(dt * animSpeed);
         }
       } else {
-        if (!paused) {
+        if (!paused && viewMode !== "expressions") {
           animTime += dt * animSpeed;
         }
-        applyProceduralMotion(animTime);
+        applyBuiltin(animTime);
       }
       applyExpressions(dt);
       if (viewMode === "expressions") gaze.update(dt);
@@ -1047,6 +1078,11 @@ export function createVrmPreviewController(els) {
     const defaultFocus = viewMode === "expressions" ? "head" : "front";
     cameraButtons.forEach((b) => b.classList.toggle("active", b.dataset.focus === defaultFocus));
     if (currentVrm) {
+      if (!vrmaMixer) {
+        applyBuiltin(animTime);
+        currentVrm.update(0);
+        currentVrm.springBoneManager?.reset();
+      }
       focusCamera(defaultFocus);
     } else {
       loadingBanner.textContent =
@@ -1074,7 +1110,10 @@ export function createVrmPreviewController(els) {
   }
 
   return {
-    compare: (links, mode, id) => showRegression(renderer, scene, links, mode, id),
+    compare: (links, mode, id) => {
+      const initial = viewMode === "rig" && !vrmaMixer && library[activeMotion] ? activeMotion : "head";
+      return showRegression(renderer, scene, links, mode || initial, id);
+    },
     setActive,
     setMode,
     loadProjectData,

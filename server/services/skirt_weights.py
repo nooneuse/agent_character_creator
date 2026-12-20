@@ -303,6 +303,14 @@ def _attachment_instruction(data, end):
     )
 
 
+# Inclusive last frame in the fixed 60 Hz review, independent of live playback.
+LIBRARY_END = {
+    "stride": 148, "stroll": 164, "run": 100, "jog": 100,
+    **dict.fromkeys(("idle", "sway", "wave", "waveHigh", "reach", "stretch", "leftTurn",
+                     "aboutTurn", "squat", "crouch", "pickup", "lift"), 299),
+}
+
+
 HAND_ACTIONS = {"grasp": 120, "raise": 144, "wrist": 150, "Thumb": 120, "Index": 120,
                 "Middle": 120, "Ring": 120, "Little": 120}
 
@@ -339,7 +347,7 @@ def save_dynamics(store: ProjectStore, project_id: str, body: dict):
     report = body.get("report")
     if (not isinstance(report, dict) or not isinstance(report.get("chains"), list)
             or not isinstance(report.get("view"), dict) or report.get("fps") != 60
-            or report.get("action") not in ("walk", "wide", "recover", "stop", "drag", "brake", "jump", "turn", *HAND_ACTIONS)):
+            or report.get("action") not in ("walk", "wide", "recover", "stop", "drag", "brake", "jump", "turn", *HAND_ACTIONS, *LIBRARY_END)):
         raise InvalidInput("缺少动态验收记录。")
     frames = report["view"].get("frames")
     if (not isinstance(frames, list) or len(frames) != 4 or type(report.get("end")) is not int
@@ -347,11 +355,13 @@ def save_dynamics(store: ProjectStore, project_id: str, body: dict):
         raise InvalidInput("请提供有效的关键帧。")
     report = dict(report, source=source, project=project_id, revision=project["revision"], origin="studio-playback")
 
+    if report["action"] in LIBRARY_END and report["end"] != LIBRARY_END[report["action"]]:
+        raise InvalidInput("请核对内置动作的帧数。")
     if report["action"] in HAND_ACTIONS and (report["end"] != HAND_ACTIONS[report["action"]]
                                               or not ("strain" in report or "attachment" in report)):
         raise InvalidInput("请核对手部与肩部的动作记录。")
     if "strain" in report:
-        if "attachment" in report or report["action"] not in HAND_ACTIONS:
+        if "attachment" in report or report["action"] not in (*HAND_ACTIONS, *LIBRARY_END):
             raise InvalidInput("请核对拉伸检查动作。")
         title = "手部与肩部拉伸检查"
         guide = "docs/deformation.md"
@@ -368,6 +378,8 @@ def save_dynamics(store: ProjectStore, project_id: str, body: dict):
             "复查跟腿、穿模、翻折与回落。负间距是检测点在该次求解时的接触，不等于网格穿模。"
             "缺少证据时说明还需要哪些机位或连续帧。只分析，不修改角色。"
         )
+    if report["action"] in LIBRARY_END:
+        review = "按 `docs/motion-library.md` 在同一动作与机位复核关键帧和过渡，留意身体轮廓与服装跟随。" + review
     directory = _save_bundle(pdir, "skirt_dynamics", "frames.png", body.get("png"), report, verify_source)
     instruction = (
         f"# {title} · {project_id} · rev {project['revision']}\n"
