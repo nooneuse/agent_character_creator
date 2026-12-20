@@ -228,6 +228,30 @@ class TestHTTPBoundary(unittest.TestCase):
         self.assertEqual(request("restore", snapshot=key, token=diff["token"])[0], 409)
         self.assertEqual(request("list", expected_revision=2)[1]["records"][0]["before"], key)
 
+    def test_static_comparison_serves_verified_versions_and_modules(self):
+        for path in ("compare.html", "compare.css", "compare.js", "comparison_core.js",
+                     "comparison_models.js", "assembly_preview.js"):
+            status, _, payload = self.request("GET", "/" + path)
+            self.assertEqual(status, 200)
+            self.assertEqual(payload, (StudioHandler.web_root / path).read_bytes())
+
+        def post(action, **args):
+            body = dict(action=action, stage="groups", expected_revision=1, **args)
+            status, _, raw = self.request("POST", "/api/projects/demo/rework", json.dumps(body).encode())
+            self.assertEqual(status, 200)
+            return json.loads(raw)
+
+        rel = "parts/group_hair.glb"
+        (self.project_dir / rel).write_bytes(b"original")
+        result = post("create", paths=[rel], goal="hair", preserve="face")
+        (Path(result["directory"]) / "files" / rel).write_bytes(b"edited")
+        inspected = post("inspect", workspace=result["task"]["workspace"])
+        pair, = inspected["static_comparison"]["pairs"]
+        for side, expected in [("before", b"original"), ("after", b"edited")]:
+            uri = "/api/projects/demo/files/" + pair[side]["model"]["path"]
+            status, _, raw = self.request("GET", uri)
+            self.assertEqual((status, raw), (200, expected))
+
     def test_motion_library_assets(self):
         for path in ("/motion_library.js", "/motions/accad.bin", "/motions/100style.bin"):
             status, _, payload = self.request("GET", path)

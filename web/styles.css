@@ -2255,7 +2255,7 @@ dialog #lightPanel {
 #rwChanges .rw-edited { color: #08745b; font-weight: 600; }
 #rwKeep { border-left: 3px solid var(--accent); background: #f5f3ff; padding: 9px 12px; margin-bottom: 12px; white-space: pre-line; }
 #rwIssues:not(:empty) { color: #944414; background: #fff0de; padding: 9px 12px; margin-bottom: 12px; border-radius: 8px; }
-#rwView { color: var(--accent); }
+#rwView, #rwStatic, #historyDialog a { color: var(--accent); }
 #rwDetails { margin-top: 10px; }
 .rw-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 #rwDiscard { margin-right: auto; color: #a73434; }

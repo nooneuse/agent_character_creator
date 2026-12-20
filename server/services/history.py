@@ -11,6 +11,7 @@ import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 
+from server.services.static_compare import comparison
 from server.project_store import _now_iso, _sha256_file
 from server.services import InvalidInput, checked_project
 from server.project_access import project_access
@@ -301,7 +302,8 @@ def _run(store, project_id, body):
     diff = _diff(current, target)
     token = _hash([project_id, project["revision"], key, current])
     if action == "compare":
-        return dict(result, **diff, token=token, files=sorted(target["files"]), bytes=item["bytes"])
+        return dict(result, **diff, token=token, files=sorted(target["files"]), bytes=item["bytes"],
+                    static_comparison=comparison(project, stage, target["files"], current["files"], snapshot=key))
     if token != body.get("token"):
         raise InvalidInput("预览后文件已变化或未预览，请重新对比后恢复。")
     if not any(diff.values()):

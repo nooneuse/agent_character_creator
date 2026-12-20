@@ -35,6 +35,28 @@ class StageHistory(unittest.TestCase):
         diff = self.call("compare", snapshot=key, **args)
         return self.call("restore", snapshot=key, token=diff["token"], **args)
 
+    def test_static_snapshot_never_substitutes_current_files_for_missing_history(self):
+        work = self.root / "work"
+        (work / "preview_head.glb").write_bytes(b"head")
+        (work / "proportion_state.json").write_bytes(b"{}")
+        partial = self.save(stage="proportion")
+        (work / "preview_body.glb").write_bytes(b"body")
+        complete = self.save(stage="proportion")
+        (work / "material_styles.json").write_bytes(b"{}")
+        (work / "preview_head.glb").write_bytes(b"updated")
+        def view(key):
+            return self.call("compare", stage="proportion", snapshot=key)["static_comparison"]
+        self.assertIsNone(view(partial))
+        result = view(complete)
+        self.assertIn(complete, result["url"])
+        pair, = result["pairs"]
+        self.assertTrue(pair["changed"])
+        self.assertNotIn("styles", pair["before"])
+        self.assertIn("styles", pair["after"])
+        for source in pair["before"].values():
+            self.assertEqual(source["path"], ".history/objects/" + source["sha256"])
+        self.assertEqual((work / "preview_head.glb").read_bytes(), b"updated")
+
     def test_old_project_read_only_list_and_dedup(self):
         self.assertEqual(self.call("list")["records"], [])
         self.assertFalse((self.root / ".history").exists())

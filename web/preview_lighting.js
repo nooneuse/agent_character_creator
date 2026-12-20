@@ -23,21 +23,21 @@ export function createLights(scene, profile, { background, gray = false } = {}) 
   if (rim) scene.add(rim);
   scene.background = new THREE.Color();
   let previous, wasNeutral, resolved;
-  function update(neutral = false) {
-    if (current === previous && neutral === wasNeutral) return resolved;
-    previous = current;
+  function update(neutral = false, settings = current) {
+    if (settings === previous && neutral === wasNeutral) return resolved;
+    previous = settings;
     wasNeutral = neutral;
-    const { Azimuth, Elevation } = current;
-    resolved = resolveLighting(profile, current, { background, gray, neutral });
+    const { Azimuth, Elevation } = settings;
+    resolved = resolveLighting(profile, settings, { background, gray, neutral });
     key.intensity = resolved.direct;
     fill.intensity = resolved.fill;
     scene.environmentIntensity = resolved.environment;
-    if (current.native) key.position.fromArray(p.position);
+    if (settings.native) key.position.fromArray(p.position);
     else key.position.setFromSphericalCoords(1, rad(90 - Elevation), rad(Azimuth));
     if (rim) {
       rim.intensity = resolved.rim;
       rim.position.fromArray(p.back);
-      if (!current.native) rim.position.applyAxisAngle(up, rad(Azimuth - angles(profile).Azimuth));
+      if (!settings.native) rim.position.applyAxisAngle(up, rad(Azimuth - angles(profile).Azimuth));
     }
     const { kelvin } = resolved;
     const tint = new THREE.Color(kelvin < 6500 ? 0xffb476 : 0xc1d9ff);

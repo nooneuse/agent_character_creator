@@ -69,6 +69,9 @@ export function setupHistory(getProject) {
     ui("Restore").hidden = false;
     if (!selected) return;
 
+    ui("Static").hidden = !data.static_comparison;
+    if (data.static_comparison) ui("Static").href = data.static_comparison.url;
+    else ui("Static").removeAttribute("href");
     ui("NoteView").textContent = selected.note;
     const diff = ui("Diff");
     const changed = data.changes.length || data.config_changed || data.assets_changed;

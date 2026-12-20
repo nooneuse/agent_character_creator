@@ -1,0 +1,74 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>静态版本对照 · Studio</title>
+  <link rel="stylesheet" href="/compare.css">
+  <script type="importmap">
+    {"imports":{
+      "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }}
+  </script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>静态版本对照</h1>
+    <span id="project">Studio</span><small>只读</small>
+    <select id="pair" aria-label="版本文件" hidden></select>
+    <nav id="mode" aria-label="对照模式">
+      <button value="split" aria-pressed="true">并排</button><button value="wipe">滑动对照</button>
+      <button value="before">仅左版</button><button value="after">仅右版</button>
+    </nav>
+  </header>
+  <form id="files" hidden>
+    <h2>选择两个本地模型</h2>
+    <p>使用内嵌资源的 GLB 或 VRM，文件只在此浏览器中读取。请选用相同原点与单位的版本。</p>
+    <label>左 · 修改前<input type="file" accept=".glb,.vrm" required></label>
+    <label>右 · 修改后<input type="file" accept=".glb,.vrm" required></label>
+    <button>开始对照</button>
+  </form>
+  <section id="tools" hidden>
+    <nav id="regions" aria-label="取景范围"></nav>
+    <nav id="angles" aria-label="观察角度"></nav>
+    <button id="reset">复位</button>
+    <button id="choose" hidden>更换文件</button>
+  </section>
+  <div id="workspace" hidden>
+    <section id="stage" hidden aria-label="同步旋转的两版模型">
+      <canvas></canvas>
+      <span id="left" class="badge"></span><span id="right" class="badge"></span>
+      <div id="line" role="slider" aria-label="版本分界" aria-valuemin="2" aria-valuemax="98" tabindex="0" hidden></div>
+      <span id="readout" class="badge"></span>
+      <span id="legend" class="badge" hidden></span>
+    </section>
+    <aside id="parts" hidden>
+      <header><strong>同步显隐</strong><button id="show">全部显示</button><button id="close">关闭</button></header>
+      <div id="groups"></div>
+      <input type="search" placeholder="按零件名搜索" aria-label="搜索零件">
+      <div id="items"></div>
+    </aside>
+  </div>
+  <section id="controls" hidden>
+    <button id="partsButton" aria-expanded="false" aria-controls="parts">组件</button>
+    <button id="hair" hidden>隐藏头发</button><button id="ornaments" hidden>隐藏饰品</button>
+    <button id="gray" aria-pressed="false">灰模</button>
+    <button id="mark" aria-pressed="false" title="按同名网格的局部顶点位置匹配三角面。重拓扑、重命名或微小坐标变化都可能产生大面积标记。">标出变面</button>
+    <label>背景<select id="bg"><option value="#e5e7ef">浅灰</option><option value="#949aa9">中灰</option><option value="#343c51">深灰</option><option value="#285767">蓝绿</option><option value="#ffffff">白</option></select></label>
+    <label>打光<select id="light"><option value="original">原光</option><option value="soft">柔光</option><option value="contour">轮廓</option></select></label>
+    <label>强度<input type="range" id="power" min="15" max="150" value="100"><output for="power">100%</output></label>
+    <label>缩放<input type="range" id="zoom" min="-3" max="7" step=".01" value="0"><output for="zoom"></output></label>
+  </section>
+  <footer hidden>
+    <span>拖动旋转 · 滚轮或双指缩放 · 右键或 Shift 拖动平移 · 双击复位</span>
+    <button id="save">添加机位</button><button id="link">复制机位链接</button><button id="png">保存对照图</button>
+  </footer>
+  <div id="status" role="status">正在读取版本…</div>
+</main>
+<script type="module" src="/compare.js"></script>
+</body>
+</html>
