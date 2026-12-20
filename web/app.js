@@ -899,7 +899,7 @@ async function refreshProjectList(selectedId = null) {
 
 async function bootstrap() {
   const qs = new URLSearchParams(window.location.search);
-  if (qs.has("rework")) {
+  if (qs.has("rework") || qs.has("rigTrial")) {
     return viewRework(qs, vrmController, setActiveTab, source => { reviewSource = source; });
   }
   const reqId = qs.get("project");

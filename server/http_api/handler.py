@@ -35,6 +35,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
     "/regression.js": ("regression.js", "application/javascript; charset=utf-8"),
+    "/rig_trials.js": ("rig_trials.js", "application/javascript; charset=utf-8"),
     "/rework.js": ("rework.js", "application/javascript; charset=utf-8"),
     "/impact.js": ("impact.js", "application/javascript; charset=utf-8"),
     "/history.js": ("history.js", "application/javascript; charset=utf-8"),
@@ -770,6 +771,11 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     def _handle_rig_inspect(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         result = rigging.inspect_rig(self.store, project_id, body, self.blender_runner)
         return self._with_project_views(project_id, result, "stage56_vrm")
+
+    @local_endpoint()
+    def _handle_rig_plan(self, project_id, body):
+        from server.services import rig_trials
+        return rig_trials.run(self.store, project_id, body, self.blender_runner)
 
     @local_endpoint()
     def _handle_rig_build_vrm(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

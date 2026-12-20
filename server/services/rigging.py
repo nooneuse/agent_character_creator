@@ -134,7 +134,9 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any], *,
     else:
         lines.extend([
             "\n## 生成与验收",
-            "初次装配或重绑时解决标注缺失、歧义和网格异常，复查后继续 `rig/build-vrm`。核对 `work/rig_weight_report.json`、姿势四联图、"
+            ("先解决标注缺失、歧义和网格异常，复查后只生成候选。在候选目录中检查以下文件。" if body.get("trial")
+             else "初次装配或重绑时解决标注缺失、歧义和网格异常，复查后继续 `rig/build-vrm`。"),
+            "核对 `work/rig_weight_report.json`、姿势四联图、"
             "十根指尖骨的主导顶点、袖口隔离与左右肢体。对照 `work/springs.json` 与 `work/vrm_preview_check.json` 的碰撞体引用。",
             "\n## 动作验收",
             "在第 5 页核对文件与 SHA-256，检查 T-Pose、双手握拳、行走、物理开关与重置。"
@@ -142,6 +144,14 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any], *,
             "手指、袖口或肩部异常时用「手部与肩部」查看拉伸热力图和接缝（docs/deformation.md）。"
             "饰品按设计核对挂点与参考面，可同时追踪自由端，记录机位、帧号、峰值附近变化和未验证项。遇到亮线时可用「同帧诊断」对照底色、材质和线框。",
             "制作时发现局部拉扯或穿模，自行在副本上试修并复测同一动作。交接同版工作场景与预览。制作表情前核对已有的表情前备份是否仍匹配当前骨架。",
+        ])
+    if not inspection_only and body.get("trial"):
+        lines.extend([
+            "\n## 本轮只生成 Agent 绑定候选，等待创作者验收",
+            "按 docs/agent-rigging.md 读 mesh_inventory、分件连接和动作意图。"
+            f"POST /api/projects/{project_id}/rig/plan，带当前 expected_revision，先 action=list 取模板，"
+            "再 action=try 提交角色专属 plan。用第 5 页「刷新候选」只读回放，复测旧问题和其他动作。"
+            "本次不调用 rig/build-vrm，不接回。已有表情的局部返工请按 docs/rework.md 在同版副本操作。",
         ])
     instruction = "\n".join(lines) + notes_block + (f"\n{prof_block}" if prof_block else "")
     return {
@@ -286,41 +296,12 @@ def inspect_rig(store: ProjectStore, project_id: str, body: Dict[str, Any], runn
 def build_vrm(store: ProjectStore, project_id: str, body: Dict[str, Any], runner: BlenderRunner) -> ProjectResult:
     project = checked_project(store, project_id, body)
     pdir = store.project_dir(project_id)
-    work = pdir / "work"
-    _, inputs = _rig_inputs(pdir, project)
-    if not DONOR_VRM_BLEND.is_file():
-        raise InvalidInput(f"缺少 CC0 素体权重文件：{DONOR_VRM_BLEND}")
-
-    rigged = work / "character_rigged.blend"
-    transfer = runner.run(BLENDER_SCRIPTS / "rig_and_weight.py", [
-        "transfer", *inputs,
-        "--donor-blend", str(DONOR_VRM_BLEND),
-        "--out-blend", str(rigged),
-        "--out-report-json", str(work / "rig_weight_report.json"),
-        "--qa-pose-png", str(work / "rig_pose_qa_4panel.png"),
-    ])
-    if transfer.returncode:
-        detail = (transfer.stdout or "") + (transfer.stderr or "")
-        if "rig_corrections.json" in detail:
-            raise BlenderStepError("校正与当前输入不匹配，请检查骨架后停用或更新校正。", detail[-1200:])
-        raise BlenderStepError(f"Blender 权重传递失败 (exit {transfer.returncode})", detail[-1200:])
-
-    ready = work / "character_vrm_ready.blend"
-    preview = pdir / "exports" / "avatar_preview.vrm"
-    springs = runner.run(BLENDER_SCRIPTS / "springs_and_vrm.py", [
-        "--blend", str(rigged),
-        "--out-blend", str(ready),
-        "--out-vrm", str(preview),
-        "--out-springs-json", str(work / "springs.json"),
-        "--out-vrm-check-json", str(work / "vrm_preview_check.json"),
-        "--out-qa-image", str(work / "springbone_chains_4view.png"),
-        "--vrm-name", f"{project.get('name') or project_id} (Preview)",
-    ])
-    if springs.returncode:
-        raise BlenderStepError(
-            f"Blender SpringBone 与预演 VRM 导出失败 (exit {springs.returncode})", springs.stderr[-1200:]
-        )
-
+    if "trial_id" in body:
+        from server.services.rig_trials import publish
+        return publish(store, project, body)
+    render_candidate(pdir, project, pdir, runner)
+    ready = pdir / "work/character_vrm_ready.blend"
+    preview = pdir / "exports/avatar_preview.vrm"
     # Verify both outputs before either registration can advance the revision.
     for path in (ready, preview):
         if not path.is_file() or not path.stat().st_size:
@@ -334,3 +315,41 @@ def build_vrm(store: ProjectStore, project_id: str, body: Dict[str, Any], runner
         source_meta={"stage": "preview_vrm"}, expected_revision=updated["revision"],
     )
     return ProjectResult(updated, {"revision": updated["revision"], "project": updated})
+
+
+def render_candidate(pdir, project, dest, runner, plan=None):
+    work = dest / "work"
+    _, inputs = _rig_inputs(pdir, project)
+    if not DONOR_VRM_BLEND.is_file():
+        raise InvalidInput(f"缺少 CC0 素体权重文件：{DONOR_VRM_BLEND}")
+
+    rigged = work / "character_rigged.blend"
+    options = ["--weight-method", plan["method"], "--rig-plan", str(dest / "rig_plan.json")] if plan else []
+    transfer = runner.run(BLENDER_SCRIPTS / "rig_and_weight.py", [
+        "transfer", *inputs, *options,
+        "--donor-blend", str(DONOR_VRM_BLEND),
+        "--out-blend", str(rigged),
+        "--out-report-json", str(work / "rig_weight_report.json"),
+        "--qa-pose-png", str(work / "rig_pose_qa_4panel.png"),
+    ])
+    if transfer.returncode:
+        detail = (transfer.stdout or "") + (transfer.stderr or "")
+        if "rig_corrections.json" in detail:
+            raise BlenderStepError("校正与当前输入不匹配，请检查骨架后停用或更新校正。", detail[-1200:])
+        raise BlenderStepError(f"Blender 权重传递失败 (exit {transfer.returncode})", detail[-1200:])
+
+    ready = work / "character_vrm_ready.blend"
+    preview = dest / "exports" / "avatar_preview.vrm"
+    springs = runner.run(BLENDER_SCRIPTS / "springs_and_vrm.py", [
+        "--blend", str(rigged),
+        "--out-blend", str(ready),
+        "--out-vrm", str(preview),
+        "--out-springs-json", str(work / "springs.json"),
+        "--out-vrm-check-json", str(work / "vrm_preview_check.json"),
+        "--out-qa-image", str(work / "springbone_chains_4view.png"),
+        "--vrm-name", f"{project.get('name') or project['id']} (Preview)",
+    ])
+    if springs.returncode:
+        raise BlenderStepError(
+            f"Blender SpringBone 与预演 VRM 导出失败 (exit {springs.returncode})", springs.stderr[-1200:]
+        )

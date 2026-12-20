@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { requestPlan } from "./rig_trials.js";
+
 const stages = { refs: "参考图", candidates: "候选模型", groups: "分件分组",
   proportion: "贴图与比例", rig: "绑骨物理", expressions: "表情制作" };
 const pair = ["work/character_vrm_ready.blend", "exports/avatar_preview.vrm"];
@@ -343,29 +345,51 @@ export async function viewRework(params, controller, setTab, setSource) {
   const bar = document.querySelector(".topbar");
   bar.replaceChildren(el("strong", "只读验收 · 正在核对副本…"));
   const session = { id: params.get("project"), revision: Number(params.get("revision")) };
-  const workspace = params.get("rework");
+  const trial = params.has("rigTrial");
+  const workspace = params.get(trial ? "rigTrial" : "rework");
   const mode = params.get("tab") === "expressions" ? "expressions" : "rig";
   setTab(mode, false);
   try {
-    const data = await request(session, "inspect", { workspace });
-    if (!data.preview || data.preview !== params.get("sha")) throw new Error("副本已变化，请刷新检查后重新打开。");
     const prefix = "/api/projects/" + encodeURIComponent(session.id) + "/files/";
-    const files = [prefix + pair[1], prefix + ".rework/" + workspace + "/files/" + pair[1]];
+    const files = [], labels = [];
+    if (trial) {
+      const data = await requestPlan(session.id, session.revision, "list");
+      const candidate = key => {
+        const row = data.trials.find(t => t.id === key);
+        if (!row) throw new Error("候选不存在，请刷新后重试。");
+        return prefix + "work/rig_trials/" + row.id + "/" + pair[1];
+      };
+      if (params.get("baseline")) {
+        files.push(candidate(params.get("baseline")));
+        labels.push("对照候选");
+      } else if (params.get("original")) {
+        files.push(prefix + pair[1]);
+        labels.push("当前预览");
+      }
+      files.push(candidate(workspace));
+      labels.push("绑定候选");
+    } else {
+      const data = await request(session, "inspect", { workspace });
+      if (!data.preview || data.preview !== params.get("sha")) throw new Error("副本已变化，请刷新检查后重新打开。");
+      files.push(prefix + pair[1], prefix + ".rework/" + workspace + "/files/" + pair[1]);
+      labels.push("项目原件", "返工副本");
+    }
     const links = await Promise.all(files.map(async (url, index) => {
       const response = await fetch(url, { cache: "no-store" });
       if (!response.ok) throw new Error("无法读取验收文件");
       const blob = await response.blob();
       const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
       const sha = [...new Uint8Array(digest)].map(n => n.toString(16).padStart(2, "0")).join("");
-      if (sha !== params.get(index ? "sha" : "original")) throw new Error("验收文件已变化，请刷新检查后重新打开。");
-      return { url: URL.createObjectURL(blob), sha };
+      if (sha !== params.get(index === files.length - 1 ? "sha" : "original")) throw new Error("验收文件已变化，请刷新检查后重新打开。");
+      return { url: URL.createObjectURL(blob), sha, label: labels[index] };
     }));
     const title = el("strong", "只读验收 · " + session.id + " · " + workspace.slice(0, 8));
     const hash = el("small", "");
-    const buttons = ["项目原件", "返工副本"].map(text => el("button", text, "ghost-btn"));
+    const buttons = labels.map(text => el("button", text, "ghost-btn"));
     const tabs = ["动作与物理", "表情与眼神"].map(text => el("button", text, "ghost-btn"));
     const compare = el("button", "同帧对照", "secondary-btn");
     bar.replaceChildren(title, hash, ...buttons, ...tabs, compare);
+    compare.disabled = files.length < 2;
     compare.onclick = () => controller.compare(links, params.get("compare"), session.id);
     const mark = (group, index) => group.forEach((btn, i) => btn.setAttribute("aria-pressed", i === index));
     async function load(index) {
@@ -379,7 +403,7 @@ export async function viewRework(params, controller, setTab, setSource) {
     buttons.forEach((btn, i) => { btn.onclick = () => load(i); });
     tabs.forEach((btn, i) => { btn.onclick = () => { mark(tabs, i); setTab(i ? "expressions" : "rig", false); }; });
     mark(tabs, mode === "rig" ? 0 : 1);
-    await load(1);
+    await load(links.length - 1);
     if (Object.hasOwn(checks, params.get("compare"))) compare.click();
   } catch (err) {
     bar.textContent = "只读验收 · " + err.message;

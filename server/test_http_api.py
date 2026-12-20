@@ -31,7 +31,7 @@ class TestRouteTable(unittest.TestCase):
             "parts/segment", "parts/upload", "parts/group-bundle", "parts/export-groups",
             "textures/batches", "textures/inspect", "textures/guides", "textures/agent-bundle", "textures/run-api", "textures/upload",
             "material-styles", "materials/reapply", "assemble", "rig/export-input", "rig/agent-bundle",
-            "rig/run-api", "rig/upload-fbx", "rig/inspect", "rig/skirt-weights", "rig/skirt-dynamics", "rig/build-vrm", "expressions/agent-bundle",
+            "rig/run-api", "rig/upload-fbx", "rig/plan", "rig/inspect", "rig/skirt-weights", "rig/skirt-dynamics", "rig/build-vrm", "expressions/agent-bundle",
             "expressions/build", "provider", "jobs/submit", "jobs/sync",
         })
         for route in routes.PROJECT_POST_ROUTES.values():
@@ -130,6 +130,19 @@ class TestHTTPBoundary(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(len(json.loads(raw)["protection"]), 1)
             export.assert_called_once()
+
+    def test_trial_route_and_agent_instructions(self):
+        status, _, script = self.request("GET", "/rig_trials.js")
+        self.assertEqual(status, 200)
+        self.assertIn(b"setupRigTrials", script)
+        status, _, raw = self.request("POST", "/api/projects/demo/rig/agent-bundle", b'{"trial": true}')
+        self.assertEqual(status, 200)
+        instruction = json.loads(raw)["agent_instruction"]
+        self.assertIn("/api/projects/demo/rig/plan", instruction)
+        self.assertNotIn("复查后继续 `rig/build-vrm`", instruction)
+        status, _, raw = self.request("POST", "/api/projects/demo/rig/plan", b'{"action":"list"}')
+        self.assertEqual(status, 400)
+        self.assertIn("expected_revision", json.loads(raw)["error"])
 
     def test_bundle_history_follows_the_requested_work(self):
         def bundle(path, **payload):

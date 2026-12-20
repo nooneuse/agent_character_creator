@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { setupRigTrials } from "./rig_trials.js";
+
 function readFileAsBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -329,7 +331,7 @@ export function createVrmPipelineController({
     }
   }
 
-  async function buildRigAndSprings(btn) {
+  async function buildRigAndSprings(btn, options = {}) {
     if (!projectId) return;
     rigToggleBtn.disabled = rigInspectBtn.disabled = true;
     if (btn) btn.disabled = true;
@@ -339,7 +341,7 @@ export function createVrmPipelineController({
       const res = await guardedFetch(`/api/projects/${encodeURIComponent(projectId)}/rig/build-vrm`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expected_revision: getRevision() }),
+        body: JSON.stringify({ expected_revision: getRevision(), ...options }),
       });
       if (!res) {
         if (rigStatus) rigStatus.textContent = "已取消，未执行本次操作。";
@@ -362,6 +364,7 @@ export function createVrmPipelineController({
     }
   }
 
+  const trials = setupRigTrials(() => projectId, getRevision, buildRigAndSprings);
   rigChannelSelect?.addEventListener("change", syncRigChannelVisibility);
   rigProviderSelect?.addEventListener("change", renderProviderBanner);
   rigOpenSettingsBtn?.addEventListener("click", () => openSettings?.());
@@ -386,7 +389,7 @@ export function createVrmPipelineController({
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rig/agent-bundle`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ inspection_only: inspectionOnly, notes: rigAgentNotesInput?.value || "" }),
+        body: JSON.stringify({ inspection_only: inspectionOnly, trial: !inspectionOnly && !!document.getElementById("rigTrialMode")?.checked, notes: rigAgentNotesInput?.value || "" }),
       });
       const out = await res.json();
       if (id !== projectId) return;
@@ -394,6 +397,7 @@ export function createVrmPipelineController({
       if (rigAgentOutput) rigAgentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
       rigStatus.textContent = inspectionOnly
         ? "已生成校正任务包。检查后对照骨架图，校正将在下次本地装配时生效。"
+        : document.getElementById("rigTrialMode")?.checked ? "候选任务包已生成。试做后在「角色绑定方案」刷新候选。"
         : "已生成任务包，Agent 完成后点击「刷新预览」查看最新状态。";
       rigStatus.className = "save-status ok";
     } catch (err) {
@@ -580,6 +584,7 @@ export function createVrmPipelineController({
       stopPolling();
       projectData = data;
       projectId = data.project.id;
+      trials.reset();
       stage56 = data.stage56_vrm || {};
       if (rigStatus) rigStatus.textContent = "";
       if (exprStatus) exprStatus.textContent = "";

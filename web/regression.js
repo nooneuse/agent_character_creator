@@ -21,12 +21,12 @@ function element(tag, text = "") {
   return el;
 }
 
-function contacts(reports, seek) {
+function contacts(reports, seek, labels) {
   const box = ui("Stats");
   box.replaceChildren();
   if (!reports.length) return;
   const table = element("table"), head = table.insertRow();
-  for (const text of ["裙链", "原件 · 接触帧 / 最小间距", "副本 · 接触帧 / 最小间距"]) head.append(element("th", text));
+  for (const text of ["裙链", ...labels.map(label => label + " · 接触帧 / 最小间距")]) head.append(element("th", text));
   const rows = pairedChains(reports);
   for (const { name, sides } of rows) {
     const row = table.insertRow();
@@ -68,7 +68,8 @@ export async function showRegression(renderer, lighting, links, initial, project
   let takes = [], record, items;
   const controls = [mode, angle, frame, slider, ui("Save"), ui("Json")];
   controls.forEach(el => { el.disabled = true; });
-  ui("Title").textContent = project + " · 原件与返工副本";
+  const labels = links.map((l, i) => l.label || (i ? "副本" : "原件"));
+  ui("Title").textContent = project + " · " + labels.join("与");
   ui("Stats").replaceChildren();
   message.textContent = "正在读取两个固定版本…";
   dialog.showModal();
@@ -90,7 +91,7 @@ export async function showRegression(renderer, lighting, links, initial, project
     try {
       renderer.setDrawingBufferSize(size, size, 1);
       for (const [i, sim] of sims.entries()) {
-        const x = i * size, side = i ? "副本" : "原件";
+        const x = i * size, side = labels[i];
         ctx.fillStyle = i ? "#e0f6ef" : "#eef0fc";
         ctx.fillRect(x, 0, size, header);
         ctx.fillStyle = i ? "#086855" : "#30376c";
@@ -142,7 +143,7 @@ export async function showRegression(renderer, lighting, links, initial, project
     if (!items) frame.add(new Option("自选帧", "-1", false, false));
     slider.max = items ? items.length - 1 : scenarios[id][1];
     angle.value = items ? 0 : 135;
-    contacts(takes.map(t => t.report), seek);
+    contacts(takes.map(t => t.report), seek, labels);
     seek(Number(frame.value));
   }
 

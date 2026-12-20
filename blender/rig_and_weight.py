@@ -29,6 +29,7 @@ from server.rig_groups import RIG_ROLES, rig_roles_by_part, wing_mounts_by_part
 
 
 CORE_RIG_COLLECTIONS = ("Tex_head", "Tex_upper_body", "Tex_lower_body")
+HAND_FINGER_PATTERNS = ("Hand", "Thumb", "Index", "Middle", "Ring", "Little")
 FINGERTIPS = {
     side: tuple(f"{side}{finger}Distal" for finger in ("Thumb", "Index", "Middle", "Ring", "Little"))
     for side in ("left", "right")
@@ -1066,6 +1067,19 @@ def _restore_legacy_upper_body(meshes, reference):
     print(f"WARNING: {RESTORE_WARNING}", file=sys.stderr)
 
 
+def _sleeve_violations(obj, side):
+    """Count each vertex once per problem, even when both occur together."""
+    allowed = {side + name for name in ("Shoulder", "UpperArm", "LowerArm")}
+    names = {g.index: g.name for g in obj.vertex_groups}
+    hands = {name for name in names.values() if any(pattern in name for pattern in HAND_FINGER_PATTERNS)}
+    non_arm = hand = 0
+    for vertex in obj.data.vertices:
+        active = {names[g.group] for g in vertex.groups if g.weight > 1e-4}
+        non_arm += bool(active - allowed - hands)
+        hand += bool(active & hands)
+    return non_arm, hand
+
+
 def _audit_fingertips(counts, bone_names, group_counts):
     if not group_counts.get("upper_body"):
         return
@@ -1212,11 +1226,43 @@ def cmd_inspect(args: argparse.Namespace) -> None:
 
 def cmd_transfer(args: argparse.Namespace) -> None:
     raw, unnorm_info, char_meshes = _load_rig_inputs(args)
+    plan = json.loads(Path(args.rig_plan).read_text(encoding="utf-8")) if args.rig_plan else None
     coverage = {}
     rig_groups = _resolve_rig_groups(char_meshes, args.character_blend, coverage=coverage)
     bones_geom, _, correction = corrected_bones(args, char_meshes, raw, VRM1_PARENTS)
+    protected = set(correction.get("bones", ()))
+    if plan and plan.get("joints_m"):
+        # Input identity is pinned by Local Core. Reuse the skeleton inspector's
+        # name, length, unit and connected-joint checks on this overlay only.
+        from blender.rig_diagnostics import apply_corrections
+        bones_geom = apply_corrections(bones_geom, VRM1_PARENTS, {}, {"bones": plan["joints_m"]})
+        protected.update(plan["joints_m"])
+    regional = None
+    if args.weight_method == "regional":
+        from blender.regional_weights import RegionalTransfer
+        regional = RegionalTransfer(args.donor_blend, char_meshes, bones_geom, {"bones": sorted(protected)})
+        bones_geom = regional.bones
     avatar_arm = _build_vrm1_armature(bones_geom)
-    donor_body = _append_and_fit_donor(args.donor_blend, avatar_arm)
+    upper_roles = {
+        o.name: _classify_upper_body_mesh(o, avatar_arm, rig_groups.get(o.name))
+        for o in char_meshes if o.get("acc_texture_group") == "upper_body"
+        and o.get("acc_physics_group") != "swing_wings" and o.name not in coverage.get("wing_mounts", ())
+    }
+    if regional:
+        sleeves = {
+            side: [np.array([o.matrix_world @ v.co for v in o.data.vertices]) for o in char_meshes
+                   if upper_roles.get(o.name) == ("sleeve", side)]
+            for side in ("left", "right")
+        }
+        regional.prepare([
+            o for o in char_meshes
+            if (o.name in upper_roles and upper_roles[o.name][0] == "torso")
+            or (o.get("acc_texture_group") == "lower_body"
+                and o.get("acc_physics_group") not in ("swing_skirt", "swing_wings")
+                and o.name not in coverage.get("wing_mounts", ()))
+        ], sleeves)
+    else:
+        donor_body = _append_and_fit_donor(args.donor_blend, avatar_arm)
     bone_names = list(bones_geom.keys())
 
     # Transfer weights per region
@@ -1241,8 +1287,6 @@ def cmd_transfer(args: argparse.Namespace) -> None:
     per_group_counts: Dict[str, int] = {}
 
     distal_counts = {name: 0 for tips in FINGERTIPS.values() for name in tips}
-    banned_sleeve_pats = ("hips", "spine", "chest", "upperChest", "Leg", "Foot", "Toes")
-    hand_finger_pats = ("Hand", "Thumb", "Index", "Middle", "Ring", "Little")
 
     for obj in char_meshes:
         tex_grp = str(obj.get("acc_texture_group", ""))
@@ -1276,7 +1320,7 @@ def cmd_transfer(args: argparse.Namespace) -> None:
                 obj["acc_rig_group"] = role
             elif "acc_rig_group" in obj:
                 del obj["acc_rig_group"]
-            ub_kind, ub_side = _classify_upper_body_mesh(obj, avatar_arm, role)
+            ub_kind, ub_side = upper_roles[obj.name]
             if ub_kind == "hand":
                 audit_totals["hand_meshes"].append(obj.name)
                 audit_totals["finger_verts"] += _assign_hand_weights(obj, avatar_arm, ub_side)
@@ -1286,6 +1330,8 @@ def cmd_transfer(args: argparse.Namespace) -> None:
             elif ub_kind == "sleeve":
                 audit_totals["sleeve_meshes"].append(obj.name)
                 _assign_sleeve_weights(obj, avatar_arm, ub_side)
+            elif regional:
+                regional.apply(obj)
             else:
                 _transfer_weights_from_donor(obj, donor_body, bone_names)
                 audit_totals["shield_fixed"] += _zero_groups_with_fallback(
@@ -1296,10 +1342,14 @@ def cmd_transfer(args: argparse.Namespace) -> None:
                 )
                 audit_totals["shield_fixed"] += _zero_groups_with_fallback(
                     obj,
-                    hand_finger_pats,
+                    HAND_FINGER_PATTERNS,
                     "upperChest",
                 )
                 _smooth_shoulder_zone(obj, avatar_arm)
+        elif regional:
+            if obj.name not in regional.results:
+                raise ValueError(f"Unsupported regional transfer group: {tex_grp} ({obj.name})")
+            regional.apply(obj)
         else:
             _transfer_weights_from_donor(obj, donor_body, bone_names)
             pmin, pmax = _bbox_of([obj])
@@ -1319,6 +1369,11 @@ def cmd_transfer(args: argparse.Namespace) -> None:
             arm_mod = obj.modifiers.new(name="Armature", type="ARMATURE")
         arm_mod.object = avatar_arm
 
+    if plan:
+        from blender.rig_plan import apply
+        audit_totals["operations"] = apply(plan["steps"], char_meshes, avatar_arm, coverage.get("wing_mounts", ()))
+    for obj in char_meshes:
+        tex_grp = str(obj.get("acc_texture_group", ""))
         res = _limit_and_audit_weights(obj, avatar_arm)
         audit_totals["meshes"] += 1
         audit_totals["vertices"] += len(obj.data.vertices)
@@ -1328,19 +1383,12 @@ def cmd_transfer(args: argparse.Namespace) -> None:
         per_group_counts[tex_grp or "unknown"] = per_group_counts.get(tex_grp or "unknown", 0) + 1
 
         # Post-cap audit for sleeves & distal fingertips
-        vg_names = {vg.index: vg.name for vg in obj.vertex_groups}
         if obj.name in audit_totals["sleeve_meshes"]:
-            for v in obj.data.vertices:
-                for g in v.groups:
-                    if g.weight > 1e-4:
-                        bn = vg_names[g.group]
-                        if any(pat in bn for pat in banned_sleeve_pats):
-                            audit_totals["sleeve_non_arm_verts"] += 1
-                            break
-                        if any(pat in bn for pat in hand_finger_pats):
-                            audit_totals["sleeve_hand_or_finger_verts"] += 1
-                            break
+            non_arm, hand = _sleeve_violations(obj, upper_roles[obj.name][1])
+            audit_totals["sleeve_non_arm_verts"] += non_arm
+            audit_totals["sleeve_hand_or_finger_verts"] += hand
         elif obj.name in audit_totals["hand_meshes"]:
+            vg_names = {vg.index: vg.name for vg in obj.vertex_groups}
             for v in obj.data.vertices:
                 if v.groups:
                     top_g = max(v.groups, key=lambda g: g.weight)
@@ -1351,10 +1399,13 @@ def cmd_transfer(args: argparse.Namespace) -> None:
     audit_totals["distal_finger_dominant_counts"] = distal_counts
 
     # Remove temporary DonorBody mesh completely
-    donor_mesh = donor_body.data
-    bpy.data.objects.remove(donor_body, do_unlink=True)
-    if donor_mesh and donor_mesh.users == 0:
-        bpy.data.meshes.remove(donor_mesh)
+    if regional:
+        audit_totals["regional"] = regional.report
+    else:
+        donor_mesh = donor_body.data
+        bpy.data.objects.remove(donor_body, do_unlink=True)
+        if donor_mesh and donor_mesh.users == 0:
+            bpy.data.meshes.remove(donor_mesh)
 
     report = {
         "out_blend": args.out_blend,
@@ -1362,6 +1413,8 @@ def cmd_transfer(args: argparse.Namespace) -> None:
         "bone_count": len(avatar_arm.data.bones),
         "vrm_spec_version": avatar_arm.data.vrm_addon_extension.spec_version,
         "tripo_unnormalize": unnorm_info,
+        "weight_method": args.weight_method,
+        "rig_plan": plan,
         "rig_corrections": correction,
         "mesh_counts_by_group": per_group_counts,
         "audit": audit_totals,
@@ -1415,7 +1468,10 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--character-blend", required=True)
         command.add_argument("--rig-fbx", required=True)
         command.add_argument("--rig-meta-json", required=True)
+    p_tr.add_argument("--rig-plan", help="Local Core validated per-character JSON plan")
     p_tr.add_argument("--donor-blend", required=True)
+    p_tr.add_argument("--weight-method", choices=("legacy", "regional"), default="legacy",
+                      help="Use regional for experimental rest-space anatomical mapping")
     p_tr.add_argument("--out-blend", required=True)
     p_tr.add_argument("--out-report-json", default="")
     p_tr.add_argument("--qa-pose-png", default="")
