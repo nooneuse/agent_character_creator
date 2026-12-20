@@ -10,7 +10,7 @@ const notes = {
   rig: "仅上传当前导出的无发模型。双足人形 · VRM · FBX。",
 };
 const empty = { refs: "已有全部参考图。", candidates: "请先准备正面参考图。", groups: "请先选定并登记模型。",
-  proportion: "请先在第 3 页导出纹理组。", rig: "请先在第 5 页导出无发绑骨体。" };
+  proportion: "请先在第 3 页导出纹理组。" };
 const ui = name => document.getElementById("ap" + name);
 function node(tag, text = "", className = "") {
   const el = document.createElement(tag);
@@ -31,7 +31,7 @@ export function syncApprovalButton(tab) {
   if (button) button.hidden = !Object.hasOwn(stages, tab);
 }
 
-export function setupApprovals(getProject) {
+export function setupApprovals(getProject, prepareRigInput) {
   const dialog = document.getElementById("approvalDialog");
   let session, plan, active, rows, sequence = 0;
   function message(text = "") { ui("Message").textContent = text; }
@@ -145,6 +145,15 @@ export function setupApprovals(getProject) {
     update();
   }
 
+  function renderRigSetup() {
+    const ready = plan.can_prepare_rig;
+    ui("RigTitle").textContent = ready ? "先准备一份绑骨模型" : "还缺少组装好的角色";
+    ui("RigHint").textContent = ready
+      ? "Studio 会在本地生成一份不含头发组和配饰组的副本，不上传、不扣费。准备好后再选绑骨次数。"
+      : "请先在第 4 页「贴图与比例」完成组装并保存比例，再回来准备绑骨模型。";
+    ui("PrepareRig").hidden = !ready;
+  }
+
   function renderPlan() {
     ui("Targets").replaceChildren();
     for (const key of Object.keys(plan.inputs)) {
@@ -229,10 +238,17 @@ export function setupApprovals(getProject) {
   async function change(action = "status", options = {}) {
     const token = ++sequence;
     message("正在核对授权记录…");
-    ui("Grant").disabled = ui("Revoke").disabled = ui("Refresh").disabled = true;
+    ui("PrepareRig").disabled = ui("Grant").disabled = ui("Revoke").disabled = ui("Refresh").disabled = true;
     ui("Scroll").inert = true;
     try {
-      if (action !== "status") await call(action, options);
+      if (action === "prepareRig") {
+        message("正在用本地 Blender 准备绑骨模型…");
+        const result = await prepareRigInput(session);
+        if (token !== sequence) return;
+        if (!result) return message("已取消准备。");
+        ui("RigSetup").hidden = true;
+        message("正在核对绑骨模型…");
+      } else if (action !== "status") await call(action, options);
       if (token !== sequence) return;
       const data = await call("status");
       if (token !== sequence) return;
@@ -241,9 +257,12 @@ export function setupApprovals(getProject) {
       plan = data.plan;
       active = data.grants.find(g => !g.closed);
       const unresolved = data.grants.some(g => g.events.some(e => e.status === "pending"));
-      ui("New").hidden = ui("Grant").hidden = Boolean(active || unresolved);
+      const missingRig = !active && !unresolved && session.tab === "rig" && !plan.inputs.rig;
+      ui("RigSetup").hidden = !missingRig;
+      ui("New").hidden = ui("Grant").hidden = Boolean(active || unresolved || missingRig);
       ui("Active").hidden = ui("Revoke").hidden = !active;
       if (active) renderActive(active);
+      else if (missingRig) renderRigSetup();
       else if (!unresolved) renderPlan();
       else { ui("Total").textContent = "有待核实的操作"; ui("Notice").textContent = "核对后可重新授权。"; }
       history(data.grants);
@@ -252,7 +271,7 @@ export function setupApprovals(getProject) {
       if (token === sequence) message(e.message);
     } finally {
       if (token === sequence) {
-        ui("Refresh").disabled = ui("Revoke").disabled = false;
+        ui("PrepareRig").disabled = ui("Refresh").disabled = ui("Revoke").disabled = false;
         ui("Scroll").inert = false;
       }
     }
@@ -262,12 +281,13 @@ export function setupApprovals(getProject) {
     if (!id || !revision) return;
     session = { id, tab, revision };
     ui("Identity").textContent = id + " · " + stages[tab] + " · rev " + revision;
-    for (const key of ["New", "Active", "Grant", "Revoke"]) ui(key).hidden = true;
+    for (const key of ["RigSetup", "New", "Active", "Grant", "Revoke"]) ui(key).hidden = true;
     ui("Total").textContent = ui("Notice").textContent = "";
     ui("History").replaceChildren();
     dialog.showModal();
-    change();
+    return change();
   };
+  ui("PrepareRig").onclick = () => change("prepareRig");
   ui("Site").onchange = renderRoutes;
   ui("New").oninput = update;
   ui("Grant").onclick = () => change("grant", { ...selection(), confirmed: true, allow_upload: true, plan_token: plan.token });

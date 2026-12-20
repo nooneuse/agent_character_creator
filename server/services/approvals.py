@@ -394,6 +394,8 @@ def execute(handler, pid, body):
                 labels = {}
                 plan = dict(inputs=inputs(root, project, stage, labels), routes=routes, labels=labels,
                             preferred=project.get("default_provider", "tripo_cn"))
+                if stage == "rig" and not plan["inputs"]:
+                    plan["can_prepare_rig"] = (root / "work/character.blend").is_file()
                 plan["token"] = digest([pid, revision, stage, plan, len(grants), accounts])
                 if action == "status":
                     return dict(revision=revision, plan=plan, grants=[public(g) for g in grants])
