@@ -23,6 +23,20 @@ from server.services.pricing import price_guidance
 
 _inspection_lock = threading.Lock()
 
+# Keep the same priorities when a fresh agent starts directly from a rework bundle.
+BODY_REVIEW = (
+    "人体形态与自然运动优先。先看完整造型。这个动作下，衣物里能容纳姿势和形态合理的人体吗？"
+    "可修正人体本身的形变错误。不得为了服装轮廓、避让或物理稳定而损害身形、肢体轮廓或关节活动。"
+    "没有独立人体网格时也要保护勾勒肢体的衣物，不得为减少外裙穿插而压瘪裤腿。"
+    "允许自然屈伸、软组织挤压、设计明确的束压和风格化造型。厚度变化只作线索，不设固定体积阈值。\n"
+    "先核对关节、轮廓、接缝和左右独立性，再看挂点与外层衣物。涉及髋腿或裙摆时，复测前伸半蹲、深蹲起身、大步跑和俯身搬取。"
+    "「点选隐藏」仅辅助排查，可隐藏外裙，保留呈现腿形的裤腿。若出现空洞，恢复显示，结合关节轨迹、相邻轮廓和前后帧判断。"
+    "最终全部显示，复查物理开关。证据不足标为未验证。\n"
+    "先独立判断当前版本能否交付。有基线时，再用同机位同帧说明相对基线有何变化。基线已有的缺陷即使没变也不能算通过，记录并按任务范围处理。"
+    "若服装改善却损害人体，保留人体表现更好的方案，另查衣物权重与碰撞，单独记录残余穿插。"
+    "交付时先给可自由操作的只读验收入口，同帧定位链接另列。"
+)
+
 
 def resolve_rig_fbx_path(pdir: Path, assets: Dict[str, Any]) -> Optional[Path]:
     reg = assets.get("rig_tripo_vrm")
@@ -143,6 +157,7 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any], *,
             "核对 `work/rig_weight_report.json`、姿势四联图、"
             "十根指尖骨的主导顶点、袖口隔离与左右肢体。对照 `work/springs.json` 与 `work/vrm_preview_check.json` 的碰撞体引用。",
             "\n## 动作验收",
+            BODY_REVIEW,
             "在第 5 页核对文件与 SHA-256，检查 T-Pose、双手握拳、行走、物理开关与重置。"
             "有裙摆时核对 `center = hips` 和裙摆权重，对照收脚、静止左右横拖、急停的同帧网格。"
             "手指、袖口或肩部异常时用「手部与肩部」查看拉伸热力图和接缝（docs/deformation.md）。"

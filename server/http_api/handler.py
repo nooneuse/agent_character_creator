@@ -41,6 +41,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/assembly_preview.js": ("assembly_preview.js", "application/javascript; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
     "/regression.js": ("regression.js", "application/javascript; charset=utf-8"),
+    "/regression_view.js": ("regression_view.js", "application/javascript; charset=utf-8"),
     "/rig_trials.js": ("rig_trials.js", "application/javascript; charset=utf-8"),
     "/rework.js": ("rework.js", "application/javascript; charset=utf-8"),
     "/impact.js": ("impact.js", "application/javascript; charset=utf-8"),

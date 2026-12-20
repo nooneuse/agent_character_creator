@@ -64,8 +64,10 @@ export function createTracker(gltf, restore) {
     // GLTFLoader puts multi-primitive meshes below the actual glTF node.
     const node = associations.get(mesh)?.nodes ?? associations.get(mesh.parent)?.nodes;
     if (node == null || json.nodes[node].mesh !== meshes) return;
-    const name = json.nodes[node].name || mesh.name || "mesh";
-    parts.push({ mesh, name, node, primitive: primitives, id: node + ":" + primitives });
+    // GLTFLoader can synthesize mesh.name from a file-local index.
+    const nodeName = json.nodes[node].name;
+    const name = nodeName || mesh.name || "mesh";
+    parts.push({ mesh, name, nodeName, node, primitive: primitives, id: node + ":" + primitives });
   });
   parts.sort((a, b) => a.node - b.node || a.primitive - b.primitive);
 

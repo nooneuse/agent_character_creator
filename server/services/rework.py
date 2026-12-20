@@ -13,7 +13,7 @@ from pathlib import Path
 
 from server.services.static_compare import comparison
 from server.project_store import _now_iso, _sha256_file
-from server.services import InvalidInput, history, impact, rework_diff, skirt_weights
+from server.services import InvalidInput, history, impact, rework_diff, rigging, skirt_weights
 
 STAGES = {
     "refs": "参考图", "candidates": "候选模型", "groups": "分件分组",
@@ -122,6 +122,7 @@ def _instruction(task, directory, revision):
     paths = "\n".join(f"- {p} · SHA-256 {task['origin']['files'][p]}" for p in task["paths"])
     if any(p.startswith("textures/texture_") and p.endswith(".glb") for p in task["paths"]):
         paths += "\n可用 blender/texture_polish.py 导出独占掩码并合成底色，记录非目标像素、接缝和体积。见 docs/texture-batches.md。"
+    review = rigging.BODY_REVIEW + "\n" if task["stage"] == "rig" else ""
     return (f"# 局部返工 · {STAGES[task['stage']]} · {task['project']} · 基线 rev {task['base_revision']}\n"
             f"工作区 {task['workspace']} · 当前项目 rev {revision}\n"
             f"修改目标 · {task['goal']}\n必须保留 · {task['preserve']}\n"
@@ -129,7 +130,7 @@ def _instruction(task, directory, revision):
             + f"只编辑 {directory / 'files'} 下列文件，摘要为创建时的原件。\n{paths}\n"
             f"脚本、对照图和临时结果写入 {directory / 'scratch'}。从当前副本继续，禁止覆盖原项目、"
             "登记资产、提交付费任务或自行接受、放弃。必要时先检查 Blender 外部依赖。\n"
-            "如含角色场景与预览 VRM，请从同一场景导出并核对动作、物理与表情。"
+            f"{review}如含角色场景与预览 VRM，请从同一场景导出并核对动作、物理与表情。"
             "涉及裙摆时复查行走与静止左右横拖。逐条说明保护要求的验证结果与未验证项。\n"
             "完成后用 rework inspect 核对文件。含 VRM 或场景时运行 rework diff，复查范围外变化、缺失和未验证项。"
             "有 static_comparison 时主动交付 Studio 地址加其 url，可按 docs/static-compare.md 附上局部机位。含预览 VRM 时在只读验收中做同帧对照，记录两版摘要、机位、动作、帧号和观察结果，交由用户验收。见 docs/rework.md。")

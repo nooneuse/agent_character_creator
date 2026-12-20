@@ -2297,6 +2297,11 @@ dialog #lightPanel {
 #rgDialog { width: min(1060px, 95vw); }
 #rgDialog section { max-height: 77vh; padding-top: 4px; }
 #rgSheet { width: 100%; display: block; border-radius: 10px; }
+#rgMotionTools:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+#rgMotionTools label { display: flex; align-items: center; gap: 5px; margin: 0; }
+#rgPhysics { width: auto; }
+#rgHide[aria-pressed=true] { color: white; background: var(--accent); }
+#rgHint { margin: 0; overflow-wrap: anywhere; }
 #rgSeek { flex: 1; min-width: 100px; }
 #rgStats table { margin-top: 10px; width: 100%; font-variant-numeric: tabular-nums; text-align: left; }
 #rgStats :is(td, th) { border-bottom: 1px solid var(--border); padding: 4px; }

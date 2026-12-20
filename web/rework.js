@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { library } from "./motion_library.js";
 import { requestPlan } from "./rig_trials.js";
 
 const stages = { refs: "参考图", candidates: "候选模型", groups: "分件分组",
@@ -117,7 +118,7 @@ function showDiff(data) {
   select(diff.sources[0]);
   if (diff.checks.length) routes.append(el("strong", "同帧对照"));
   for (const key of diff.checks) {
-    const link = el("a", checks[key]);
+    const link = el("a", library[key]?.label ?? checks[key]);
     link.href = ui("View").href + "&compare=" + key;
     link.target = "_blank";
     link.rel = "noopener";
@@ -407,7 +408,7 @@ export async function viewRework(params, controller, setTab, setSource) {
     tabs.forEach((btn, i) => { btn.onclick = () => { mark(tabs, i); setTab(i ? "expressions" : "rig", false); }; });
     mark(tabs, mode === "rig" ? 0 : 1);
     await load(links.length - 1);
-    if (Object.hasOwn(checks, params.get("compare"))) compare.click();
+    if (Object.hasOwn(checks, params.get("compare")) || Object.hasOwn(library, params.get("compare"))) compare.click();
   } catch (err) {
     bar.textContent = "只读验收 · " + err.message;
     document.getElementById("vrmLoadingBanner").textContent = err.message;

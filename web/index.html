@@ -1040,11 +1040,17 @@
         <select id="rgFrame" aria-label="画面"></select>
         <input type="range" id="rgSeek" min="0" value="0" aria-label="同帧定位">
       </div>
+      <div id="rgMotionTools" hidden>
+        <label><input type="checkbox" id="rgPhysics" checked> 开启物理</label>
+        <button type="button" class="ghost-btn" id="rgHide" aria-pressed="false">点选隐藏</button>
+        <button type="button" class="ghost-btn" id="rgRestore">全部显示</button>
+        <span class="hint" id="rgHint" role="status"></span>
+      </div>
       <p id="rgMessage" role="status"></p>
       <canvas id="rgSheet"></canvas>
       <div id="rgStats"></div>
     </section>
-    <footer>同一机位与输入。点击接触记录中的帧号可同时定位两版。负间距表示求解时检测到接触，穿模与跟随请看实际网格。</footer>
+    <footer>从完整造型判断肢体形变。隐藏后出现空洞请恢复显示，无法判断处记为未验证。负间距只表示求解时检测到接触。</footer>
   </dialog>
   <dialog id="rwDialog" class="impact-dialog" aria-labelledby="rwTitle">
     <div class="hist-head">
@@ -1440,6 +1446,7 @@
                 <label class="release-field">候选<select id="rtChoose"></select></label>
                 <label class="release-field">对照<select id="rtBaseline"></select></label>
                 <pre class="code-preview" id="rtAudit"></pre>
+                <p class="hint">先判断当前候选能否交付，再与基线比较。半蹲和深蹲时检查腿形，基线已有的塌陷也要记录。外裙穿插单独评估。</p>
                 <div class="actions-row-tight">
                   <a class="secondary-btn small-btn" id="rtView" target="_blank" rel="noopener">只读验收 ↗</a>
                   <button type="button" class="ghost-btn small-btn" id="rtAdopt" disabled>采用候选</button>
