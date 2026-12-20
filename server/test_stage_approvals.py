@@ -68,6 +68,30 @@ class AllowanceTests(unittest.TestCase):
         self.rev = result["revision"]
         return result
 
+    def test_rig_preparation_is_local_and_only_exported_model_can_be_authorized(self):
+        self.stage = "rig"
+        work = self.root / "work"
+        missing = self.run_action("status")["plan"]
+        self.assertFalse(missing["can_prepare_rig"])
+        self.assertEqual(missing["inputs"], {})
+
+        (work / "character.blend").write_bytes(b"assembled")
+        before = self.run_action("status")["plan"]
+        self.assertTrue(before["can_prepare_rig"])
+        self.assertEqual(before["inputs"], {})
+        with self.assertRaises(InvalidInput):
+            self.grant("rig.tripo_cn", "rig")
+
+        (work / "rig_input_hairless.glb").write_bytes(b"hairless")
+        ready = self.run_action("status")
+        self.assertNotIn("can_prepare_rig", ready["plan"])
+        self.assertEqual(ready["plan"]["inputs"]["rig"]["model"]["path"], "work/rig_input_hairless.glb")
+        self.assertEqual(ready["grants"], [])
+        self.assertFalse((self.root / approvals.FILE).exists())
+        self.assertFalse(self.client.mock_calls)
+        with self.assertRaises(InvalidInput):
+            self.grant("rig.tripo_cn", "rig", plan_token=before["token"])
+
     def test_grant_requires_exact_scope_revision_and_explicit_consent(self):
         for opt in (dict(allow_upload=False), dict(confirmed=1), dict(plan_token="stale"),
                     dict(targets=["head"]), dict(limit=True), dict(limit=0), dict(limit=101),

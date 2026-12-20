@@ -2442,6 +2442,9 @@ dialog #lightPanel {
 #apMessage:not(:empty) { padding: 10px; margin-top: 12px; border-radius: 8px; background: #fff4dd; color: #804409; }
 #apOpen[hidden], #approvalDialog button[hidden] { display: none; }
 #approvalDialog button { width: auto; }
+#apRigSetup .ap-row { margin-top: 14px; padding: 16px; background: #f7f6ff; border-color: #dcd8fc; }
+#apRigSetup strong { font-size: 15px; }
+#approvalDialog:has(#apRigSetup:not([hidden])) footer { display: none; }
 #apHistory { overflow-wrap: anywhere; }
 #apRevoke { color: #ab3318; }
 #approvalDialog .ap-pending { border-color: #e8b25c; background: #fffbf1; }

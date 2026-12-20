@@ -784,7 +784,8 @@ const vrmPipelineController = createVrmPipelineController({
 setupRework(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
 setupImpact(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
 setupHistory(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
-setupApprovals(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
+setupApprovals(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }),
+  vrmPipelineController.prepareRigInput);
 
 settingsBtn?.addEventListener("click", () => settingsController.open());
 

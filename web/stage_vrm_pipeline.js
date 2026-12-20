@@ -305,32 +305,43 @@ export function createVrmPipelineController({
     }
   }
 
+  async function prepareRigInput({ id, revision }) {
+    const res = await guardedFetch(`/api/projects/${encodeURIComponent(id)}/rig/export-input`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expected_revision: revision }),
+    });
+    if (!res) return null;
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+    if (id === projectId && out.stage56_vrm) {
+      stage56 = out.stage56_vrm;
+      renderStatusPills();
+    }
+    return out;
+  }
+
   async function exportRigInput(btn) {
     if (!projectId) return;
-    if (btn) btn.disabled = true;
+    const id = projectId;
+    btn.disabled = true;
     rigStatus.textContent = "正在调用 Blender 导出无发/无饰绑骨体 rig_input_hairless.glb…";
     rigStatus.className = "save-status";
     try {
-      const res = await guardedFetch(`/api/projects/${encodeURIComponent(projectId)}/rig/export-input`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expected_revision: getRevision() }),
-      });
-      if (!res) {
-        if (rigStatus) rigStatus.textContent = "已取消，未执行本次操作。";
+      const out = await prepareRigInput({ id, revision: getRevision() });
+      if (id !== projectId) return;
+      if (!out) {
+        rigStatus.textContent = "已取消，未执行本次操作。";
         return;
       }
-      const out = await res.json();
-      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
-      if (out.stage56_vrm) stage56 = out.stage56_vrm;
-      renderStatusPills();
       rigStatus.textContent = `已导出 ${out.path}，可提交 Tripo 绑骨或直接上传 FBX。`;
       rigStatus.className = "save-status ok";
     } catch (err) {
+      if (id !== projectId) return;
       rigStatus.textContent = `导出失败：${err.message || err}`;
       rigStatus.className = "save-status err";
     } finally {
-      if (btn) btn.disabled = false;
+      btn.disabled = false;
     }
   }
 
@@ -583,6 +594,7 @@ export function createVrmPipelineController({
   });
 
   return {
+    prepareRigInput,
     loadProjectData(data) {
       stopPolling();
       projectData = data;
