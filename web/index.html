@@ -185,6 +185,7 @@
           <option value="90">朝向：+90°</option>
           <option value="180">朝向：180° (背面)</option>
         </select>
+        <button type="button" id="candLight" data-lighting="candidates"></button>
         <button id="candResetCamBtn" class="ghost-btn">重置相机</button>
         <button id="candTogglePreviewBtn" class="ghost-btn">对照原缩略图</button>
       </div>
@@ -355,6 +356,7 @@
           <option value="90">朝向：+90°</option>
           <option value="180">朝向：180° (背面)</option>
         </select>
+        <button type="button" id="grpLight" data-lighting="groups"></button>
         <button id="grpResetCamBtn" type="button" class="ghost-btn">重置相机</button>
       </div>
       <div id="grpStageContainer" class="stage-container">
@@ -578,6 +580,7 @@
   <dialog id="assemblyCheck" aria-labelledby="acTitle">
     <div class="ac-row">
       <strong id="acTitle">局部视觉检查</strong>
+      <button type="button" id="acLight" data-lighting="assembly"></button>
       <span id="acVersion"></span>
       <form method="dialog"><button class="ghost-btn small-btn">关闭</button></form>
     </div>
@@ -628,7 +631,7 @@
           <button class="view-btn" data-view="back">背视图</button>
         </div>
         <button id="cameraModeBtn" class="ghost-btn" title="切换正交与透视。正交适合对齐三视图，透视适合自然观察">正交视图 ⇄</button>
-        <button id="lightToggle" class="ghost-btn small-btn" aria-expanded="false" aria-controls="lightPanel">
+        <button id="lightToggle" data-lighting="assembly" class="ghost-btn small-btn" aria-expanded="false" aria-controls="lightPanel">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
             <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
           </svg>
@@ -643,12 +646,12 @@
       </div>
 
       <div id="stageContainer" class="stage-container">
-        <section id="lightPanel" aria-label="预览打光" hidden>
-          <header>
+        <div id="lightPanel" aria-label="预览打光" hidden>
+          <div class="light-header">
             <strong>预览打光</strong>
             <button id="lightCompare" class="link-mini-btn" aria-pressed="false">对照原光</button>
             <button id="lightClose" aria-label="收起打光面板">×</button>
-          </header>
+          </div>
           <div class="light-presets" role="group" aria-label="打光预设">
             <button data-light="original">原光</button>
             <button data-light="soft">柔光</button>
@@ -665,8 +668,8 @@
             <button data-bg="mid">中灰</button>
             <button data-bg="dark">深灰</button>
           </div>
-          <p>0° 为角色正前方。打光仅在本机预览。</p>
-        </section>
+          <p></p>
+        </div>
         <div id="overlayBar" class="overlay-bar hidden">
           <label>透明度 <input type="range" id="overlayOpacity" min="0.05" max="0.85" step="0.01" value="0.38" /><span id="overlayOpacityVal">38%</span></label>
           <label>参考缩放 <input type="range" id="overlayScale" min="0.50" max="1.80" step="0.01" value="1.00" /><span id="overlayScaleVal">1.00×</span></label>
@@ -1022,6 +1025,7 @@
   <dialog id="rgDialog" class="impact-dialog" aria-label="同帧对照">
     <div class="hist-head">
       <strong>同帧对照</strong><small id="rgTitle"></small>
+      <button type="button" id="rgLight" data-lighting="vrm"></button>
       <button class="ghost-btn" id="rgSave">导出对照图</button>
       <button class="ghost-btn" id="rgJson">导出记录</button>
       <button class="ghost-btn" id="rgClose">关闭</button>
@@ -1149,6 +1153,7 @@
   <dialog id="sdDialog" aria-labelledby="sdTitle">
     <div class="sk-row">
       <strong id="sdTitle">动态验收</strong><span id="sdSource"></span>
+      <button type="button" id="sdLight" data-lighting="vrm"></button>
       <div id="sdModes" hidden role="group" aria-label="动态验收视图">
         <button class="ghost-btn small-btn" id="sdContacts" aria-pressed="true">裙链接触</button>
         <button class="ghost-btn small-btn" id="sdFollow" aria-pressed="false">跟随与接缝</button>
@@ -1301,6 +1306,7 @@
     </div>
     <div class="sk-row">
       <label>追加检查 <select id="skExtra" title="可加入未标为裙摆的已蒙皮分件"></select></label>
+      <button type="button" id="skLight" data-lighting="weights"></button>
       <button class="ghost-btn small-btn" id="skJson">导出报告</button>
       <button class="ghost-btn small-btn" id="skPng">导出检查图</button>
       <button class="primary-btn small-btn" id="skAgent">生成 Agent 任务包</button>
@@ -1361,6 +1367,7 @@
           <button class="vrm-cam-btn" data-focus="left_hand">左手特写</button>
           <button class="vrm-cam-btn" data-focus="right_hand">右手特写</button>
         </div>
+        <button type="button" id="vrmLight" data-lighting="vrm"></button>
         <button id="skInspect" class="secondary-btn small-btn" disabled>裙摆权重检查</button>
         <button id="sdOpen" class="secondary-btn small-btn" disabled>动态验收 · 手部 / 裙摆 / 跟随</button>
         <button id="vrmVisual" class="secondary-btn small-btn" disabled>同帧诊断</button>
@@ -2002,6 +2009,7 @@
 
   <dialog id="visualCheck" aria-labelledby="vcTitle">
     <header><strong id="vcTitle">同帧诊断</strong><span id="vcIdentity"></span>
+      <button type="button" id="vcLight" data-lighting="assembly"></button>
       <button id="vcSave" class="primary-btn">导出对照图</button>
       <form method="dialog"><button class="ghost-btn">关闭</button></form>
     </header>

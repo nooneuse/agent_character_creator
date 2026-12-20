@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createLights } from "/preview_lighting.js";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
@@ -24,10 +25,8 @@ export async function loadSimulation(url, lighting, signal) {
     const vrm = gltf.userData.vrm;
     if (!vrm?.humanoid) throw Error("请使用带人形骨架的 VRM。");
     const stage = new THREE.Scene();
-    stage.background = lighting.background;
     stage.environment = lighting.environment;
-    stage.environmentIntensity = lighting.environmentIntensity;
-    for (const light of lighting.children) if (light.isLight) stage.add(light.clone());
+    const lights = createLights(stage, "vrm");
     const root = new THREE.Group();
     root.add(vrm.scene);
     stage.add(root);
@@ -117,6 +116,7 @@ export async function loadSimulation(url, lighting, signal) {
         camera.position.set(4 * Math.sin(rad), hand ? 1.6 : 0, 4 * Math.cos(rad)).add(target);
         camera.lookAt(target);
       }
+      lights.update();
       renderer.render(stage, camera);
       ctx.drawImage(renderer.domElement, x, y, size, size);
       return { camera, warning };
@@ -240,6 +240,7 @@ export async function loadSimulation(url, lighting, signal) {
     function draw(ctx, take, frame, physics, x, y, size, view, renderer) {
       const setup = frameCamera(take, frame, physics, view);
       const camera = view.camera || setup.camera, span = setup.span;
+      lights.update();
       const paint = () => renderer.render(stage, camera);
       if (view.heat) view.local.render(stage, paint);
       else renderSelection(stage, view.tracking, paint);
@@ -248,10 +249,11 @@ export async function loadSimulation(url, lighting, signal) {
         // A tracking camera can otherwise hide the entire translation when center = hips.
         const dx = root.position.x;
         const mid = x + size / 2, base = y + size - 17;
-        ctx.fillStyle = "#495372";
+        const dark = stage.background.r < 0.15;
+        ctx.fillStyle = dark ? "#d6deef" : "#495372";
         ctx.fillRect(mid - 100, base, 200, 2);
         ctx.fillRect(mid, base - 4, 2, 10);
-        ctx.fillStyle = "#6952cb";
+        ctx.fillStyle = dark ? "#dfd8ff" : "#6952cb";
         ctx.fillRect(mid - 4 + dx * 120, base - 6, 8, 14);
         ctx.font = "17px system-ui";
         ctx.fillText("X " + dx.toFixed(2) + " m", x + 16, base + 5);

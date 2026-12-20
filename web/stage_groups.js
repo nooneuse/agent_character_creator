@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { connectLights } from "/preview_lighting.js";
 import { guardedFetch } from "./impact.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -266,7 +267,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   const exportedList = document.getElementById("grpExportedList");
 
   let renderer = null;
-  let scene = null;
+  let scene = null, refreshLights;
   let camera = null;
   let controls = null;
   let headRoot = null;
@@ -311,7 +312,6 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
     stageContainer.appendChild(renderer.domElement);
 
     scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xf1f3f9);
 
     camera = new THREE.PerspectiveCamera(34, 1, 0.05, 40);
     camera.position.set(0, 0.88, 2.9);
@@ -320,10 +320,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
     controls.enableDamping = true;
     controls.target.set(0, 0.78, 0);
 
-    scene.add(new THREE.AmbientLight(0xffffff, 1.55));
-    const dir = new THREE.DirectionalLight(0xffffff, 1.0);
-    dir.position.set(2.0, 3.5, 3.0);
-    scene.add(dir);
+    refreshLights = connectLights(scene, "groups", { neutral: () => colorModeSelect.value !== "textured" });
 
     headRoot = new THREE.Group();
     bodyRoot = new THREE.Group();
@@ -719,6 +716,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   }
 
   function applyMeshColors() {
+    refreshLights?.();
     const mode = colorModeSelect?.value || "texture";
     const isolate = Boolean(isolateToggle?.checked);
     const firstKey = selectedPartKeys.size ? selectedPartKeys.values().next().value : null;

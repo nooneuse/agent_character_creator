@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createLights, lightingSnapshot } from "/preview_lighting.js";
 import * as THREE from "three";
 
 const categories = { legs: "双腿合计", leftLeg: "左腿", rightLeg: "右腿", hips: "髋骨", skirt: "裙摆物理链", other: "其他骨骼" };
@@ -68,9 +69,8 @@ function draw(renderer, data, scope, mode, title, peak) {
   const { bones } = data.report;
   const top = legend(ctx, bones, scope, mode);
   const stage = new THREE.Scene();
-  stage.background = new THREE.Color(0xe6eaf3);
-  const light = new THREE.DirectionalLight(0xffffff, 1.45);
-  stage.add(light, new THREE.AmbientLight(0xffffff, 2.15));
+  const { key } = createLights(stage, "weights");
+  const direction = key.position.clone();
   const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   const bounds = new THREE.Box3();
   const color = new THREE.Color();
@@ -98,10 +98,10 @@ function draw(renderer, data, scope, mode, title, peak) {
       const left = i % 2 * n, y = top + Math.floor(i / 2) * n;
       camera.position.set(x, 0, z).multiplyScalar(radius * 4).add(center);
       camera.lookAt(center);
-      light.position.set(x, 0.6, z);
+      key.position.copy(direction).applyAxisAngle(camera.up, Math.atan2(x, z));
       renderer.render(stage, camera);
       ctx.drawImage(renderer.domElement, left + 2, y + 2, n - 4, n - 4);
-      ctx.fillStyle = "#34466a";
+      ctx.fillStyle = stage.background.r < 0.15 ? "#ffffff" : "#34466a";
       ctx.font = "600 23px system-ui";
       ctx.fillText(label, left + 15, y + 32);
       if (peak?.location) {
@@ -177,7 +177,7 @@ export function createSkirtInspection(renderer, getProject) {
       canvas.hidden = true;
       draw(renderer, data, scope, key, session.id + "   /   " + label + "   /   " + name, peak);
       canvas.hidden = false;
-      view = { mode: key, isolated_node: selected };
+      view = { mode: key, isolated_node: selected, lighting: lightingSnapshot("weights") };
       agent.disabled = png.disabled = false;
     } catch (err) {
       status.textContent = "热力图生成失败：" + err.message;
@@ -288,9 +288,10 @@ export function createSkirtInspection(renderer, getProject) {
     load();
   };
   extra.onchange = load;
+  dialog.addEventListener("lightingchange", () => { if (data && !content.hidden) refresh(); });
   mode.onchange = refresh;
   byId("skAll").onclick = () => { selected = null; refresh(); };
-  json.onclick = () => save(new Blob([JSON.stringify(data.report, null, 2)], { type: "application/json" }),
+  json.onclick = () => save(new Blob([JSON.stringify({ ...data.report, view }, null, 2)], { type: "application/json" }),
     session.id + "-skirt-weights.json");
   png.onclick = () => {
     const name = session.id + "-skirt-" + mode.value.replace(":", "-") + ".png";
