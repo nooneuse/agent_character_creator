@@ -9,6 +9,14 @@ export function panelPoint(event, rect, size, header) {
   return { side, pointer: { x: 2 * (x - side) - 1, y: 1 - 2 * y } };
 }
 
+// PNG and JSON describe the same rendered frame, including asymmetric hiding.
+export function comparisonName({ project, mode, shot, frame, angle, region, physics, sources }) {
+  const base = [project, mode, shot?.label || "F" + frame, angle].join("-");
+  if (shot) return base;
+  const [left, right] = sources.map(source => source.hidden.length);
+  return [base, region || "full", physics ? "physics-on" : "physics-off", `hidden-L${left}-R${right}`].join("-");
+}
+
 // A glTF node may have several primitives. Never match by node index across files.
 export function createVisibility(trackers) {
   const hidden = trackers.map(() => new Map());
@@ -19,8 +27,9 @@ export function createVisibility(trackers) {
     const targets = tracker.parts.filter(p => p.mesh.visible);
     const part = tracker.pick(camera, pointer, targets)?.part;
     if (!part) return "未选中组件，请点在模型上。";
-    const matches = trackers.map(t => new Set(t.parts.filter(p => p.name === part.name).map(p => p.node)));
-    const paired = part.name !== "mesh" && matches.every(nodes => nodes.size === 1);
+    const { nodeName } = part;
+    const matches = trackers.map(t => new Set(t.parts.filter(p => p.nodeName === nodeName).map(p => p.node)));
+    const paired = typeof nodeName === "string" && nodeName.trim() && matches.every(nodes => nodes.size === 1);
     trackers.forEach((t, index) => {
       if (!paired && side !== index) return;
       const node = side === index ? part.node : [...matches[index]][0];

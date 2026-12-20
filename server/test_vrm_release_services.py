@@ -135,9 +135,11 @@ class TestVrmReleaseServices(unittest.TestCase):
                 if options.get("inspection_only"):
                     self.assertNotIn("## 动作验收", prompt)
                     self.assertNotIn("深蹲起身", prompt)
+                    self.assertNotIn("人体形态与自然运动优先", prompt)
                     continue
                 review = prompt.split("## 动作验收")[1]
-                for cue in ("先看完整造型", "没有独立人体网格", "软组织挤压", "不设固定体积阈值",
+                for cue in ("人体形态与自然运动优先", "可修正人体本身的形变错误", "当前版本能否交付",
+                            "相对基线有何变化", "基线已有的缺陷", "先看完整造型", "没有独立人体网格", "软组织挤压", "不设固定体积阈值",
                             "不得为减少外裙穿插而压瘪裤腿", "深蹲起身", "仅辅助排查", "保留呈现腿形的裤腿",
                             "证据不足标为未验证", "最终全部显示", "单独记录残余穿插"):
                     self.assertIn(cue, review)

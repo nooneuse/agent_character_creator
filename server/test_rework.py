@@ -137,6 +137,8 @@ class ReworkTests(unittest.TestCase):
         self.assertEqual(report["diff"]["checks"][:4], ["squat", "crouch", "run", "pickup"])
         later = self.call("continue", workspace=self.key, token=report["token"], feedback="核对裙摆")
         for result in (draft, report, later):
+            for cue in ("人体形态与自然运动优先", "当前版本能否交付", "相对基线有何变化", "基线已有的缺陷"):
+                self.assertIn(cue, result["agent_instruction"])
             self.assertIn("先看完整造型", result["agent_instruction"])
             self.assertIn("保留呈现腿形的裤腿", result["agent_instruction"])
             self.assertIn("证据不足标为未验证", result["agent_instruction"])

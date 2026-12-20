@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createVisibility, panelPoint } from "../web/regression_view.js";
+import { comparisonName, createVisibility, panelPoint } from "../web/regression_view.js";
 
 test("a scaled sheet excludes captions and maps both halves into the shared camera", () => {
   const hit = (clientX, clientY) => panelPoint({ clientX, clientY },
@@ -12,7 +12,7 @@ test("a scaled sheet excludes captions and maps both halves into the shared came
   assert.deepEqual(hit(350, 50), { side: 1, pointer: { x: -1, y: 1 } });
 });
 
-const part = (node, name, visible = true) => ({ node, name, mesh: { visible } });
+const part = (node, name, visible = true) => ({ node, name, nodeName: name, mesh: { visible } });
 const tracker = (...parts) => ({
   parts, pick: (camera, pointer, targets) => targets.length ? { part: targets[0] } : null,
 });
@@ -49,4 +49,31 @@ test("ambiguous or absent counterparts only change the picked side", () => {
       assert.equal(right.parts[1].mesh.visible, true);
     }
   }
+});
+
+test("loader labels cannot pair an unnamed skirt with a leg, even with one explicitly named side", () => {
+  for (const [a, b] of [[undefined, undefined], [null, "mesh_0"], ["mesh_0", null], [" ", " "]]) {
+    const left = tracker({ ...part(0, "mesh_0"), nodeName: a });
+    const right = tracker({ ...part(0, "mesh_0"), nodeName: b });
+    const view = createVisibility([left, right]);
+    assert.match(view.hide(0), /仅隐藏/);
+    assert.deepEqual(view.snapshot(0), [{ node: 0, name: "mesh_0" }]);
+    assert.equal(right.parts[0].mesh.visible, true);
+    assert.deepEqual(view.snapshot(1), []);
+  }
+  // An actual node name can look like a generated label.
+  const explicit = createVisibility([tracker(part(1, "mesh_0")), tracker(part(2, "mesh_0"))]);
+  explicit.hide(0);
+  assert.deepEqual(explicit.snapshot(1), [{ node: 2, name: "mesh_0" }]);
+});
+
+test("export names distinguish motion views and preserve still names", () => {
+  const frame = { project: "demo", mode: "crouch", frame: 112, angle: 45, region: "hips",
+    physics: false, sources: [{ hidden: [{ node: 1 }] }, { hidden: [] }] };
+  assert.equal(comparisonName(frame), "demo-crouch-F112-45-hips-physics-off-hidden-L1-R0");
+  assert.match(comparisonName({ ...frame, region: "", physics: true }), /-full-physics-on-hidden-L1-R0$/);
+  assert.match(comparisonName({ ...frame, region: "shoulders", sources: [...frame.sources].reverse() }),
+    /-shoulders-physics-off-hidden-L0-R1$/);
+  assert.equal(comparisonName({ project: "demo", mode: "face", shot: { label: "blink" }, angle: 0 }),
+    "demo-face-blink-0");
 });

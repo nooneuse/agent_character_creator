@@ -18,11 +18,11 @@ Identify the project, requested result and features to preserve. Use the latest 
 
 ## Preserve plausible body motion first
 
-Start and finish with the complete outfit visible. Could a plausibly posed body fit inside it throughout the motion? The same priority applies when no inner body mesh exists. If fitted jeans supply the leg silhouette, protect that silhouette as part of the leg. Never flatten it to clear an outer skirt. Allow natural soft-tissue deformation and intentional compression in the design. A thickness change alone cannot decide whether a pose is valid.
+Start and finish with the complete outfit visible. Could a plausibly posed body fit inside it throughout the motion? Correct faulty body deformation when in scope. Never sacrifice the character’s intended shape, limb contours or natural range of motion for garment fit, fewer intersections or steadier physics. Protect fitted clothing that defines a limb when no inner body mesh exists. Allow soft-tissue compression, intentional shaping and stylization.
 
-Check joints, shape, seams and left/right independence before mounts, loose fabric and secondary motion. Hiding a separate occluder is optional. Keep the surface showing the limb visible. If hiding a part leaves a void, restore it and inspect adjacent contours, joint paths and neighboring frames. Mark insufficient evidence as unverified. An empty view cannot establish a pass.
+Check joints, shape, seams and left/right independence before mounts, loose fabric and secondary motion. If hiding an outer layer leaves a void, restore it and inspect adjacent contours, joint paths and neighboring frames. Mark insufficient evidence as unverified.
 
-For hip, leg or skirt work compare [body shape in motion](references/deformation.md#body-shape-in-motion) against the baseline through a partial squat, deep squat, run and forward bend. Compare physics off and on. Never shrink limbs or limit joint motion to reduce clipping. If the body regresses, retain the better limb deformation and work on the outer garment. Report residual clipping separately.
+For hip, leg or skirt work inspect [body shape in motion](references/deformation.md#body-shape-in-motion) through a partial squat, deep squat, run and forward bend with physics off and on. Judge delivery readiness independently, including on a first build. When a baseline exists, separately report improvements, regressions and inherited defects at matching frames. Unchanged defects still count. Address them within scope and flag the rest. If clothing improves at the body’s expense, keep the better body as a working reference, revisit the garment and report remaining intersections separately.
 
 ## Build from verified inputs
 

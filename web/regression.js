@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { loadSimulation } from "./skirt_simulation.js";
 import { dynamicsActions, pairedChains } from "./skirt_motion.js";
 import { library, libraryActions, addMotionOptions } from "./motion_library.js";
-import { createVisibility, panelPoint } from "./regression_view.js";
+import { comparisonName, createVisibility, panelPoint } from "./regression_view.js";
 
 const scenarios = { ...dynamicsActions, ...libraryActions };
 
@@ -78,7 +78,7 @@ export async function showRegression(renderer, lighting, links, initial, project
   function picking(enabled) {
     hide.setAttribute("aria-pressed", String(enabled));
     canvas.style.cursor = enabled ? "crosshair" : "";
-    hint.textContent = enabled ? "只点外层遮挡件。两侧名称唯一且相同时同步隐藏。" : "先看完整造型。可隐藏外裙，保留勾勒腿形的裤腿。";
+    hint.textContent = enabled ? "只点外层遮挡件。两侧原始节点名相同且唯一时同步隐藏。" : "先看完整造型。可隐藏外裙，保留勾勒腿形的裤腿。";
   }
   function restoreParts() {
     visibility?.restore();
@@ -220,10 +220,9 @@ export async function showRegression(renderer, lighting, links, initial, project
     slider.oninput = () => seek(Number(slider.value));
     region.value = "";
     region.onchange = angle.onchange = draw;
-    const name = () => [project, record.mode, record.shot?.label || "F" + record.frame, record.angle].join("-");
-    ui("Save").onclick = () => download(canvas.toDataURL(), name() + ".png");
+    ui("Save").onclick = () => download(canvas.toDataURL(), comparisonName(record) + ".png");
     ui("Json").onclick = () => download(URL.createObjectURL(new Blob([JSON.stringify(record, null, 2)],
-      { type: "application/json" })), name() + ".json");
+      { type: "application/json" })), comparisonName(record) + ".json");
     update();
     controls.forEach(el => { el.disabled = false; });
   } catch (err) {
