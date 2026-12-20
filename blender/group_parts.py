@@ -438,9 +438,12 @@ def main() -> None:
                 or not set(wing_mounts.values()) <= set(phys_names_manifest.get("fixed", []))):
             raise RuntimeError("swing_wings: check wing and fixed mount assignments before export")
         rig_groups = in_groups.get("rig_groups", {})
-        upper = {obj.name: obj for obj in tex_groups.get("upper_body", [])}
-        for name, role in rig_roles_by_part(rig_groups, upper).items():
-            upper[name]["acc_rig_group"] = role
+        upper = tex_names_manifest.get("upper_body", [])
+        lower = tex_names_manifest.get("lower_body", [])
+        roles = rig_roles_by_part(rig_groups, upper, lower, in_groups.get("physics_groups"))
+        for obj in all_meshes:
+            if obj.name in roles:
+                obj["acc_rig_group"] = roles[obj.name]
     else:
         with open(args.rules_json, "r", encoding="utf-8") as f:
             rules_cfg = json.load(f)

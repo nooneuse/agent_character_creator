@@ -8,7 +8,23 @@ RIG_ROLES = {
 }
 
 
-def rig_roles_by_part(groups, upper_parts):
+def rig_part_allowed(role, name, upper_parts, lower_parts):
+    if name in lower_parts:
+        return role == "waist_chain" and name not in upper_parts
+    return name in upper_parts
+
+
+def waist_chain_conflict(name, physics, mounts):
+    # As in the group exporter, an unassigned part defaults to fixed.
+    for group, meta in physics.items():
+        if group != "fixed" and name in meta.get("parts", []):
+            return f"must be fixed, got {group}"
+    if name in mounts:
+        return "cannot also be a wing mount"
+    return None
+
+
+def rig_roles_by_part(groups, upper_parts, lower_parts=(), physics=None):
     """Validate a sparse assignment. Missing parts keep the legacy classifier."""
     if not isinstance(groups, dict):
         raise ValueError("rig_groups must be an object")
@@ -18,9 +34,16 @@ def rig_roles_by_part(groups, upper_parts):
             raise ValueError(f"Unknown rig_groups role: {role}")
         if not isinstance(entry, dict) or not isinstance(entry.get("parts"), list):
             raise ValueError(f"rig_groups.{role}.parts must be a list")
+        if role == "waist_chain":
+            mounts = wing_mounts_by_part(physics or {}).values()
         for name in entry["parts"]:
-            if not isinstance(name, str) or not name or name not in upper_parts:
-                raise ValueError(f"rig_groups.{role}: {name!r} is not an upper_body part")
+            if not isinstance(name, str) or not name or not rig_part_allowed(role, name, upper_parts, lower_parts):
+                allowed = "upper_body or lower_body" if role == "waist_chain" else "upper_body"
+                raise ValueError(f"rig_groups.{role}: {name!r} must belong to {allowed}")
+            if role == "waist_chain":
+                conflict = waist_chain_conflict(name, physics or {}, mounts)
+                if conflict:
+                    raise ValueError(f"rig_groups.waist_chain: {name!r} {conflict}")
             if name in by_part:
                 raise ValueError(f"Duplicate rig_groups assignment for {name}: {by_part[name]}, {role}")
             by_part[name] = role

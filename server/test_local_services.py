@@ -154,6 +154,56 @@ class TestLocalServices(unittest.TestCase):
         self.assertNotIn("rig_groups", cleared["groups"])
         self.assertEqual(json.loads((self.pdir / "parts/groups.json").read_text()), cleared["groups"])
 
+    def test_waist_chain_follows_body_texture_changes_only(self):
+        roles = {"waist_chain": {"parts": ["chain", "drop"]}, "torso": {"parts": ["vest"]}}
+        textures = {"upper_body": {"parts": ["chain", "vest"]}, "lower_body": {"parts": ["drop"]}}
+        groups = {"texture_groups": textures, "physics_groups": {"fixed": {"parts": ["chain", "drop"]}}}
+        saved = parts.save_groups(self.store, "demo", {**groups, "expected_revision": 1, "rig_groups": roles})
+        self.assertEqual(saved["groups"]["rig_groups"], roles)
+        self.assertIn("waist_chain_meshes", rigging.agent_bundle(self.store, "demo", {})["agent_instruction"])
+        textures["upper_body"]["parts"] = ["drop"]
+        textures["lower_body"]["parts"] = ["chain", "vest"]
+        moved = parts.save_groups(self.store, "demo", {**groups, "expected_revision": 2})
+        self.assertEqual(moved["groups"]["rig_groups"], {"waist_chain": roles["waist_chain"]})
+        textures["lower_body"]["parts"].remove("chain")
+        textures["accessories"] = {"parts": ["chain"]}
+        pruned = parts.save_groups(self.store, "demo", {**groups, "expected_revision": 3})
+        self.assertEqual(pruned["groups"]["rig_groups"], {"waist_chain": {"parts": ["drop"]}})
+
+    def test_studio_physics_edits_prune_only_conflicting_inherited_chains(self):
+        roles = {"waist_chain": {"parts": ["chain", "ring", "drop"]}, "torso": {"parts": ["vest"]}}
+        groups = {"texture_groups": {"upper_body": {"parts": ["vest", "wing", "ring"]},
+                                     "lower_body": {"parts": ["chain", "drop"]}},
+                  "physics_groups": {"fixed": {"parts": ["vest", "wing", "ring", "chain", "drop"]}}}
+        parts.save_groups(self.store, "demo", {**groups, "expected_revision": 1, "rig_groups": roles})
+        groups["physics_groups"] = {"fixed": {"parts": ["vest", "ring", "chain"]},
+                                    "swing_skirt": {"parts": ["drop"]},
+                                    "swing_wings": {"parts": ["wing"], "fixed_mounts": {"wing": "ring"}}}
+        with self.assertRaisesRegex(InvalidInput, "waist_chain"):
+            parts.save_groups(self.store, "demo", {**groups, "expected_revision": 2, "rig_groups": roles})
+        saved = parts.save_groups(self.store, "demo", {**groups, "expected_revision": 2})
+        self.assertEqual(saved["groups"]["rig_groups"],
+                         {"waist_chain": {"parts": ["chain"]}, "torso": roles["torso"]})
+        self.assertEqual(json.loads((self.pdir / "parts/groups.json").read_text()), saved["groups"])
+
+    def test_lower_body_rejects_other_roles_and_conflicting_waist_chain_labels(self):
+        lower = {"parts": ["chain"]}
+        groups = {"texture_groups": {"lower_body": lower}, "physics_groups": {}, "expected_revision": 1}
+        for role in ("left_hand", "right_hand", "left_sleeve", "right_sleeve", "torso"):
+            with self.subTest(role=role), self.assertRaisesRegex(InvalidInput, role):
+                parts.save_groups(self.store, "demo", {**groups, "rig_groups": {role: lower}})
+        groups["rig_groups"] = {"waist_chain": lower}
+        for bad in ({"physics_groups": {"swing_skirt": lower}},
+                    {"physics_groups": {"fixed": lower, "swing_wings": {
+                        "parts": ["wing"], "fixed_mounts": {"wing": "chain"}}}},
+                    {"texture_groups": {"head": lower}},
+                    {"texture_groups": {"upper_body": lower, "lower_body": lower}},
+                    {"rig_groups": {"waist_chain": {"parts": ["chain", "chain"]}}}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(InvalidInput, "waist_chain"):
+                parts.save_groups(self.store, "demo", {**groups, **bad})
+        self.assertFalse((self.pdir / "parts/groups.json").exists())
+        self.assertEqual(self.store.get_project("demo")["revision"], 1)
+
     def test_wing_mounts_require_current_wing_and_fixed_part(self):
         wings = {"parts": ["body__wing"]}
         groups = {"expected_revision": 1, "texture_groups": {},

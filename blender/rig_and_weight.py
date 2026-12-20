@@ -1067,6 +1067,22 @@ def _restore_legacy_upper_body(meshes, reference):
     print(f"WARNING: {RESTORE_WARNING}", file=sys.stderr)
 
 
+def _waist_chain_deviation(obj):
+    """Report the final weights without undoing an intentional rig-plan edit."""
+    names = {group.index: group.name for group in obj.vertex_groups}
+    other_bones = set()
+    count = 0
+    for v in obj.data.vertices:
+        if (len(v.groups) == 1 and names[v.groups[0].group] == "hips"
+                and abs(v.groups[0].weight - 1.0) <= 1e-5):
+            continue
+        count += 1
+        other_bones.update(names[g.group] for g in v.groups if names[g.group] != "hips")
+    if count:
+        return {"vertices": count, "other_bones": sorted(other_bones)}
+    return None
+
+
 def _sleeve_violations(obj, side):
     """Count each vertex once per problem, even when both occur together."""
     allowed = {side + name for name in ("Shoulder", "UpperArm", "LowerArm")}
@@ -1099,6 +1115,12 @@ def _part_key(obj):
     return f"{source}__{original}" if source and original else obj.name
 
 
+def _unmatched_parts(by_part, texture, parts):
+    # A join may keep one original name and an unrelated patch can restore the object count.
+    return sorted(key for key in parts
+                  if len(by_part.get(key, ())) != 1 or by_part[key][0].get("acc_texture_group") != texture)
+
+
 def _wing_mounts(meshes, physics, texture_groups=None):
     """Validate both the current assignments and the mesh tags consumed by SpringBone."""
     mounts = wing_mounts_by_part(physics)
@@ -1124,16 +1146,11 @@ def _wing_mounts(meshes, physics, texture_groups=None):
             raise RuntimeError(f"swing_wings: ambiguous or stale assembly for {key} "
                                f"({obj.get('acc_texture_group')})。请确认翼面与固定件分开并重新组装。")
 
-    # A joined GLB can inherit the wing's name while swallowing a fixed part.
-    # Check original identities even for older assemblies without an unresolved flag.
     for texture, entry in (texture_groups or {}).items():
         parts = entry.get("parts", [])
         if expected.keys().isdisjoint(parts):
             continue
-        unresolved = [
-            key for key in parts
-            if len(by_part.get(key, ())) != 1 or by_part[key][0].get("acc_texture_group") != texture
-        ]
+        unresolved = _unmatched_parts(by_part, texture, parts)
         if unresolved:
             raise RuntimeError(f"swing_wings: {texture} 无法独立匹配 {unresolved}。"
                                "请先恢复翼面与固定件的分件边界并重新组装。")
@@ -1142,7 +1159,7 @@ def _wing_mounts(meshes, physics, texture_groups=None):
 
 def _resolve_rig_groups(meshes, character_blend, *, inspection_issues=None, coverage=None):
     """Prefer the current project mapping over a standalone Blend's embedded snapshot."""
-    upper = [o for o in meshes if o.get("acc_texture_group") == "upper_body"]
+    body = [o for o in meshes if o.get("acc_texture_group") in ("upper_body", "lower_body")]
     work = Path(character_blend).resolve().parent
     path = work.parent / "parts" / "groups.json"
     if work.name == "work" and path.is_file():
@@ -1150,20 +1167,38 @@ def _resolve_rig_groups(meshes, character_blend, *, inspection_issues=None, cove
         wing_mounts = _wing_mounts(meshes, groups.get("physics_groups", {}), groups.get("texture_groups"))
         if coverage is not None and wing_mounts:
             coverage["wing_mounts"] = sorted(wing_mounts)
-        parts = (groups.get("texture_groups", {}).get("upper_body") or {}).get("parts", [])
-        by_part = rig_roles_by_part(groups.get("rig_groups", {}), parts)
+        textures = groups.get("texture_groups", {})
+        upper = set(textures.get("upper_body", {}).get("parts", []))
+        lower = set(textures.get("lower_body", {}).get("parts", []))
+        by_part = rig_roles_by_part(groups.get("rig_groups", {}), upper, lower, groups.get("physics_groups"))
+        # A joined group may retain one part's original name. Count each texture separately.
+        joined = {group for group, parts in (("upper_body", upper), ("lower_body", lower))
+                  if len(parts) > 1 and sum(o.get("acc_texture_group") == group for o in body) == 1}
         candidates = {}
-        for obj in upper:
-            key = _part_key(obj)
-            if key in by_part:
-                candidates.setdefault(key, []).append(obj)
+        for obj in meshes:
+            candidates.setdefault(_part_key(obj), []).append(obj)
+
+        # Only a texture carrying a rigid waist label needs this additional check.
+        # A missing unlabelled panel could be part of any chain mesh in that texture.
+        chains = {key for key, role in by_part.items() if role == "waist_chain"}
+        unresolved = {}
+        for group, parts in (("upper_body", upper), ("lower_body", lower)):
+            if not chains.isdisjoint(parts):
+                lost = _unmatched_parts(candidates, group, parts)
+                if lost:
+                    unresolved[group] = lost
 
         # Count original annotated parts, never the number of output objects.
         matched = {}
         ambiguous = []
-        for key, objects in candidates.items():
-            if (len(objects) != 1 or objects[0].get("acc_rig_unresolved")
-                    or (len(upper) == 1 and len(parts) > 1)):
+        for key, role in by_part.items():
+            objects = candidates.get(key)
+            if not objects:
+                continue
+            expected = "lower_body" if key in lower else "upper_body"
+            if (len(objects) != 1 or objects[0].get("acc_rig_unresolved") or expected in joined
+                    or (role == "waist_chain" and expected in unresolved)
+                    or objects[0].get("acc_texture_group") != expected):
                 ambiguous.append(key)
             else:
                 matched[key] = objects[0].name
@@ -1172,24 +1207,34 @@ def _resolve_rig_groups(meshes, character_blend, *, inspection_issues=None, cove
         if coverage is not None:
             coverage.update(requested=len(by_part), matched=len(matched), mesh_by_part=matched,
                             missing=missing, ambiguous=ambiguous)
+            if unresolved:
+                coverage["waist_chain_unresolved"] = unresolved
         if inspection_issues is None and (missing or ambiguous):
+            if unresolved:
+                raise RuntimeError(f"waist_chain: ambiguous parts {unresolved}。"
+                                   "请核对腰饰同组的原始分件，恢复独立网格后再绑骨。")
             raise RuntimeError(
                 f"rig_groups: matched {len(matched)}/{len(by_part)}, missing assembled parts {missing}, "
-                f"ambiguous upper_body parts {ambiguous}. Check Stage 3/4 assembly."
+                f"ambiguous body parts {ambiguous}. Check Stage 3/4 assembly."
             )
         assignments = {mesh: by_part[key] for key, mesh in matched.items()}
     else:
-        assignments = {o.name: o["acc_rig_group"] for o in upper if o.get("acc_rig_group")}
+        assignments = {o.name: o["acc_rig_group"] for o in body if o.get("acc_rig_group")}
 
     if assignments:
         low, high = _bbox_of(meshes)
         issues = []
-        for obj in upper:
+        for obj in body:
             role = assignments.get(obj.name)
             if not role:
                 continue
             if role not in RIG_ROLES:
                 raise RuntimeError(f"Unknown rig role {role!r} on {obj.name}")
+            if obj.get("acc_texture_group") == "lower_body" and role != "waist_chain":
+                raise RuntimeError(f"Invalid lower_body rig role {role!r} on {obj.name}")
+            if role == "waist_chain" and (obj.get("acc_physics_group", "fixed") != "fixed"
+                                          or obj.get("acc_rig_unresolved")):
+                raise RuntimeError(f"waist_chain: expected a separate fixed part for {obj.name}")
             if RIG_ROLES[role][0] in ("hand", "sleeve"):
                 issues.extend(distant_islands(obj, high.z - low.z))
         if inspection_issues is not None:
@@ -1237,10 +1282,13 @@ def cmd_transfer(args: argparse.Namespace) -> None:
         from blender.rig_diagnostics import apply_corrections
         bones_geom = apply_corrections(bones_geom, VRM1_PARENTS, {}, {"bones": plan["joints_m"]})
         protected.update(plan["joints_m"])
+    # Exclude explicit chains from both hip fitting and the leg-weight sampling pass.
+    chains = {name for name, role in rig_groups.items() if role == "waist_chain"}
     regional = None
     if args.weight_method == "regional":
         from blender.regional_weights import RegionalTransfer
-        regional = RegionalTransfer(args.donor_blend, char_meshes, bones_geom, {"bones": sorted(protected)})
+        fit_meshes = [o for o in char_meshes if o.name not in chains]
+        regional = RegionalTransfer(args.donor_blend, fit_meshes, bones_geom, {"bones": sorted(protected)})
         bones_geom = regional.bones
     avatar_arm = _build_vrm1_armature(bones_geom)
     upper_roles = {
@@ -1255,7 +1303,7 @@ def cmd_transfer(args: argparse.Namespace) -> None:
             for side in ("left", "right")
         }
         regional.prepare([
-            o for o in char_meshes
+            o for o in fit_meshes
             if (o.name in upper_roles and upper_roles[o.name][0] == "torso")
             or (o.get("acc_texture_group") == "lower_body"
                 and o.get("acc_physics_group") not in ("swing_skirt", "swing_wings")
@@ -1279,6 +1327,7 @@ def cmd_transfer(args: argparse.Namespace) -> None:
         "hand_meshes": [],
         "sleeve_meshes": [],
         "waist_chain_meshes": [],
+        "waist_chain_deviations": {},
         "thigh_fixed_meshes": [],
         "sleeve_non_arm_verts": 0,
         "sleeve_hand_or_finger_verts": 0,
@@ -1292,10 +1341,20 @@ def cmd_transfer(args: argparse.Namespace) -> None:
         tex_grp = str(obj.get("acc_texture_group", ""))
         phys_grp = str(obj.get("acc_physics_group", "fixed"))
 
+        # Snapshot the active mapping on the output Blend, including clears on a rerig.
+        if tex_grp in ("upper_body", "lower_body"):
+            if obj.name in rig_groups:
+                obj["acc_rig_group"] = rig_groups[obj.name]
+            elif "acc_rig_group" in obj:
+                del obj["acc_rig_group"]
+
         if phys_grp == "swing_wings" or obj.name in coverage.get("wing_mounts", ()):
             # Begin with a rigid attachment. Only the wing surface is reweighted
             # when its SpringBone is constructed, never the fixed ring.
             _assign_rigid_weight(obj, {"upperChest": 1.0})
+        elif obj.name in chains or upper_roles.get(obj.name) == RIG_ROLES["waist_chain"]:
+            audit_totals["waist_chain_meshes"].append(obj.name)
+            _assign_rigid_weight(obj, {"hips": 1.0})
         elif tex_grp in ("head", "hair"):
             _assign_rigid_weight(obj, {"head": 1.0})
         elif tex_grp == "lower_body" and phys_grp == "swing_skirt":
@@ -1314,19 +1373,10 @@ def cmd_transfer(args: argparse.Namespace) -> None:
             else:
                 _assign_rigid_weight(obj, {"spine": 0.6, "hips": 0.4})
         elif tex_grp == "upper_body":
-            # Snapshot the active mapping on the output Blend, including clears on a rerig.
-            role = rig_groups.get(obj.name)
-            if role:
-                obj["acc_rig_group"] = role
-            elif "acc_rig_group" in obj:
-                del obj["acc_rig_group"]
             ub_kind, ub_side = upper_roles[obj.name]
             if ub_kind == "hand":
                 audit_totals["hand_meshes"].append(obj.name)
                 audit_totals["finger_verts"] += _assign_hand_weights(obj, avatar_arm, ub_side)
-            elif ub_kind == "waist_chain":
-                audit_totals["waist_chain_meshes"].append(obj.name)
-                _assign_rigid_weight(obj, {"hips": 1.0})
             elif ub_kind == "sleeve":
                 audit_totals["sleeve_meshes"].append(obj.name)
                 _assign_sleeve_weights(obj, avatar_arm, ub_side)
@@ -1382,8 +1432,12 @@ def cmd_transfer(args: argparse.Namespace) -> None:
         audit_totals["unweighted"] += res["unweighted"]
         per_group_counts[tex_grp or "unknown"] = per_group_counts.get(tex_grp or "unknown", 0) + 1
 
-        # Post-cap audit for sleeves & distal fingertips
-        if obj.name in audit_totals["sleeve_meshes"]:
+        # Audit the final normalized weights after the optional plan.
+        if obj.name in audit_totals["waist_chain_meshes"]:
+            deviation = _waist_chain_deviation(obj)
+            if deviation:
+                audit_totals["waist_chain_deviations"][obj.name] = deviation
+        elif obj.name in audit_totals["sleeve_meshes"]:
             non_arm, hand = _sleeve_violations(obj, upper_roles[obj.name][1])
             audit_totals["sleeve_non_arm_verts"] += non_arm
             audit_totals["sleeve_hand_or_finger_verts"] += hand

@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from server.rig_groups import rig_roles_by_part, wing_mounts_by_part
+from server.rig_groups import rig_part_allowed, rig_roles_by_part, waist_chain_conflict, wing_mounts_by_part
 
 
 SUBDIRS = ("images", "candidates", "parts", "textures", "work", "exports")
@@ -219,17 +219,20 @@ class ProjectStore:
         if resolved_mat_groups:
             groups_payload["material_groups"] = resolved_mat_groups
         # Studio edits the other dimensions independently. Omission preserves labels
-        # still in upper_body, while an explicit {} clears the assignment.
+        # still eligible for that role, while an explicit {} clears the assignment.
         upper = (texture_groups.get("upper_body") or {}).get("parts", [])
+        lower = (texture_groups.get("lower_body") or {}).get("parts", [])
+        mounts = wing_mounts_by_part(physics_groups).values()
         if rig_groups is None:
             previous = (data.get("groups") or {}).get("rig_groups", {})
             rig_groups = {}
             for role, entry in previous.items():
-                kept = [p for p in entry["parts"] if p in upper]
+                kept = [p for p in entry["parts"] if rig_part_allowed(role, p, upper, lower)]
+                if role == "waist_chain":
+                    kept = [p for p in kept if not waist_chain_conflict(p, physics_groups, mounts)]
                 if kept:
                     rig_groups[role] = {**entry, "parts": kept}
-        rig_roles_by_part(rig_groups, upper)
-        wing_mounts_by_part(physics_groups)
+        rig_roles_by_part(rig_groups, upper, lower, physics_groups)
         if rig_groups:
             groups_payload["rig_groups"] = rig_groups
         if cleaned_nudges:

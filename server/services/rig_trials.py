@@ -148,6 +148,7 @@ def run(store, pid, body, runner):
         audit = json.loads((staging / OUTPUTS[1]).read_bytes())["audit"]
         summary = {k: audit[k] for k in ("operations", "unweighted", "zero_fixed", "sleeve_non_arm_verts",
                                          "sleeve_hand_or_finger_verts", "distal_finger_dominant_counts")}
+        summary["waist_chain_deviations"] = audit.get("waist_chain_deviations", {})
         record = dict(id=key, revision=project["revision"], inputs=inputs, input_sha256=fingerprint,
                       files=files, intent=plan["intent"], audit=summary)
         checked_project(store, pid, body)

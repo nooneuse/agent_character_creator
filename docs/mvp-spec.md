@@ -162,7 +162,7 @@ MCP 与 CLI 共享完全一致的命令名、参数结构与返回格式，均�
 4. `provider_job_sync(id, job_id)`  
    查询外部任务最新状态，完成后自动下载结果并落盘登记。服务重启或超时恢复时优先调用此接口，避免重复下单。
 5. `groups_set(id, texture_groups, physics_groups, expected_revision, material_groups?, rig_groups?)`
-   保存纹理、物理和材质分组。Agent 可为 `upper_body` 的部分零件指定绑骨用途，例如 `"rig_groups": {"left_hand": {"parts": ["body__palm"]}}`。左右以角色自身为准，每个零件至多一个用途，支持 `left_hand`、`right_hand`、`left_sleeve`、`right_sleeve`、`torso`、`waist_chain`。省略时保留仍属上身零件的标注，传入对象时整体替换，`{}` 清空。此标注不增加纹理组或外部任务。
+   保存纹理、物理和材质分组。Agent 可为部分零件指定绑骨用途，例如 `"rig_groups": {"left_hand": {"parts": ["body__palm"]}}`。左右以角色自身为准，每个零件至多一个用途，`left_hand`、`right_hand`、`left_sleeve`、`right_sleeve`、`torso` 仅适用于 `upper_body`。`waist_chain` 适用于 `upper_body` 和 `lower_body` 中的固定腰饰，全部顶点随 `hips` 刚性运动。随裙摆摆动的饰件使用 `swing_skirt`。省略 `rig_groups` 时保留当前纹理组仍支持的标注，改为摆动件或翅膀挂点会移除该件的旧腰饰标注。显式提交冲突标注会报错。传入对象时整体替换，`{}` 清空。此标注不增加纹理组或外部任务。
 6. `blender_assemble(id)`  
    调用 Blender Worker 组装分件网格、恢复 UV、应用 MToon 材质并保存 `work/character.blend`。
 7. `blender_rig_and_weight(id, skeleton_fbx, donor_blend?)`  

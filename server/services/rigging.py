@@ -89,6 +89,10 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any], *,
         lines.append(f"- `{path.relative_to(pdir).as_posix()}` · {'已有' if path.is_file() else '缺少'}")
     lines.append("对照 `parts/groups.json` 的可选 `rig_groups` 和已有的 `work/rig_corrections.json`。")
     if not inspection_only:
+        if proj.get("groups", {}).get("rig_groups", {}).get("waist_chain", {}).get("parts"):
+            lines.append("核对 waist_chain 标注、原件对应关系和 waist_chain_meshes。"
+                         "固定腰链应只跟随 hips。查看 waist_chain_deviations，逐件确认偏离是否符合绑定意图。"
+                         "步行和静止横拖时检查与裙摆的相对运动。")
         handoff = format_handoff(proj, stage=5)
         if handoff:
             lines.append(handoff)

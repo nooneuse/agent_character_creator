@@ -19,17 +19,21 @@ test("Studio shows both sleeve counts and keeps blocked trials reviewable", asyn
   const clean = { id: "clean", sha: "abc", intent: "baseline", audit, adoption_error: "" };
   const bad = { ...clean, id: "bad", audit: { ...audit, sleeve_non_arm_verts: 7,
     sleeve_hand_or_finger_verts: 3 }, adoption_error: "请先修正袖口权重。" };
+  const edited = { ...clean, id: "edited", audit: { ...audit,
+    waist_chain_deviations: { pendant: { vertices: 39, other_bones: ["leftUpperLeg"] } } } };
   globalThis.fetch = async () => ({ ok: true, json: async () => ({
-    revision: 1, trials: [bad, clean, { ...clean, id: "old", stale: true }],
+    revision: 1, trials: [bad, edited, clean, { ...clean, id: "old", stale: true }],
   }) });
   await rtRefresh.onclick();
   const { rtAudit } = controls;
   assert.match(rtAudit.textContent, /袖口串手 3.*其他骨骼 7/);
   assert.ok(rtAudit.textContent.includes(bad.adoption_error));
   assert.match(rtView.href, /rigTrial=bad/);
-  for (const [id, blocked] of [["bad", true], ["clean", false], ["old", true]]) {
+  for (const [id, blocked] of [["bad", true], ["edited", false], ["clean", false], ["old", true]]) {
     rtChoose.value = id;
     rtChoose.onchange();
+    if (id === "edited") assert.match(rtAudit.textContent, /腰饰 pendant.*39.*leftUpperLeg/);
+    else assert.doesNotMatch(rtAudit.textContent, /腰饰/);
     assert.equal(rtAdopt.disabled, true);
     rtView.onclick();
     assert.equal(rtAdopt.disabled, blocked);
