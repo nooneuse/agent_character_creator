@@ -137,7 +137,9 @@ class ReworkTests(unittest.TestCase):
         self.assertEqual(report["diff"]["checks"][:4], ["squat", "crouch", "run", "pickup"])
         later = self.call("continue", workspace=self.key, token=report["token"], feedback="核对裙摆")
         for result in (draft, report, later):
-            self.assertIn("人体形变能否独立成立", result["agent_instruction"])
+            self.assertIn("先看完整造型", result["agent_instruction"])
+            self.assertIn("保留呈现腿形的裤腿", result["agent_instruction"])
+            self.assertIn("证据不足标为未验证", result["agent_instruction"])
             self.assertIn("单独记录残余穿插", result["agent_instruction"])
         other = self.start(stage="expressions")
         self.assertNotIn("深蹲起身", other["agent_instruction"])

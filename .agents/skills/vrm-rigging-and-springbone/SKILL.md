@@ -18,9 +18,11 @@ Identify the project, requested result and features to preserve. Use the latest 
 
 ## Preserve plausible body motion first
 
-Would the pose still make sense with clothing and accessories hidden? Protect the skeleton, joint range and anatomical shape first, then body seams and left/right independence, fitted garments and mounts, and finally loose fabric and secondary motion. Allow natural compression, muscle bulging and intentional garment compression in the design. A thickness change alone cannot decide whether a pose is valid.
+Start and finish with the complete outfit visible. Could a plausibly posed body fit inside it throughout the motion? The same priority applies when no inner body mesh exists. If fitted jeans supply the leg silhouette, protect that silhouette as part of the leg. Never flatten it to clear an outer skirt. Allow natural soft-tissue deformation and intentional compression in the design. A thickness change alone cannot decide whether a pose is valid.
 
-For hip, leg or skirt work compare [body shape in motion](references/deformation.md#body-shape-in-motion) against the baseline through a partial squat, deep squat, run and forward bend. Check the body first with physics off, then restore all parts and test the clothes with physics on. Never flatten or shrink limbs or limit joint motion to reduce clipping. If the body regresses, retain the better body weights and work on the garment. Report residual clipping separately.
+Check joints, shape, seams and left/right independence before mounts, loose fabric and secondary motion. Hiding a separate occluder is optional. Keep the surface showing the limb visible. If hiding a part leaves a void, restore it and inspect adjacent contours, joint paths and neighboring frames. Mark insufficient evidence as unverified. An empty view cannot establish a pass.
+
+For hip, leg or skirt work compare [body shape in motion](references/deformation.md#body-shape-in-motion) against the baseline through a partial squat, deep squat, run and forward bend. Compare physics off and on. Never shrink limbs or limit joint motion to reduce clipping. If the body regresses, retain the better limb deformation and work on the outer garment. Report residual clipping separately.
 
 ## Build from verified inputs
 

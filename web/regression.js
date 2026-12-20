@@ -78,7 +78,7 @@ export async function showRegression(renderer, lighting, links, initial, project
   function picking(enabled) {
     hide.setAttribute("aria-pressed", String(enabled));
     canvas.style.cursor = enabled ? "crosshair" : "";
-    hint.textContent = enabled ? "点任一侧的遮挡件，同名且唯一时同步隐藏。" : "暂时隐藏衣物，检查人体轮廓与关节。";
+    hint.textContent = enabled ? "只点外层遮挡件。两侧名称唯一且相同时同步隐藏。" : "先看完整造型。可隐藏外裙，保留勾勒腿形的裤腿。";
   }
   function restoreParts() {
     visibility?.restore();

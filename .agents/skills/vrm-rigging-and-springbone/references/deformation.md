@@ -15,9 +15,10 @@ Use the matching `work/rig_weight_report.json` and `work/rig_pose_qa_4panel.png`
 ## Body shape in motion
 
 1. Save a reference before changing weights. Compare the same action, frame and camera in the exported versions. For legs use a side view and an oblique view of both sides. Check entry, maximum flexion and recovery in `squat`, `crouch`, `run` and `pickup`.
-2. Switch physics off. Temporarily hide separate occluders in the [paired viewer](../../../../docs/rework.md#模型差异与同帧对照). Check the silhouette, joint path, seams and opposite limb. For merged clothing or missing body surfaces, record what cannot be seen. Do not infer a pass from occlusion.
-3. Look for a plausible cause. Soft tissue can compress at contact and bulge nearby. A broad dent away from contact warrants checking the hip pivot, side assignment and the hip-to-thigh weight transition. Where topology matches, distances between corresponding surface points can locate a change. A local distance is not a volume measurement or a universal pass threshold.
-4. Restore the clothing and compare physics off and on at the same frames. Keep good body weights while adjusting fitted regions, mounts, cloth weights and collision response. Recheck previous successful poses. Record body regressions, remaining intersections and unverified views separately.
+2. Inspect the full silhouette with physics off. Identify the geometry that conveys the limb, regardless of its material or group. Fitted trousers can be the entire visible leg. Protect them when checking a skirt. Loose folds give weaker evidence of the limb shape.
+3. If needed, use the [paired viewer](../../../../docs/rework.md#模型差异与同帧对照) to hide just the obstructing layer. Verify the selection on both versions. If the limb disappears, restore the part. Trace the joint path, nearby exposed segments, seams and contour through adjacent frames. Report which observations are direct, which are inferred and which regions remain unverified.
+4. Look for a plausible cause. Soft tissue can compress at contact and bulge nearby. A broad dent away from contact warrants checking the hip pivot, side assignment and the hip-to-thigh weight transition. Where topology matches, distances between corresponding surface points can locate a change. A local distance is not a volume measurement or a universal pass threshold.
+5. Restore all parts and compare physics off and on at the same frames. Preserve the body silhouette, including fitted clothing that supplies it, while adjusting outer layers and collision response. Recheck previous successful poses. Record body regressions, remaining intersections and unverified views separately.
 
 ## Reproduce the symptom
 

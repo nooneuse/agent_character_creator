@@ -1050,7 +1050,7 @@
       <canvas id="rgSheet"></canvas>
       <div id="rgStats"></div>
     </section>
-    <footer>先核对身体轮廓和关节，再看衣物跟随。负间距表示求解时检测到接触，穿模请看实际网格。</footer>
+    <footer>从完整造型判断肢体形变。隐藏后出现空洞请恢复显示，无法判断处记为未验证。负间距只表示求解时检测到接触。</footer>
   </dialog>
   <dialog id="rwDialog" class="impact-dialog" aria-labelledby="rwTitle">
     <div class="hist-head">
@@ -1446,7 +1446,7 @@
                 <label class="release-field">候选<select id="rtChoose"></select></label>
                 <label class="release-field">对照<select id="rtBaseline"></select></label>
                 <pre class="code-preview" id="rtAudit"></pre>
-                <p class="hint">先检查关节、身体轮廓和接缝，再看衣物。半蹲和深蹲时留意腿形，单独记录穿插。</p>
+                <p class="hint">半蹲和深蹲时检查腿形。若裤腿勾勒腿形，也要保留它的合理轮廓。外裙穿插单独记录。</p>
                 <div class="actions-row-tight">
                   <a class="secondary-btn small-btn" id="rtView" target="_blank" rel="noopener">只读验收 ↗</a>
                   <button type="button" class="ghost-btn small-btn" id="rtAdopt" disabled>采用候选</button>
