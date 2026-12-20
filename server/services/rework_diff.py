@@ -148,6 +148,8 @@ def build(root, directory, task, report, expected, blend, runner, preview):
         checks = ["walk", "drag", "stop", "hands", "head", "face", "gaze"]
     elif changed & {"expression", "gaze"}:
         checks = ["face", "gaze", "head", "hands", "walk", "drag", "stop"]
+    if task["stage"] == "rig":
+        checks = ["squat", "crouch", "run", "pickup", *checks]
     return dict(version=1, token=report["token"], workspace=task["workspace"], expected=expected,
                 project=task["project"], stage=task["stage"], base_revision=task["base_revision"],
                 feedback=task["feedback"],

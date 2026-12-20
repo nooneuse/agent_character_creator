@@ -135,6 +135,9 @@ class TestHTTPBoundary(unittest.TestCase):
         status, _, script = self.request("GET", "/rig_trials.js")
         self.assertEqual(status, 200)
         self.assertIn(b"setupRigTrials", script)
+        status, _, script = self.request("GET", "/regression_view.js")
+        self.assertEqual(status, 200)
+        self.assertIn(b"createVisibility", script)
         status, _, raw = self.request("POST", "/api/projects/demo/rig/agent-bundle", b'{"trial": true}')
         self.assertEqual(status, 200)
         instruction = json.loads(raw)["agent_instruction"]

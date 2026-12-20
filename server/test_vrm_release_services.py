@@ -127,6 +127,21 @@ class TestVrmReleaseServices(unittest.TestCase):
                 runpy.run_module("server.cli", run_name="__main__")
         runner.run.assert_called_once()
 
+    def test_body_review_in_build_and_trial_but_not_skeleton_only(self):
+        before = self.snapshot()
+        for options in ({}, {"trial": True}, {"inspection_only": True}):
+            with self.subTest(options=options):
+                prompt = rigging.agent_bundle(self.store, "demo", options)["agent_instruction"]
+                if options.get("inspection_only"):
+                    self.assertNotIn("## 动作验收", prompt)
+                    self.assertNotIn("深蹲起身", prompt)
+                    continue
+                review = prompt.split("## 动作验收")[1]
+                for cue in ("人体形变能否独立成立", "软组织挤压", "不设固定体积阈值",
+                            "不得为减少穿模而压瘪肢体", "深蹲起身", "点选隐藏", "单独记录残余穿插"):
+                    self.assertIn(cue, review)
+        self.assertEqual(before, self.snapshot())
+
     def test_full_bundle_distinguishes_active_release_from_working_pair(self):
         self.rig_inputs()
         self.ready.write_bytes(b"accepted")

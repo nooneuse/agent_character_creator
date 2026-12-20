@@ -131,6 +131,18 @@ class ReworkTests(unittest.TestCase):
         self.assertFalse(self.inspect()["can_accept"])
         self.assertEqual(self.scene.read_bytes(), b"BLENDER original")
 
+    def test_body_review_follows_rig_rework_only(self):
+        draft = self.start()
+        report = self.call("diff", workspace=self.key)
+        self.assertEqual(report["diff"]["checks"][:4], ["squat", "crouch", "run", "pickup"])
+        later = self.call("continue", workspace=self.key, token=report["token"], feedback="核对裙摆")
+        for result in (draft, report, later):
+            self.assertIn("人体形变能否独立成立", result["agent_instruction"])
+            self.assertIn("单独记录残余穿插", result["agent_instruction"])
+        other = self.start(stage="expressions")
+        self.assertNotIn("深蹲起身", other["agent_instruction"])
+        self.assertNotIn("crouch", self.call("diff", workspace=self.key)["diff"]["checks"])
+
     def test_continue_preserves_copy_and_discard_never_publishes(self):
         self.start()
         draft = self.change()

@@ -12,6 +12,13 @@ Use the matching `work/rig_weight_report.json` and `work/rig_pose_qa_4panel.png`
 - For a complete pair of hands check **each of the ten** `audit.distal_finger_dominant_counts` entries for a positive count. Report uncovered or missing bones by side and finger. A partial skeleton or missing upper body can skip automatic checks. Confirm that the dominant vertices actually belong to the right fingertips.
 - Expect `audit.sleeve_non_arm_verts` and `audit.sleeve_hand_or_finger_verts` to be zero for arm-bound sleeves. Verify the intended pieces appear in `sleeve_meshes`. Empty selections can give reassuring zeros.
 
+## Body shape in motion
+
+1. Save a reference before changing weights. Compare the same action, frame and camera in the exported versions. For legs use a side view and an oblique view of both sides. Check entry, maximum flexion and recovery in `squat`, `crouch`, `run` and `pickup`.
+2. Switch physics off. Temporarily hide separate occluders in the [paired viewer](../../../../docs/rework.md#模型差异与同帧对照). Check the silhouette, joint path, seams and opposite limb. For merged clothing or missing body surfaces, record what cannot be seen. Do not infer a pass from occlusion.
+3. Look for a plausible cause. Soft tissue can compress at contact and bulge nearby. A broad dent away from contact warrants checking the hip pivot, side assignment and the hip-to-thigh weight transition. Where topology matches, distances between corresponding surface points can locate a change. A local distance is not a volume measurement or a universal pass threshold.
+4. Restore the clothing and compare physics off and on at the same frames. Keep good body weights while adjusting fitted regions, mounts, cloth weights and collision response. Recheck previous successful poses. Record body regressions, remaining intersections and unverified views separately.
+
 ## Reproduce the symptom
 
 Use the [motion library](../../../../docs/motion-library.md) to replay the failing frame and a related pose on both versions. Record the motion ID, frame, camera and crop. Start with physics off. Compare rest, T-pose, stride and both hand close-ups. Repeat with physics on. Identify the first pose and affected vertices before choosing a repair.
