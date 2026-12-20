@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { guardedFetch, setupImpact } from "./impact.js";
 import { setupVisualInspection } from "/visual_inspection.js";
-import { createAssemblyInspection } from "/assembly_inspection.js";
+import { addStudioLights, createAssemblyInspection, studioExposure } from "/assembly_inspection.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -185,13 +185,11 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffe
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
 container.appendChild(renderer.domElement);
 
 try {
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.85;
   pmrem.dispose();
 } catch {
   // Fallback safely to directional + hemisphere lighting only
@@ -209,14 +207,115 @@ const orbitOrtho = new OrbitControls(orthoCam, renderer.domElement);
   c.target.set(0, 0.82, 0);
 });
 
-// Bright neutral studio lights (no harsh shadow darkening)
-scene.add(new THREE.HemisphereLight(0xffffff, 0xcfd4e3, 1.85));
-const frontDir = new THREE.DirectionalLight(0xffffff, 0.65);
-frontDir.position.set(1.2, 2.2, 3.0);
-scene.add(frontDir);
-const backDir = new THREE.DirectionalLight(0xffffff, 0.55);
-backDir.position.set(-1.5, 1.8, -3.0);
-scene.add(backDir);
+function setupPreviewLighting() {
+  const panel = document.getElementById("lightPanel");
+  const toggle = document.getElementById("lightToggle");
+  const compare = document.getElementById("lightCompare");
+  const sliders = [...panel.querySelectorAll("input")];
+  const backgrounds = { light: "#e5e7ef", mid: "#949aa9", dark: "#414658" };
+  const presets = {
+    original: { Power: 100, Contrast: 0, Azimuth: 22, Elevation: 34, Kelvin: 6500, bg: "light" },
+    soft: { Power: 66, Contrast: 32, Azimuth: -35, Elevation: 30, Kelvin: 5500, bg: "light" },
+    contour: { Power: 63, Contrast: 80, Azimuth: -62, Elevation: 24, Kelvin: 6500, bg: "dark" },
+  };
+  const storageKey = "studio.proportion.lighting.v1";
+  const settings = { ...presets.original };
+  const keyOf = input => input.id.slice("light".length);
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey));
+    if (saved && Object.hasOwn(backgrounds, saved.bg)) {
+      for (const input of sliders) {
+        const name = keyOf(input), n = saved[name];
+        if (Number.isInteger(n) && n >= +input.min && n <= +input.max) settings[name] = n;
+      }
+      settings.bg = saved.bg;
+    }
+  } catch { /* Preferences are optional in private browsing. */ }
+
+  const { key, fill, rim } = addStudioLights(scene);
+  const original = { key: key.position.clone(), rim: rim.position.clone(), ground: fill.groundColor.clone(),
+    direct: key.intensity, sky: fill.intensity, environment: scene.environmentIntensity };
+  const up = new THREE.Vector3(0, 1, 0);
+  const rad = THREE.MathUtils.degToRad;
+  let comparing = false;
+  function render() {
+    const current = comparing ? presets.original : settings;
+    const { Power, Contrast, Azimuth, Elevation, Kelvin, bg } = current;
+    // Exposure scales direct, indirect and emissive contributions together.
+    renderer.toneMappingExposure = studioExposure * Power / 100;
+    const t = Contrast / 100;
+    key.intensity = original.direct + t * 1.55;
+    fill.intensity = original.sky * (1 - t * 0.90);
+    scene.environmentIntensity = original.environment * (1 - t * 0.85);
+    key.position.copy(original.key);
+    if (Azimuth !== presets.original.Azimuth || Elevation !== presets.original.Elevation) {
+      key.position.setFromSphericalCoords(1, rad(90 - Elevation), rad(Azimuth));
+    }
+    rim.position.copy(original.rim).applyAxisAngle(up, rad(Azimuth - presets.original.Azimuth));
+    // Approximate a warm/cool illuminant relative to the original neutral white.
+    const tint = new THREE.Color(Kelvin < 6500 ? 0xffb476 : 0xc1d9ff);
+    const strength = Kelvin < 6500 ? (6500 - Kelvin) / 3500 : (Kelvin - 6500) / 2500;
+    key.color.set(0xffffff).lerp(tint, strength);
+    fill.color.set(0xffffff).lerp(tint, strength * 0.7);
+    fill.groundColor.copy(original.ground).multiply(fill.color);
+    scene.background.set(backgrounds[bg]);
+
+    let mode = "自定义";
+    for (const button of panel.querySelectorAll("[data-light]")) {
+      const preset = presets[button.dataset.light];
+      const active = Object.keys(preset).every(k => preset[k] === current[k]);
+      button.setAttribute("aria-pressed", String(active));
+      if (active) mode = button.textContent;
+    }
+    for (const button of panel.querySelectorAll("[data-bg]")) {
+      button.style.setProperty("--sample", backgrounds[button.dataset.bg]);
+      button.setAttribute("aria-pressed", String(button.dataset.bg === bg));
+    }
+    for (const input of sliders) {
+      const name = keyOf(input);
+      input.value = current[name];
+      const unit = { Power: "%", Contrast: "%", Kelvin: " K" }[name] || "°";
+      input.nextElementSibling.value = input.value + unit;
+    }
+    document.getElementById("lightMode").textContent = mode;
+    for (const control of panel.querySelectorAll("input, [data-bg], [data-light]")) control.disabled = comparing;
+    compare.disabled = !comparing && mode === "原光";
+    compare.textContent = comparing ? "返回调光" : "对照原光";
+    compare.setAttribute("aria-pressed", String(comparing));
+  }
+
+  function change(values) {
+    Object.assign(settings, values);
+    comparing = false;
+    render();
+    try { localStorage.setItem(storageKey, JSON.stringify(settings)); } catch { /* session only */ }
+  }
+  for (const input of sliders) input.oninput = () => change({ [keyOf(input)]: Number(input.value) });
+  for (const button of panel.querySelectorAll("[data-light]")) button.onclick = () => change(presets[button.dataset.light]);
+  for (const button of panel.querySelectorAll("[data-bg]")) button.onclick = () => change({ bg: button.dataset.bg });
+  compare.onclick = () => { comparing = !comparing; render(); };
+  function show(open) {
+    panel.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    if (!open && comparing) { comparing = false; render(); }
+  }
+  toggle.onclick = () => show(panel.hidden);
+  document.getElementById("lightClose").onclick = () => { show(false); toggle.focus(); };
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && !panel.hidden && activeTab === "proportion" && !document.querySelector("dialog[open]")) {
+      show(false);
+      toggle.focus();
+    }
+  });
+  render();
+  return () => {
+    const mode = document.getElementById("lightMode").textContent;
+    if (mode !== "自定义") return mode;
+    const { Power, Contrast, Azimuth, Elevation, Kelvin } = settings;
+    return `强度 ${Power}% · 对比 ${Contrast}% · ${Azimuth}° / ${Elevation}° · ${Kelvin} K`;
+  };
+}
+const lightingLabel = setupPreviewLighting();
 
 const grid = new THREE.GridHelper(3.0, 30, 0xb8bed0, 0xd4d8e4);
 grid.position.y = 0.0;
@@ -288,10 +387,7 @@ cameraModeBtn.addEventListener("click", () => {
   activeCam = activeCameraMode === "ortho" ? orthoCam : perspCam;
   orbitOrtho.enabled = activeCameraMode === "ortho";
   orbitPersp.enabled = activeCameraMode === "persp";
-  cameraModeBtn.textContent =
-    activeCameraMode === "ortho"
-      ? "当前：正交视图（点击切换透视）"
-      : "当前：透视视图（点击切换正交）";
+  cameraModeBtn.textContent = activeCameraMode === "ortho" ? "正交视图 ⇄" : "透视视图 ⇄";
   setCameraView(currentView);
 });
 orbitOrtho.enabled = true;
@@ -548,7 +644,7 @@ function applyMaterialStylesLive(root, styles) {
 const visualButton = document.getElementById("propVisual");
 const inspecting = setupVisualInspection(visualButton, renderer, scene, () => ({
   camera: activeCam, roots: [bodyGroup, headGroup], id: currentProjectId, revision: currentRevision,
-  label: "组装预览 · 当前比例", inspectUV: materialsController.inspectUV,
+  label: "组装预览 · 当前比例 · " + lightingLabel(), inspectUV: materialsController.inspectUV,
 }));
 
 const inspection = createAssemblyInspection({

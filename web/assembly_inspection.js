@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as THREE from "three";
 
+// Keep the inspection sheets reproducible even when the viewport is relit.
+export const studioExposure = 1.05;
+export function addStudioLights(scene) {
+  const fill = new THREE.HemisphereLight(0xffffff, 0xcfd4e3, 1.85);
+  const key = new THREE.DirectionalLight(0xffffff, 0.65);
+  const rim = new THREE.DirectionalLight(0xffffff, 0.55);
+  key.position.set(1.2, 2.2, 3.0);
+  rim.position.set(-1.5, 1.8, -3.0);
+  scene.add(fill, key, rim);
+  scene.environmentIntensity = 0.85;
+  return { fill, key, rim };
+}
+
 // Camera azimuth follows the proportion viewport: +X is character left.
 const front = ["正面", 0, 0], left = ["左侧", 90, 0], right = ["右侧", -90, 0], back = ["背面", 180, 0];
 const views = {
@@ -102,8 +115,8 @@ function drawSheet(ctx, preview, settings, state) {
   const stage = new THREE.Scene();
   stage.background = area === "neck" ? new THREE.Color(0x246477) : new THREE.Color(0xcbd0de);
   stage.environment = scene.environment;
-  stage.environmentIntensity = gray ? 0.22 : scene.environmentIntensity;
-  for (const obj of scene.children) if (obj.isLight) stage.add(obj.clone());
+  addStudioLights(stage);
+  if (gray) stage.environmentIntensity = 0.22;
   const models = variants.map(({ params }) => {
     const head = headGroup.clone(), body = bodyGroup.clone();
     transformPreview(body, head, state.pivot_three, params);
@@ -126,7 +139,7 @@ function drawSheet(ctx, preview, settings, state) {
   });
   // Capture synchronously on the existing WebGL context and restore it before the next frame.
   try {
-    renderer.toneMappingExposure = gray ? 0.8 : exposure;
+    renderer.toneMappingExposure = gray ? 0.8 : studioExposure;
     renderer.setDrawingBufferSize(tile, tile, 1);
     models.forEach(({ head, body }, index) => {
       const parts = [...meshesOf(head), ...meshesOf(body)];
