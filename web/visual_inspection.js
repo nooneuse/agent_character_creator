@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { lightingLabel } from "/preview_lighting.js";
 import * as THREE from "three";
 
 const modes = {
@@ -56,7 +57,7 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
   const dialog = document.getElementById("visualCheck");
   const el = key => document.getElementById("vc" + key);
   button.onclick = () => {
-    const { camera, roots, id, revision, label, inspectUV } = snapshot();
+    const { camera, roots, id, revision, label, profile = "vrm", inspectUV } = snapshot();
     el("UV").hidden = true;
     const meshes = [];
     for (const root of roots) root.traverseVisible(o => { if (o.isMesh && o.material) meshes.push(o); });
@@ -65,8 +66,13 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
     const panes = ["Left", "Right"].map(side => [el(side), el(side + "Mode")]);
     const { width, height } = renderer.domElement;
     let x = .5, y = .5, zoom = 1, drag, pending;
-    const identity = [id, "rev " + revision, label].join(" · ");
-    el("Identity").textContent = identity;
+    const toggle = el("Light");
+    toggle.dataset.lighting = profile;
+    let identity;
+    function updateIdentity() {
+      identity = [id, "rev " + revision, label, lightingLabel(profile)].join(" · ");
+      el("Identity").textContent = identity;
+    }
     el("Pick").textContent = "点击画面查看网格与材质，滚轮放大，拖动平移。";
     el("Zoom").value = 1;
 
@@ -248,7 +254,14 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
       a.href = out.toDataURL();
       a.click();
     };
+    function relight() {
+      updateIdentity();
+      resetSamples();
+      schedule();
+    }
+    dialog.addEventListener("lightingchange", relight);
     dialog.onclose = () => {
+      dialog.removeEventListener("lightingchange", relight);
       cancelAnimationFrame(pending);
       el("Sample").onclick = null;
       for (const [canvas, select] of panes) {
@@ -259,6 +272,7 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
       el("UV").onclick = el("Zoom").oninput = el("Reset").onclick = el("Save").onclick = dialog.onclose = null;
     };
     dialog.showModal();
+    updateIdentity();
     paint();
   };
   return () => dialog.open;

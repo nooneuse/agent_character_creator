@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { lightingSnapshot } from "/preview_lighting.js";
 import * as THREE from "three";
 import { loadSimulation } from "./skirt_simulation.js";
 import { dynamicsActions, pairedChains } from "./skirt_motion.js";
@@ -76,6 +77,9 @@ export async function showRegression(renderer, lighting, links, initial, project
   ui("Title").textContent = project + " · " + labels.join("与");
   ui("Stats").replaceChildren();
   message.textContent = "正在读取两个固定版本…";
+  dialog.addEventListener("lightingchange", () => {
+    if (!canvas.hidden) draw();
+  }, { signal: abort.signal });
   dialog.showModal();
   ui("Close").onclick = () => dialog.close();
   dialog.onclose = () => {
@@ -120,7 +124,7 @@ export async function showRegression(renderer, lighting, links, initial, project
       }
       ctx.fillStyle = "#fff";
       ctx.fillRect(size - 1, 0, 2, canvas.height);
-      record = { project, mode: id, ...view, shot: shot ? { ...shot, angle: view.angle } : null, frame: shot ? null : f, warnings,
+      record = { project, lighting: lightingSnapshot(), mode: id, ...view, shot: shot ? { ...shot, angle: view.angle } : null, frame: shot ? null : f, warnings,
         sources: sims.map((sim, i) => ({ side: i ? "copy" : "original", sha256: sim.sha256, report: takes[i]?.report })) };
       message.textContent = warnings.join("　") || (shot ? "同机位 · 静置姿态 · " + label :
         "物理开启 · 60 帧/秒 · " + label + " / " + slider.max);

@@ -273,15 +273,16 @@ body {
   z-index: 2;
 }
 
-#lightToggle, #lightPanel header, .light-background {
+/* Shared by the stage toolbars and modal inspection views. */
+.light-toggle, #lightPanel .light-header, .light-background {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
 #cameraModeBtn { line-height: 18px; }
-#lightToggle { width: 115px; justify-content: center; }
-#lightToggle[aria-expanded="true"] {
+.light-toggle { width: 115px; justify-content: center; }
+.light-toggle[aria-expanded="true"] {
   color: var(--accent);
   border-color: var(--accent);
   background: var(--accent-soft);
@@ -310,7 +311,7 @@ body {
   max-height: calc(100% - 110px);
 }
 
-#lightPanel header { font-size: 14px; }
+#lightPanel .light-header { font-size: 14px; }
 #lightCompare { margin-left: auto; }
 #lightCompare:disabled { color: var(--muted); cursor: default; text-decoration: none; }
 #lightClose {
@@ -383,6 +384,14 @@ body {
 #lightPanel [data-bg] { flex: 1; }
 #lightPanel [data-bg]::before { width: 12px; height: 12px; }
 #lightPanel p { margin: 12px 0 0; line-height: 1.6; font-size: 11px; color: var(--muted); }
+
+dialog #lightPanel {
+  top: 58px;
+  max-height: calc(100% - 72px);
+  text-align: left;
+}
+
+#sdDialog #lightPanel, #skirtDialog #lightPanel, #assemblyCheck #lightPanel { left: auto; right: 14px; }
 
 .overlay-img {
   position: absolute;
@@ -2014,7 +2023,7 @@ body {
 #acTitle { font-size: 17px; }
 #assemblyCheck form, #assemblyCheck .link-mini-btn, #acDownload { margin-left: auto; }
 #assemblyCheck button, #acCompare { width: auto; }
-#assemblyCheck label { display: flex; gap: 6px; }
+#assemblyCheck label:not(:where(#lightPanel *)) { display: flex; gap: 6px; }
 #assemblyCheck :is(.ac-row,aside) > label { align-items: center; }
 #assemblyCheck input[type="checkbox"] { width: auto; accent-color: #6555df; }
 #assemblyCheck input[type="range"] { min-width: 0; flex: 1; }
@@ -2298,7 +2307,7 @@ body {
 }
 #visualCheck::backdrop { background: #17183288; }
 #visualCheck :is(header, footer) { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-#visualCheck :is(form, button, select, input) { margin: 0; width: auto; font: inherit; }
+#visualCheck :is(form, button, select, input):not(:where(#lightPanel *)) { margin: 0; width: auto; font: inherit; }
 #tbDialog { width: min(980px,94vw); border: 1px solid var(--border); border-radius: 18px; color: var(--ink); font-size: 14px; }
 #tbDialog::backdrop { background: #17183288; }
 #tbControls { border: none; min-width: 0; }
@@ -2320,7 +2329,7 @@ body {
 #vcSamples { display: grid; gap: 4px; color: var(--muted); overflow-wrap: anywhere; }
 #vcSamples i { display: inline-block; width: 14px; height: 14px; border-radius: 4px; margin: 0 6px; vertical-align: middle; }
 #vcTitle { font-size: 18px; }
-#vcIdentity { margin-right: auto; overflow-wrap: anywhere; }
+#vcIdentity { flex: 1 1 180px; overflow-wrap: anywhere; }
 #visualCheck .vc-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; margin: 14px 0; }
 #visualCheck section { display: flex; flex-direction: column; gap: 8px; color: var(--muted); }
 #visualCheck select { border: 1px solid var(--border); border-radius: 8px; padding: 7px; background: white; }

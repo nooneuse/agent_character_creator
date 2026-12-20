@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { lightingSnapshot } from "/preview_lighting.js";
 import * as THREE from "three";
 import { createAttachmentPanel } from "./attachment_panel.js";
 import { loadSimulation } from "./skirt_simulation.js";
@@ -95,7 +96,7 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
   }
 
   function view() {
-    return { angle: Number(angle.value), region: el("Region").hidden ? "" : el("Region").value,
+    return { lighting: lightingSnapshot(), angle: Number(angle.value), region: el("Region").hidden ? "" : el("Region").value,
       chain: chain.value ? Number(chain.value) : null,
       tilt: heat || following ? Number(el("Tilt").value) : 0,
       overlay: !heat && overlay.checked, frames: sheetFrames(action.value, Number(slider.value), sheet.selectedIndex) };
@@ -347,6 +348,11 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
       if (active === session) status.textContent = err.message;
     }
   }
+  dialog.addEventListener("lightingchange", () => {
+    if (!take || el("Body").hidden) return;
+    invalidate();
+    render();
+  });
   dialog.onclose = () => { if (!dialog.open) close(); };
   function focusForAction() {
     const id = action.value;

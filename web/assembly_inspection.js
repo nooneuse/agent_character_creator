@@ -1,18 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createLights, lightingSnapshot } from "/preview_lighting.js";
 import * as THREE from "three";
-
-// Keep the inspection sheets reproducible even when the viewport is relit.
-export const studioExposure = 1.05;
-export function addStudioLights(scene) {
-  const fill = new THREE.HemisphereLight(0xffffff, 0xcfd4e3, 1.85);
-  const key = new THREE.DirectionalLight(0xffffff, 0.65);
-  const rim = new THREE.DirectionalLight(0xffffff, 0.55);
-  key.position.set(1.2, 2.2, 3.0);
-  rim.position.set(-1.5, 1.8, -3.0);
-  scene.add(fill, key, rim);
-  scene.environmentIntensity = 0.85;
-  return { fill, key, rim };
-}
 
 // Camera azimuth follows the proportion viewport: +X is character left.
 const front = ["正面", 0, 0], left = ["左侧", 90, 0], right = ["右侧", -90, 0], back = ["背面", 180, 0];
@@ -113,10 +101,8 @@ function drawSheet(ctx, preview, settings, state) {
   const { renderer, scene, headGroup, bodyGroup, transformPreview } = preview;
   const { area, variants, hidden, gray } = settings;
   const stage = new THREE.Scene();
-  stage.background = area === "neck" ? new THREE.Color(0x246477) : new THREE.Color(0xcbd0de);
   stage.environment = scene.environment;
-  addStudioLights(stage);
-  if (gray) stage.environmentIntensity = 0.22;
+  const lights = createLights(stage, "assembly", { gray, background: area === "neck" ? 0x246477 : 0xcbd0de });
   const models = variants.map(({ params }) => {
     const head = headGroup.clone(), body = bodyGroup.clone();
     transformPreview(body, head, state.pivot_three, params);
@@ -139,7 +125,7 @@ function drawSheet(ctx, preview, settings, state) {
   });
   // Capture synchronously on the existing WebGL context and restore it before the next frame.
   try {
-    renderer.toneMappingExposure = gray ? 0.8 : studioExposure;
+    renderer.toneMappingExposure = lights.update().exposure;
     renderer.setDrawingBufferSize(tile, tile, 1);
     models.forEach(({ head, body }, index) => {
       const parts = [...meshesOf(head), ...meshesOf(body)];
@@ -263,7 +249,7 @@ export function createAssemblyInspection(preview) {
     download.disabled = bundle.disabled = true;
     try {
       const variants = inspectionVariants(compare.value, snapshot.params, snapshot.state.params);
-      const next = { area, variants, hidden: getHidden(), gray: gray.checked, comparison: compare.value,
+      const next = { area, variants, lighting: lightingSnapshot("assembly"), hidden: getHidden(), gray: gray.checked, comparison: compare.value,
         zoom: Number(zoom.value), x: Number(x.value), y: Number(y.value), views: views[area] };
       drawSheet(sheet.getContext("2d"), preview, next, snapshot.state);
       settings = next;
@@ -276,6 +262,7 @@ export function createAssemblyInspection(preview) {
       status.textContent = err.message;
     }
   }
+  dialog.addEventListener("lightingchange", refresh);
   function reset() {
     zoom.value = 1;
     x.value = y.value = 0;

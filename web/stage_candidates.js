@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { connectLights } from "/preview_lighting.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -52,11 +53,7 @@ function fitObjectNormalized(root) {
 
 function makeSubScene() {
   const s = new THREE.Scene();
-  s.background = new THREE.Color(0xf1f3f9);
-  s.add(new THREE.AmbientLight(0xffffff, 1.55));
-  const dir = new THREE.DirectionalLight(0xffffff, 1.1);
-  dir.position.set(2.2, 3.2, 3.0);
-  s.add(dir);
+  connectLights(s, "candidates");
   s.add(new THREE.GridHelper(2.6, 10, 0xcfd5e6, 0xe4e8f2));
   const root = new THREE.Group();
   s.add(root);

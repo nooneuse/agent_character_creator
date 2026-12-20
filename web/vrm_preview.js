@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { connectLights } from "/preview_lighting.js";
 import { guardedFetch } from "./impact.js";
 import { showRegression } from "./regression.js";
 import { library, bindMotions, loadMotions } from "./motion_library.js";
@@ -118,7 +119,6 @@ export function createVrmPreviewController(els) {
   const manualExprWeights = Object.fromEntries(EXPR_PRESETS.map((k) => [k, 0]));
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xe5e7ef);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -132,7 +132,6 @@ export function createVrmPreviewController(els) {
   try {
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environmentIntensity = 0.72;
     pmrem.dispose();
   } catch {
     // Fallback to directional + hemisphere lights
@@ -147,14 +146,7 @@ export function createVrmPreviewController(els) {
   orbit.target.set(0, 0.80, 0);
   orbit.update();
 
-  // Neutral lighting tuned so VRMC_materials_mtoon shading renders cleanly
-  scene.add(new THREE.HemisphereLight(0xffffff, 0xcfd4e3, 0.95));
-  const keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
-  keyLight.position.set(1.2, 2.4, 3.0);
-  scene.add(keyLight);
-  const rimLight = new THREE.DirectionalLight(0xffffff, 0.35);
-  rimLight.position.set(-1.2, 1.6, -2.5);
-  scene.add(rimLight);
+  connectLights(scene, "vrm");
 
   const grid = new THREE.GridHelper(3.4, 34, 0xb8bed0, 0xd4d8e4);
   grid.position.y = 0.0;
