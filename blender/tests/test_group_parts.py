@@ -13,7 +13,7 @@ import bpy
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from blender import assemble, group_parts, render_preview
+from blender import assemble, group_parts, render_preview, rig_and_weight, texture_parts
 from blender.rig_and_weight import _resolve_rig_groups
 from blender.springs_and_vrm import _skin_wings
 from blender.upper_body_parts import restore_upper_body
@@ -136,6 +136,65 @@ class SharedMeshTests(unittest.TestCase):
         pin["acc_orig_name"] = "patch"
         with self.assertRaisesRegex(RuntimeError, "body__pin"):
             _resolve_rig_groups(merged + [pin], path)
+
+    def test_lower_chain_survives_joined_texture_and_rigid_transfer(self):
+        # Treat the two independent test pieces as a waist ornament and a leg.
+        draft = self.root / "parts/groups.json"
+        draft.parent.mkdir()
+        draft.write_text(json.dumps({
+            "texture_groups": {"lower_body": {"parts": ["body__palm", "body__cuff"]}},
+            "physics_groups": {"fixed": {"parts": ["body__palm", "body__cuff"]}},
+            "rig_groups": {"waist_chain": {"parts": ["body__cuff"]}},
+        }))
+        blend = str(self.root / "parts_classified.blend")
+        with patch.object(sys, "argv", ["group_parts.py", "--", "--body-glb", self.source,
+                                        "--from-groups-json", str(draft), "--out-dir", str(self.root),
+                                        "--work-blend", blend, "--groups-json", str(draft),
+                                        "--strict-coords", "--skip-qa"]):
+            group_parts.main()
+        parts = assemble._extract_classified_metadata(blend, assembly=True)["lower_body"]["parts"]
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        joined = assemble._import_glb_baked(str(self.root / "group_lower_body.glb"))
+        path = self.root / "work/character.blend"
+        report = {}
+        meshes = texture_parts.recover(joined, "lower_body", parts, report)
+        self.assertEqual(report["status"], "restored")
+        chain, leg = sorted(meshes, key=lambda o: o["acc_orig_name"])
+        chain.name = "renamed"
+        self.assertEqual(_resolve_rig_groups(meshes, "standalone.blend"), {"renamed": "waist_chain"})
+        self.assertEqual(_resolve_rig_groups(meshes, path), {"renamed": "waist_chain"})
+        with self.assertRaisesRegex(RuntimeError, "ambiguous"):
+            _resolve_rig_groups([chain], path)
+        chain["acc_physics_group"] = "swing_skirt"
+        with self.assertRaisesRegex(RuntimeError, "fixed"):
+            _resolve_rig_groups(meshes, path)
+        chain["acc_physics_group"] = "fixed"
+        chain["acc_rig_group"] = "left_hand"
+        with self.assertRaisesRegex(RuntimeError, "lower_body"):
+            _resolve_rig_groups(meshes, "standalone.blend")
+        # The live project mapping takes precedence over the stale embedded role.
+        bpy.ops.object.armature_add()
+        arm = bpy.context.object
+        arm.data.bones[0].name = "hips"
+        args = SimpleNamespace(character_blend=path, rig_plan=None, weight_method="regional",
+                               donor_blend="donor", out_blend="test.blend")
+        # Stub the external skeleton and the sampler. Exercise real Blender weights and audit.
+        with patch.object(rig_and_weight, "_load_rig_inputs", return_value=({}, {}, meshes)), \
+             patch.object(rig_and_weight, "corrected_bones", return_value=({}, {}, {})), \
+             patch.object(rig_and_weight, "_build_vrm1_armature", return_value=arm), \
+             patch.object(bpy.types.Armature, "vrm_addon_extension", SimpleNamespace(spec_version="1.0"), create=True), \
+             patch("blender.regional_weights.RegionalTransfer") as sampler, \
+             patch.object(rig_and_weight, "_finish_transfer") as finish:
+            sampler.return_value.results = {leg.name: True}
+            rig_and_weight.cmd_transfer(args)
+            self.assertEqual(sampler.call_args.args[1], [leg])
+            self.assertEqual(sampler.return_value.prepare.call_args.args[0], [leg])
+            sampler.return_value.apply.assert_called_once_with(leg)
+            self.assertEqual(finish.call_args.args[1]["audit"]["waist_chain_meshes"], ["renamed"])
+        self.assertEqual(chain["acc_rig_group"], "waist_chain")
+        self.assertEqual(list(chain.vertex_groups.keys()), ["hips"])
+        for v in chain.data.vertices:
+            self.assertEqual(chain.vertex_groups["hips"].weight(v.index), 1.0)
 
     def test_nudge_group_export_and_stage4_restore(self):
         original = Path(self.source).read_bytes()

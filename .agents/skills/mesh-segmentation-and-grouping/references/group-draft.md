@@ -30,9 +30,9 @@ Use a working file such as `work/groups_draft.json`. Below is a miniature exampl
 | `texture_groups` | `head`, `hair`, `upper_body`, `lower_body`, `accessories`. Keep lower garments, legs and shoes together for continuity. Keep a small head ornament with the matching head-side palette. Never mix unaligned `head__` and `body__` parts in one texture export. |
 | `material_groups` | `head`, `hair`, `upper_clothes`, `upper_accessories`, `upper_skin`, `lower_clothes`, `lower_accessories`, `lower_skin`, `accessories`. Separate skin from cloth or hardware without an extra texture job. |
 | `physics_groups` | `fixed`, `swing_hair`, `swing_skirt`, `swing_tail`, `swing_ribbons`, `swing_wings`. Choose by intended movement. Fixed parts can still deform with the skeleton. |
-| `rig_groups` | Optional, at most one of `left_hand`, `right_hand`, `left_sleeve`, `right_sleeve`, `torso`, `waist_chain` per `upper_body` part. Leave uncertain pieces unassigned for later classification. |
+| `rig_groups` | Optional, one role at most per part. Use `left_hand`, `right_hand`, `left_sleeve`, `right_sleeve` and `torso` only on `upper_body`. Use `waist_chain` on fixed parts in `upper_body` or `lower_body` that should follow `hips` rigidly. Keep decorations that move with the skirt in `swing_skirt` without this label. |
 
-When updating, inspect existing assignments first. `groups-set` replaces texture and physics maps. Omitted material groups and `part_nudges` persist. Omitted rig labels survive only for parts still in `upper_body`. Supplying any of these optional maps replaces that map in full. Use `{}` to clear it deliberately. After resegmentation an old name can refer to a new piece.
+When updating, inspect existing assignments first. `groups-set` replaces texture and physics maps. Omitted material groups and `part_nudges` persist. Omitted rig labels survive while the texture group still supports the role. Moving a waist chain between body textures preserves its label. Supplying any of these optional maps replaces that map in full. Use `{}` to clear it deliberately. After resegmentation an old name can refer to a new piece.
 
 Use `swing_wings` for gentle secondary motion of back-mounted wings. Keep rigid root rings in `fixed`. The optional `physics_groups.swing_wings.fixed_mounts` object maps a wing part key to its matching fixed ring key. Check both sides after any resegmentation. The rig anchors these rings and the inner wing spans to `upperChest`, with independent left and right pivots. Review walking, stopping, arm clearance and ponytail contact on the actual VRM.
 
@@ -40,7 +40,7 @@ After changing wing assignments, re-export the groups and refresh the assembly b
 
 ## Save and verify
 
-Check for omissions, unknown keys and duplicates in each required dimension. Verify that rig labels are a subset of the upper body. For example, with the current revision substituted:
+Check for omissions, unknown keys and duplicates in each required dimension. Verify each role against its allowed texture groups. Check that waist chains are fixed and separate from skirt panels and wing mounts. For example, with the current revision substituted:
 
 ```sh
 python3 -m server.cli groups-set --id demo --file projects/demo/work/groups_draft.json --expected-revision 17
