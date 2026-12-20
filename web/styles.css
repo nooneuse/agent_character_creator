@@ -273,6 +273,117 @@ body {
   z-index: 2;
 }
 
+#lightToggle, #lightPanel header, .light-background {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#cameraModeBtn { line-height: 18px; }
+#lightToggle { width: 115px; justify-content: center; }
+#lightToggle[aria-expanded="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+#lightPanel {
+  position: absolute;
+  z-index: 5;
+  top: 14px;
+  left: 14px;
+  width: min(268px, 100% - 28px);
+  max-height: calc(100% - 28px);
+  overflow: auto;
+  padding: 12px 14px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 4px 18px #15193b18;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+#stageContainer:has(.overlay-bar:not(.hidden)) #lightPanel {
+  top: auto;
+  bottom: 14px;
+  max-height: calc(100% - 110px);
+}
+
+#lightPanel header { font-size: 14px; }
+#lightCompare { margin-left: auto; }
+#lightCompare:disabled { color: var(--muted); cursor: default; text-decoration: none; }
+#lightClose {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 20px;
+  line-height: 1;
+  padding: 2px;
+}
+
+.light-presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin: 10px 0;
+}
+
+#lightPanel [data-light], #lightPanel [data-bg] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  padding: 6px 4px;
+  font: inherit;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  color: var(--ink);
+  background: var(--panel);
+}
+
+#lightPanel button[aria-pressed="true"], #lightPanel button:enabled:hover {
+  color: var(--accent-hover);
+  background-color: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+#lightPanel [data-light]::before, #lightPanel [data-bg]::before {
+  content: "";
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #27274e1a;
+  background: var(--sample);
+}
+
+[data-light="original"] { --sample: radial-gradient(circle at 58% 25%, #fff 15%, #dedfeb 58%, #adb2c7); }
+[data-light="soft"] { --sample: radial-gradient(circle at 35% 23%, #fff3df, #ccbdbe 60%, #838197 98%); }
+[data-light="contour"] { --sample: radial-gradient(circle at 10% 28%, #fff 5%, #9298b1 44%, #454661 78%, #abaeca); }
+
+#lightPanel label {
+  display: grid;
+  grid-template-columns: 52px minmax(50px, 1fr) 50px;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+}
+#lightPanel output { text-align: right; color: var(--muted); }
+#lightPanel input { margin: 0; width: 100%; accent-color: var(--accent); cursor: pointer; }
+#lightPanel :is(input, [data-bg], [data-light]):disabled { opacity: 0.6; cursor: default; }
+#lightKelvin {
+  appearance: none;
+  height: 6px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #f6b36d, #ebeaf0 58%, #88bfff);
+}
+.light-background { margin-top: 10px; }
+#lightPanel [data-bg] { flex: 1; }
+#lightPanel [data-bg]::before { width: 12px; height: 12px; }
+#lightPanel p { margin: 12px 0 0; line-height: 1.6; font-size: 11px; color: var(--muted); }
+
 .overlay-img {
   position: absolute;
   top: 50%;

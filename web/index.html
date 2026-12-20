@@ -627,7 +627,13 @@
           <button class="view-btn" data-view="right">右侧面</button>
           <button class="view-btn" data-view="back">背视图</button>
         </div>
-        <button id="cameraModeBtn" class="ghost-btn" title="正交适合对齐三视图，透视适合自然观察">当前：正交视图（点击切换透视）</button>
+        <button id="cameraModeBtn" class="ghost-btn" title="切换正交与透视。正交适合对齐三视图，透视适合自然观察">正交视图 ⇄</button>
+        <button id="lightToggle" class="ghost-btn small-btn" aria-expanded="false" aria-controls="lightPanel">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+          </svg>
+          打光 · <span id="lightMode">原光</span>
+        </button>
         <button id="inspectAssembly" class="secondary-btn small-btn" disabled>局部视觉检查</button>
         <button id="propVisual" class="secondary-btn small-btn" disabled>同帧诊断</button>
         <label class="toggle-chip">
@@ -637,6 +643,30 @@
       </div>
 
       <div id="stageContainer" class="stage-container">
+        <section id="lightPanel" aria-label="预览打光" hidden>
+          <header>
+            <strong>预览打光</strong>
+            <button id="lightCompare" class="link-mini-btn" aria-pressed="false">对照原光</button>
+            <button id="lightClose" aria-label="收起打光面板">×</button>
+          </header>
+          <div class="light-presets" role="group" aria-label="打光预设">
+            <button data-light="original">原光</button>
+            <button data-light="soft">柔光</button>
+            <button data-light="contour">轮廓</button>
+          </div>
+          <label>强度<input id="lightPower" type="range" min="15" max="150" step="1" /><output for="lightPower"></output></label>
+          <label>明暗对比<input id="lightContrast" type="range" min="0" max="100" /><output for="lightContrast"></output></label>
+          <label>水平角<input id="lightAzimuth" type="range" min="-180" max="180" /><output for="lightAzimuth"></output></label>
+          <label>仰角<input id="lightElevation" type="range" min="-45" max="90" /><output for="lightElevation"></output></label>
+          <label>色温<input id="lightKelvin" type="range" min="3000" max="9000" step="100" /><output for="lightKelvin"></output></label>
+          <div class="light-background" role="group" aria-label="预览背景">
+            背景
+            <button data-bg="light">浅灰</button>
+            <button data-bg="mid">中灰</button>
+            <button data-bg="dark">深灰</button>
+          </div>
+          <p>0° 为角色正前方。打光仅在本机预览。</p>
+        </section>
         <div id="overlayBar" class="overlay-bar hidden">
           <label>透明度 <input type="range" id="overlayOpacity" min="0.05" max="0.85" step="0.01" value="0.38" /><span id="overlayOpacityVal">38%</span></label>
           <label>参考缩放 <input type="range" id="overlayScale" min="0.50" max="1.80" step="0.01" value="1.00" /><span id="overlayScaleVal">1.00×</span></label>
@@ -649,7 +679,7 @@
       </div>
 
       <div class="viewport-hint">
-        左键旋转 · 右键平移 · 滚轮缩放 · 所有调整实时作用于 3D 模型，满意后点击右侧「保存并应用」写回 <code>work/character.blend</code>
+        左键旋转 · 右键平移 · 滚轮缩放 · 打光仅供预览 · 比例满意后点击右侧「保存并应用」写回 <code>work/character.blend</code>
       </div>
     </section>
 
