@@ -4,6 +4,7 @@ import { VRMUtils } from "@pixiv/three-vrm";
 import { createLights, lightingSnapshot, lightingLabel } from "./preview_lighting.js";
 import { readInspectionVrm } from "./skirt_simulation.js";
 import { drawLashSheet, drawDetailSheet } from "./expression_details.js";
+import { drawSkinSheet } from "./skin_review.js";
 import { eyeReview } from "./eye_review.js";
 import { contourView } from "./contour_view.js";
 import { profileReading } from "./face_contour.js";
@@ -230,6 +231,10 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
       const poseSelect = el("Pose"), layer = el("Layer"), cover = el("Cover");
       const markers = el("Markers").querySelector("input"), ink = el("Ink").querySelector("input");
       const guide = el("Guide").querySelector("input");
+      const lashKind = el("LashKind"), boost = el("Boost"), probe = el("Probe");
+      let sampling = false, points = [];
+      lashKind.value = "width";
+      boost.checked = false;
       guide.checked = false;
       const poseOptions = ["eyes", "moods", "mouth"].flatMap(g => casesFor(g));
       poseSelect.replaceChildren(new Option("静止原貌", ""), ...poseOptions.map(r => new Option(r.label + (r.name.startsWith("blink") ? "眨眼" : ""), r.name)));
@@ -320,7 +325,7 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
           const paint = () => renderer.render(stage, camera);
           if (group === "profile" && ink.checked) drawSilhouette(out, stage, renderer, paint, 0, 0, w, h);
           else {
-            paint();
+            renderMode(meshes, view?.mode || "studio", paint);
             out.drawImage(renderer.domElement, 0, 0, w, h);
           }
           return image;
@@ -367,12 +372,16 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
           return { ...result, ...sheet };
         }
         if (group === "lashes") {
-          const sheet = drawLashSheet(ctx, title, capture, info, markers.checked);
+          const course = lashKind.value === "course";
+          if (course) result.mode = "course";
+          const sheet = drawLashSheet(ctx, title, capture, info, markers.checked, course ? frame.span : null);
           const { eyes, note } = sheet.measurement;
           const count = side => eyes[side]?.samples.length || 0;
           const summary = "有效采样 · 画左 " + count("left") + " 列，画右 " + count("right") + " 列。";
           const hint = markers.checked ? "先确认青线落在上眼线。" : "打开「显示采样」可核对位置。";
-          status(summary + hint + note, !!note);
+          const missing = course && (!info.blink.binds || !info.happy.binds) ? "缺少眨眼或开心绑定。" :
+            course && (!sheet.measurement.course.left?.happy || !sheet.measurement.course.right?.happy) ? "部分采样不足，请看原图。" : "";
+          status(summary + (course ? "青线为眨眼，粉线为开心。核对采样位置，必要时关闭标记看原图。" + missing : hint + note), !!(note || missing));
           return { ...result, ...sheet };
         }
         const key = poseSelect.value, label = poseSelect.selectedOptions[0].text;
@@ -380,6 +389,13 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
         const width = 780, height = region.value === "face" ? 730 : 400;
         const caption = [title, region.selectedOptions[0].text, crop.zoom + "×"];
         const warn = key && !info[key].binds ? "当前预览缺少所选绑定。 " : "";
+        if (group === "skin") {
+          const sheet = drawSkinSheet(ctx, capture, result, caption.join("   ·   "), label, weights(1), points, boost.checked);
+          layout = sheet.layout;
+          const hint = sampling ? "依次点分界两侧，第三次重新取点。退出两点取色后可放大。" : "点图同步放大。开启两点取色，比较同一位置在各视图中的差异。";
+          status(warn + hint + " 读数取增强前的画面，材质分区仅供定位。", !!warn);
+          return { ...result, ...sheet };
+        }
         let rows, cols, render, hint;
         if (group === "profile") {
           result.mode = ink.checked ? "silhouette" : "studio";
@@ -521,6 +537,9 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
         job = requestAnimationFrame(next);
       }
       function reset() {
+        points = [];
+        sampling = false;
+        probe.setAttribute("aria-pressed", "false");
         crop = { x: 0, y: 0, zoom: 1 };
         zoom(detail() && group !== "lashes");
         canvas.parentElement.scrollTop = 0;
@@ -551,7 +570,8 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
         poseSelect.hidden = !detail() || group === "lashes" || scanning || checking;
         el("Load").hidden = !needsReference();
         el("Guide").hidden = group !== "compare";
-        el("Markers").hidden = group !== "lashes";
+        el("Markers").hidden = lashKind.hidden = group !== "lashes";
+        el("Skin").hidden = group !== "skin";
         el("Ink").hidden = group !== "profile";
         el("ResetDetail").hidden = !detail() || group === "lashes";
         layer.hidden = cover.hidden = group !== "layers";
@@ -582,6 +602,15 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
         if (!record || group === "lashes") return;
         const cell = pointerCell(e);
         if (!cell) return;
+        if (group === "skin") {
+          if (sampling) {
+            if (points.length === 2) points = [];
+            points.push({ x: Math.floor((cell.x + 1) * layout.w / 2), y: Math.floor((1 - cell.y) * layout.h / 2) });
+            draw();
+            return;
+          }
+          points = [];
+        }
         if (detail() && crop.zoom === 8) return reset();
         if (zooming) {
           crop = { zoom: Math.min(crop.zoom * 2, 8),
@@ -626,11 +655,19 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
       });
       const filename = () => ["expressions", sha256.slice(0, 12), group, region.value, record.mode,
         record.reference?.sha256.slice(0, 12), record.layers?.map(m => m.index).join("_"),
-        record.third, record.kind, record.sampleId != null && "s" + record.sampleId,
+        record.third, record.boost && "enhanced", record.kind, record.sampleId != null && "s" + record.sampleId,
         record.angle && record.angle + "deg", crop.zoom > 1 && crop.zoom + "x", detail() && !poseSelect.hidden && poseSelect.value].filter(Boolean).join("-");
       listen(el("ResetDetail"), "click", reset);
+      listen(probe, "click", () => {
+        sampling = !sampling;
+        probe.setAttribute("aria-pressed", sampling);
+        canvas.style.cursor = sampling ? "crosshair" : "zoom-in";
+        draw();
+      });
+      listen(el("Clear"), "click", () => { points = []; draw(); });
+      listen(poseSelect, "change", () => { points = []; draw(); });
       for (const field of [el("Before"), el("After")]) listen(field, "change", reset);
-      for (const field of [markers, ink, guide, poseSelect, cover, layer, third]) listen(field, "change", draw);
+      for (const field of [markers, ink, guide, cover, layer, third, lashKind, boost]) listen(field, "change", draw);
       listen(el("Save"), "click", () => {
         const name = filename();
         canvas.toBlob(blob => { if (blob) download(blob, name + ".png"); });
