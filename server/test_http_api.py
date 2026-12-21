@@ -133,6 +133,8 @@ class TestHTTPBoundary(unittest.TestCase):
 
     def test_expression_inspection_modules(self):
         for path, marker in [("/expression_inspection.js", b"setupExpressionInspection"),
+                             ("/expression_details.js", b"drawLashSheet"),
+                             ("/lash_metrics.js", b"measureLashes"),
                              ("/expression_checks.js", b"isolatedPatches")]:
             status, _, script = self.request("GET", path)
             self.assertEqual(status, 200)

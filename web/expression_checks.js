@@ -55,10 +55,10 @@ export function rowStatus(row, info, changed) {
 }
 
 // Ignore labels, gutters, and the derived difference panel when picking geometry.
-export function cellAt(x, y, layout, count) {
+export function cellAt(x, y, layout, count, columns = 3) {
   const { left, top, w, h, gap } = layout;
   const col = Math.floor((x - left) / (w + gap)), row = Math.floor((y - top) / (h + gap));
-  if (col < 0 || col > 2 || row < 0 || row >= count) return null;
+  if (col < 0 || col >= columns || row < 0 || row >= count) return null;
   const u = ((x - left) % (w + gap)) / w, v = ((y - top) % (h + gap)) / h;
   return u >= 1 || v >= 1 ? null : { row, col, x: u * 2 - 1, y: 1 - v * 2 };
 }

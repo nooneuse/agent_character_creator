@@ -2501,3 +2501,6 @@ dialog #lightPanel {
 #exPicked { flex: 1 1 200px; color: var(--muted); }
 #exDialog footer { padding: 10px 18px; }
 #exDialog button:disabled { opacity: .5; cursor: default; }
+#exTools select { max-width: min(270px, 68vw); }
+#exTools label { display: inline-flex; align-items: center; gap: 5px; }
+#exTabs button[value="lashes"] { box-shadow: -1px 0 #d7d8ec; }

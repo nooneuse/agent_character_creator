@@ -3,6 +3,8 @@ import * as THREE from "three";
 import { VRMUtils } from "@pixiv/three-vrm";
 import { createLights, lightingSnapshot, lightingLabel } from "./preview_lighting.js";
 import { readInspectionVrm } from "./skirt_simulation.js";
+import { drawLashSheet, drawDetailSheet } from "./expression_details.js";
+import { drawSilhouette } from "./regression_view.js";
 import { renderMode } from "./visual_inspection.js";
 import { casesFor, bindingInfo, difference, threshold, rowStatus, cellAt, isolatedPatches } from "./expression_checks.js";
 
@@ -86,9 +88,9 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
   const tabs = [...el("Tabs").children], angle = el("Angle");
   el("Close").onclick = () => dialog.close();
   button.onclick = async () => {
-    const { url, id, revision } = source();
+    const { url, id, revision, reference: paired } = source();
     const abort = new AbortController(), { signal } = abort;
-    let scene, job = 0;
+    let scene, reference, job = 0;
     function status(message, warning = false) {
       note.textContent = message;
       note.classList.toggle("warn", warning);
@@ -103,6 +105,7 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
       abort.abort();
       cancelAnimationFrame(job);
       if (scene) VRMUtils.deepDispose(scene);
+      if (reference) VRMUtils.deepDispose(reference.root);
       canvas.width = 1;
       dialog.onclose = null;
     };
@@ -125,6 +128,7 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
       scene.traverseVisible(o => {
         if (o.isMesh && o.material) { o.frustumCulled = false; meshes.push(o); }
       });
+      if (!meshes.length) throw Error("没有可见分件，无法检查。");
       const manager = vrm.expressionManager, info = bindingInfo(manager);
       function pose(weights) {
         manager?.resetValues();
@@ -216,11 +220,191 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
         ctx.fillText(row.status || "变化像素", 22, mid + 46, left - 40);
         ctx.fillText(row.changedPixels.toLocaleString() + " px", 22, mid + 80);
       }
+      const poseSelect = el("Pose"), layer = el("Layer"), cover = el("Cover");
+      const markers = el("Markers").querySelector("input"), ink = el("Ink").querySelector("input");
+      const guide = el("Guide").querySelector("input");
+      guide.checked = false;
+      const poseOptions = ["eyes", "moods", "mouth"].flatMap(g => casesFor(g));
+      poseSelect.replaceChildren(new Option("静止原貌", ""), ...poseOptions.map(r => new Option(r.label + (r.name.startsWith("blink") ? "眨眼" : ""), r.name)));
+      ink.checked = false;
+      markers.checked = true;
+      const ordered = [...meshes].sort((a, b) => (b.morphTargetInfluences?.length || 0) - (a.morphTargetInfluences?.length || 0));
+      const options = () => ordered.map(m => new Option(meshLabel(m), String(meshes.indexOf(m))));
+      layer.replaceChildren(...options());
+      cover.replaceChildren(new Option("选择叠加分件…", ""), ...options());
+      const detail = () => !areas[group];
+      let loading = false, loadError = "";
+      async function loadReference(url, label) {
+        if (loading) return;
+        loading = true;
+        loadError = "";
+        el("Load").disabled = true;
+        draw();
+        try {
+          const file = await readInspectionVrm(url, signal, true);
+          const root = file.gltf.scene, avatar = file.gltf.userData.vrm;
+          if (signal.aborted || !dialog.open) return VRMUtils.deepDispose(root);
+          if (!avatar?.humanoid) {
+            VRMUtils.deepDispose(root);
+            throw Error("请选择带人形骨架的 VRM。");
+          }
+          VRMUtils.rotateVRM0(avatar);
+          root.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
+          if (reference) {
+            stage.remove(reference.root);
+            VRMUtils.deepDispose(reference.root);
+          }
+          root.visible = false;
+          stage.add(root);
+          reference = { root, label, sha256: file.sha256, manager: avatar.expressionManager };
+        } catch (err) {
+          loadError = "原件读取失败，请选择内嵌资源的 VRM。";
+        } finally {
+          loading = false;
+          if (!signal.aborted) {
+            el("Load").disabled = false;
+            if (group === "compare") draw();
+          }
+        }
+      }
+      listen(el("Load"), "click", () => el("File").click());
+      listen(el("File"), "change", async e => {
+        const file = e.target.files[0];
+        if (!file) return;
+        e.target.value = "";
+        const url = URL.createObjectURL(file);
+        try { await loadReference(url, file.name); } finally { URL.revokeObjectURL(url); }
+      });
+
+      // The original never gets independently fitted or posed by mesh index.
+      function capture(weights, w, h, degrees = 0, original = false, isolated = null) {
+        const frame = frames[region.value], image = document.createElement("canvas");
+        image.width = w;
+        image.height = h;
+        if (renderer.getPixelRatio() !== 1 || renderer.domElement.width !== w || renderer.domElement.height !== h) renderer.setDrawingBufferSize(w, h, 1);
+        const out = image.getContext("2d", { willReadFrequently: true });
+        // Mirror horizontal panning across the two profile rows.
+        const offset = group === "profile" && degrees > 0 ? { ...crop, x: -crop.x } : crop;
+        camera = makeCamera(frame, THREE.MathUtils.degToRad(degrees), h / w, offset);
+        try {
+          if (original) {
+            scene.visible = false;
+            reference.root.visible = true;
+            const other = reference.manager;
+            other?.resetValues();
+            for (const [key, value] of Object.entries(weights)) other?.setValue(key, value);
+            other?.update();
+          } else {
+            pose(weights);
+            if (isolated) for (const mesh of meshes) mesh.visible = isolated.includes(mesh);
+          }
+          const paint = () => renderer.render(stage, camera);
+          if (group === "profile" && ink.checked) drawSilhouette(out, stage, renderer, paint, 0, 0, w, h);
+          else {
+            paint();
+            out.drawImage(renderer.domElement, 0, 0, w, h);
+          }
+          return image;
+        } finally {
+          if (original) {
+            scene.visible = true;
+            reference.root.visible = false;
+          }
+          if (isolated) for (const mesh of meshes) mesh.visible = !hidden.has(mesh);
+        }
+      }
+
+      function drawDetails() {
+        const frame = frames[region.value], degrees = +angle.value;
+        const title = tabs.find(t => t.value === group).textContent + "   ·   " + identity + "   ·   " + lightingLabel("vrm");
+        const result = { id, revision, sha256, group, info, region: region.value, center: frame.center.toArray(),
+          span: frame.span, crop, lighting: lightingSnapshot(), angle: degrees, mode: "studio",
+          hidden: [...hidden].map(meshId), frozen: [...frozen.keys()].map(meshId) };
+        if (group === "lashes") {
+          const sheet = drawLashSheet(ctx, title, capture, info, markers.checked);
+          const { eyes, note } = sheet.measurement;
+          const count = side => eyes[side]?.samples.length || 0;
+          const summary = "有效采样 · 画左 " + count("left") + " 列，画右 " + count("right") + " 列。";
+          const hint = markers.checked ? "先确认青线落在上眼线。" : "打开「显示采样」可核对位置。";
+          status(summary + hint + note, !!note);
+          return { ...result, ...sheet };
+        }
+        const key = poseSelect.value, label = poseSelect.selectedOptions[0].text;
+        const weights = value => key ? { [key]: value } : {};
+        const width = 780, height = region.value === "face" ? 730 : 400;
+        const caption = [title, region.selectedOptions[0].text, crop.zoom + "×"];
+        const warn = key && !info[key].binds ? "当前预览缺少所选绑定。 " : "";
+        let rows, cols, render, hint;
+        if (group === "profile") {
+          result.mode = ink.checked ? "silhouette" : "studio";
+          result.angle = null;
+          const angles = [35, 45, 55, 65];
+          cols = angles.map(a => a + "°");
+          rows = [-1, 1].map(sign => ({ label: sign < 0 ? "左斜侧" : "右斜侧",
+            angles: angles.map(a => a * sign), weights: weights(1) }));
+          render = (row, j) => capture(row.weights, width, height, row.angles[j]);
+          caption.push(label, ink.checked ? "剪影" : "原材质");
+          hint = "点远侧下眼睑，两侧镜像放大。头发可能遮挡剪影，切回原材质确认。";
+        } else {
+          caption.push(angle.selectedOptions[0].text);
+          rows = (key ? [0, .5, 1] : [0]).map(v => ({ label: v ? label + " " + v*100 + "%" : "静止原貌", weights: weights(v) }));
+          if (group === "compare") {
+            const fixed = key && !bindingInfo(reference.manager)[key].binds;
+            cols = [fixed ? "原件 · 缺绑定，保持静止" : "原件", "当前预览", "两版变化"];
+            result.reference = { label: reference.label, sha256: reference.sha256, fixed: !!fixed };
+            result.guide = guide.checked;
+            result.threshold = threshold;
+            caption.push("原件 SHA " + reference.sha256.slice(0, 12));
+            for (const row of rows) row.referenceWeights = fixed ? {} : row.weights;
+            render = (row, j) => capture(j ? row.weights : row.referenceWeights, width, height, degrees, !j);
+            hint = (reference.sha256 === sha256 ? "两份文件相同。 " : "") + reference.label + " · " + reference.sha256.slice(0, 12) + "。共用当前机位，先核对未改的五官是否对齐。点图同步放大，水平线经过放大中心。";
+          } else {
+            if (layer.value === cover.value) cover.value = "";
+            for (const option of cover.options) option.disabled = option.value === layer.value;
+            const main = meshes[layer.value], extra = meshes[cover.value];
+            cols = ["单独显示  #" + layer.value, extra && "叠加  #" + cover.value, "完整造型"].filter(Boolean);
+            result.layers = [main, extra].filter(Boolean).map(meshId);
+            caption.push(result.layers.map(m => m.name).join(" + "));
+            render = (row, j) => capture(row.weights, width, height, degrees, false,
+              j === cols.length - 1 ? null : j === 1 ? [main, extra] : [main]);
+            hint = "在眨眼或情绪页点选主分件，再选一个遮挡件。比较眼尾在哪一列缺失。点图同步放大。";
+          }
+        }
+        const sheet = drawDetailSheet(ctx, { group, title: caption.join("   ·   "), width, height, cols, rows, render, guide: result.guide });
+        status(warn + hint, !!warn);
+        layout = sheet.layout;
+        return { ...result, ...sheet };
+      }
+
       function draw() {
         cancelAnimationFrame(job);
         busy(true);
         pick(null);
         record = null;
+        if (detail()) {
+          if (group === "compare" && (!reference || loading || loadError)) {
+            canvas.hidden = true;
+            status(loading ? "正在读取原件…" : loadError || "选择同一角色的原件 VRM，共用当前预览的取景。文件仅在本机读取。", !!loadError);
+            return;
+          }
+          canvas.hidden = false;
+          status("正在绘制…");
+          job = requestAnimationFrame(() => {
+            if (!dialog.open || signal.aborted) return;
+            const original = renderer.getSize(new THREE.Vector2()), ratio = renderer.getPixelRatio();
+            try {
+              lights.update();
+              record = drawDetails();
+              busy(false);
+            } catch (err) {
+              canvas.hidden = true;
+              status("检查失败 · " + err.message, true);
+            } finally {
+              renderer.setDrawingBufferSize(original.x, original.y, ratio);
+            }
+          });
+          return;
+        }
         const rows = casesFor(group, Number(hold.value), vowel.value);
         const w = 560, h = region.value === "face" ? 540 : region.value === "mouth" ? 288 : 256;
         const gap = 10, left = 220, top = 114;
@@ -283,27 +467,47 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
       }
       function reset() {
         crop = { x: 0, y: 0, zoom: 1 };
-        zoom(false);
+        zoom(detail() && group !== "lashes");
         canvas.parentElement.scrollTop = 0;
         draw();
       }
       function choose(tab) {
         group = tab.value;
         for (const t of tabs) t.setAttribute("aria-pressed", String(t === tab));
-        region.value = areas[group];
+        canvas.setAttribute("aria-label", tab.textContent + "对照图");
+        if (detail()) clearOverrides();
+        region.value = areas[group] || "eyes";
+        if (detail()) angle.value = "0";
+        const fixed = group === "profile" || group === "lashes";
+        region.hidden = group === "lashes";
+        angle.hidden = fixed;
+        mode.hidden = detail();
+        poseSelect.hidden = !detail() || group === "lashes";
+        el("Load").hidden = el("Guide").hidden = group !== "compare";
+        el("Markers").hidden = group !== "lashes";
+        el("Ink").hidden = group !== "profile";
+        el("ResetDetail").hidden = !detail() || group === "lashes";
+        layer.hidden = cover.hidden = group !== "layers";
+        dialog.querySelector("footer").hidden = detail();
+        canvas.style.pointerEvents = group === "lashes" ? "none" : "";
+        if (group === "compare" && paired && !reference && !loading && !loadError) {
+          loadReference(paired.url, paired.label);
+        }
         hold.hidden = group !== "talk" && group !== "mix";
         vowel.hidden = group !== "talk";
         reset();
       }
       listen(canvas, "click", e => {
-        if (!record) return;
+        if (!record || group === "lashes") return;
         const rect = canvas.getBoundingClientRect();
         const cell = cellAt((e.clientX - rect.left) * canvas.width / rect.width,
-          (e.clientY - rect.top) * canvas.height / rect.height, layout, record.rows.length);
+          (e.clientY - rect.top) * canvas.height / rect.height, layout, record.rows.length, record.cols?.length);
         if (!cell) return;
+        if (detail() && crop.zoom === 8) return reset();
         if (zooming) {
           crop = { zoom: Math.min(crop.zoom * 2, 8),
-            x: crop.x + cell.x * camera.right, y: crop.y + cell.y * camera.top };
+            x: crop.x + cell.x * camera.right * (group === "profile" && cell.row ? -1 : 1),
+            y: crop.y + cell.y * camera.top };
           draw();
           return;
         }
@@ -317,6 +521,7 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
         });
         record.probe = { ...cell, hits: hits.map(mesh => mesh ? meshId(mesh) : null) };
         const trace = hits.map(mesh => mesh ? "#" + meshes.indexOf(mesh) : "空").join(" → ");
+        if (hits[cell.col]) layer.value = String(meshes.indexOf(hits[cell.col]));
         pick(hits[cell.col], trace + "　所选 ");
       });
       listen(el("Zoom"), "click", () => zoom(!zooming));
@@ -331,13 +536,20 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
         selected.visible = false;
         draw();
       });
-      listen(el("Restore"), "click", () => {
+      function clearOverrides() {
         for (const mesh of hidden) mesh.visible = true;
         hidden.clear();
         frozen.clear();
+      }
+      listen(el("Restore"), "click", () => {
+        clearOverrides();
         draw();
       });
-      const filename = () => "expressions-" + sha256.slice(0, 12) + "-" + group + "-" + region.value + "-" + mode.value;
+      const filename = () => ["expressions", sha256.slice(0, 12), group, region.value, record.mode,
+        record.reference?.sha256.slice(0, 12), record.layers?.map(m => m.index).join("_"),
+        record.angle && record.angle + "deg", crop.zoom > 1 && crop.zoom + "x", detail() && !poseSelect.hidden && poseSelect.value].filter(Boolean).join("-");
+      listen(el("ResetDetail"), "click", reset);
+      for (const field of [markers, ink, guide, poseSelect, cover, layer]) listen(field, "change", draw);
       listen(el("Save"), "click", () => {
         const name = filename();
         canvas.toBlob(blob => { if (blob) download(blob, name + ".png"); });
@@ -348,6 +560,7 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
       for (const select of [mode, hold, vowel]) listen(select, "change", draw);
       for (const select of [region, angle]) listen(select, "change", reset);
       listen(dialog, "lightingchange", draw);
+      el("Load").disabled = false;
       angle.value = "0";
       mode.value = "studio";
       hold.value = ".7";

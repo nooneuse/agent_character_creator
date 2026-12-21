@@ -32,7 +32,7 @@ export function applyCrop(camera, { zoom, x, y }) {
 
 // Keep the actual animated material's alpha (cutouts, transparent hair and outlines).
 // Colorize only this panel, then put white behind it. No material swaps.
-export function drawSilhouette(ctx, stage, renderer, paint, x, y, size) {
+export function drawSilhouette(ctx, stage, renderer, paint, x, y, size, height = size) {
   const background = stage.background, alpha = renderer.getClearAlpha();
   ctx.save();
   try {
@@ -40,16 +40,16 @@ export function drawSilhouette(ctx, stage, renderer, paint, x, y, size) {
     renderer.setClearAlpha(0);
     paint();
     ctx.beginPath();
-    ctx.rect(x, y, size, size);
+    ctx.rect(x, y, size, height);
     ctx.clip();
-    ctx.clearRect(x, y, size, size);
-    ctx.drawImage(renderer.domElement, x, y, size, size);
+    ctx.clearRect(x, y, size, height);
+    ctx.drawImage(renderer.domElement, x, y, size, height);
     ctx.globalCompositeOperation = "source-in";
     ctx.fillStyle = "#242942";
-    ctx.fillRect(x, y, size, size);
+    ctx.fillRect(x, y, size, height);
     ctx.globalCompositeOperation = "destination-over";
     ctx.fillStyle = "#ffffff";
-    ctx.fillRect(x, y, size, size);
+    ctx.fillRect(x, y, size, height);
   } finally {
     ctx.restore();
     stage.background = background;

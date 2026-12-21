@@ -1034,7 +1034,18 @@
       <div id="exTabs" role="group" aria-label="检查项目">
         <button value="eyes">眨眼</button><button value="moods">情绪</button><button value="mouth">五元音</button>
         <button value="mix">情绪 + 眨眼</button><button value="talk">情绪 + 口型</button>
+        <button value="lashes">眼线测量</button><button value="compare">原件对照</button>
+        <button value="layers">分层</button><button value="profile">侧脸轮廓</button>
       </div>
+      <label id="exMarkers" hidden><input type="checkbox" checked> 显示采样</label>
+      <label id="exInk" hidden><input type="checkbox"> 剪影</label>
+      <label id="exGuide" hidden><input type="checkbox"> 水平线</label>
+      <button id="exLoad" class="ghost-btn" hidden>选择原件 VRM</button>
+      <input id="exFile" type="file" accept=".vrm" hidden>
+      <select id="exPose" aria-label="表情" hidden></select>
+      <select id="exLayer" aria-label="主分件" hidden></select>
+      <select id="exCover" aria-label="叠加分件" hidden></select>
+      <button id="exResetDetail" class="ghost-btn" hidden>还原取景</button>
       <select id="exHold" aria-label="固定情绪强度" hidden>
         <option value=".7">情绪 70%</option><option value="1">情绪 100%</option><option value=".4">情绪 40%</option>
       </select>
@@ -1047,6 +1058,7 @@
       </select>
       <select id="exAngle" aria-label="检查角度">
         <option value="0">正面</option><option value="-35">左斜侧</option><option value="35">右斜侧</option>
+        <option value="-55">左侧 55°</option><option value="55">右侧 55°</option>
       </select>
       <select id="exMode" aria-label="观察方式">
         <option value="studio">原材质</option><option value="primitive">分件着色</option><option value="base">无光照底色</option>
