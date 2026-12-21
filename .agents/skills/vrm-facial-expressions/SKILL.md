@@ -1,8 +1,8 @@
 ---
 name: vrm-facial-expressions
 description: >-
-  Author or refine 13 VRM 1.0 facial expressions in Stage 6. Preserve approved
-  features during local edits and verify the exported preview in Studio.
+  Author or refine 13 VRM 1.0 facial expressions in Stage 6. Preserve the
+  approved eye design through motion and verify the exported preview in Studio.
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
@@ -17,9 +17,21 @@ Back up the current scene, matching preview and any textures, reports or QA imag
 - **Local polish**. Start from the latest accepted `work/character_vrm_ready.blend` and matching `exports/avatar_preview.vrm`. Skip the full generator and Studio's one-click rebuild. Preserve unrelated Shape Keys, UVs, weights and VRM binds. A shared key can carry multiple features. When changing the smile of the eyes in `happy`, preserve the accepted mouth movement.
 - **First build or explicitly requested rebuild**. Verify the pre-expression scene and keep it as `work/character_vrm_pre_expressions.blend` before authoring. Save recoverable versions before changing eye surfaces, authoring expressions or polishing lids, as applicable. Keep the accepted version available throughout a rebuild.
 
+## Preserve the approved eyes
+
+The goal of Stage 6 eye work is to animate the eyes the user approved. Keep their shape, expression at rest, makeup and left/right differences unless the user requests a design change. Flag suspected upstream defects separately. Do not invent missing details or standardize the eyes to a preferred style.
+
+1. **Capture the reference before editing.** For a first build or rebuild, use the approved face before eye corrections. For local polish, compare against the accepted Blend and matching VRM. Save centered neutral views of the full face and both eyes from the front and both obliques. Match camera, lighting, gaze and playback state for comparisons.
+2. **Keep the original strokes.** Identify what carries each visible detail. Reuse working meshes, UVs and textures. For painted or split strokes that cannot move intact, follow [original makeup transfer](references/eye-makeup-transfer.md) to carry the source pixels on moving surfaces.
+3. **Compare neutral before refining motion.** Check the eye opening, inner tips, wing gaps, lash spacing, taper, color, folds, iris and highlights on each side. Correct unintended differences before continuing. If a feature is hidden or the reference is missing, state what could not be verified.
+
+Apply these checks to first builds, rebuilds and edits affecting the eyes. Keep unrelated local edits scoped to the requested change.
+
 ## Choose a method
 
-Inspect the actual face at its current scale. Check which surfaces carry the visible eyes, lips and makeup. Features may share one mesh or span several objects. Choose tools that suit the geometry, including project-specific Blender scripts when useful. For a read-only [face and mouth check](references/expression-generator.md#inspect-a-copy), use the existing eye inspector before or after authoring. If a measurement misses the intended surface, check that surface directly.
+Inspect the face at its current scale. Eyes, lips and makeup may share a mesh or span several objects. If the optional read-only [face and mouth check](references/expression-generator.md#inspect-a-copy) misses the intended surface, inspect it directly.
+
+For eye work, treat detected parts as candidates. Toggle visibility on a copy and check base color and depth to identify the visible sclera, iris, pupil, highlights and liner on each side. If detection fails or picks the wrong surface, work from the verified geometry and UVs, using a custom Blender script when useful.
 
 Consult only the references relevant to the task.
 
@@ -41,8 +53,10 @@ Use the exported `gaze` report to check references. Verify visible motion in Stu
 
 Keep `work/vrm_preview_check.json` and the expression sheet at `work/expressions_13_grid.png` in sync with the exported preview, including for custom scripts. Refresh Studio Tab 6 and confirm it loaded the candidate VRM. Choose angles and intermediate weights that reveal the affected motion. Isolate expressions as needed, then check relevant combinations. Restore any playback settings you changed.
 
-- **First build or rebuild**. Check neutral, bilateral and single-eye blinks, emotions, auto-blink and the five-vowel loop. Look for smooth transitions, recognizable makeup, full lid coverage on closure and distinct speech shapes without tearing or exposed gaps.
+- **First build or rebuild**. Check neutral, bilateral and single-eye blinks, emotions, auto-blink and the five-vowel loop. Look for smooth transitions, full lid coverage on closure and distinct speech shapes without tearing or exposed gaps.
 - **Local polish**. Compare the changed motion with the accepted preview under matching framing. Check adjacent features and expressions sharing the edited geometry, texture or keys. Expand the review if a change has wider effects.
+
+For eye work, repeat the neutral comparison on the exported VRM. Follow the [motion checks](references/eye-makeup-transfer.md#verify-the-export-in-motion) through intermediate weights, endpoints and the return to neutral. Deliver paired neutral views and representative transition frames with hair and accessories restored. Report source fidelity and motion separately. Clean closure alone cannot establish a match.
 
 Verify all 13 exported preset bindings (`aa`, `ih`, `ou`, `ee`, `oh`, `blink`, `blinkLeft`, `blinkRight`, `happy`, `relaxed`, `surprised`, `angry`, `sad`) and preservation of humanoid mapping, springs, colliders and unrelated materials. If verification fails, restore any replaced files from the accepted version together.
 
