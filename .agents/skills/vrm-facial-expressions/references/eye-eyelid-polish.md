@@ -24,7 +24,7 @@ For a confirmed separate sclera, run on a copy of the clean input, omit `--inspe
 
 - Review the iris and sclera names, edge sample counts, median and 90th-percentile depth gap, intersections and actual vertex movement. The default depth target is about `0.6 mm` behind the iris, with at least `1.2 mm` clearance around the sampled iris surface and a `1.5 mm` default P90 screening threshold for the curved perimeter. These are measurement guides. Use matching views to judge visible continuity on the current character.
 - `within_target_range` means the starting samples meet the numerical checks. `auto_candidate` permits a trial. `manual_required` covers sparse or ambiguous samples, shared face geometry, existing keys, or attempted repair with zero movement, an unverified surface or an iris intersection. A safe displacement with a residual P90 gap is saved as `repaired_with_warning`. Inspect the before/after oblique views before adopting it. Write mode exits with code 2 and leaves the Blend and VRM intact when either side needs manual work. If the visible step persists, continue with the manual route even if the report passes.
-- Check exported VRM neutral from front and both 45° views for a continuous eye-white surface and original iris outline and highlights. At `blink=0.50`, the iris opening should narrow cleanly. At `blink=1.00` and `happy=1.00`, the eye white should be fully covered. Save paired before and after close-ups.
+- Check exported VRM neutral from front and both 45° views for a continuous eye-white surface and original iris outline and highlights. At `blink=0.50`, the iris opening should narrow cleanly. Require full coverage at `blink=1.00` and on the closing side of each full wink. For emotions, check the intended opening. Save paired before and after close-ups.
 
 ### Repair manually in Blender
 
@@ -44,7 +44,7 @@ For a confirmed separate sclera, run on a copy of the clean input, omit `--inspe
 3. **Hidden shade-texture bleed**: Replacing `Mtoon1BaseColorTexture.Image` alone leaves `Mtoon1ShadeMultiplyTexture.Image` pointing to the uncleaned original `tripo_base_color_*` image, causing dark gray bleed in shadow areas.
 
 ### Solution & Architecture (`blender/fix_eyelid_curtain.py`)
-Try a curtain on a copy if the existing lids cannot cover the eye cleanly. Use `--restore-backup` only after confirming the pre-eyelid backup belongs to this expression version.
+Try a curtain on a copy if the existing lids cannot cover the eye cleanly. This script treats `happy` and `relaxed` as closed poses. If either expression keeps the eyes open, preserve its intended opening with a local edit. Use `--restore-backup` only after confirming the pre-eyelid backup belongs to this expression version.
 
 ```bash
 BLENDER --background --python-exit-code 1 \
@@ -164,8 +164,8 @@ Inspect `work/qa_eyelid_after.png` if generated for this pass. Pick relevant exa
 1. **`Basis` (`blink=0.00`, `正面特写`)**. Compare each eye against its own neutral reference. Preserve the original contour, any folds and asymmetry. Check for added ghost lines or a jagged edge in the cheek blush.
 2. **`Half-Blink` (`blink=0.50`, `正面特写`)**: Zero lingering crease left up high near the open socket; moving crease tracks smoothly `~2.5–3 mm` above the descending upper eyelash.
 3. **`Full-Blink` (`blink=1.00`, `正面特写` & `左 45°`)**: Smooth pure skin above, delicate moving crease hugging closed lashes, zero gray rim smear, zero eyeball poke-through or side gaps.
-4. **Happy**. Watch the opening narrow continuously from the edges. At full closure check the smile arc and both corners from the front and sides.
-5. **`Relaxed` (`relaxed=1.00`, `正面特写`)**: Smooth relaxed closed eyelid.
+4. **Happy**. Check the smile arc and both corners from the front and sides. For a closed smile, verify full coverage.
+5. **Relaxed**. Verify that the lids settle smoothly at the intended height. Check for slits if the eyes close.
 
 ---
 

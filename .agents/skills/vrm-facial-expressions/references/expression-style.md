@@ -1,0 +1,46 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Choosing expression strength
+
+Use these original drawings when the intended expression is clear but its strength is open. Follow the user's direction, the character's design and accepted expressions first. For a local edit, change only the requested features.
+
+Open the relevant PNG at full size. Each face row starts with neutral, followed by three alternative designs for the same preset at full weight. The green frame suggests a restrained starting point for this character. The stronger version can suit a more theatrical performance.
+
+Compare the **change from neutral** on your character. Keep its proportions, asymmetry, makeup and drawing style. If images are unavailable, use the cues below.
+
+## Blink and smile
+
+![Top row shows flat, shallow and deep fully closed blinks. Bottom row shows a slight smile, smiling eyes with a modest opening of the mouth, and a broad laugh.](images/blink-happy.png)
+
+- **Blink and winks.** Try a shallow dip in the middle of the closed lash line relative to the corners. Keep the mouth and brows at rest. If an ordinary blink reads as sadness, ease the dip while keeping the lids in contact. Match the single-eye blink to that side of the bilateral blink.
+- **Happy.** Start with a small lift at the corners of the mouth. For a closed-eye smile, lift the middle of the lash line into a gentle arch. If it reads as a big laugh, soften the arch or reduce the jaw opening and compare again. An open-eyed smile can suit a reserved character.
+
+### Upper lip in an open smile
+
+![With both corners and the lower lip fixed, the upper edge of the mouth opening dips, stays level, rises slightly, or rises sharply. The dashed line joins the corners.](images/smile-upper-lip.png)
+
+In front view, compare the center of the **upper edge of the opening** to a line between the mouth corners. If the smile looks flat, try lifting the center just above that line while holding the corners and lower rim still. Check from slightly above and in profile for a protruding lip. A closed smile uses a shared seam. Keep the lips touching.
+
+## Anger and sadness
+
+![Angry brows lower near the nose. Sad brows lift there. Compare the restrained center-right faces with the steeper brows and downturned mouths at right.](images/angry-sad.png)
+
+- **Angry.** Bring the inner brows down and tighten the upper lids slightly near the nose. Keep the lips nearly level at first. If the face looks furious, ease the brow slope and mouth downturn separately.
+- **Sad.** Raise the inner brows and let the outer lids fall a little. Try a small drop at the mouth corners. If the mouth dominates the expression, soften it and check whether the eyes still convey concern.
+
+When the two read alike, cover the mouth in the preview and compare the inner brows. Then reveal the whole face and check whether the mouth supports that reading.
+
+## Surprise and relaxation
+
+![Surprise opens the eyes and lips. Relaxation softens the brows and lowers the lids. The right column pushes these toward shock and drowsiness.](images/surprised-relaxed.png)
+
+- **Surprised.** Raise the brows and upper lids together. Try a small rounded mouth. If it reads as alarm, reduce the exposed white above the iris or ease the jaw drop. Preserve the usual iris size unless the design calls for a change.
+- **Relaxed.** Soften the brow angle, lower the upper lids and release tension at the lips. If the result looks sleepy, reopen the eyes slightly. Preserve intentionally closed resting eyes.
+
+## Check the result in motion
+
+At normal viewing size, compare neutral and the candidate without looking at the preset name. Can you read the intended emotion and still recognize the character? If the expression works only partway up the slider, refine the endpoint on the affected features. Recheck the transition and return to neutral in the [exported VRM](../SKILL.md#verify-the-exported-result).
+
+For eye changes, check [lash thickness and corner coverage](eye-makeup-transfer.md#verify-the-export-in-motion). Studio pauses auto-blink when `happy` or `relaxed` reaches 0.35. For open-eyed versions, check the exported `overrideBlink` and try a manual blink to verify the intended interaction.
+
+For lip changes, check [speech and smile combinations](mouth-polish.md#example-checks-by-affected-motion). Keep the approved motion of other features sharing the key.
