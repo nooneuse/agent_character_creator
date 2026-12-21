@@ -120,7 +120,7 @@ export function createVrmPreviewController(els) {
 
   const scene = new THREE.Scene();
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
@@ -159,6 +159,9 @@ export function createVrmPreviewController(els) {
   helperRoot.visible = false;
   scene.add(helperRoot);
 
+  const contour = document.getElementById("vrmContour"), regression = document.getElementById("rgDialog");
+  contour.onclick = () => showRegression(renderer, scene, [{ url: currentVrmUrl, label: "当前预览" }],
+    !vrmaMixer && library[activeMotion] ? activeMotion : "squat", els.getProject().id);
   const visualButton = document.getElementById("vrmVisual");
   const inspecting = setupVisualInspection(visualButton, renderer, scene, () => ({
     ...els.getProject(), camera, roots: [vrmRoot],
@@ -487,7 +490,7 @@ export function createVrmPreviewController(els) {
     }
     syncReleaseUi(data);
 
-    visualButton.disabled = true;
+    contour.disabled = visualButton.disabled = true;
     const vrmUrl = data?.files?.vrm_preview;
     skirtInspection.setSource(vrmUrl);
     dynamics.setSource(vrmUrl);
@@ -515,7 +518,7 @@ export function createVrmPreviewController(els) {
     }
 
     if (!forceReload && currentVrmUrl === vrmUrl && currentVrm) {
-      visualButton.disabled = false;
+      contour.disabled = visualButton.disabled = false;
       loadingBanner.classList.add("hidden");
       return;
     }
@@ -633,7 +636,7 @@ export function createVrmPreviewController(els) {
         `<strong>MToon：</strong>${shownMtoon} · ` +
         `<strong>PBR：</strong>${shownPbr}</div>`;
 
-      visualButton.disabled = false;
+      contour.disabled = visualButton.disabled = false;
       if (!keepCamera) focusCamera(viewMode === "expressions" ? "head" : "front");
     } catch (err) {
       showError(`VRM 加载失败：${err.message || err}`);
@@ -1020,7 +1023,7 @@ export function createVrmPreviewController(els) {
   function renderLoop() {
     if (!active) return;
     rafId = requestAnimationFrame(renderLoop);
-    if (inspecting() || dynamics.isOpen()) { clock.getDelta(); return; }
+    if (inspecting() || dynamics.isOpen() || regression.open) { clock.getDelta(); return; }
 
     const dt = Math.min(clock.getDelta(), 0.05);
     if (currentVrm) {
@@ -1057,6 +1060,7 @@ export function createVrmPreviewController(els) {
 
   function setMode(nextMode) {
     if (nextMode !== "expressions") gaze.reset();
+    contour.hidden = nextMode !== "rig";
     visualButton.hidden = nextMode === "vrm";
     viewMode = nextMode === "expressions" || nextMode === "vrm" ? nextMode : "rig";
     document.getElementById("sdOpen").hidden = viewMode !== "rig";

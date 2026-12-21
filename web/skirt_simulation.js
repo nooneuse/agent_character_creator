@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { applyCrop, drawSilhouette } from "./regression_view.js";
 import { createLights } from "/preview_lighting.js";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -228,6 +229,7 @@ export async function loadSimulation(url, lighting, signal) {
       camera.position.setFromSphericalCoords(4, Math.PI/2 - tilt, angle).add(target);
       camera.lookAt(target);
       camera.updateMatrixWorld();
+      if (view.crop) applyCrop(camera, view.crop);
       return { camera, span };
     }
 
@@ -242,14 +244,17 @@ export async function loadSimulation(url, lighting, signal) {
       const camera = view.camera || setup.camera, span = setup.span;
       lights.update();
       const paint = () => renderer.render(stage, camera);
-      if (view.heat) view.local.render(stage, paint);
-      else renderSelection(stage, view.tracking, paint);
-      ctx.drawImage(renderer.domElement, x, y, size, size);
+      if (view.silhouette) drawSilhouette(ctx, stage, renderer, paint, x, y, size);
+      else {
+        if (view.heat) view.local.render(stage, paint);
+        else renderSelection(stage, view.tracking, paint);
+        ctx.drawImage(renderer.domElement, x, y, size, size);
+      }
       if (["drag", "brake"].includes(take.report.action)) {
         // A tracking camera can otherwise hide the entire translation when center = hips.
         const dx = root.position.x;
         const mid = x + size / 2, base = y + size - 17;
-        const dark = stage.background.r < 0.15;
+        const dark = !view.silhouette && stage.background.r < 0.15;
         ctx.fillStyle = dark ? "#d6deef" : "#495372";
         ctx.fillRect(mid - 100, base, 200, 2);
         ctx.fillRect(mid, base - 4, 2, 10);
@@ -267,7 +272,7 @@ export async function loadSimulation(url, lighting, signal) {
       return camera;
     }
     const strain = (take, options) => inspectDeformation(vrm, tracker, restore, take, options, rest);
-    return { sha256, hasLibrary: !!banks, simulate, still, draw, tracker, pick, strain, dispose: () => VRMUtils.deepDispose(vrm.scene) };
+    return { sha256, hasLibrary: !!banks, simulate, still, draw, frameCamera, tracker, pick, strain, dispose: () => VRMUtils.deepDispose(vrm.scene) };
   } catch (error) {
     VRMUtils.deepDispose(gltf.scene);
     throw error;

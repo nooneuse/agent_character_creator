@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { comparisonName, createVisibility, panelPoint } from "../web/regression_view.js";
+import { comparisonName, createVisibility, panelPoint, cropAt, focusAt, applyCrop, drawSilhouette } from "../web/regression_view.js";
 
 test("a scaled sheet excludes captions and maps both halves into the shared camera", () => {
   const hit = (clientX, clientY) => panelPoint({ clientX, clientY },
@@ -76,4 +76,62 @@ test("export names distinguish motion views and preserve still names", () => {
     /-shoulders-physics-off-hidden-L0-R1$/);
   assert.equal(comparisonName({ project: "demo", mode: "face", shot: { label: "blink" }, angle: 0 }),
     "demo-face-blink-0");
+});
+
+test("a solo panel picks the candidate, including when no reference exists", () => {
+  const rect = { left: 50, top: 10, width: 340, height: 370 };
+  for (const side of [0, 1]) {
+    const hit = y => panelPoint({ clientX: 220, clientY: y }, rect, 680, 60, [side]);
+    assert.equal(hit(39), null);
+    assert.deepEqual(hit(210), { side, pointer: { x: 0, y: 0 } });
+  }
+  const view = createVisibility([tracker(part(1, "hem"))]);
+  assert.equal(view.hide(0), "已隐藏 hem");
+  view.restore();
+  assert.deepEqual(view.snapshot(0), []);
+});
+
+test("repeated focus uses the current crop and projection remains inside the full frame", () => {
+  const full = cropAt(1);
+  const first = focusAt(full, { x: -0.25, y: 0.5 });
+  assert.deepEqual(first, { zoom: 2, x: -0.25, y: 0.5 });
+  const next = focusAt(first, { x: 0.5, y: -0.25 });
+  assert.deepEqual(next, { zoom: 2, x: 0, y: 0.375 });
+  assert.deepEqual(cropAt(1, 1, -1), full);
+  const edge = cropAt(8, -3, 2);
+  const camera = { left: -4, right: 4, updateProjectionMatrix() { this.updated = true; } };
+  applyCrop(camera, edge);
+  assert.equal(camera.updated, true);
+  assert.deepEqual([camera.left, camera.right, camera.bottom, camera.top], [-4, -3, 3, 4]);
+});
+
+test("silhouette confines compositing to one panel and restores shared state even on failure", () => {
+  const stage = { background: "studio" };
+  const renderer = { alpha: 1, getClearAlpha() { return this.alpha; }, setClearAlpha(a) { this.alpha = a; } };
+  const ops = [];
+  const ctx = { save() {}, beginPath() {}, rect(...bounds) { ops.push(bounds); }, clip() {}, clearRect() {},
+    drawImage() {}, fillRect() { ops.push(this.globalCompositeOperation); }, restore() { ops.push("restore"); } };
+  const draw = fail => drawSilhouette(ctx, stage, renderer, () => {
+    assert.equal(stage.background, null);
+    assert.equal(renderer.alpha, 0);
+    if (fail) throw Error("render failed");
+  }, 680, 60, 680);
+  draw(false);
+  assert.deepEqual(ops, [[680, 60, 680, 680], "source-in", "destination-over", "restore"]);
+  assert.equal(stage.background, "studio");
+  assert.equal(renderer.alpha, 1);
+  assert.throws(() => draw(true), /render failed/);
+  assert.equal(ops.at(-1), "restore");
+  assert.equal(stage.background, "studio");
+  assert.equal(renderer.alpha, 1);
+});
+
+test("distinguish single, paired and candidate-only contour exports", () => {
+  const source = { hidden: [] };
+  const frame = { project: "demo", mode: "squat", frame: 112, angle: 90, physics: true,
+    sources: [source, source], crop: cropAt(4, -0.25, 0.375), silhouette: true };
+  assert.match(comparisonName({ ...frame, display: "copy" }), /-copy-silhouette-4x--0.250-0.375$/);
+  assert.match(comparisonName({ ...frame, display: "single", sources: [source] }), /-hidden-0-single-/);
+  assert.notEqual(comparisonName(frame), comparisonName({ ...frame, silhouette: false }));
+  assert.notEqual(comparisonName(frame), comparisonName({ ...frame, crop: cropAt(4) }));
 });
