@@ -4,6 +4,7 @@ import { VRMUtils } from "@pixiv/three-vrm";
 import { createLights, lightingSnapshot, lightingLabel } from "./preview_lighting.js";
 import { readInspectionVrm } from "./skirt_simulation.js";
 import { drawLashSheet, drawDetailSheet } from "./expression_details.js";
+import { eyeReview } from "./eye_review.js";
 import { contourView } from "./contour_view.js";
 import { profileReading } from "./face_contour.js";
 import { drawSilhouette } from "./regression_view.js";
@@ -114,6 +115,7 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
       canvas.width = 1;
       dialog.onclose = null;
     };
+    el("Eye").hidden = true;
     el("Identity").textContent = id;
     el("Tools").hidden = canvas.hidden = dialog.querySelector("footer").hidden = true;
     busy(true);
@@ -238,7 +240,7 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
       layer.replaceChildren(...options());
       cover.replaceChildren(new Option("选择叠加分件…", ""), ...options());
       const detail = () => !areas[group];
-      let loading = false, loadError = "", contour;
+      let loading = false, loadError = "", contour, review;
       const needsReference = () => group === "compare" || group === "contour";
       const third = el("Third");
       third.querySelector("input").checked = true;
@@ -337,6 +339,16 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
         const result = { id, revision, sha256, group, info, region: region.value, center: frame.center.toArray(),
           span: frame.span, crop, lighting: lightingSnapshot(), angle: degrees, mode: "studio",
           hidden: [...hidden].map(meshId), frozen: [...frozen.keys()].map(meshId) };
+        if (group === "occlusion") {
+          if (!review) {
+            pose({});
+            review = eyeReview({ el, gltf, stage, meshes, meshId, pose, makeCamera, frame: frames.eyes,
+              vrm, renderer, lights, signal, listen, reset, busy, status, info });
+          }
+          const sheet = review.draw(ctx, title, crop);
+          layout = sheet.layout;
+          return { ...result, ...sheet };
+        }
         if (group === "contour") {
           pose({});
           reference.manager?.resetValues();
@@ -413,6 +425,7 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
       }
 
       function draw() {
+        review?.stop();
         cancelAnimationFrame(job);
         busy(true);
         pick(null);
@@ -523,18 +536,19 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
           if (detail()) angle.value = "0";
         }
         el("Scan").hidden = true;
-        const scanning = group === "contour";
+        const scanning = group === "contour", checking = group === "occlusion";
+        el("Eye").hidden = !checking;
         region.options[0].text = scanning ? "眼下与面颊" : "双眼与刘海";
         region.options[1].text = scanning ? "嘴周" : "嘴角与唇缝";
         el("SurfaceA").hidden = el("SurfaceB").hidden = !scanning;
         third.hidden = group !== "compare";
         el("Link").hidden = group !== "compare" && group !== "layers";
         el("Link").textContent = group === "compare" ? "同位分层" : "同位对照";
-        const fixed = group === "profile" || group === "lashes" || scanning;
-        region.hidden = group === "lashes";
+        const fixed = group === "profile" || group === "lashes" || scanning || checking;
+        region.hidden = group === "lashes" || checking;
         angle.hidden = fixed;
         mode.hidden = detail();
-        poseSelect.hidden = !detail() || group === "lashes" || scanning;
+        poseSelect.hidden = !detail() || group === "lashes" || scanning || checking;
         el("Load").hidden = !needsReference();
         el("Guide").hidden = group !== "compare";
         el("Markers").hidden = group !== "lashes";
@@ -571,8 +585,8 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
         if (detail() && crop.zoom === 8) return reset();
         if (zooming) {
           crop = { zoom: Math.min(crop.zoom * 2, 8),
-            x: crop.x + cell.x * camera.right * (group === "profile" && cell.row ? -1 : 1),
-            y: crop.y + cell.y * camera.top };
+            x: crop.x + cell.x * (record.viewHalf?.x ?? camera.right) * (group === "profile" && cell.row ? -1 : 1),
+            y: crop.y + cell.y * (record.viewHalf?.y ?? camera.top) };
           draw();
           return;
         }
@@ -612,7 +626,8 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
       });
       const filename = () => ["expressions", sha256.slice(0, 12), group, region.value, record.mode,
         record.reference?.sha256.slice(0, 12), record.layers?.map(m => m.index).join("_"),
-        record.third, record.angle && record.angle + "deg", crop.zoom > 1 && crop.zoom + "x", detail() && !poseSelect.hidden && poseSelect.value].filter(Boolean).join("-");
+        record.third, record.kind, record.sampleId != null && "s" + record.sampleId,
+        record.angle && record.angle + "deg", crop.zoom > 1 && crop.zoom + "x", detail() && !poseSelect.hidden && poseSelect.value].filter(Boolean).join("-");
       listen(el("ResetDetail"), "click", reset);
       for (const field of [el("Before"), el("After")]) listen(field, "change", reset);
       for (const field of [markers, ink, guide, poseSelect, cover, layer, third]) listen(field, "change", draw);
@@ -625,7 +640,7 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
       for (const tab of tabs) listen(tab, "click", () => choose(tab));
       for (const select of [mode, hold, vowel]) listen(select, "change", draw);
       for (const select of [region, angle]) listen(select, "change", reset);
-      listen(dialog, "lightingchange", draw);
+      listen(dialog, "lightingchange", () => { review?.invalidate(); draw(); });
       el("Load").disabled = false;
       angle.value = "0";
       mode.value = "studio";

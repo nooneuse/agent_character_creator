@@ -2515,3 +2515,15 @@ dialog #lightPanel {
 #exTools select { max-width: min(270px, 68vw); }
 #exTools label { display: inline-flex; align-items: center; gap: 5px; }
 #exTabs button[value="lashes"] { box-shadow: -1px 0 #d7d8ec; }
+
+/* Eye inspection */
+#exEye { margin: 2px 20px 6px; }
+#exEye .eye-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+#exEye button[aria-pressed=true] { color: white; background: var(--accent); }
+#exPeaks { margin-top: 8px; }
+#exPeaks button { border: 0; border-radius: 6px; color: #514779; background: #f1effe; padding: 6px 10px; cursor: pointer; }
+#exChoices { margin-top: 8px; color: var(--muted); font-size: 13px; }
+#exList { display: grid; grid-template-columns: repeat(auto-fit,minmax(300px,1fr)); gap: 4px; max-height: 145px; overflow: auto; margin-top: 6px; }
+#exList label { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#exList select { margin-right: 5px; }
+#exSample { max-width: 295px; }

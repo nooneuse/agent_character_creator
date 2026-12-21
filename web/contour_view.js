@@ -5,7 +5,7 @@ import { drawDetailSheet } from "./expression_details.js";
 
 // Use glTF node identity, including all material primitives of a split node.
 // A front ray vote suggests a surface only. Let the user correct either side.
-function chooseSurface(model, frame, select) {
+export function chooseSurface(model, frame, select) {
   const { scene, parser } = model, byNode = new Map(), lookup = new Map();
   scene.traverse(o => {
     if (!o.isMesh || !o.visible || !o.geometry.attributes.position) return;
