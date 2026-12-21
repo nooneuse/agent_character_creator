@@ -2,7 +2,7 @@
 
 # Eye Sclera Leveling, Smooth Curtain Eyelids & Moving Crease Polish
 
-Choose a section that matches the observed symptom. The example dimensions and views describe particular models. Adapt them to the current face. For an authored model, start with [local polish](../SKILL.md#choose-the-starting-version). Run any script on a working copy with separate outputs.
+Choose a section that matches the observed symptom. Use the [approved eyes](../SKILL.md#preserve-the-approved-eyes) to judge the result. The dimensions, shapes and views below describe particular models. For an authored model, start with [local polish](../SKILL.md#choose-the-starting-version). Run any script on a working copy with separate outputs.
 
 ---
 
@@ -92,7 +92,10 @@ The `moving_crease` pass softens a band of face texture. Before using it, [isola
 
 ## 4. Crease Modes (`moving_crease` vs `clean`) & Anti-Whisker Open-Eye Arch
 
-### Mode A: `--crease-style moving_crease` (Recommended Default)
+### Mode A: `--crease-style moving_crease` (example for a visible fold)
+
+Use this example only when the source fold matches the proposed shape. Preserve a working original crease. If it spans painted skin and geometry, consider [transferring its strokes](eye-makeup-transfer.md#transfer-painted-or-split-strokes). Leave eyes without a crease that way.
+
 1. **Park Static 3D Crease Fragments (`_find_upper_crease_meshes`, `_park_upper_crease_meshes_permanently`)**:
    - Auto-detect small `Tex_head` meshes sitting between mid-eye and `z_brow_min - 4 mm` that do **not** have a `blink` key (e.g., `head__tripo_part_108/109/133/135/136/137`; verify solid `skin_obj` exists behind them) and shift them `+8.0 mm` in `+Y` across `Basis` and all shape keys.
    - Do **not** include iris (`part_96/97`) or highlight/lower-lash (`part_112/125/126/127/129/130`) meshes (they carry `blink` keys and sit lower).
@@ -158,7 +161,7 @@ For a local repair, work on a copy of the accepted Blend and save its paired VRM
 ## 6. Example views for eyelid review
 
 Inspect `work/qa_eyelid_after.png` if generated for this pass. Pick relevant examples for the [Studio review](../SKILL.md#verify-the-exported-result).
-1. **`Basis` (`blink=0.00`, `正面特写`)**: Gentle symmetric open double-eyelid arch centered over the iris, zero faint ghost line above it, and silky smooth cheek blush directly under both eyes (zero sawtooth edge).
+1. **`Basis` (`blink=0.00`, `正面特写`)**. Compare each eye against its own neutral reference. Preserve the original contour, any folds and asymmetry. Check for added ghost lines or a jagged edge in the cheek blush.
 2. **`Half-Blink` (`blink=0.50`, `正面特写`)**: Zero lingering crease left up high near the open socket; moving crease tracks smoothly `~2.5–3 mm` above the descending upper eyelash.
 3. **`Full-Blink` (`blink=1.00`, `正面特写` & `左 45°`)**: Smooth pure skin above, delicate moving crease hugging closed lashes, zero gray rim smear, zero eyeball poke-through or side gaps.
 4. **Happy**. Watch the opening narrow continuously from the edges. At full closure check the smile arc and both corners from the front and sides.
@@ -172,7 +175,7 @@ Inspect `work/qa_eyelid_after.png` if generated for this pass. Pick relevant exa
 2. Inspect the face shell, original eyeliner, new lids, crease and iris/sclera in separate visibility or color-ID passes. Hide hair and clothing in turn. If their color disappears and the background shows through the lid, inspect the opening in the face or lid in cross-section. If broken lines remain with the primary liner hidden, locate the crease, face texture, or intersecting patch that causes them. Compare with the source render before editing.
 3. Pick the migration approach from what those passes show.
    - **Independent liner and sound lids**. Run `fix_eyelid_curtain.py --migrate-legacy-eyeliner --eyeliner-left LEFT_MESH --eyeliner-right RIGHT_MESH` on the working copy with the usual `--blend` and QA paths. Use the script for a first pass. A width or alignment failure calls for a local fit, with the temple end seated against the actual skin where it extends beyond the lid.
-   - **Eye white and liner share a mesh, or the line is baked into the face**. Select or mask the actual dark liner geometry with the original UVs and the visible neutral silhouette as references. Preserve the parked closed poses of sclera, iris, skin and unrelated fragments. Use only the selected eyeliner for the new motion. If there is no separable surface, trace the original silhouette onto a dedicated liner for both open and closed poses, preserving the width, inner-to-outer thickness profile and outer wing. Compare the neutral result against the source before continuing.
+   - **Eye white and liner share a mesh, or the line is baked into the face**. Select or mask the actual liner geometry using the original UVs and visible neutral silhouette. Preserve the parked closed poses of sclera, iris, skin and unrelated fragments. If there is no separable surface, [transfer the original strokes](eye-makeup-transfer.md#transfer-painted-or-split-strokes) to a moving layer. Compare neutral against the source before continuing.
    - **Holes, folds or fragments upstream of the line**. Resolve coverage before adjusting the liner depth. Keep the top of the skin patch on the surrounding face contour in every key. Taper the shape change toward the attachment so the shell stays closed. Seat or rebuild the affected rim locally where pieces intersect. Hide the lash and check the whole lid again. Keep any solid area that covers the eye opaque.
 4. Fit the original liner to the **evaluated** moving lid. Preserve enough original width to recognize the same eyes. Compress the vertical profile around a smoother closing arc and ease the offset through the tip. Raycast or project to the local skin and lid surfaces, then check sections with a low camera to catch a raised lip or clipped triangles. A fine pale stripe inside an otherwise continuous dark liner can be baked skin texels. Compare a uniform dark material in a diagnostic copy, then clean only affected liner UVs in a dedicated material if the defect is color.
 5. Validate the working copy and exported VRM through the full blink, both winks, relaxed and happy. Compare the **width, thickness taper and wing** with neutral. In front, both 45° views and slightly below, look for complete lid coverage, correct contact, a smooth continuous edge, and no stray triangles, floating strips or intersections. Binary binds and a successful script run verify export, while the pose sweep verifies the migration. Keep a failed candidate in QA and preserve the original until a corrected version passes and its use is authorized.
