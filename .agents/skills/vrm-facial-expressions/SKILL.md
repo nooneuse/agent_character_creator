@@ -8,7 +8,13 @@ description: >-
 
 # Stage 6 facial expressions
 
-Start after Stage 5 rigging, weights and physics have passed review. Work inside `projects/<id>/`. Use the user's request, character profile and approved previews to identify what should change and what should stay.
+Start after Stage 5 rigging, weights and physics have passed review. Use the user's request, character profile and approved previews to identify what should change and what should stay. Work inside `projects/<id>/`. In a Studio rework workspace, follow the task's file list, scratch directory and handoff rules throughout. Never register assets or replace the original from that workspace.
+
+## What counts as finished
+
+- **Structure comes first.** A single confirmed structural defect in scope fails review, even if present in the input. Fix it on the copy, re-export and repeat the failing pose and affected transitions. Protect approved features. Report unrelated pre-existing issues separately without widening a local edit.
+- **Check natural motion.** At normal viewing size, watch the transition from neutral to full weight and back. Refine abrupt changes, unintended tension or an emotion that only reads at partial weight.
+- **Leave room for style.** For a first build or full redesign, open the four PNGs in the [illustrated guide](references/expression-style.md) before choosing shapes. For a local design change, view just the relevant images. Compare the change from neutral on this character. The user's direction and approved design take priority over the examples.
 
 ## Choose the starting version
 
@@ -19,10 +25,10 @@ Back up the current scene, matching preview and any textures, reports or QA imag
 
 ## Preserve the approved eyes
 
-The goal of Stage 6 eye work is to animate the eyes the user approved. Keep their shape, expression at rest, makeup and left/right differences unless the user requests a design change. Flag suspected upstream defects separately. Do not invent missing details or standardize the eyes to a preferred style.
+Keep the approved shape, expression at rest, makeup and left/right differences unless the user requests a design change. Do not invent missing details or standardize the eyes to a preferred style.
 
 1. **Capture the reference before editing.** For a first build or rebuild, use the approved face before eye corrections. For local polish, compare against the accepted Blend and matching VRM. Save centered neutral views of the full face and both eyes from the front and both obliques. Match camera, lighting, gaze and playback state for comparisons.
-2. **Keep the original strokes.** Identify what carries each visible detail. Reuse working meshes, UVs and textures. For painted or split strokes that cannot move intact, follow [original makeup transfer](references/eye-makeup-transfer.md) to carry the source pixels on moving surfaces.
+2. **Identify each stroke's role.** An eye socket line (眼窝线) marks fixed facial structure. Keep its position, thickness and curve stable relative to the face across expressions. A lid fold can travel with its lid. Brows express emotion and stay at rest during an ordinary blink. Check what carries each mark, even when several share a texture. Reuse working meshes, UVs and textures. For moving strokes that stretch or split, see [original makeup transfer](references/eye-makeup-transfer.md).
 3. **Compare neutral before refining motion.** Check the eye opening, inner tips, wing gaps, lash spacing, taper, color, folds, iris and highlights on each side. Correct unintended differences before continuing. If a feature is hidden or the reference is missing, state what could not be verified.
 
 Apply these checks to first builds, rebuilds and edits affecting the eyes. Keep unrelated local edits scoped to the requested change.
@@ -35,7 +41,6 @@ For eye work, treat detected parts as candidates. Toggle visibility on a copy an
 
 Consult only the references relevant to the task.
 
-- [Illustrated expression guide](references/expression-style.md) when choosing a blink curve, smile shape or emotional intensity. Open the relevant comparison image and adapt the change from neutral to this face. User direction and approved designs take priority.
 - [Optional generator and backup conventions](references/expression-generator.md) for compatible first builds and full rebuilds.
 - [Eye and eyelid troubleshooting](references/eye-eyelid-polish.md) for iris depth, lash contact, crease artifacts and legacy eyeliner.
 - [Mouth troubleshooting](references/mouth-polish.md) for lip seams, stretching, vowel contours and oral cavity shading.
@@ -52,13 +57,19 @@ Use the exported `gaze` report to check references. Verify visible motion in Stu
 
 ## Verify the exported result
 
-Keep `work/vrm_preview_check.json` and the expression sheet at `work/expressions_13_grid.png` in sync with the exported preview, including for custom scripts. Refresh Studio Tab 6 and confirm it loaded the candidate VRM. Choose angles and intermediate weights that reveal the affected motion. Isolate expressions as needed, then check relevant combinations. Restore any playback settings you changed.
+Keep `work/vrm_preview_check.json` and `work/expressions_13_grid.png` in sync with the preview, including for custom scripts. In a rework task, keep extra outputs in scratch. Confirm Studio Tab 6 or the rework viewer loaded the candidate VRM. Restore playback settings after review.
 
-- **First build or rebuild**. Check neutral, bilateral and single-eye blinks, emotions, auto-blink and the five-vowel loop. Look for smooth transitions, full lid coverage on closure and distinct speech shapes without tearing or exposed gaps.
+- **First build or rebuild**. Inspect each of the 13 presets in isolation, then auto-blink, the five-vowel loop and relevant combinations.
 - **Local polish**. Compare the changed motion with the accepted preview under matching framing. Check adjacent features and expressions sharing the edited geometry, texture or keys. Expand the review if a change has wider effects.
 
-For eye work, repeat the neutral comparison on the exported VRM. Follow the [motion checks](references/eye-makeup-transfer.md#verify-the-export-in-motion) through intermediate weights, endpoints and the return to neutral. Deliver paired neutral views and representative transition frames with hair and accessories restored. Report source fidelity and motion separately. Clean closure alone cannot establish a match.
+For the affected features, compare neutral, intermediate and full weights at a fixed camera with physics, auto-blink and auto-talk off. Inspect the whole face and close-ups with hair and accessories restored.
 
-Verify all 13 exported preset bindings (`aa`, `ih`, `ou`, `ee`, `oh`, `blink`, `blinkLeft`, `blinkRight`, `happy`, `relaxed`, `surprised`, `angry`, `sad`) and preservation of humanoid mapping, springs, colliders and unrelated materials. If verification fails, restore any replaced files from the accepted version together.
+- **Eyes.** Follow the [motion checks](references/eye-makeup-transfer.md#verify-the-export-in-motion). Reject displaced socket lines, hair tips clipped by moving skin, broken lashes or exposed iris at intended closure. Deliver paired neutral views and representative transition frames.
+- **Interactions.** Hold each open-eyed emotion constant and move the blink slider from zero to full and back. Clicking a preset clears the other weights. Verify actual closure and reopening with the emotion still active. If the eyes stay open, inspect `overrideBlink` and the combined shapes. Preserve intentional closures and explicitly designed overrides. Check speech with an emotion too.
+- **Mouth.** Inspect both corners through speech and emotions. Require a continuous opening when parted and a continuous seam when meant to be closed. Resolve unintended side openings, duplicate lines, exposed old cavity pieces and tears. A zero `mouth_aa` stretch count covers only one measurement. See [mouth checks](references/mouth-polish.md#example-checks-by-affected-motion).
 
-Register the verified Blend and VRM as `work_character_vrm_ready` and `export_avatar_preview` using the latest `--expected-revision` for each write. Stop on conflict and reconcile with current project state. Report the changes, evidence and any checks still pending.
+Verify all 13 exported preset bindings (`aa`, `ih`, `ou`, `ee`, `oh`, `blink`, `blinkLeft`, `blinkRight`, `happy`, `relaxed`, `surprised`, `angry`, `sad`) and preservation of humanoid mapping, springs, colliders and unrelated materials. In regular production, restore any replaced files together from the accepted version on failure.
+
+Report changes and evidence for neutral fidelity, motion and binding coverage separately. If a structural issue persists or a critical check is unverified, keep the candidate separate and report the pose, evidence and blocker. Do not declare completion or register it.
+
+After passing review, hand a rework copy back for user acceptance. For regular production, register the verified Blend and VRM as `work_character_vrm_ready` and `export_avatar_preview` using the latest `--expected-revision` for each write. Stop on conflict and reconcile with current project state.

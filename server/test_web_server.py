@@ -1553,6 +1553,7 @@ class TestWebServerRelease(unittest.TestCase):
             "projects/demo/work/character_vrm_ready.blend", "projects/demo/exports/avatar_preview.vrm",
             ".agents/skills/vrm-facial-expressions/SKILL.md", "Gold visor", "微笑自然一点",
             "首次制作", "局部返工", "同版 VRM", "跳过全量生成", "13 个预设绑定",
+            "expression-style.md", "眼窝线", "刘海", "嘴角", "眨眼滑杆", "结构性错误", "原有缺陷", "复验", "验收通过后登记",
             "四个对角极限", "完全睁眼", "半眨眼", "虹膜", "眼睑", "眼白", "回正",
             "work_character_vrm_ready", "export_avatar_preview", "--expected-revision",
         ):

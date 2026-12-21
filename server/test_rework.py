@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from server.project_access import project_access
 from server.project_store import ProjectStore, _sha256_file
-from server.services import InvalidInput, StaleRevision, history, impact, rework
+from server.services import InvalidInput, StaleRevision, expressions, history, impact, rework
 
 
 def vrm(name):
@@ -133,6 +133,7 @@ class ReworkTests(unittest.TestCase):
 
     def test_body_review_follows_rig_rework_only(self):
         draft = self.start()
+        self.assertNotIn(expressions.EXPRESSION_REVIEW, draft["agent_instruction"])
         report = self.call("diff", workspace=self.key)
         self.assertEqual(report["diff"]["checks"][:4], ["squat", "crouch", "run", "pickup"])
         later = self.call("continue", workspace=self.key, token=report["token"], feedback="核对裙摆")
@@ -147,6 +148,20 @@ class ReworkTests(unittest.TestCase):
         other = self.start(stage="expressions")
         self.assertNotIn("深蹲起身", other["agent_instruction"])
         self.assertNotIn("crouch", self.call("diff", workspace=self.key)["diff"]["checks"])
+
+    def test_expression_review_stays_scoped_to_the_workspace(self):
+        draft = self.start(stage="expressions", goal="修复嘴角", preserve="眼妆")
+        report = self.call("diff", workspace=self.key)
+        later = self.call("continue", workspace=self.key, token=report["token"], feedback="复查半开口")
+        for result in (draft, self.inspect(), report, later):
+            prompt = result["agent_instruction"]
+            self.assertIn(expressions.EXPRESSION_REVIEW, prompt)
+            self.assertIn(str(self.files), prompt)
+            self.assertIn("修复嘴角", prompt)
+            self.assertIn("眼妆", prompt)
+            self.assertNotIn("work_character_vrm_ready", prompt)
+        self.assertIn("复查半开口", later["agent_instruction"])
+        self.assertEqual(self.store.get_project("demo")["revision"], 1)
 
     def test_continue_preserves_copy_and_discard_never_publishes(self):
         self.start()
