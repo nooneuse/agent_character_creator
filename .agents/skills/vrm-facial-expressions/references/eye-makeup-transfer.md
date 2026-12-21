@@ -8,6 +8,7 @@ Use the [approved neutral views](../SKILL.md#preserve-the-approved-eyes) as the 
 
 On a copy, inspect the face with hair in place, then isolate skin, lashes, folds, lids and eyeball parts in turn. Compare unlit base color with the shaded view. A single apparent stroke may cross painted skin and independent geometry.
 
+- Separate the fixed socket line from a moving lid fold before transferring any stroke. Hide the brows to identify marks painted on skin. If a fixed mark stretches, check the underlying skin motion even when its UVs and texture are unchanged.
 - If the existing surface can follow the lid, animate it with its original UVs and material. Retain a working independent liner even when another part needs repair.
 - If a painted segment stays behind or stretches, transfer only the affected detail. When several surfaces form one stroke, capture them together to preserve the join.
 - If the liner disappears only at certain weights or angles, check [contact with the moving lid](eye-eyelid-polish.md#eyelid-and-eyeliner-contact) before editing any texture.
@@ -32,7 +33,7 @@ In Studio Tab 6, use the full model for acceptance. For first builds and rebuild
 
 Check ordinary blinks and smiles separately. With the camera fixed, compare the liner's thickness, tapered tips and wing shape at neutral, half weight and full weight. Correct excessive thinning even when it happens gradually. Preserve naturally fine strokes.
 
-If hair or accessories obscure either corner, temporarily hide the obstruction on a diagnostic copy. Inspect the inner and outer corners of both eyes through blinks and smiles, including transitions. Restore the hidden parts at the same poses to verify overlap and depth.
+With physics off, toggle between neutral and each wink at the same camera. Check both temples. A hair tip that shortens only on the closing side can reveal skin moving in front of it. Isolate the lid and surrounding skin on a diagnostic copy before changing the hair. If hair or accessories obscure either corner, temporarily hide them to inspect both corners through blinks and smiles. Restore the full styling at the same poses to verify overlap and depth.
 
 | View or action | What to compare |
 | --- | --- |

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from server.services.static_compare import comparison
 from server.project_store import _now_iso, _sha256_file
-from server.services import InvalidInput, history, impact, rework_diff, rigging, skirt_weights
+from server.services import InvalidInput, expressions, history, impact, rework_diff, rigging, skirt_weights
 
 STAGES = {
     "refs": "参考图", "candidates": "候选模型", "groups": "分件分组",
@@ -122,7 +122,11 @@ def _instruction(task, directory, revision):
     paths = "\n".join(f"- {p} · SHA-256 {task['origin']['files'][p]}" for p in task["paths"])
     if any(p.startswith("textures/texture_") and p.endswith(".glb") for p in task["paths"]):
         paths += "\n可用 blender/texture_polish.py 导出独占掩码并合成底色，记录非目标像素、接缝和体积。见 docs/texture-batches.md。"
-    review = rigging.BODY_REVIEW + "\n" if task["stage"] == "rig" else ""
+    review = ""
+    if task["stage"] == "rig":
+        review = rigging.BODY_REVIEW + "\n"
+    elif task["stage"] == "expressions":
+        review = "按局部返工范围复查目标和受影响的联动。目录和交付以本返工任务为准。\n" + expressions.EXPRESSION_REVIEW + "\n"
     return (f"# 局部返工 · {STAGES[task['stage']]} · {task['project']} · 基线 rev {task['base_revision']}\n"
             f"工作区 {task['workspace']} · 当前项目 rev {revision}\n"
             f"修改目标 · {task['goal']}\n必须保留 · {task['preserve']}\n"

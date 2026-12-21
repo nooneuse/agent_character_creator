@@ -2,11 +2,11 @@
 
 # Choosing expression strength
 
-Use these original drawings when the intended expression is clear but its strength is open. Follow the user's direction, the character's design and accepted expressions first. For a local edit, change only the requested features.
+For a first build or full redesign, view all four drawings below. For a local design change, open only the relevant images. Leave approved styling alone during a purely structural repair.
 
 Open the relevant PNG at full size. Each face row starts with neutral, followed by three alternative designs for the same preset at full weight. The green frame suggests a restrained starting point for this character. The stronger version can suit a more theatrical performance.
 
-Compare the **change from neutral** on your character. Keep its proportions, asymmetry, makeup and drawing style. If images are unavailable, use the cues below.
+Compare the **change from neutral** on your character. Keep its proportions, asymmetry, makeup and drawing style. If images are unavailable, use the cues below and mention the limitation.
 
 ## Blink and smile
 
@@ -41,6 +41,6 @@ When the two read alike, cover the mouth in the preview and compare the inner br
 
 At normal viewing size, compare neutral and the candidate without looking at the preset name. Can you read the intended emotion and still recognize the character? If the expression works only partway up the slider, refine the endpoint on the affected features. Recheck the transition and return to neutral in the [exported VRM](../SKILL.md#verify-the-exported-result).
 
-For eye changes, check [lash thickness and corner coverage](eye-makeup-transfer.md#verify-the-export-in-motion). Studio pauses auto-blink when `happy` or `relaxed` reaches 0.35. For open-eyed versions, check the exported `overrideBlink` and try a manual blink to verify the intended interaction.
+For eye changes, check [lash thickness and corner coverage](eye-makeup-transfer.md#verify-the-export-in-motion). Studio pauses auto-blink when `happy` or `relaxed` reaches 0.35. Test manual blink over each open-eyed emotion, including anger, sadness and surprise. If a blanket `overrideBlink` blocks closure, correct the interaction and recheck the combined shapes for clipping.
 
 For lip changes, check [speech and smile combinations](mouth-polish.md#example-checks-by-affected-motion). Keep the approved motion of other features sharing the key.

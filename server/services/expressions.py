@@ -17,6 +17,16 @@ from server.services import (
 )
 
 
+EXPRESSION_REVIEW = (
+    "按 `.agents/skills/vrm-facial-expressions/SKILL.md` 制作和验收。设计表情时先打开该 Skill 的 "
+    "`references/expression-style.md` 中相关的 PNG，结合角色原貌和用户要求决定幅度。\n"
+    "在导出的 VRM 上按改动范围对照原貌、过渡和满幅。眼部看眼窝线是否固定、刘海是否被面部遮断，"
+    "保持睁眼情绪不变，拖动眨眼滑杆确认能闭合再睁开。口部看两侧嘴角有无破口、唇缝是否连续。\n"
+    "本次范围内发现任何结构性错误都要在副本上修复并复验，包括原有缺陷。"
+    "仍有错误或关键项未验证时，保留副本并说明问题，不能判定通过。"
+)
+
+
 def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
     proj = read_project(store, project_id)
     pdir = store.project_dir(project_id)
@@ -37,19 +47,18 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
         f"# 阶段 6 · VRM 1.0 表情制作（{project_id} · rev {proj['revision']}）\n"
         f"- 工作场景 `{blend}`（{'就绪' if has_ready else '需先完成第 5 页绑骨物理'}）\n"
         f"- 预览输出 `{vrm}`\n"
-        "- 工作流程与可选工具见 `.agents/skills/vrm-facial-expressions/SKILL.md`。"
-        "表情幅度未指定时，可按需查看其中的眉眼和唇形对照图，以角色原貌和用户要求为准。\n"
         f"{notes_block}{prof_block}\n"
         "根据当前角色的面部结构自主选择制作方法，保留角色神态。先备份，在副本上操作。\n"
         "- 首次制作或用户明确要求全量重做时，从核实过的表情前场景制作 13 个预设。\n"
         "- 局部返工从最近认可的 Blend 和同版 VRM 开始，跳过全量生成，保留未指定修改的形变和绑定。\n"
         "- 首次制作或要求新增视线时，按眼部结构选择 VRM LookAt 眼骨或方向表情，保留基础 13 项。"
         "未要求修改视线时保留现有视线。\n\n"
-        "在 Studio 第 6 页验收导出的预览。按改动范围检查表情过渡和相关联动，核对 13 个预设绑定。"
+        f"{EXPRESSION_REVIEW}\n"
+        "在 Studio 第 6 页逐项看表情，再检查联动。局部返工聚焦受影响的表情。另核对 13 个预设绑定。"
         "有视线时检查四向极限、四个对角极限（横纵同时拉满）和回正。"
         "在完全睁眼及半眨眼、微笑等不同开合状态下复查对角视线。正面和斜侧面看双眼，"
         "确认虹膜和高光不穿出眼睑，也不被眼白异常遮挡。遇到残线时可用「同帧诊断」对照底色、灰模和线框。注明缺失方向或未验证项。\n"
-        "验收后登记 `work_character_vrm_ready` 和 `export_avatar_preview`，每次使用最新 `--expected-revision`，冲突时停止写入并同步。"
+        "仅在验收通过后登记 `work_character_vrm_ready` 和 `export_avatar_preview`，每次使用最新 `--expected-revision`，冲突时停止写入并同步。"
     )
     return {
         "ok": True, "agent_workflow": True, "project_id": project_id,
