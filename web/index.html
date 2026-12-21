@@ -1022,9 +1022,9 @@
       <div>按类别分别计数，新增部件的权重和材质槽也会单列。仅比较可读取的数据，外观与跟随效果需目视复核。</div>
     </footer>
   </dialog>
-  <dialog id="rgDialog" class="impact-dialog" aria-label="同帧对照">
+  <dialog id="rgDialog" class="impact-dialog" aria-labelledby="rgHeading">
     <div class="hist-head">
-      <strong>同帧对照</strong><small id="rgTitle"></small>
+      <strong id="rgHeading">同帧对照</strong><small id="rgTitle"></small>
       <button type="button" id="rgLight" data-lighting="vrm"></button>
       <button class="ghost-btn" id="rgSave">导出对照图</button>
       <button class="ghost-btn" id="rgJson">导出记录</button>
@@ -1038,15 +1038,22 @@
           <option value="">全身</option><option value="hips">髋腿近景</option><option value="shoulders">肩臂近景</option>
         </select>
         <select id="rgFrame" aria-label="画面"></select>
+        <button id="rgPlay" type="button" class="ghost-btn" hidden>慢放</button>
         <input type="range" id="rgSeek" min="0" value="0" aria-label="同帧定位">
       </div>
       <div id="rgMotionTools" hidden>
+        <select id="rgView" aria-label="显示版本"></select>
+        <button type="button" class="ghost-btn" id="rgInk" aria-pressed="false">剪影</button>
+        <select id="rgZoom" aria-label="轮廓放大倍率">
+          <option value="1">1× 原景</option><option value="2">2×</option>
+          <option value="4">4×</option><option value="8">8×</option>
+        </select>
+        <button type="button" class="ghost-btn" id="rgReset">复位</button>
         <label><input type="checkbox" id="rgPhysics" checked> 开启物理</label>
         <button type="button" class="ghost-btn" id="rgHide" aria-pressed="false">点选隐藏</button>
         <button type="button" class="ghost-btn" id="rgRestore">全部显示</button>
-        <span class="hint" id="rgHint" role="status"></span>
       </div>
-      <p id="rgMessage" role="status"></p>
+      <div id="rgInfo"><span id="rgMessage"></span><span id="rgHint" role="status"></span></div>
       <canvas id="rgSheet"></canvas>
       <div id="rgStats"></div>
     </section>
@@ -1384,6 +1391,7 @@
         <button type="button" id="vrmLight" data-lighting="vrm"></button>
         <button id="skInspect" class="secondary-btn small-btn" disabled>裙摆权重检查</button>
         <button id="sdOpen" class="secondary-btn small-btn" disabled>动态验收 · 手部 / 裙摆 / 跟随</button>
+        <button id="vrmContour" class="secondary-btn small-btn" disabled>动态轮廓</button>
         <button id="vrmVisual" class="secondary-btn small-btn" disabled>同帧诊断</button>
         <div id="vrmFaceCamGroup" class="btn-group hidden" role="group" aria-label="面部检视相机">
           <button class="vrm-cam-btn active" data-focus="head">正面特写</button>
