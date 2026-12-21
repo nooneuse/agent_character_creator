@@ -2,6 +2,7 @@
 import { connectLights } from "/preview_lighting.js";
 import { guardedFetch } from "./impact.js";
 import { showRegression } from "./regression.js";
+import { setupExpressionInspection } from "./expression_inspection.js";
 import { library, bindMotions, loadMotions } from "./motion_library.js";
 import { FPS, handPose } from "./skirt_motion.js";
 import { createSkirtDynamics } from "./skirt_dynamics.js";
@@ -163,6 +164,10 @@ export function createVrmPreviewController(els) {
   contour.onclick = () => showRegression(renderer, scene, [{ url: currentVrmUrl, label: "当前预览" }],
     !vrmaMixer && library[activeMotion] ? activeMotion : "squat", els.getProject().id);
   const visualButton = document.getElementById("vrmVisual");
+  const structure = document.getElementById("exprInspect");
+  const checkingFace = setupExpressionInspection(structure, renderer, scene, () => ({
+    ...els.getProject(), url: currentVrmUrl,
+  }));
   const inspecting = setupVisualInspection(visualButton, renderer, scene, () => ({
     ...els.getProject(), camera, roots: [vrmRoot],
     label: viewMode === "expressions" ? "表情与眼神" : "动作与物理",
@@ -490,7 +495,7 @@ export function createVrmPreviewController(els) {
     }
     syncReleaseUi(data);
 
-    contour.disabled = visualButton.disabled = true;
+    structure.disabled = contour.disabled = visualButton.disabled = true;
     const vrmUrl = data?.files?.vrm_preview;
     skirtInspection.setSource(vrmUrl);
     dynamics.setSource(vrmUrl);
@@ -518,7 +523,7 @@ export function createVrmPreviewController(els) {
     }
 
     if (!forceReload && currentVrmUrl === vrmUrl && currentVrm) {
-      contour.disabled = visualButton.disabled = false;
+      structure.disabled = contour.disabled = visualButton.disabled = false;
       loadingBanner.classList.add("hidden");
       return;
     }
@@ -636,7 +641,7 @@ export function createVrmPreviewController(els) {
         `<strong>MToon：</strong>${shownMtoon} · ` +
         `<strong>PBR：</strong>${shownPbr}</div>`;
 
-      contour.disabled = visualButton.disabled = false;
+      structure.disabled = contour.disabled = visualButton.disabled = false;
       if (!keepCamera) focusCamera(viewMode === "expressions" ? "head" : "front");
     } catch (err) {
       showError(`VRM 加载失败：${err.message || err}`);
@@ -1023,7 +1028,7 @@ export function createVrmPreviewController(els) {
   function renderLoop() {
     if (!active) return;
     rafId = requestAnimationFrame(renderLoop);
-    if (inspecting() || dynamics.isOpen() || regression.open) { clock.getDelta(); return; }
+    if (inspecting() || checkingFace() || dynamics.isOpen() || regression.open) { clock.getDelta(); return; }
 
     const dt = Math.min(clock.getDelta(), 0.05);
     if (currentVrm) {

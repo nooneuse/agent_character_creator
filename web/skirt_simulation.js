@@ -10,17 +10,21 @@ import { gazeSupport } from "./gaze.js";
 import { library, bindMotions, loadMotions } from "./motion_library.js";
 import { FPS, WARMUP, handPose, scenarios, poseAt, observeContacts, contactStats, record } from "./skirt_motion.js";
 
-export async function loadSimulation(url, lighting, signal) {
-  const [response, banks] = await Promise.all([
-    fetch(url, { cache: "no-store", signal }), loadMotions().catch(() => null),
-  ]);
+export async function readInspectionVrm(url, signal) {
+  const response = await fetch(url, { cache: "no-store", signal });
   if (!response.ok) throw Error("无法读取当前 VRM，请刷新。");
   const bytes = await response.arrayBuffer();
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
   signal.throwIfAborted();
   const loader = new GLTFLoader().register(parser => new VRMLoaderPlugin(parser));
-  const gltf = await loader.parseAsync(bytes, "");
+  return { gltf: await loader.parseAsync(bytes, ""), sha256 };
+}
+
+export async function loadSimulation(url, lighting, signal) {
+  const [{ gltf, sha256 }, banks] = await Promise.all([
+    readInspectionVrm(url, signal), loadMotions().catch(() => null),
+  ]);
   try {
     signal.throwIfAborted();
     const vrm = gltf.userData.vrm;

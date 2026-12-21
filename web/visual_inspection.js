@@ -27,7 +27,7 @@ function alternate(mode, source, mesh, colors) {
   if (mode === "surface") return new THREE.MeshBasicMaterial({ ...options, color: 0xf5f6ff,
     polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   if (mode === "wire") return new THREE.MeshBasicMaterial({ ...options, wireframe: true, color: 0x394568 });
-  const key = mode === "material" ? (source.userData.previewSource ?? source) : partOf(mesh);
+  const key = mode === "material" ? (source.userData.previewSource ?? source) : mode === "primitive" ? mesh : partOf(mesh);
   if (!colors.has(key)) colors.set(key, new THREE.Color().setHSL((.67 + colors.size * .618034) % 1, .67, .55, THREE.SRGBColorSpace));
   return new THREE.MeshBasicMaterial({ ...options, color: colors.get(key) });
 }
@@ -40,7 +40,7 @@ export function renderMode(meshes, mode, draw) {
       const material = mesh.material;
       originals.set(mesh, material);
       const replace = source => {
-        const key = mode === "part" ? mesh.id + "/" + source.id : source;
+        const key = mode === "part" || mode === "primitive" ? mesh.id + "/" + source.id : source;
         if (!temporary.has(key)) temporary.set(key, alternate(mode, source, mesh, colors));
         return temporary.get(key);
       };
