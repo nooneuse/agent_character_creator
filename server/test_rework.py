@@ -311,6 +311,30 @@ class ReworkTests(unittest.TestCase):
         with self.assertRaises(InvalidInput):
             self.call("diff", workspace=self.key)
 
+    def test_constraint_scope_binding_summary_and_old_cache(self):
+        from server.test_rework_diff import model
+        self.preview.write_bytes(model())
+        self.start(expected={"constraint": ["bone_3"]})
+
+        def edit(d, blob):
+            d["skins"][0]["joints"].append(7)
+            d["nodes"][3]["extensions"] = {
+                "VRMC_node_constraint": dict(specVersion="1.0", constraint=dict(rotation=dict(source=0)))}
+        (self.files / impact.READY).write_bytes(b"BLENDER modified")
+        (self.files / rework.PREVIEW).write_bytes(model(edit))
+        result = self.call("diff", workspace=self.key)
+        self.assertEqual(result["diff"]["counts"], {"expected": 1, "unexpected": 1})  # bind/root
+        self.assertEqual(result["diff"]["binding_counts"], {"unexpected": 1})
+        self.assertIn("仅绑定表变化", self.inspect()["agent_instruction"])
+
+        path = self.path / "diff.json"
+        previous = result["diff"]
+        previous["version"] = 1
+        path.write_text(json.dumps(dict(diff=previous, digest=history._hash(previous))))
+        report = self.inspect()
+        self.assertTrue(report["diff_stale"])
+        self.assertNotIn("diff", report)
+
     def test_changes_during_blender_check_do_not_publish(self):
         self.start()
         def during_check(*args):

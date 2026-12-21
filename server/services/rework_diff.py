@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from server.blender_runner import BLENDER_SCRIPTS, BlenderRunner
@@ -13,6 +13,8 @@ from server.release_service import find_blender_bin
 from server.project_store import _sha256_file
 from server.services import InvalidInput, history
 from server.services.vrm_diff import ERRORS, GROUPS, Model
+
+REPORT_VERSION = 2
 
 
 def scope(value):
@@ -83,6 +85,29 @@ def skin_details(change, a, b):
     change.update(changed_rows=changed, total_rows=len(old), bones=dict(counts), examples=examples)
 
 
+def classify_skin(result, a, b):
+    # A shared joint palette may grow on every mesh. Only collapse verified
+    # matches with unchanged matrices for all joints actually used by the mesh.
+    direct = []
+    tables = defaultdict(list)
+    for change in result["changes"]:
+        skin_details(change, a, b)
+        name = change["name"]
+        if change["fields"] == ["binding"] and change.get("changed_rows") == 0:
+            used = {bone for row in a.weights[name] for bone, _ in row}
+            affected = sorted(j for j in used if a.bindings[name][j] != b.bindings[name][j])
+            if not affected and used:
+                key = change["before"]["binding"], change["after"]["binding"], change["scope"]
+                tables[key].append(name)
+                continue
+            if affected:
+                change["changed_bind_matrices"] = affected
+        direct.append(change)
+    result["changes"] = direct
+    result["binding_only"] = [dict(before=old, after=new, scope=scope, meshes=names)
+                              for (old, new, scope), names in tables.items()]
+
+
 def compare_vrm(left, right, expected):
     try:
         a, b = Model(left), Model(right)
@@ -101,8 +126,7 @@ def compare_vrm(left, right, expected):
                     issues.append("两版 · " + name + " 拓扑变化，无法确认权重对应。")
         result = group(key, a.groups[key], b.groups[key], expected, issues)
         if key == "skin":
-            for change in result["changes"]:
-                skin_details(change, a, b)
+            classify_skin(result, a, b)
         groups.append(result)
     return groups
 
@@ -142,15 +166,21 @@ def build(root, directory, task, report, expected, blend, runner, preview):
     groups = [g for source in sources for g in source["groups"]]
     changes = [c for g in groups for c in g["changes"]]
     counts = Counter(c["scope"] for c in changes)
+    binding_counts = Counter()
+    for g in groups:
+        for table in g.get("binding_only", []):
+            binding_counts[table["scope"]] += len(table["meshes"])
     checks = ["head", "face", "gaze", "hands", "walk", "drag", "stop"]
-    changed = {g["key"] for g in groups if any(c["state"] == "changed" for c in g["changes"])}
-    if "physics" in changed or "skin" in changed:
+    changed = {g["key"] for g in groups for c in g["changes"]
+               if c["state"] == "changed" or g["key"] == "constraint"}
+    if changed & {"physics", "skin", "constraint"}:
         checks = ["walk", "drag", "stop", "hands", "head", "face", "gaze"]
     elif changed & {"expression", "gaze"}:
         checks = ["face", "gaze", "head", "hands", "walk", "drag", "stop"]
     if task["stage"] == "rig":
         checks = ["squat", "crouch", "run", "pickup", *checks]
-    return dict(version=1, token=report["token"], workspace=task["workspace"], expected=expected,
+    return dict(version=REPORT_VERSION, binding_counts=dict(binding_counts),
+                token=report["token"], workspace=task["workspace"], expected=expected,
                 project=task["project"], stage=task["stage"], base_revision=task["base_revision"],
                 feedback=task["feedback"],
                 goal=task["goal"], preserve=task["preserve"], sources=sources,
