@@ -1169,10 +1169,17 @@
           <div id="rgUVPanel" hidden>
             <select id="rgUVSide" aria-label="贴图所属版本"></select>
             <select id="rgAtlas" aria-label="底色图"></select>
+            <div id="rgUVTools">
+              <select id="rgUVScope" aria-label="贴图检查范围"></select>
+              <button type="button" class="ghost-btn" id="rgUVPart" title="只看当前选中分件的贴图">仅此件</button>
+              <button type="button" class="ghost-btn" id="rgUVScan" title="扫描当前范围内的独占底色，跳过重叠与透明区域">扫贴图</button>
+            </div>
+            <output id="rgUVStatus" role="status"></output>
             <canvas id="rgTexture" width="660" height="660" aria-label="点击贴图反查模型位置"></canvas>
+            <div id="rgUVResults" aria-label="贴图色差疑点"></div>
             <div>
               <select id="rgUVZoom" aria-label="贴图倍率">
-                <option value="1">整图</option><option value="4">4×</option>
+                <option value="fit" hidden>选区</option><option value="1" selected>整图</option><option value="4">4×</option>
                 <option value="16">16×</option><option value="64">64×</option>
               </select>
               <button type="button" id="rgUVFocus" class="ghost-btn">模型近景</button>

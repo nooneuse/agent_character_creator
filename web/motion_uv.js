@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as THREE from "three";
+import { regionReview } from "./uv_review.js";
 import { imagePoint, interpolate, pixelAt, reverseFace } from "./uv_lookup.js";
 
 function visible(mesh) {
@@ -55,8 +56,7 @@ function describe(hit) {
     uv: interpolate(uv, weights), triangleUV: uv, unwrapped: interpolate(transformed, weights) };
 }
 
-function lookup(atlas, point) {
-  const hits = [];
+function visitFaces(atlas, visit) {
   let skipped = 0;
   for (const entry of atlas.entries) {
     if (!entry.attr) { skipped++; continue; }
@@ -65,11 +65,20 @@ function lookup(atlas, point) {
     const count = g.index?.count ?? g.attributes.position.count;
     for (let i=0; i+2<count; i+=3) {
       const face = surfaceFace(entry, i/3);
-      const matches = reverseFace(point, face.transformed, entry.modes);
-      if (!matches) { skipped++; continue; }
-      for (const { weights } of matches) hits.push({ ...face, weights });
+      if (!visit(face)) skipped++;
     }
   }
+  return skipped;
+}
+
+function lookup(atlas, point) {
+  const hits = [];
+  const skipped = visitFaces(atlas, face => {
+    const matches = reverseFace(point, face.transformed, face.entry.modes);
+    if (!matches) return false;
+    for (const { weights } of matches) hits.push({ ...face, weights });
+    return true;
+  });
   return { hits, skipped };
 }
 
@@ -113,6 +122,7 @@ export function motionUV({ ui, sims, signal, size, header, labels, pause, redraw
   alpha.canvas.width = alpha.canvas.height = 1;
   const models = [];
   signal.addEventListener("abort", () => {
+    region.reset(null);
     models.length = 0;
     tile.width = tile.width;
   }, { once: true });
@@ -120,6 +130,7 @@ export function motionUV({ ui, sims, signal, size, header, labels, pause, redraw
   const active = () => !panel.hidden;
   const model = index => models[index] ??= sources(sims[index].tracker);
 
+  const region = regionReview({ui, on, visitFaces, pause, redraw, select, zoom});
   function cast(camera, pointer, surface) {
     const { byMesh } = model(side);
     const meshes = [...byMesh.keys()].filter(visible);
@@ -152,13 +163,16 @@ export function motionUV({ ui, sims, signal, size, header, labels, pause, redraw
   function paint() {
     if (!atlas) return;
     const ctx = tile.getContext("2d"), [w,h] = atlas.size;
-    const scale = tile.width * Number(zoom.value) / Math.max(w,h);
-    span = tile.width / scale;
+    const fit = zoom.value === "fit" && region.fit();
+    span = fit ? fit.span : Math.max(w,h) / (Number(zoom.value) || 1);
+    const scale = tile.width / span;
+    const centerPoint = fit ? fit.point : point;
     origin = [w,h].map((n,i) => n < span ? (n-span)/2 :
-      Math.max(0,Math.min(n-span,(point?.[i] ?? .5)*n-span/2)));
+      Math.max(0,Math.min(n-span,(centerPoint?.[i] ?? .5)*n-span/2)));
     const screen = p => p.map((v,i) => (v*atlas.size[i]-origin[i])*scale);
     ctx.clearRect(0,0,tile.width,tile.height);
     ctx.drawImage(atlas.image,-origin[0]*scale,-origin[1]*scale,w*scale,h*scale);
+    region.draw(ctx,screen,scale);
     if (!point) return;
     const corners = [];
     if (selected) {
@@ -184,6 +198,7 @@ export function motionUV({ ui, sims, signal, size, header, labels, pause, redraw
     });
     const result = p ? lookup(atlas,p) : { hits: [] };
     hits = result.hits;
+    hits.sort((a,b)=>Number(region.includes(b.entry))-Number(region.includes(a.entry)));
     if (result.skipped) notice += " 部分 UV 缺失或平铺过多，反查不完整。";
     if (direct) {
       const index = hits.findIndex(h => h.entry === direct.entry && h.triangle === direct.triangle &&
@@ -198,6 +213,7 @@ export function motionUV({ ui, sims, signal, size, header, labels, pause, redraw
     choice.hidden = hits.length < 2;
     selected = hits[0];
     ui("UVFocus").disabled = !selected;
+    region.update(selected?.entry,point);
     paint();
   }
 
@@ -205,6 +221,7 @@ export function motionUV({ ui, sims, signal, size, header, labels, pause, redraw
     side = index;
     const { atlases } = model(side);
     atlas = image ?? atlases[0];
+    region.reset(atlas);
     atlasSelect.replaceChildren();
     atlases.forEach((a,i) => {
       const names = [...new Set(a.entries.map(e => e.material.name))];
@@ -231,6 +248,7 @@ export function motionUV({ ui, sims, signal, size, header, labels, pause, redraw
     } else {
       hits = [];
       atlas = selected = point = null;
+      region.reset(null);
       choice.replaceChildren();
       info.textContent = "";
     }
@@ -243,7 +261,7 @@ export function motionUV({ ui, sims, signal, size, header, labels, pause, redraw
     else if (!data.pixel) select(null, null, data.entry.part.name + " · △" + data.triangle + " 缺少底色图或对应 UV。");
     else {
       if (atlas !== data.entry.atlas) choose(side, data.entry.atlas);
-      if (zoom.value === "1") zoom.value = "4";
+      if (zoom.value === "1" || zoom.value === "fit") zoom.value = "4";
       select(data.pixel,data);
     }
   }
@@ -251,13 +269,13 @@ export function motionUV({ ui, sims, signal, size, header, labels, pause, redraw
   on(ui("UVSide"), "change", () => { choose(Number(ui("UVSide").value)); redraw(); });
   on(atlasSelect, "change", () => { choose(side,model(side).atlases[Number(atlasSelect.value)]); redraw(); });
   on(zoom, "change", paint);
-  on(choice, "change", () => { selected = hits[Number(choice.value)]; paint(); redraw(); });
+  on(choice, "change", () => { selected = hits[Number(choice.value)]; region.update(selected?.entry,point); paint(); redraw(); });
   on(ui("UVFocus"), "click", () => { pause(); focus(camera => projection(selected,camera).point); });
   on(ui("Pixel"), "submit", event => {
     event.preventDefault();
     if (!atlas) return;
     pause();
-    if (zoom.value === "1") zoom.value = "4";
+    if (zoom.value === "1" || zoom.value === "fit") zoom.value = "4";
     select(fields.map((field,i) => (field.valueAsNumber + .5) / atlas.size[i]));
     redraw();
   });
@@ -268,6 +286,7 @@ export function motionUV({ ui, sims, signal, size, header, labels, pause, redraw
     const p = [event.clientX-rect.left,event.clientY-rect.top].map((v,i) =>
       (origin[i] + v*span/rect.width)/atlas.size[i]);
     if (p.some(v => v<0 || v>=1)) return;
+    if (region.pick(p,span/tile.width)) return;
     select(p);
     redraw();
   });
@@ -276,11 +295,9 @@ export function motionUV({ ui, sims, signal, size, header, labels, pause, redraw
     const lines = [], slot = panels.indexOf(side);
     let status;
     if (atlas) lines.push(atlas.size.join(" × ") + " · " + atlas.entries.length + " 个图元使用此图");
-    if (point) lines.push("选中位置命中 " + hits.length + " 处");
     if (selected) {
       const { corners, point: p } = projection(selected,camera);
       const h = describe(selected);
-      lines.push(h.name + " · △" + h.triangle, "材质 " + (h.materialIndex ?? "—") + " · " + h.material, "UV" + h.channel + "  " + h.uv.map(v => v.toFixed(5)).join(", "));
       if (!visible(selected.entry.part.mesh)) status = "组件已隐藏";
       else if (Math.max(Math.abs(p.x),Math.abs(p.y),Math.abs(p.z)) > 1) status = "在画面外";
       else {
@@ -295,11 +312,13 @@ export function motionUV({ ui, sims, signal, size, header, labels, pause, redraw
         mark(ctx,...screen(p),corners.map(screen),!clear);
         ctx.restore();
       }
-      lines.push(status + (selected.entry.material.transparent ? " · 透明层需复核" : ""));
+      lines.push("命中 " + hits.length + " 处 · " + status + (selected.entry.material.transparent ? " · 透明层需复核" : ""));
+      if (!region.includes(selected.entry)) lines.push("选中位置在检查范围外。");
+      lines.push(h.name + " · △" + h.triangle, "材质 " + (h.materialIndex ?? "—") + " · " + h.material, "UV" + h.channel + "  " + h.uv.map(v => v.toFixed(5)).join(", "));
     } else if (!notice) lines.push(!atlas ? "当前版本无可用底色图。" : point ? "未找到覆盖此点的三角面。" : "点模型或底色图开始定位。");
     if (notice) lines.push(notice);
     info.textContent = lines.join("\n");
-    return { side, image: atlas?.imageIndex, imageName: atlas?.name, size: atlas?.size, point,
+    return { side, region:region.record(), image: atlas?.imageIndex, imageName: atlas?.name, size: atlas?.size, point,
       pixel: point && pixelAt(point,atlas.size), selected: hits.indexOf(selected), status, notice, hits: hits.map(describe) };
   }
   toggle(false);

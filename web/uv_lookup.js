@@ -32,7 +32,7 @@ export function pixelAt(point, size) {
 
 // Enumerate all copies of the clicked position inside the triangle's bounds.
 // An extreme tiled mesh must not lock up the viewer.
-export function reverseFace(point, triangle, modes) {
+export function tileRanges(triangle, modes) {
   const ranges = modes.map((mode,i) => {
     const [a,b,c] = triangle.map(v => v[i]);
     return mode === "clamp" ? [0,0] : [Math.floor(Math.min(a,b,c)), Math.floor(Math.max(a,b,c))];
@@ -40,6 +40,12 @@ export function reverseFace(point, triangle, modes) {
   const count = ranges.reduce((n,[a,b]) => n*(b-a+1), 1);
   if (!Number.isSafeInteger(count) || count > 256 ||
       ranges.some(r => !r.every(Number.isSafeInteger))) return null;
+  return ranges;
+}
+
+export function reverseFace(point, triangle, modes) {
+  const ranges = tileRanges(triangle, modes);
+  if (!ranges) return null;
   const hits = [];
   const copy = (i, k) => k + (modes[i] === "mirror" && k % 2 ? 1-point[i] : point[i]);
   for (let u=ranges[0][0]; u<=ranges[0][1]; u++) {
