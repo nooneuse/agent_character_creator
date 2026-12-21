@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Choosing expression strength
+# Expression strength and facial details
 
-For a first build or full redesign, view all four drawings below. For a local design change, open only the relevant images. Leave approved styling alone during a purely structural repair.
+For a first build or full redesign, view all illustrations below. For a local design change, open only the relevant images. Leave approved styling alone during a purely structural repair.
 
 Open the relevant PNG at full size. Each face row starts with neutral, followed by three alternative designs for the same preset at full weight. The green frame suggests a restrained starting point for this character. The stronger version can suit a more theatrical performance.
 
@@ -15,11 +15,25 @@ Compare the **change from neutral** on your character. Keep its proportions, asy
 - **Blink and winks.** Try a shallow dip in the middle of the closed lash line relative to the corners. Keep the mouth and brows at rest. If an ordinary blink reads as sadness, ease the dip while keeping the lids in contact. Match the single-eye blink to that side of the bilateral blink.
 - **Happy.** Start with a small lift at the corners of the mouth. For a closed-eye smile, lift the middle of the lash line into a gentle arch. If it reads as a big laugh, soften the arch or reduce the jaw opening and compare again. An open-eyed smile can suit a reserved character.
 
+### Lash weight
+
+![Each row starts with the original eye. The next three views keep the blink or smile arc fixed and vary the main stroke from thin to similar in weight to much heavier.](images/lash-weight.png)
+
+Compare the open eye with a blink and a smiling eye separately. Follow the dark body of the upper lash across the lid. A shallow arc can still carry a bold stroke. Keep naturally fine lines fine.
+
+If the stroke changes a lot, ask yourself **what in the character design calls for that change?** If the lid simply squeezed the makeup, adjust the stroke independently of the arc and check again at normal face size. For a deliberate change, show the comparison and briefly explain the choice. See [how to compare thickness](eye-makeup-transfer.md#verify-the-export-in-motion).
+
 ### Upper lip in an open smile
 
 ![With both corners and the lower lip fixed, the upper edge of the mouth opening dips, stays level, rises slightly, or rises sharply. The dashed line joins the corners.](images/smile-upper-lip.png)
 
 In front view, compare the center of the **upper edge of the opening** to a line between the mouth corners. If the smile looks flat, try lifting the center just above that line while holding the corners and lower rim still. Check from slightly above and in profile for a protruding lip. A closed smile uses a shared seam. Keep the lips touching.
+
+### Mouth depth
+
+![The same A vowel and open smile with flat colors, soft interior shading and heavy shadows. The lip edges and tongue outline stay fixed across each row.](images/mouth-depth.png)
+
+Where depth suits the style, try a soft shadow just inside the upper rim and corners. Leave some light on the tongue if visible. Compare a vowel and a smile at face size. Keep the effect inside the mouth and check for stray shading on the surrounding skin when the lips close. Flat colors can be intentional.
 
 ## Anger and sadness
 

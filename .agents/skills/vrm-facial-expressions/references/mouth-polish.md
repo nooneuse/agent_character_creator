@@ -8,13 +8,13 @@ Start with the [accepted pair and edit scope](../SKILL.md#choose-the-starting-ve
 
 | Observation | Local action |
 | --- | --- |
-| Resting lips lose their shape | Compare the neutral texture, UVs and side profile with the approved reference. Preserve the volume of both rims and the corner taper. Keep speech changes in the affected keys. |
+| Resting lips shift or lose their shape | With all weights at zero, align the two faces using unchanged landmarks and compare seam height, width, curvature and corners. Keep the reliable portions as guides when repairing broken edges. Check the neutral texture, UVs and rim volume in profile. Recheck after speech returns to rest. |
 | Two lines appear in a closed emotion | If the intended mouth is closed, bring both edges to a shared contact curve between the corners. Check for a painted seam or detail mesh that still draws a second line. |
 | The old seam floats across an opening | Follow the inner rim with the closed-mouth detail so it tucks inside as the lips part. Check partial openings and the return to neutral before touching the resting texture. |
 | Dark flecks sit outside the mouth corners or a closed seam splits into separate openings | Compare neutral with each affected pose. Toggle the original cavity and new lining separately, or assign diagnostic colors. Trace each visible patch to its surface. Fit the lining to both moving corners and cover or retire only the confirmed redundant surface. Recheck the closed seam, vowels and affected emotions with normal materials. |
 | A vowel looks square or stretches skin | Trace upper and lower lip connectivity around the corners. Keep split UV seams aligned. Shape the jaw drop for A (`aa`), rounded opening for O (`oh`) and narrower forward shape for U (`ou`) against the character's own lip width. Add local geometry only if the rim cannot support the contour and all affected keys, UVs and weights can be preserved. |
 | A smile protrudes or reveals a pale strip from below | Inspect the profile and underside. Adjust only the offending lip segment and follow it with the adjacent cavity edge in the same key. Check the eyes in that shared key. |
-| The cavity shows stacked bands or a white palate | Check material assignment, baked shadow and exposed gaps separately. If the interior plates cannot cover the opening, try a continuous recessed lining. Keep it behind the lower rim throughout speech. Match the approved palette and protect the exterior skin. |
+| The cavity shows stacked bands or a white palate | Check material assignment, baked shadow and exposed gaps separately. If the interior plates cannot cover the opening, try a continuous recessed lining. Keep it behind the lower rim throughout speech. Check [mouth depth](expression-style.md#mouth-depth) after the opening is sound. Match the approved palette and protect the exterior skin. |
 
 ## Example checks by affected motion
 

@@ -31,7 +31,9 @@ For a clipped wing, compare the liner alone, liner with the posed lid, then the 
 
 In Studio Tab 6, use the full model for acceptance. For first builds and rebuilds check the following cases. For a local edit repeat the affected cases and any linked expressions.
 
-Check ordinary blinks and smiles separately. With the camera fixed, compare the liner's thickness, tapered tips and wing shape at neutral, half weight and full weight. Correct excessive thinning even when it happens gradually. Preserve naturally fine strokes.
+Check ordinary blinks and smiles separately. With the camera and zoom fixed, compare the liner's thickness, tapered tips and wing shape at neutral, half weight and full weight. Check the neutral wing against the approved source too. A notch present at every weight can disappear from a change map.
+
+For a visible change in [lash weight](expression-style.md#lash-weight), sample the same section of each eye's main stroke in the exported views. Measure across the stroke, perpendicular to the curve, at a few points away from tips, forks and highlights. Compare typical widths in pixels when the edges are clear. If obscured, use matching close-ups and describe what is visible. A large change calls for a design check. No fixed ratio determines acceptance.
 
 With physics off, toggle between neutral and each wink at the same camera. Check both temples. A hair tip that shortens only on the closing side can reveal skin moving in front of it. Isolate the lid and surrounding skin on a diagnostic copy before changing the hair. If hair or accessories obscure either corner, temporarily hide them to inspect both corners through blinks and smiles. Restore the full styling at the same poses to verify overlap and depth.
 
