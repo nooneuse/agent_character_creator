@@ -1037,6 +1037,7 @@
         <button value="lashes">眼线测量</button><button value="compare">原件对照</button>
         <button value="layers">分层</button><button value="profile">侧脸轮廓</button>
         <button value="contour">原貌轮廓</button>
+        <button value="occlusion">闭眼与眼角</button>
       </div>
       <label id="exMarkers" hidden><input type="checkbox" checked> 显示采样</label>
       <label id="exInk" hidden><input type="checkbox"> 剪影</label>
@@ -1074,6 +1075,22 @@
       <select id="exMode" aria-label="观察方式">
         <option value="studio">原材质</option><option value="primitive">分件着色</option><option value="base">无光照底色</option>
       </select>
+    </div>
+    <div id="exEye" hidden>
+      <div class="eye-row">
+        <button id="exRun" class="primary-btn">扫描两项</button>
+        <button id="exClosure" class="ghost-btn">闭眼遮挡</button>
+        <button id="exCorner" class="ghost-btn">眼角空隙</button>
+        <select id="exSample" aria-label="重看采样"></select>
+        <button id="exParts" class="ghost-btn" aria-expanded="false" aria-controls="exChoices">核对分件</button>
+      </div>
+      <div id="exChoices" hidden>
+        <input type="search" id="exSearch" placeholder="搜索全部分件或材质" aria-label="搜索分件">
+        <button id="exSuggest" class="ghost-btn">恢复推荐</button>
+        <span>留空只列已选。闭眼时隐藏眼球组，眼角分层保留两组。请排除刘海和睫毛。</span>
+        <div id="exList"></div>
+      </div>
+      <div id="exPeaks" class="eye-row"></div>
     </div>
     <div id="exScan" hidden role="group" aria-label="原貌轮廓各角度最大偏移"></div>
     <div id="exNote" role="status"></div>

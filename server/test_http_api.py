@@ -137,6 +137,9 @@ class TestHTTPBoundary(unittest.TestCase):
                              ("/lash_metrics.js", b"measureLashes"),
                              ("/face_contour.js", b"compareProfiles"),
                              ("/contour_view.js", b"contourView"),
+                             ("/eye_checks.js", b"eyeCases"),
+                             ("/eye_capture.js", b"eyeCapture"),
+                             ("/eye_review.js", b"eyeReview"),
                              ("/expression_checks.js", b"isolatedPatches")]:
             status, _, script = self.request("GET", path)
             self.assertEqual(status, 200)
