@@ -58,11 +58,14 @@ export function drawSilhouette(ctx, stage, renderer, paint, x, y, size, height =
 }
 
 // PNG and JSON describe the same rendered frame, including asymmetric hiding.
-export function comparisonName({ project, mode, shot, frame, angle, region, physics, sources, display, silhouette, crop }) {
+export function comparisonName({ project, mode, shot, frame, angle, region, physics, sources, display, silhouette, crop, surface, tilt, material }) {
   const base = [project, mode, shot?.label || "F" + frame, angle].join("-");
   if (shot) return base;
   const suffix = [];
   if (display && display !== "both") suffix.push(display);
+  if (surface) suffix.push(surface);
+  if (tilt) suffix.push("tilt" + tilt);
+  if (material?.enhanced) suffix.push("boost");
   if (silhouette) suffix.push("silhouette");
   if (crop?.zoom > 1) suffix.push(crop.zoom + "x", crop.x.toFixed(3), crop.y.toFixed(3));
   const [left, right] = sources.map(source => source.hidden.length);

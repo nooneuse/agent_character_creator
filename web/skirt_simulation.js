@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { renderMode } from "./visual_inspection.js";
 import { applyCrop, drawSilhouette } from "./regression_view.js";
 import { createLights } from "/preview_lighting.js";
 import * as THREE from "three";
@@ -46,10 +47,12 @@ export async function loadSimulation(url, lighting, signal) {
     const height = origin.y;
     const restY = hips.position.y;
     const playMotion = banks && bindMotions(vrm.humanoid, banks);
-    const nodes = [];
+    const nodes = [], meshes = [];
     root.traverse(node => {
-      if (node.isMesh) node.frustumCulled = false;
-      else nodes.push(node);
+      if (node.isMesh) {
+        node.frustumCulled = false;
+        if (node.material) meshes.push(node);
+      } else nodes.push(node);
     });
     const capture = () => {
       const pose = new Float64Array(nodes.length * 7);
@@ -220,15 +223,34 @@ export async function loadSimulation(url, lighting, signal) {
       }
     }
 
+    // Track animated joints and scale the close-up to the rest hip height.
+    function limbView(region) {
+      const match = /^(left|right)(Arm|Sleeve|Leg|Hand)$/.exec(region);
+      if (!match) return;
+      const [, side, part] = match;
+      const bone = name => vrm.humanoid.getNormalizedBoneNode(side + name)?.getWorldPosition(new THREE.Vector3());
+      const unit = Math.max(.1, height);
+      if (part === "Sleeve") {
+        const center = bone("UpperArm");
+        center.y -= unit * .067;
+        return { center, span: unit * .32 };
+      }
+      if (part === "Arm") return { center: bone("LowerArm").lerp(bone("Hand"), .52), span: unit * .79 };
+      if (part === "Leg") return { center: bone("LowerLeg").lerp(bone("UpperLeg"), .13), span: unit * .96 };
+      const center = bone("Hand"), finger = bone("MiddleProximal");
+      return { center: finger ? center.lerp(finger, .78) : center, span: unit * .32 };
+    }
+
     function frameCamera(take, frame, physics, view) {
       restore(take.frames[physics][frame]);
       const setup = view.tracking;
       const anchor = setup?.zoom > 1 && attachmentCenter(setup);
-      const center = anchor || view.local?.center() || regionCenter(view.region);
+      const limb = limbView(view.region);
+      const center = anchor || limb?.center || view.local?.center() || regionCenter(view.region);
       let scale = take.report.action === "jump" ? 1.67 : 1.44;
       if (setup) scale = anchor ? 2.25 / setup.zoom : 2.25;
       else if (take.report.motion) scale = view.region ? 1.05 : 2.4;
-      const span = view.local && !anchor ? view.local.span / view.zoom : Math.max(0.5, height) * scale;
+      const span = limb?.span ?? (view.local && !anchor ? view.local.span / view.zoom : Math.max(0.5, height) * scale);
       const camera = new THREE.OrthographicCamera(-span/2, span/2, span/2, -span/2, 0.01, 12);
       const angle = view.angle * Math.PI / 180;
       const target = origin.clone().applyMatrix4(root.matrixWorld);
@@ -255,11 +277,12 @@ export async function loadSimulation(url, lighting, signal) {
       const paint = () => renderer.render(stage, camera);
       if (view.silhouette) drawSilhouette(ctx, stage, renderer, paint, x, y, size);
       else {
-        if (view.heat) view.local.render(stage, paint);
+        if (view.surface && view.surface !== "studio") renderMode(meshes, view.surface, paint);
+        else if (view.heat) view.local.render(stage, paint);
         else renderSelection(stage, view.tracking, paint);
         ctx.drawImage(renderer.domElement, x, y, size, size);
       }
-      if (["drag", "brake"].includes(take.report.action)) {
+      if (!view.surface && ["drag", "brake"].includes(take.report.action)) {
         // A tracking camera can otherwise hide the entire translation when center = hips.
         const dx = root.position.x;
         const mid = x + size / 2, base = y + size - 17;

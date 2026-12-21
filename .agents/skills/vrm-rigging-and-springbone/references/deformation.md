@@ -26,6 +26,7 @@ Use the [motion library](../../../../docs/motion-library.md) to replay the faili
 
 | Symptom | Evidence and possible response |
 | --- | --- |
+| Motion exposes an unexpected color band | Use [材质检查](../../../../docs/motion-library.md#动态材质检查) to compare unlit base color, clay and parts at the same frame. Verify scan hints against the design. Recheck untouched colors on shared atlases after repairs. |
 | Fingertips stretch or fingers move together | Compare joint alignment, hand boundaries, palm transition and neighboring finger influences. For correct bones and a stray weight, localize the blend to the intended chain and recheck thumb opposition. |
 | A cuff twists with the fist or sticks to the torso | Check whether a shared mesh or wrong label assigned wrist, finger, spine or leg influence. Separate fitted fabric from a loose hem. Compare the forearm and cuff through rotation before tuning any spring. |
 | Raising the arm pulls the chest or leaves a shoulder ridge | Inspect both sides of the seam, nearby torso weights and the shoulder-to-arm transition. Compare the rest pose with normalized T-pose. Check custom motion axes before changing otherwise good weights. |
