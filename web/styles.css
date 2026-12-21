@@ -2494,6 +2494,17 @@ dialog #lightPanel {
 #exTabs { display: flex; flex-wrap: wrap; padding: 3px; gap: 2px; background: #f1f2fa; border-radius: 10px; margin-right: auto; }
 #exTabs button { font-weight: 600; padding: 6px 12px; background: transparent; border: 0; border-radius: 7px; cursor: pointer; color: var(--muted); }
 #exTabs button[aria-pressed=true], #exZoom[aria-pressed=true] { background: var(--accent); color: white; }
+#exThird { display: flex; gap: 10px; color: var(--muted); align-items: center; }
+#exThird label { cursor: pointer; }
+#exThird input { accent-color: var(--accent); margin: 0; }
+#exTools:has([value="contour"][aria-pressed=true]) #exTabs { flex-basis: 100%; }
+#exReading { min-width: 235px; text-align: center; color: #50496c; background: #f1f2fa; border-radius: 6px; padding: 7px; font-size: 13px; font-variant-numeric: tabular-nums; }
+#exScan { margin: 4px 20px 8px; overflow-x: auto; flex: none; }
+#exScan div { display: flex; align-items: center; gap: 4px; margin: 3px 0; min-width: 900px; }
+#exScan span { width: 76px; color: var(--muted); font-size: 12px; }
+#exScan button { flex: 1; color: #50496c; border: none; padding: 5px 0 7px; border-radius: 5px;
+  background: linear-gradient(#a490ea,#a490ea) left bottom / var(--extent) 4px no-repeat #f1f2fa; cursor: pointer; }
+#exScan button[aria-pressed=true] { background: var(--accent); color: white; }
 #exNote { padding: 3px 20px 10px; color: var(--muted); }
 #exNote.warn { color: #9a420e; }
 #exDialog section { padding: 0 18px 10px; overflow: auto; min-height: 0; }

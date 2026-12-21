@@ -94,7 +94,10 @@ export function drawDetailSheet(ctx, options) {
       if (group === "compare" && j === 2) {
         const read = n => ctx.getImageData(left + n * (width + gap), y, width, height).data;
         const heat = ctx.createImageData(width, height);
-        row.changedPixels = difference(read(0), read(1), heat.data);
+        const original = read(0), current = read(1);
+        row.changedPixels = difference(original, current, heat.data);
+        if (options.third === "original") heat.data.set(original);
+        if (options.third === "current") heat.data.set(current);
         ctx.putImageData(heat, x, y);
       } else ctx.drawImage(render(row, j), x, y);
     });

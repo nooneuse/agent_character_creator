@@ -4,6 +4,8 @@ import { VRMUtils } from "@pixiv/three-vrm";
 import { createLights, lightingSnapshot, lightingLabel } from "./preview_lighting.js";
 import { readInspectionVrm } from "./skirt_simulation.js";
 import { drawLashSheet, drawDetailSheet } from "./expression_details.js";
+import { contourView } from "./contour_view.js";
+import { profileReading } from "./face_contour.js";
 import { drawSilhouette } from "./regression_view.js";
 import { renderMode } from "./visual_inspection.js";
 import { casesFor, bindingInfo, difference, threshold, rowStatus, cellAt, isolatedPatches } from "./expression_checks.js";
@@ -103,6 +105,9 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
     }
     dialog.onclose = () => {
       abort.abort();
+      el("Scan").replaceChildren();
+      el("Before").replaceChildren();
+      el("After").replaceChildren();
       cancelAnimationFrame(job);
       if (scene) VRMUtils.deepDispose(scene);
       if (reference) VRMUtils.deepDispose(reference.root);
@@ -233,9 +238,13 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
       layer.replaceChildren(...options());
       cover.replaceChildren(new Option("选择叠加分件…", ""), ...options());
       const detail = () => !areas[group];
-      let loading = false, loadError = "";
+      let loading = false, loadError = "", contour;
+      const needsReference = () => group === "compare" || group === "contour";
+      const third = el("Third");
+      third.querySelector("input").checked = true;
       async function loadReference(url, label) {
         if (loading) return;
+        el("Scan").hidden = true;
         loading = true;
         loadError = "";
         el("Load").disabled = true;
@@ -256,14 +265,18 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
           }
           root.visible = false;
           stage.add(root);
-          reference = { root, label, sha256: file.sha256, manager: avatar.expressionManager };
+          reference = { root, label, sha256: file.sha256, manager: avatar.expressionManager, model: file.gltf };
+          contour = null;
+          el("Scan").replaceChildren();
+          el("Before").replaceChildren();
+          el("After").replaceChildren();
         } catch (err) {
           loadError = "原件读取失败，请选择内嵌资源的 VRM。";
         } finally {
           loading = false;
           if (!signal.aborted) {
             el("Load").disabled = false;
-            if (group === "compare") draw();
+            if (needsReference()) draw();
           }
         }
       }
@@ -277,17 +290,21 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
       });
 
       // The original never gets independently fitted or posed by mesh index.
-      function capture(weights, w, h, degrees = 0, original = false, isolated = null) {
-        const frame = frames[region.value], image = document.createElement("canvas");
+      function capture(weights, w, h, degrees = 0, original = false, isolated = null, view = null) {
+        const frame = view?.frame ?? frames[region.value], image = document.createElement("canvas");
         image.width = w;
         image.height = h;
         if (renderer.getPixelRatio() !== 1 || renderer.domElement.width !== w || renderer.domElement.height !== h) renderer.setDrawingBufferSize(w, h, 1);
         const out = image.getContext("2d", { willReadFrequently: true });
         // Mirror horizontal panning across the two profile rows.
         const offset = group === "profile" && degrees > 0 ? { ...crop, x: -crop.x } : crop;
-        camera = makeCamera(frame, THREE.MathUtils.degToRad(degrees), h / w, offset);
+        camera = makeCamera(frame, THREE.MathUtils.degToRad(degrees), h / w, view?.offset ?? offset);
         try {
           if (original) {
+            if (view?.shift) {
+              camera.position.add(view.shift);
+              camera.updateMatrixWorld();
+            }
             scene.visible = false;
             reference.root.visible = true;
             const other = reference.manager;
@@ -320,6 +337,23 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
         const result = { id, revision, sha256, group, info, region: region.value, center: frame.center.toArray(),
           span: frame.span, crop, lighting: lightingSnapshot(), angle: degrees, mode: "studio",
           hidden: [...hidden].map(meshId), frozen: [...frozen.keys()].map(meshId) };
+        if (group === "contour") {
+          pose({});
+          reference.manager?.resetValues();
+          reference.manager?.update();
+          stage.updateMatrixWorld(true);
+          const head = model => model.userData.vrm.humanoid.getNormalizedBoneNode("head")?.getWorldPosition(new THREE.Vector3());
+          const shift = head(reference.model)?.sub(head(gltf));
+          if (!shift) throw Error("原件缺少头骨，无法对齐。");
+          result.reference = { label: reference.label, sha256: reference.sha256, headOffset: shift.toArray() };
+          contour ??= contourView(el, gltf, reference.model, frames.eyes, shift, reset);
+          const sheet = contour(ctx, result, capture, title + "   ·   " + region.selectedOptions[0].text, crop);
+          layout = sheet.layout;
+          el("Scan").hidden = false;
+          status((reference.sha256 === sha256 ? "两份文件相同。 " : "") +
+            "静止原貌 · 头骨对齐。条长表示相对偏移，点击角度定位该视角最大变化。正值向外。请核对脸部网格与未改五官。悬停读数，点图放大。");
+          return { ...result, ...sheet };
+        }
         if (group === "lashes") {
           const sheet = drawLashSheet(ctx, title, capture, info, markers.checked);
           const { eyes, note } = sheet.measurement;
@@ -356,6 +390,8 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
             result.threshold = threshold;
             caption.push("原件 SHA " + reference.sha256.slice(0, 12));
             for (const row of rows) row.referenceWeights = fixed ? {} : row.weights;
+            result.third = third.querySelector(":checked").value;
+            if (result.third !== "difference") cols[2] = "原位查看 · " + cols[result.third === "original" ? 0 : 1];
             render = (row, j) => capture(j ? row.weights : row.referenceWeights, width, height, degrees, !j);
             hint = (reference.sha256 === sha256 ? "两份文件相同。 " : "") + reference.label + " · " + reference.sha256.slice(0, 12) + "。共用当前机位，先核对未改的五官是否对齐。点图同步放大，水平线经过放大中心。";
           } else {
@@ -370,7 +406,7 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
             hint = "在眨眼或情绪页点选主分件，再选一个遮挡件。比较眼尾在哪一列缺失。点图同步放大。";
           }
         }
-        const sheet = drawDetailSheet(ctx, { group, title: caption.join("   ·   "), width, height, cols, rows, render, guide: result.guide });
+        const sheet = drawDetailSheet(ctx, { group, title: caption.join("   ·   "), width, height, cols, rows, render, guide: result.guide, third: result.third });
         status(warn + hint, !!warn);
         layout = sheet.layout;
         return { ...result, ...sheet };
@@ -381,8 +417,10 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
         busy(true);
         pick(null);
         record = null;
+        el("Reading").hidden = group !== "contour" || !reference || loading || !!loadError;
+        el("Reading").textContent = "正在取样…";
         if (detail()) {
-          if (group === "compare" && (!reference || loading || loadError)) {
+          if (needsReference() && (!reference || loading || loadError)) {
             canvas.hidden = true;
             status(loading ? "正在读取原件…" : loadError || "选择同一角色的原件 VRM，共用当前预览的取景。文件仅在本机读取。", !!loadError);
             return;
@@ -395,8 +433,12 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
             try {
               lights.update();
               record = drawDetails();
+              if (group === "contour") {
+                el("Reading").textContent = profileReading(record, null);
+              }
               busy(false);
             } catch (err) {
+              el("Reading").hidden = el("Scan").hidden = true;
               canvas.hidden = true;
               status("检查失败 · " + err.message, true);
             } finally {
@@ -471,37 +513,60 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
         canvas.parentElement.scrollTop = 0;
         draw();
       }
-      function choose(tab) {
+      function choose(tab, sameView = false) {
         group = tab.value;
         for (const t of tabs) t.setAttribute("aria-pressed", String(t === tab));
         canvas.setAttribute("aria-label", tab.textContent + "对照图");
         if (detail()) clearOverrides();
-        region.value = areas[group] || "eyes";
-        if (detail()) angle.value = "0";
-        const fixed = group === "profile" || group === "lashes";
+        if (!sameView) {
+          region.value = areas[group] || "eyes";
+          if (detail()) angle.value = "0";
+        }
+        el("Scan").hidden = true;
+        const scanning = group === "contour";
+        region.options[0].text = scanning ? "眼下与面颊" : "双眼与刘海";
+        region.options[1].text = scanning ? "嘴周" : "嘴角与唇缝";
+        el("SurfaceA").hidden = el("SurfaceB").hidden = !scanning;
+        third.hidden = group !== "compare";
+        el("Link").hidden = group !== "compare" && group !== "layers";
+        el("Link").textContent = group === "compare" ? "同位分层" : "同位对照";
+        const fixed = group === "profile" || group === "lashes" || scanning;
         region.hidden = group === "lashes";
         angle.hidden = fixed;
         mode.hidden = detail();
-        poseSelect.hidden = !detail() || group === "lashes";
-        el("Load").hidden = el("Guide").hidden = group !== "compare";
+        poseSelect.hidden = !detail() || group === "lashes" || scanning;
+        el("Load").hidden = !needsReference();
+        el("Guide").hidden = group !== "compare";
         el("Markers").hidden = group !== "lashes";
         el("Ink").hidden = group !== "profile";
         el("ResetDetail").hidden = !detail() || group === "lashes";
         layer.hidden = cover.hidden = group !== "layers";
         dialog.querySelector("footer").hidden = detail();
         canvas.style.pointerEvents = group === "lashes" ? "none" : "";
-        if (group === "compare" && paired && !reference && !loading && !loadError) {
+        if (needsReference() && paired && !reference && !loading && !loadError) {
           loadReference(paired.url, paired.label);
         }
         hold.hidden = group !== "talk" && group !== "mix";
         vowel.hidden = group !== "talk";
-        reset();
+        if (sameView) draw();
+        else reset();
+      }
+      listen(el("Link"), "click", () => choose(tabs.find(t => t.value === (group === "compare" ? "layers" : "compare")), true));
+      function pointerCell(e) {
+        const rect = canvas.getBoundingClientRect();
+        return cellAt((e.clientX - rect.left) * canvas.width / rect.width,
+          (e.clientY - rect.top) * canvas.height / rect.height, layout, record.rows.length, record.cols?.length);
+      }
+      for (const event of ["pointermove", "pointerleave"]) {
+        listen(canvas, event, e => {
+          if (record?.group === "contour") {
+            el("Reading").textContent = profileReading(record, event === "pointerleave" ? null : pointerCell(e));
+          }
+        });
       }
       listen(canvas, "click", e => {
         if (!record || group === "lashes") return;
-        const rect = canvas.getBoundingClientRect();
-        const cell = cellAt((e.clientX - rect.left) * canvas.width / rect.width,
-          (e.clientY - rect.top) * canvas.height / rect.height, layout, record.rows.length, record.cols?.length);
+        const cell = pointerCell(e);
         if (!cell) return;
         if (detail() && crop.zoom === 8) return reset();
         if (zooming) {
@@ -547,9 +612,10 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
       });
       const filename = () => ["expressions", sha256.slice(0, 12), group, region.value, record.mode,
         record.reference?.sha256.slice(0, 12), record.layers?.map(m => m.index).join("_"),
-        record.angle && record.angle + "deg", crop.zoom > 1 && crop.zoom + "x", detail() && !poseSelect.hidden && poseSelect.value].filter(Boolean).join("-");
+        record.third, record.angle && record.angle + "deg", crop.zoom > 1 && crop.zoom + "x", detail() && !poseSelect.hidden && poseSelect.value].filter(Boolean).join("-");
       listen(el("ResetDetail"), "click", reset);
-      for (const field of [markers, ink, guide, poseSelect, cover, layer]) listen(field, "change", draw);
+      for (const field of [el("Before"), el("After")]) listen(field, "change", reset);
+      for (const field of [markers, ink, guide, poseSelect, cover, layer, third]) listen(field, "change", draw);
       listen(el("Save"), "click", () => {
         const name = filename();
         canvas.toBlob(blob => { if (blob) download(blob, name + ".png"); });

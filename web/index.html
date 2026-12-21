@@ -1036,12 +1036,23 @@
         <button value="mix">情绪 + 眨眼</button><button value="talk">情绪 + 口型</button>
         <button value="lashes">眼线测量</button><button value="compare">原件对照</button>
         <button value="layers">分层</button><button value="profile">侧脸轮廓</button>
+        <button value="contour">原貌轮廓</button>
       </div>
       <label id="exMarkers" hidden><input type="checkbox" checked> 显示采样</label>
       <label id="exInk" hidden><input type="checkbox"> 剪影</label>
       <label id="exGuide" hidden><input type="checkbox"> 水平线</label>
+      <div id="exThird" role="group" aria-label="原件对照第三列" hidden>
+        第三列
+        <label><input type="radio" name="exThird" value="difference" checked>变化</label>
+        <label><input type="radio" name="exThird" value="original">原件</label>
+        <label><input type="radio" name="exThird" value="current">当前</label>
+      </div>
+      <button id="exLink" class="ghost-btn" hidden>同位分层</button>
       <button id="exLoad" class="ghost-btn" hidden>选择原件 VRM</button>
       <input id="exFile" type="file" accept=".vrm" hidden>
+      <span id="exReading" hidden></span>
+      <label id="exSurfaceA" hidden>原件脸部 <select id="exBefore"></select></label>
+      <label id="exSurfaceB" hidden>当前脸部 <select id="exAfter"></select></label>
       <select id="exPose" aria-label="表情" hidden></select>
       <select id="exLayer" aria-label="主分件" hidden></select>
       <select id="exCover" aria-label="叠加分件" hidden></select>
@@ -1064,6 +1075,7 @@
         <option value="studio">原材质</option><option value="primitive">分件着色</option><option value="base">无光照底色</option>
       </select>
     </div>
+    <div id="exScan" hidden role="group" aria-label="原貌轮廓各角度最大偏移"></div>
     <div id="exNote" role="status"></div>
     <section><canvas id="exSheet" aria-label="各项表情的起始、过渡、满幅与变化图"></canvas></section>
     <footer>
