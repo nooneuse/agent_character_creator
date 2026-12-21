@@ -2483,3 +2483,21 @@ dialog #lightPanel {
 #matRecovery p { margin: 4px 0 0; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
 #matRecovery .pr-review { color: #a34612; }
 #matRecovery .pr-ok { color: #087466; }
+
+/* Stage 6 · isolated VRM expression checks */
+#exDialog { width: min(1320px, 96vw); max-height: 94vh; }
+#exDialog[open] { display: flex; flex-direction: column; }
+#exDialog [hidden] { display: none; }
+#exDialog .hist-head, #exTools, #exDialog footer { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+#exIdentity { margin-right: auto; }
+#exTools { padding: 12px 20px 6px; }
+#exTabs { display: flex; flex-wrap: wrap; padding: 3px; gap: 2px; background: #f1f2fa; border-radius: 10px; margin-right: auto; }
+#exTabs button { font-weight: 600; padding: 6px 12px; background: transparent; border: 0; border-radius: 7px; cursor: pointer; color: var(--muted); }
+#exTabs button[aria-pressed=true], #exZoom[aria-pressed=true] { background: var(--accent); color: white; }
+#exNote { padding: 3px 20px 10px; color: var(--muted); }
+#exNote.warn { color: #9a420e; }
+#exDialog section { padding: 0 18px 10px; overflow: auto; min-height: 0; }
+#exSheet { width: 100%; min-width: 840px; display: block; cursor: crosshair; }
+#exPicked { flex: 1 1 200px; color: var(--muted); }
+#exDialog footer { padding: 10px 18px; }
+#exDialog button:disabled { opacity: .5; cursor: default; }

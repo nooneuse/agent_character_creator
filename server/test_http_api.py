@@ -131,6 +131,13 @@ class TestHTTPBoundary(unittest.TestCase):
             self.assertEqual(len(json.loads(raw)["protection"]), 1)
             export.assert_called_once()
 
+    def test_expression_inspection_modules(self):
+        for path, marker in [("/expression_inspection.js", b"setupExpressionInspection"),
+                             ("/expression_checks.js", b"isolatedPatches")]:
+            status, _, script = self.request("GET", path)
+            self.assertEqual(status, 200)
+            self.assertIn(marker, script)
+
     def test_trial_route_and_agent_instructions(self):
         status, _, script = self.request("GET", "/rig_trials.js")
         self.assertEqual(status, 200)

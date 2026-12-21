@@ -1022,6 +1022,47 @@
       <div>按类别分别计数，新增部件的权重和材质槽也会单列。仅比较可读取的数据，外观与跟随效果需目视复核。</div>
     </footer>
   </dialog>
+  <dialog id="exDialog" class="impact-dialog" aria-labelledby="exHeading">
+    <header class="hist-head">
+      <strong id="exHeading">表情结构检查</strong><small id="exIdentity"></small>
+      <button data-lighting="vrm"></button>
+      <button id="exSave" class="secondary-btn">导出对照图</button>
+      <button id="exJson" class="ghost-btn">导出记录</button>
+      <button id="exClose" class="ghost-btn">关闭</button>
+    </header>
+    <div id="exTools">
+      <div id="exTabs" role="group" aria-label="检查项目">
+        <button value="eyes">眨眼</button><button value="moods">情绪</button><button value="mouth">五元音</button>
+        <button value="mix">情绪 + 眨眼</button><button value="talk">情绪 + 口型</button>
+      </div>
+      <select id="exHold" aria-label="固定情绪强度" hidden>
+        <option value=".7">情绪 70%</option><option value="1">情绪 100%</option><option value=".4">情绪 40%</option>
+      </select>
+      <select id="exVowel" aria-label="叠加口型" hidden>
+        <option value="aa">A</option><option value="ih">I</option><option value="ou">U</option>
+        <option value="ee">E</option><option value="oh">O</option>
+      </select>
+      <select id="exRegion" aria-label="取景">
+        <option value="eyes">双眼与刘海</option><option value="mouth">嘴角与唇缝</option><option value="face">整脸</option>
+      </select>
+      <select id="exAngle" aria-label="检查角度">
+        <option value="0">正面</option><option value="-35">左斜侧</option><option value="35">右斜侧</option>
+      </select>
+      <select id="exMode" aria-label="观察方式">
+        <option value="studio">原材质</option><option value="primitive">分件着色</option><option value="base">无光照底色</option>
+      </select>
+    </div>
+    <div id="exNote" role="status"></div>
+    <section><canvas id="exSheet" aria-label="各项表情的起始、过渡、满幅与变化图"></canvas></section>
+    <footer>
+      <button id="exZoom" class="ghost-btn" aria-pressed="false">点选放大</button>
+      <button id="exReset" class="ghost-btn">还原取景</button>
+      <span id="exPicked"></span>
+      <button id="exFreeze" class="ghost-btn">冻结形变</button>
+      <button id="exHide" class="ghost-btn">隐藏分件</button>
+      <button id="exRestore" class="ghost-btn">恢复全部</button>
+    </footer>
+  </dialog>
   <dialog id="rgDialog" class="impact-dialog" aria-labelledby="rgHeading">
     <div class="hist-head">
       <strong id="rgHeading">同帧对照</strong><small id="rgTitle"></small>
@@ -1603,7 +1644,9 @@
         </div>
 
         <div class="card">
-          <div class="card-title">② 表情与口型试演</div>
+          <div class="card-title">② 表情与口型试演
+            <button id="exprInspect" type="button" class="secondary-btn small-btn" disabled>表情结构检查</button>
+          </div>
           <div class="expr-toggles">
             <label class="toggle-chip" style="width: 100%; justify-content: space-between;">
               <span>自动自然眨眼</span>
