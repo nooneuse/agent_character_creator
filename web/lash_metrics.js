@@ -126,3 +126,56 @@ export function measureLashes(images) {
   };
   return { left: side(-1), right: side(1) };
 }
+
+// Use local minima above the measured ink, not the much higher socket
+// line. Require a supported valley with lighter pixels on both sides.
+// This is a visual lead only: a lash or a lock of hair can also cast a line.
+function foldCandidate(profile, p) {
+  const top = p.y - p.width * Math.hypot(1, p.slope) / 2;
+  const radius = Math.round(profile.length * .011);
+  let best = null;
+  for (let y = Math.max(radius, Math.ceil(top - profile.length * .075)); y <= top - radius; y++) {
+    const value = profile[y];
+    if (value > profile[y-1] || value >= profile[y+1]) continue;
+    const contrast = Math.min(profile[y-radius], profile[y+radius]) - value;
+    if (contrast >= 7 && (!best || contrast > best.contrast)) best = { y, contrast, gap: top - y };
+  }
+  return best;
+}
+
+function foldTrace(samples, image, index) {
+  const found = samples.map(({ x, points }) => {
+    const p = foldCandidate(column(image, x), points[index]);
+    return p && { x, ...p };
+  }).filter(Boolean);
+  return found.filter(p => found.filter(q => Math.abs(p.x - q.x) <= image.width * .013 &&
+    Math.abs(p.gap - q.gap) <= image.height * .009).length >= 4);
+}
+
+// Both sides are already ordered from nose to temple. Use the same
+// columns for each pose and never extrapolate to hidden anatomical tips.
+export function lashCourse(eye, images, span) {
+  if (!eye?.widths) return null;
+  const { samples } = eye, { width } = images[0], mm = span * 1000 / width;
+  const bands = [.14, .205, .27].map(center =>
+    samples.filter(s => Math.abs(Math.abs(s.x / width - .5) - center) < .02));
+  function pose(index) {
+    if (index >= eye.widths.length) return null;
+    const points = samples.map(s => ({ x: s.x, y: s.points[index].y }));
+    const [inner, middle, outer] = bands.map(b => b.length < 3 ? null : ({
+      x: median(b.map(s => s.x)), y: median(b.map(s => s.points[index].y)),
+    }));
+    const fold = foldTrace(samples, images[index], index);
+    const chord = inner && outer && middle ?
+      inner.y + (outer.y - inner.y) * (middle.x - inner.x) / (outer.x - inner.x) : null;
+    return {
+      points, inner, middle, outer, fold,
+      foldGapMm: fold.length >= 8 ? median(fold.map(p => p.gap)) * mm : null,
+      archMm: chord == null ? null : (chord - middle.y) * mm,
+      outerRiseMm: inner && outer ? (inner.y - outer.y) * mm : null,
+    };
+  }
+  const blink = pose(2), happy = pose(4);
+  const happyRiseMm = happy ? median(samples.map(s => s.points[2].y - s.points[4].y)) * mm : null;
+  return { blink, happy, happyRiseMm };
+}

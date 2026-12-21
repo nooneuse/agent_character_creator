@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
+import { drawCourse } from "./lash_course.js";
 import { measureLashes } from "./lash_metrics.js";
 import { difference } from "./expression_checks.js";
 
 // Draw the measurements into the exported sheet too. Coordinates in JSON are
 // relative to the original high-resolution frame, independent of display size.
-export function drawLashSheet(ctx, title, capture, info, markers) {
+export function drawLashSheet(ctx, title, capture, info, markers, courseSpan = null) {
   const w = 1344, h = 576;
   const poses = [{}, { blink: .5 }, { blink: 1 }, { happy: .5 }, { happy: 1 }];
   const frames = poses.map(weights => capture(weights, w, h));
   const pixels = frames.map(frame => frame.getContext("2d").getImageData(0, 0, w, h));
   const eyes = info.blink.binds ? measureLashes(info.happy.binds ? pixels : pixels.slice(0, 3)) : {};
+  if (courseSpan != null) return drawCourse(ctx, title, { eyes, poses, markers }, frames, pixels, courseSpan);
   const sides = [["left", "画左"], ["right", "画右"]];
   const alerts = [];
   ctx.canvas.width = 2330;

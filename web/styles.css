@@ -2527,3 +2527,6 @@ dialog #lightPanel {
 #exList label { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 #exList select { margin-right: 5px; }
 #exSample { max-width: 295px; }
+
+#exSkin { display: flex; align-items: center; gap: 8px; }
+#exProbe[aria-pressed=true] { background: var(--accent); color: white; }

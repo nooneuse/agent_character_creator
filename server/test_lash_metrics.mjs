@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { measureLashes } from "../web/lash_metrics.js";
+import { lashCourse, measureLashes } from "../web/lash_metrics.js";
 import { drawLashSheet } from "../web/expression_details.js";
 import { cellAt } from "../web/expression_checks.js";
 
@@ -85,4 +85,29 @@ test("the last profile angle is zoomable while the standard heat map stays exclu
   const layout = { left: 10, top: 10, gap: 5, w: 100, h: 100 };
   assert.equal(cellAt(375, 165, layout, 2), null);
   assert.deepEqual(cellAt(375, 165, layout, 2, 4), { col: 3, row: 1, x: 0, y: 0 });
+});
+
+test("course compares identical columns, not stroke thickness, on both screen sides", () => {
+  const input = frames({ crease: true, slope: .12 });
+  for (const eye of Object.values(measureLashes(input))) {
+    const { blink, happy, happyRiseMm } = lashCourse(eye, input, .16);
+    assert.equal(blink.points.length, eye.samples.length);
+    assert.ok(Math.abs(happyRiseMm - 7.25) < .03);
+    assert.ok(Math.abs(blink.archMm) < .25);
+    assert.ok(blink.outerRiseMm < -2);
+    assert.ok(happy.foldGapMm > 1 && happy.foldGapMm < 3);
+    assert.ok(happy.fold.length >= 8);
+  }
+});
+
+test("missing endpoints, faint folds and an absent smile stay unmeasured", () => {
+  const input = frames({ hide: x => x > 470 });
+  const eye = measureLashes(input.slice(0, 3)).right;
+  const course = lashCourse(eye, input, .16);
+  assert.equal(course.happy, null);
+  assert.equal(course.happyRiseMm, null);
+  assert.equal(course.blink.foldGapMm, null);
+  assert.equal(course.blink.archMm, null);
+  assert.equal(course.blink.outer, null);
+  assert.equal(lashCourse(null, input, .16), null);
 });

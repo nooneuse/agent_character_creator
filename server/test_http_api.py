@@ -134,6 +134,8 @@ class TestHTTPBoundary(unittest.TestCase):
     def test_expression_inspection_modules(self):
         for path, marker in [("/expression_inspection.js", b"setupExpressionInspection"),
                              ("/expression_details.js", b"drawLashSheet"),
+                             ("/lash_course.js", b"drawCourse"),
+                             ("/skin_review.js", b"drawSkinSheet"),
                              ("/lash_metrics.js", b"measureLashes"),
                              ("/face_contour.js", b"compareProfiles"),
                              ("/contour_view.js", b"contourView"),

@@ -1038,6 +1038,15 @@
         <button value="layers">分层</button><button value="profile">侧脸轮廓</button>
         <button value="contour">原貌轮廓</button>
         <button value="occlusion">闭眼与眼角</button>
+        <button value="skin">肤色连续性</button>
+      </div>
+      <select id="exLashKind" aria-label="眼线检查方式" hidden>
+        <option value="width">眼线粗细</option><option value="course">眼线走势</option>
+      </select>
+      <div id="exSkin" hidden>
+        <label><input type="checkbox" id="exBoost"> 增强微差</label>
+        <button class="ghost-btn" id="exProbe" aria-pressed="false">两点取色</button>
+        <button class="ghost-btn" id="exClear">清除取点</button>
       </div>
       <label id="exMarkers" hidden><input type="checkbox" checked> 显示采样</label>
       <label id="exInk" hidden><input type="checkbox"> 剪影</label>
