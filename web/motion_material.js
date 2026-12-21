@@ -67,7 +67,7 @@ export function materialReview({ uv, ui, size, header, labels, signal, redraw, j
     if (ui("Hide").getAttribute("aria-pressed") !== "true") {
       ui("Hint").textContent = probing() ? "点选 A、B 比较屏幕颜色，关闭取色清空。" : "点画面放大，拖动平移。扫描始终使用底色。";
     }
-    if (uv.active()) ui("Hint").textContent = "点模型查底色图，点图反查三角面。虚线表示可能被遮挡。";
+    if (uv.active()) ui("Hint").textContent = "点模型查底色图，点图或编号回看动作。虚线可能被遮挡，色差仅供复核。";
     if (id !== lastKey) points = [];
     lastKey = id;
     preset.value = String(shots.findIndex(s => key(s) === id));
