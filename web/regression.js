@@ -2,11 +2,10 @@
 import { lightingSnapshot } from "/preview_lighting.js";
 import * as THREE from "three";
 import { loadSimulation } from "./skirt_simulation.js";
-import { dynamicsActions, pairedChains, FPS } from "./skirt_motion.js";
-import { library, libraryActions, addMotionOptions } from "./motion_library.js";
+import { dynamicsActions, deformationActions, scenarios, pairedChains, FPS } from "./skirt_motion.js";
+import { library, addMotionOptions } from "./motion_library.js";
 import { comparisonName, createVisibility, panelPoint, cropAt, focusAt } from "./regression_view.js";
-
-const scenarios = { ...dynamicsActions, ...libraryActions };
+import { materialReview } from "./motion_material.js";
 
 const ui = suffix => document.getElementById("rg" + suffix);
 const stills = {
@@ -72,7 +71,7 @@ export async function showRegression(renderer, lighting, links, initial, project
   play.hidden = true;
   ink.setAttribute("aria-pressed", "false");
   zoom.value = "1";
-  ui("Heading").textContent = single ? "动态轮廓" : "同帧对照";
+  ui("Heading").textContent = single ? "动态轮廓 · 材质" : "同帧对照";
   const slider = ui("Seek"), canvas = ui("Sheet"), message = ui("Message");
   const abort = new AbortController(), sims = [];
   const size = 680, header = 60;
@@ -91,7 +90,60 @@ export async function showRegression(renderer, lighting, links, initial, project
     play.textContent = "慢放 ½×";
   }
   pause();
+  const labels = links.map((l, i) => l.label || (i ? "副本" : "原件"));
+  const material = materialReview({ ui, size, header, labels, signal: abort.signal, redraw: draw, pick: picking,
+    snapshot() {
+      pause();
+      return { current: currentShot(), panels: sides() };
+    },
+    jump(shot) {
+      pause();
+      if (mode.value !== shot.mode) {
+        mode.value = shot.mode;
+        update();
+      }
+      region.value = shot.region;
+      angle.value = shot.angle;
+      ui("Tilt").value = shot.tilt;
+      crop = shot.crop;
+      zoom.value = crop.zoom;
+      seek(shot.frame);
+    },
+    capture(shot, side, cache) {
+      // Keep just one extra clip in memory. Restore the shared renderer before yielding.
+      if (cache.mode !== shot.mode) {
+        cache.mode = shot.mode;
+        cache.takes = shot.mode === mode.value ? takes : sims.map(sim => sim.simulate(shot.mode));
+      }
+      const original = renderer.getSize(new THREE.Vector2()), ratio = renderer.getPixelRatio();
+      const offscreen = element("canvas");
+      offscreen.width = offscreen.height = size;
+      const target = offscreen.getContext("2d", { willReadFrequently: true });
+      const simulated = Number(physics.checked);
+      const { camera } = sims[0].frameCamera(cache.takes[0], shot.frame, simulated, shot);
+      function render(surface) {
+        target.clearRect(0, 0, size, size);
+        sims[side].draw(target, cache.takes[side], shot.frame, simulated, 0, 0, size,
+          { ...shot, camera, surface }, renderer);
+        return target.getImageData(0, 0, size, size);
+      }
+      try {
+        renderer.setDrawingBufferSize(size, size, 1);
+        const parts = render("part"), base = render("base");
+        return { base, parts, canvas: offscreen };
+      } finally {
+        renderer.setDrawingBufferSize(original.x, original.y, ratio);
+      }
+    },
+  });
+
+  function currentShot() {
+    return { mode: mode.value, frame: Number(slider.value), angle: Number(angle.value),
+      tilt: Number(ui("Tilt").value), region: region.value, crop };
+  }
+
   function picking(enabled) {
+    material.stopProbe();
     hide.setAttribute("aria-pressed", String(enabled));
     canvas.style.cursor = enabled ? "crosshair" : "";
     hint.textContent = items ? "" : enabled ?
@@ -99,12 +151,12 @@ export async function showRegression(renderer, lighting, links, initial, project
       "点画面放大居中，拖动平移。剪影只看外轮廓。";
   }
   function restoreParts() {
+    material.clear();
     visibility?.restore();
     picking(false);
   }
-  const controls = [mode, angle, region, frame, slider, play, version, zoom, ink, ui("Reset"), ui("Save"), ui("Json")];
+  const controls = [mode, angle, region, frame, slider, play, version, zoom, ink, ui("Surface"), ui("Reset"), ui("Save"), ui("Json")];
   controls.forEach(el => { el.disabled = true; });
-  const labels = links.map((l, i) => l.label || (i ? "副本" : "原件"));
   version.replaceChildren(new Option("并排对照", "both"));
   if (!single) version.add(new Option("只看" + labels[1], "copy"));
   ui("Title").textContent = single ? project : project + " · " + labels.join("与");
@@ -119,8 +171,10 @@ export async function showRegression(renderer, lighting, links, initial, project
   dialog.onclose = () => {
     pause();
     abort.abort();
+    material.toggle(false);
     restoreParts();
     ui("Light").disabled = false;
+    ui("Tilt").hidden = true;
     visibility = sharedCamera = null;
     for (const sim of sims) sim.dispose();
     sims.length = takes.length = 0;
@@ -130,19 +184,23 @@ export async function showRegression(renderer, lighting, links, initial, project
 
   function draw() {
     const id = mode.value, f = Number(slider.value), view = { angle: Number(angle.value), region: region.hidden ? "" : region.value };
+    if (!items && Number(ui("Tilt").value)) view.tilt = Number(ui("Tilt").value);
+    ui("Tilt").hidden = !!items || (!material.active() && !view.tilt);
     const shot = items?.[f], label = shot?.label || "F" + f;
     const panels = sides();
     if (canvas.width !== size * panels.length) canvas.width = size * panels.length;
     canvas.classList.toggle("solo", panels.length === 1);
     canvas.classList.toggle("motion", !shot);
     canvas.classList.toggle("magnified", !shot && crop.zoom > 1);
-    if (!shot) Object.assign(view, { crop, silhouette: ink.getAttribute("aria-pressed") === "true",
+    if (!shot) Object.assign(view, material.view(), { crop, silhouette: ink.getAttribute("aria-pressed") === "true",
       display: single ? "single" : version.value });
     const simulated = !shot && physics.checked;
     const state = simulated ? "物理开启" : "物理关闭";
     const detail = (view.region ? " · " + region.selectedOptions[0].text : "") +
       (view.silhouette ? " · 剪影" : "") + (view.crop?.zoom > 1 ? " · " + crop.zoom + "×" : "");
-    ui("Light").disabled = !!view.silhouette;
+    const layer = view.surface ? " · " + ui("Layer").selectedOptions[0].text +
+      (ui("Boost").checked && !ui("Boost").disabled ? "增强" : "") : "";
+    ui("Light").disabled = !!view.silhouette || ["base", "part"].includes(view.surface);
     const original = renderer.getSize(new THREE.Vector2()), ratio = renderer.getPixelRatio();
     const warnings = [];
     const hidden = sims.map((_, i) => visibility.snapshot(i));
@@ -159,9 +217,9 @@ export async function showRegression(renderer, lighting, links, initial, project
         ctx.font = "bold 21px system-ui";
         const count = hidden[i].length;
         const caption = side + " · " + mode.selectedOptions[0].text + " · " + label;
-        ctx.fillText(caption + detail, x + 16, 37, size - 232);
+        ctx.fillText(caption + detail + layer, x + 16, 37, size - 232);
         ctx.font = "16px system-ui";
-        ctx.fillText(view.angle + "°" + (shot ? "" : " · " + state) + (count ? " · 隐藏 " + count : ""),
+        ctx.fillText(view.angle + "°" + (view.tilt ? "/" + view.tilt + "°" : "") + (shot ? "" : " · " + state) + (count ? " · 隐藏 " + count : ""),
           x + size - 195, 24, 184);
         ctx.font = "15px monospace";
         ctx.fillText("SHA " + sim.sha256.slice(0, 12), x + size - 195, 46);
@@ -186,6 +244,7 @@ export async function showRegression(renderer, lighting, links, initial, project
         shot: shot ? { ...shot, angle: view.angle } : null, frame: shot ? null : f, warnings,
         sources: sims.map((sim, i) => ({ side: single ? "single" : i ? "copy" : "original", displayed: panels.includes(i),
           sha256: sim.sha256, hidden: hidden[i], report: simulated ? takes[i].report : undefined })) };
+      if (view.surface) record.material = material.decorate(ctx, panels, currentShot());
       message.textContent = warnings.join("　") || (shot ? "同机位 · 静置姿态 · " + label :
         state + " · 60 帧/秒 · " + label + " / " + slider.max);
       canvas.hidden = false;
@@ -219,9 +278,12 @@ export async function showRegression(renderer, lighting, links, initial, project
     const id = mode.value;
     items = stills[id]?.[1];
     play.hidden = ui("MotionTools").hidden = !!items;
-    if (items) restoreParts();
-    else picking(false);
-    region.hidden = !library[id];
+    if (items) {
+      material.toggle(false);
+      ui("Tilt").value = 0;
+      restoreParts();
+    } else picking(false);
+    region.hidden = !!items;
     takes = items ? [] : sims.map(sim => sim.simulate(id));
     const choices = items ? items.map(s => s.label) : scenarios[id][2];
     frame.replaceChildren();
@@ -242,11 +304,19 @@ export async function showRegression(renderer, lighting, links, initial, project
     visibility = createVisibility(sims.map(sim => sim.tracker));
     picking(false);
     const options = { signal: abort.signal };
-    physics.addEventListener("change", () => { updateContacts(); draw(); }, options);
-    hide.addEventListener("click", () => picking(hide.getAttribute("aria-pressed") !== "true"), options);
+    physics.addEventListener("change", () => { material.clear(); updateContacts(); draw(); }, options);
+    hide.addEventListener("click", () => { picking(hide.getAttribute("aria-pressed") !== "true"); draw(); }, options);
     ui("Restore").addEventListener("click", () => { restoreParts(); draw(); }, options);
-    version.onchange = () => { updateContacts(); draw(); };
+    ui("Surface").onclick = () => {
+      pause();
+      material.toggle(!material.active());
+      picking(false);
+      ink.setAttribute("aria-pressed", "false");
+      draw();
+    };
+    version.onchange = () => { material.clear(); updateContacts(); draw(); };
     ink.onclick = () => {
+      if (material.active()) { material.toggle(false); picking(false); }
       ink.setAttribute("aria-pressed", String(ink.getAttribute("aria-pressed") !== "true"));
       draw();
     };
@@ -295,7 +365,10 @@ export async function showRegression(renderer, lighting, links, initial, project
       if (!hit) return;
       pause();
       if (hide.getAttribute("aria-pressed") === "true") {
+        material.clear();
         hint.textContent = visibility.hide(hit.side, sharedCamera, hit.pointer);
+      } else if (material.probing()) {
+        material.sample(hit.pointer);
       } else {
         crop = focusAt(crop, hit.pointer);
         zoom.value = String(crop.zoom);
@@ -306,15 +379,18 @@ export async function showRegression(renderer, lighting, links, initial, project
     if (!single) {
       for (const [key, [label]] of Object.entries(stills)) mode.add(new Option(label, key));
     }
-    if (sims.every(s => s.hasLibrary)) addMotionOptions(mode);
+    const hasLibrary = sims.every(s => s.hasLibrary);
+    material.setupShots(hasLibrary);
+    if (hasLibrary) addMotionOptions(mode);
     for (const [key, [label]] of Object.entries(dynamicsActions)) mode.add(new Option(label, key));
-    if (!single && library[initial] && !sims.every(s => s.hasLibrary)) {
+    for (const id of ["raise", "grasp"]) mode.add(new Option(deformationActions[id][0], id));
+    if (!single && library[initial] && !hasLibrary) {
       throw new Error("未载入动作库，无法对照" + library[initial].label + "。请检查本地动作文件。");
     }
     const fallback = single ? "walk" : "head";
     mode.value = Array.from(mode.options).some(o => o.value === initial) ? initial : fallback;
     angle.replaceChildren();
-    for (const n of [0, 45, 90, 135, 180, -135, -90, -45]) angle.add(new Option("机位 " + n + "°", n));
+    for (const n of [0, 45, 55, 75, 90, 135, 180, -135, -90, -75, -55, -45]) angle.add(new Option("机位 " + n + "°", n));
     mode.onchange = update;
     frame.onchange = () => { pause(); seek(frame.value === "-1" ? Number(slider.value) : Number(frame.value)); };
     slider.oninput = () => { pause(); seek(Number(slider.value)); };

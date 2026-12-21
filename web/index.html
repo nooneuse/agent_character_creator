@@ -1125,8 +1125,13 @@
       <div id="rgOptions">
         <select id="rgMode" aria-label="验收项目"></select>
         <select id="rgAngle" aria-label="机位"></select>
+        <select id="rgTilt" aria-label="俯仰角" hidden></select>
         <select id="rgRegion" aria-label="取景范围" hidden>
           <option value="">全身</option><option value="hips">髋腿近景</option><option value="shoulders">肩臂近景</option>
+          <option value="leftArm">左臂</option><option value="rightArm">右臂</option>
+          <option value="leftSleeve">左肩袖</option><option value="rightSleeve">右肩袖</option>
+          <option value="leftHand">左手</option><option value="rightHand">右手</option>
+          <option value="leftLeg">左腿</option><option value="rightLeg">右腿</option>
         </select>
         <select id="rgFrame" aria-label="画面"></select>
         <button id="rgPlay" type="button" class="ghost-btn" hidden>慢放</button>
@@ -1135,6 +1140,7 @@
       <div id="rgMotionTools" hidden>
         <select id="rgView" aria-label="显示版本"></select>
         <button type="button" class="ghost-btn" id="rgInk" aria-pressed="false">剪影</button>
+        <button type="button" class="ghost-btn" id="rgSurface" aria-pressed="false">材质检查</button>
         <select id="rgZoom" aria-label="轮廓放大倍率">
           <option value="1">1× 原景</option><option value="2">2×</option>
           <option value="4">4×</option><option value="8">8×</option>
@@ -1144,8 +1150,28 @@
         <button type="button" class="ghost-btn" id="rgHide" aria-pressed="false">点选隐藏</button>
         <button type="button" class="ghost-btn" id="rgRestore">全部显示</button>
       </div>
+      <div id="rgMaterial" hidden>
+        <select id="rgPreset" aria-label="材质快捷机位"></select>
+        <select id="rgLayer" aria-label="显示材质">
+          <option value="studio">原材质</option><option value="base">无光照底色</option>
+          <option value="clay">灰模</option><option value="part">分件</option>
+        </select>
+        <label><input type="checkbox" id="rgBoost">增强微差</label>
+        <button type="button" class="ghost-btn" id="rgProbe" aria-pressed="false">两点取色</button>
+        <button type="button" class="ghost-btn" id="rgScan">扫描本帧</button>
+        <button type="button" class="ghost-btn" id="rgBatch">扫描快捷机位</button>
+      </div>
       <div id="rgInfo"><span id="rgMessage"></span><span id="rgHint" role="status"></span></div>
-      <canvas id="rgSheet"></canvas>
+      <div id="rgWorkbench">
+        <canvas id="rgSheet"></canvas>
+        <aside id="rgReview" hidden>
+          <div id="rgReadings"></div>
+          <div id="rgProgress" role="status"></div>
+          <label hidden id="rgMarkers"><input type="checkbox" id="rgMarks" checked>标出疑点</label>
+          <div id="rgResults"></div>
+          <small>扫描无光照底色中的局部色带。快捷扫描聚焦机位中央。花纹、褶皱也可能入选，没标记仍需看原图。</small>
+        </aside>
+      </div>
       <div id="rgStats"></div>
     </section>
     <footer>从完整造型判断肢体形变。隐藏后出现空洞请恢复显示，无法判断处记为未验证。负间距只表示求解时检测到接触。</footer>
@@ -1482,7 +1508,7 @@
         <button type="button" id="vrmLight" data-lighting="vrm"></button>
         <button id="skInspect" class="secondary-btn small-btn" disabled>裙摆权重检查</button>
         <button id="sdOpen" class="secondary-btn small-btn" disabled>动态验收 · 手部 / 裙摆 / 跟随</button>
-        <button id="vrmContour" class="secondary-btn small-btn" disabled>动态轮廓</button>
+        <button id="vrmContour" class="secondary-btn small-btn" disabled>动态轮廓 · 材质</button>
         <button id="vrmVisual" class="secondary-btn small-btn" disabled>同帧诊断</button>
         <div id="vrmFaceCamGroup" class="btn-group hidden" role="group" aria-label="面部检视相机">
           <button class="vrm-cam-btn active" data-focus="head">正面特写</button>
