@@ -23,7 +23,7 @@ function mark(ctx, x, y, radius, color, label) {
 const key = ({ mode, frame, angle, tilt, region, crop }) =>
   JSON.stringify([mode, frame, angle, tilt, region, crop.zoom, crop.x, crop.y]);
 
-export function materialReview({ ui, size, header, labels, signal, redraw, jump, snapshot, capture, pick }) {
+export function materialReview({ uv, ui, size, header, labels, signal, redraw, jump, snapshot, capture, pick }) {
   const layer = ui("Layer"), tilt = ui("Tilt"), boost = ui("Boost"), preset = ui("Preset");
   const probe = ui("Probe"), list = ui("Results"), status = ui("Progress"), marks = ui("Marks");
   let shots = [];
@@ -47,6 +47,7 @@ export function materialReview({ ui, size, header, labels, signal, redraw, jump,
     ui("Surface").setAttribute("aria-pressed", String(enabled));
     ui("Material").hidden = ui("Review").hidden = !enabled;
     if (!enabled) {
+      uv.toggle(false);
       stopProbe();
       clear();
     }
@@ -66,6 +67,7 @@ export function materialReview({ ui, size, header, labels, signal, redraw, jump,
     if (ui("Hide").getAttribute("aria-pressed") !== "true") {
       ui("Hint").textContent = probing() ? "点选 A、B 比较屏幕颜色，关闭取色清空。" : "点画面放大，拖动平移。扫描始终使用底色。";
     }
+    if (uv.active()) ui("Hint").textContent = "点模型查底色图，点图反查三角面。虚线表示可能被遮挡。";
     if (id !== lastKey) points = [];
     lastKey = id;
     preset.value = String(shots.findIndex(s => key(s) === id));
@@ -92,15 +94,16 @@ export function materialReview({ ui, size, header, labels, signal, redraw, jump,
     ui("Readings").textContent = lines.join("\n") || (probing() ? "点画面选 A、B。第三点重新开始。" :
       ({ studio: "原材质 · 可调整光照", base: "底色 · 排除灯光影响", part: "分件 · 同色不一定是同一块皮肤", clay: "灰模 · 忽略贴图与透明度" })[layer.value]);
     if (enhanced) ui("Readings").textContent += "\n增强仅供观察，读数取增强前。";
+    const showMarks = marks.checked && !uv.active();
     results.forEach(({ shot, side, hits }, i) => {
       const selected = key(shot) === id;
       list.children[i].setAttribute("aria-current", String(selected));
-      if (selected && marks.checked) {
+      if (selected && showMarks) {
         const offset = panels.indexOf(side) * size;
         hits.forEach((p, j) => mark(ctx, offset+p.x, header+p.y, 30, "#cb354c", String(j+1)));
       }
     });
-    return { enhanced, points, readings, size, marks: marks.checked, scans: results };
+    return { enhanced, points, readings, size, marks: showMarks, scans: results };
   }
 
   function addResult(shot, side, hits, canvas) {
@@ -120,6 +123,7 @@ export function materialReview({ ui, size, header, labels, signal, redraw, jump,
 
   async function scan(batch) {
     const { current, panels } = snapshot();
+    if (uv.active()) { uv.toggle(false); pick(false); }
     const targets = batch ? shots : [{ ...current, label: "F" + current.frame }];
     clear();
     marks.checked = true;
@@ -173,6 +177,7 @@ export function materialReview({ ui, size, header, labels, signal, redraw, jump,
     redraw();
   });
   on(probe, "click", () => {
+    uv.toggle(false);
     const enabled = !probing();
     pick(false);
     probe.setAttribute("aria-pressed", String(enabled));

@@ -5,6 +5,7 @@ import { loadSimulation } from "./skirt_simulation.js";
 import { dynamicsActions, deformationActions, scenarios, pairedChains, FPS } from "./skirt_motion.js";
 import { library, addMotionOptions } from "./motion_library.js";
 import { comparisonName, createVisibility, panelPoint, cropAt, focusAt } from "./regression_view.js";
+import { motionUV } from "./motion_uv.js";
 import { materialReview } from "./motion_material.js";
 
 const ui = suffix => document.getElementById("rg" + suffix);
@@ -91,7 +92,18 @@ export async function showRegression(renderer, lighting, links, initial, project
   }
   pause();
   const labels = links.map((l, i) => l.label || (i ? "副本" : "原件"));
-  const material = materialReview({ ui, size, header, labels, signal: abort.signal, redraw: draw, pick: picking,
+  const uv = motionUV({ ui, size, header, labels, sims, pause, redraw: draw, signal: abort.signal,
+    focus(projectPoint) {
+      region.value = "";
+      resetCrop();
+      draw();
+      const p = projectPoint(sharedCamera);
+      crop = cropAt(4, p.x, p.y);
+      zoom.value = "4";
+      draw();
+    },
+  });
+  const material = materialReview({ uv, ui, size, header, labels, signal: abort.signal, redraw: draw, pick: picking,
     snapshot() {
       pause();
       return { current: currentShot(), panels: sides() };
@@ -145,7 +157,7 @@ export async function showRegression(renderer, lighting, links, initial, project
   function picking(enabled) {
     material.stopProbe();
     hide.setAttribute("aria-pressed", String(enabled));
-    canvas.style.cursor = enabled ? "crosshair" : "";
+    canvas.style.cursor = enabled || uv.active() ? "crosshair" : "";
     hint.textContent = items ? "" : enabled ?
       (single ? "只点外层遮挡件。" : "仅同名且唯一的组件会同步隐藏。") :
       "点画面放大居中，拖动平移。剪影只看外轮廓。";
@@ -244,7 +256,10 @@ export async function showRegression(renderer, lighting, links, initial, project
         shot: shot ? { ...shot, angle: view.angle } : null, frame: shot ? null : f, warnings,
         sources: sims.map((sim, i) => ({ side: single ? "single" : i ? "copy" : "original", displayed: panels.includes(i),
           sha256: sim.sha256, hidden: hidden[i], report: simulated ? takes[i].report : undefined })) };
-      if (view.surface) record.material = material.decorate(ctx, panels, currentShot());
+      if (view.surface) {
+        record.material = material.decorate(ctx, panels, currentShot());
+        if (uv.active()) record.material.uv = uv.decorate(ctx, camera, panels, view.surface);
+      }
       message.textContent = warnings.join("　") || (shot ? "同机位 · 静置姿态 · " + label :
         state + " · 60 帧/秒 · " + label + " / " + slider.max);
       canvas.hidden = false;
@@ -305,7 +320,17 @@ export async function showRegression(renderer, lighting, links, initial, project
     picking(false);
     const options = { signal: abort.signal };
     physics.addEventListener("change", () => { material.clear(); updateContacts(); draw(); }, options);
-    hide.addEventListener("click", () => { picking(hide.getAttribute("aria-pressed") !== "true"); draw(); }, options);
+    ui("UV").addEventListener("click", () => {
+      pause();
+      uv.toggle(!uv.active(), sides());
+      picking(false);
+      draw();
+    }, options);
+    hide.addEventListener("click", () => {
+      uv.toggle(false);
+      picking(hide.getAttribute("aria-pressed") !== "true");
+      draw();
+    }, options);
     ui("Restore").addEventListener("click", () => { restoreParts(); draw(); }, options);
     ui("Surface").onclick = () => {
       pause();
@@ -314,7 +339,12 @@ export async function showRegression(renderer, lighting, links, initial, project
       ink.setAttribute("aria-pressed", "false");
       draw();
     };
-    version.onchange = () => { material.clear(); updateContacts(); draw(); };
+    version.onchange = () => {
+      if (uv.active()) uv.toggle(true, sides());
+      material.clear();
+      updateContacts();
+      draw();
+    };
     ink.onclick = () => {
       if (material.active()) { material.toggle(false); picking(false); }
       ink.setAttribute("aria-pressed", String(ink.getAttribute("aria-pressed") !== "true"));
@@ -367,6 +397,8 @@ export async function showRegression(renderer, lighting, links, initial, project
       if (hide.getAttribute("aria-pressed") === "true") {
         material.clear();
         hint.textContent = visibility.hide(hit.side, sharedCamera, hit.pointer);
+      } else if (uv.active()) {
+        uv.locate(hit, sharedCamera, ui("Layer").value);
       } else if (material.probing()) {
         material.sample(hit.pointer);
       } else {

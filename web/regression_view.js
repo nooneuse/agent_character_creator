@@ -65,6 +65,7 @@ export function comparisonName({ project, mode, shot, frame, angle, region, phys
   if (display && display !== "both") suffix.push(display);
   if (surface) suffix.push(surface);
   if (tilt) suffix.push("tilt" + tilt);
+  if (material?.uv?.pixel) suffix.push("uv", material.uv.side, ...material.uv.pixel);
   if (material?.enhanced) suffix.push("boost");
   if (silhouette) suffix.push("silhouette");
   if (crop?.zoom > 1) suffix.push(crop.zoom + "x", crop.x.toFixed(3), crop.y.toFixed(3));

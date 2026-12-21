@@ -138,6 +138,8 @@ class TestHTTPBoundary(unittest.TestCase):
                              ("/skin_review.js", b"drawSkinSheet"),
                              ("/surface_scan.js", b"scanSurface"),
                              ("/motion_material.js", b"materialReview"),
+                             ("/motion_uv.js", b"motionUV"),
+                             ("/uv_lookup.js", b"reverseFace"),
                              ("/lash_metrics.js", b"measureLashes"),
                              ("/face_contour.js", b"compareProfiles"),
                              ("/contour_view.js", b"contourView"),

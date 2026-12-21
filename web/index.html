@@ -1158,6 +1158,7 @@
         </select>
         <label><input type="checkbox" id="rgBoost">增强微差</label>
         <button type="button" class="ghost-btn" id="rgProbe" aria-pressed="false">两点取色</button>
+        <button type="button" class="ghost-btn" id="rgUV" aria-pressed="false">贴图定位</button>
         <button type="button" class="ghost-btn" id="rgScan">扫描本帧</button>
         <button type="button" class="ghost-btn" id="rgBatch">扫描快捷机位</button>
       </div>
@@ -1165,6 +1166,25 @@
       <div id="rgWorkbench">
         <canvas id="rgSheet"></canvas>
         <aside id="rgReview" hidden>
+          <div id="rgUVPanel" hidden>
+            <select id="rgUVSide" aria-label="贴图所属版本"></select>
+            <select id="rgAtlas" aria-label="底色图"></select>
+            <canvas id="rgTexture" width="660" height="660" aria-label="点击贴图反查模型位置"></canvas>
+            <div>
+              <select id="rgUVZoom" aria-label="贴图倍率">
+                <option value="1">整图</option><option value="4">4×</option>
+                <option value="16">16×</option><option value="64">64×</option>
+              </select>
+              <button type="button" id="rgUVFocus" class="ghost-btn">模型近景</button>
+            </div>
+            <form id="rgPixel">
+              <label>X<input type="number" min="0" required id="rgPixelX" aria-label="贴图像素 X"></label>
+              <label>Y<input type="number" min="0" required id="rgPixelY" aria-label="贴图像素 Y"></label>
+              <button class="ghost-btn" type="submit">查像素</button>
+            </form>
+            <select id="rgUVHits" aria-label="共用此位置的三角面"></select>
+            <output id="rgUVInfo"></output>
+          </div>
           <div id="rgReadings"></div>
           <div id="rgProgress" role="status"></div>
           <label hidden id="rgMarkers"><input type="checkbox" id="rgMarks" checked>标出疑点</label>
