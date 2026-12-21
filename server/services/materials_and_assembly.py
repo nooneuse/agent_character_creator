@@ -18,7 +18,7 @@ from server.services import (
     SAFE_SLOT_RE, UV_POLYGON_WARNING, BlenderStepError, InvalidInput, ProjectResult, StaleRevision,
     checked_project, decode_base64_bytes, read_project, register_upload,
 )
-from server.services import texture_batches
+from server.services import texture_advice, texture_batches
 from server.services.candidates import format_handoff
 from server.services.pricing import price_guidance
 from server.services.references import find_image_rel, format_profile_for_prompt, load_character_profile
@@ -384,7 +384,7 @@ def generate_texture_guides(
 
 
 def texture_agent_bundle(
-    store: ProjectStore, project_id: str, body: Dict[str, Any], settings_store: SettingsStore, *, managed=False,
+    store: ProjectStore, project_id: str, body: Dict[str, Any], settings_store: SettingsStore, *, managed=False, runner=None,
 ) -> Dict[str, Any]:
     uv_routes = {
         "tripo_cn": ("Tripo 官方 API · 国内站", None),
@@ -513,6 +513,7 @@ def texture_agent_bundle(
         + notes_block
         + (f"\n{prof_block}" if prof_block else "")
         + format_handoff(proj, stage=4)
+        + texture_advice.automatic(store, project_id, proj, pending_uv, runner)
         + "\n\n## 本轮范围与费用\n"
         "核对版本和实际分组，复用匹配的结果，只处理需要更新的组。要重绘的组需有正面参考图。对齐引导图，白底、原位，排除邻组串色。缺图或错位时在副本上补齐、修正并复查。\n"
         f"贴图前用 `POST /api/projects/{project_id}/textures/inspect`（group、当前 expected_revision）或 "

@@ -13,8 +13,27 @@ from blender.texture_check import geometry, signature, triangles
 from blender.render_preview import _import_glb_baked
 
 
+def areas(groups):
+    from blender.uv_inspection import measure
+    from blender.texture_parts import Uncertain
+
+    result = {}
+    for spec in groups:
+        try:
+            tris, owners, keys = geometry(spec)
+            if keys:
+                result[spec["group"]] = {r["name"]: r["area_m2"] for r in measure(tris, owners, keys)}
+        except (RuntimeError, OSError, ValueError, Uncertain):
+            # An unmatched export should not suppress estimates for unrelated groups.
+            continue
+    return result
+
+
 def run(folder):
     inputs = json.loads((folder / "input.json").read_bytes())
+    if "measure" in inputs:
+        (folder / "result.json").write_text(json.dumps(areas(inputs["measure"]), allow_nan=False))
+        return
     tris, owners, keys = geometry(inputs)
     if not keys:
         raise ValueError("分类场景与分组 GLB 不一致")

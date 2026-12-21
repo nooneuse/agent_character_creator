@@ -698,7 +698,7 @@
               <button id="matGenGuidesBtn" type="button" class="ghost-btn small-btn">导出分组引导图</button>
               <button id="matReloadBtn" type="button" class="ghost-btn small-btn">↻ 刷新状态</button>
             </div>
-            <button id="matBatchesBtn" type="button" class="ghost-btn small-btn" style="width:100%;margin-bottom:8px">按零件分图（可选）</button>
+            <button id="matBatchesBtn" type="button" class="ghost-btn small-btn" style="width:100%;margin-bottom:8px">按零件分图 · 智能建议（可选）</button>
             <button id="matCheckRefsBtn" type="button" disabled class="ghost-btn small-btn" style="width:100%;margin:0 0 8px">参考图与 UV 清晰度检查</button>
             <div id="matGroupMatrix" class="mat-matrix"></div>
 
@@ -2280,11 +2280,32 @@
     <fieldset id="tbControls">
       <header><strong id="tbTitle">按零件分图</strong><select id="tbParent" aria-label="原纹理组"></select>
         <span id="tbCount"></span><button class="ghost-btn" id="tbClose">关闭</button></header>
-      <p>想让翅膀、刺绣等细节更清晰？可以给整件独立的 UV 和贴图。材质、物理与绑骨分组保持不变。</p>
-      <section><div><header><b>贴图任务</b><button class="secondary-btn" id="tbAdd">＋ 加一张</button></header>
+      <div id="tbAdvice">
+        <header><strong>智能分图建议</strong><span id="tbBase" role="status"></span>
+          <button id="tbAgent" type="button" class="ghost-btn" aria-expanded="false" aria-controls="tbBundle">生成 Agent 分图任务包</button></header>
+        <div id="tbCompare" hidden>
+          <div class="tb-line"><label>试算 <select id="tbOption"></select></label>
+            <span>比整组各多 1 次 UV 和贴图</span>
+            <button id="tbUse" type="button" class="secondary-btn">载入草稿</button></div>
+          <div id="tbBar" aria-hidden="true"><div></div></div>
+          <div id="tbPair"></div>
+          <div id="tbHint"></div>
+        </div>
+        <small id="tbNote"></small>
+      </div>
+      <div id="tbBundle" hidden>
+        <div><header><label for="tbPrompt">① 交给 Agent 评估</label>
+          <button class="ghost-btn" type="button" id="tbCopy">复制任务包</button></header>
+          <textarea id="tbPrompt" rows="4" readonly></textarea></div>
+        <div><header><label for="tbJson">② 带回建议</label>
+          <button class="secondary-btn" type="button" id="tbImport">预览方案</button></header>
+          <textarea id="tbJson" rows="4" spellcheck="false" placeholder="粘贴 Agent 返回的 JSON，仅载入草稿"></textarea></div>
+        <small id="tbImportStatus" role="status"></small>
+      </div>
+      <section><div><header><b>分图草稿</b><button class="secondary-btn" id="tbAdd">＋ 加一张</button></header>
         <div id="tbNames"></div><button class="ghost-btn" id="tbWhole">全部放回整组</button></div>
         <div id="tbParts"></div></section>
-      <footer><div><strong id="tbCost"></strong><p>同一分配可复用已有结果。新任务需单独准备参考图并核对授权。</p>
+      <footer><div><strong id="tbCost"></strong><p id="tbReuse">同一分配可复用已有结果。新任务需单独准备参考图并核对授权。</p>
         <span id="tbStatus" role="status"></span></div><button class="primary-btn" id="tbSave">保存</button></footer>
     </fieldset>
   </dialog>

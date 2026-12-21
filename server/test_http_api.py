@@ -29,7 +29,7 @@ class TestRouteTable(unittest.TestCase):
             "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
             "candidates/inspect", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
             "parts/segment", "parts/upload", "parts/group-bundle", "parts/export-groups",
-            "textures/batches", "textures/inspect", "textures/guides", "textures/agent-bundle", "textures/run-api", "textures/upload",
+            "textures/advice", "textures/batches", "textures/inspect", "textures/guides", "textures/agent-bundle", "textures/run-api", "textures/upload",
             "material-styles", "materials/reapply", "assemble", "rig/export-input", "rig/agent-bundle",
             "rig/run-api", "rig/upload-fbx", "rig/plan", "rig/inspect", "rig/skirt-weights", "rig/skirt-dynamics", "rig/build-vrm", "expressions/agent-bundle",
             "expressions/build", "provider", "jobs/submit", "jobs/sync",
@@ -109,6 +109,20 @@ class TestHTTPBoundary(unittest.TestCase):
         status, _, proportion = self.request("POST", "/api/projects/missing/proportion", b"{}")
         self.assertEqual(status, 400)
         self.assertEqual(json.loads(proportion), json.loads(detail))
+
+    def test_texture_advice_has_no_write_or_approval_side_effects(self):
+        self.server.store.set_groups("demo", {"head": {"parts": ["face", "ears"]}}, {}, expected_revision=1)
+        (self.project_dir / "parts/group_head.glb").write_bytes(b"model")
+        url = "/api/projects/demo/textures/advice"
+        self.assertEqual(self.request("POST", url, b'{"group":"head"}')[0], 400)
+        self.assertEqual(self.request("POST", url, b'{"group":"head","expected_revision":1}')[0], 409)
+        status, _, raw = self.request("POST", url, b'{"group":"head","expected_revision":2}')
+        self.assertEqual(status, 200)
+        plan = json.loads(raw)
+        self.assertIn("warning", plan)
+        self.assertIn("face", plan["agent_instruction"])
+        self.assertEqual(self.server.store.get_project("demo")["revision"], 2)
+        self.assertFalse((self.project_dir / "textures/texturePlan.json").exists())
 
     def test_release_overwrite_requires_current_preview_and_protection(self):
         release = self.project_dir / "exports/avatar.vrm"

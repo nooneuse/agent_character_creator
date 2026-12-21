@@ -23,7 +23,7 @@ from server.project_store import ProjectNotFoundError, ProjectStore, RevisionCon
 from server.release_service import save_release_meta
 from server.services import (
     SAFE_SLOT_RE, BlenderStepError, ImageProviderError, InvalidInput, MissingAsset, ProjectResult, StaleRevision,
-    approvals, candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, parts, references, rework, rigging, skirt_weights, texture_batches, texture_check,
+    approvals, candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, parts, references, rework, rigging, skirt_weights, texture_advice, texture_batches, texture_check,
 )
 from server.services.pricing import lookup_enabled
 from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
@@ -657,6 +657,10 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         return self._with_project_views(project_id, result, "stage4_textures")
 
     @local_endpoint()
+    def _handle_texture_advice(self, project_id, body):
+        return texture_advice.advice(self.store, project_id, body, self.blender_runner)
+
+    @local_endpoint()
     def _handle_texture_batches(self, project_id, body):
         result = texture_batches.apply(self.store, project_id, body, self.blender_runner)
         return self._with_project_views(project_id, result, "stage4_textures")
@@ -668,7 +672,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     @local_endpoint()
     def _handle_texture_agent_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         managed = bool(approvals.agent_note(self.store.project_dir(project_id), "proportion"))
-        return materials_and_assembly.texture_agent_bundle(self.store, project_id, body, self.settings_store, managed=managed)
+        return materials_and_assembly.texture_agent_bundle(self.store, project_id, body, self.settings_store, managed=managed, runner=self.blender_runner)
 
     @local_endpoint()
     def _handle_run_texture_api(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
