@@ -126,3 +126,97 @@ class ModelDiffTests(unittest.TestCase):
         self.assertEqual(result["mesh"]["changes"], [])
         self.assertTrue(result["skin"]["issues"])
         self.assertEqual(result["physics"]["status"], "same")
+
+
+def constrained(kind="rotation", owner=3, **settings):
+    def edit(d, blob):
+        d["nodes"][owner]["extensions"] = {
+            "VRMC_node_constraint": dict(specVersion="1.0", constraint={kind: settings})}
+    return model(edit)
+
+
+def group_of(key, a, b, expected=None):
+    return next(g for g in compare_vrm(a, b, expected or {}) if g["key"] == key)
+
+
+class ConstraintTests(unittest.TestCase):
+    def test_only_weight_changes_including_zero(self):
+        a = constrained(source=0, weight=.5)
+        b = constrained(source=0, weight=0)
+        groups = compare_vrm(a, b, {"constraint": ["bone_3"]})
+        self.assertEqual([g["key"] for g in groups if g["changes"]], ["constraint"])
+        change, = next(g for g in groups if g["key"] == "constraint")["changes"]
+        self.assertEqual(change["scope"], "expected")
+        self.assertEqual(change["fields"], ["weight"])
+        self.assertEqual(change["after"], dict(type="rotation", source="leftHand", weight=0))
+
+    def test_mesh_destination_default_and_reindex(self):
+        a = constrained("aim", owner=5, source=0, aimAxis="NegativeY")
+        def edit(d, blob):
+            d["nodes"][4]["name"] = "leftHand"
+            d["nodes"][0]["name"] = "other"
+            rule = dict(source=4, aimAxis="NegativeY", weight=1)
+            d["nodes"][5]["extensions"] = {
+                "VRMC_node_constraint": dict(specVersion="1.0", constraint=dict(aim=rule))}
+        self.assertEqual(group_of("constraint", a, model(edit))["status"], "same")
+        added, = group_of("constraint", model(), a, {"skin": ["cloth"]})["changes"]
+        self.assertEqual((added["name"], added["state"], added["scope"]), ("cloth", "added", "unexpected"))
+        self.assertEqual(group_of("constraint", a, model())["changes"][0]["state"], "removed")
+
+    def test_source_kind_and_axis(self):
+        a = constrained("roll", source=0, rollAxis="X")
+        b = constrained("roll", source=1, rollAxis="Z")
+        c = constrained("aim", source=1, aimAxis="PositiveX")
+        self.assertEqual(group_of("constraint", a, b)["changes"][0]["fields"], ["axis", "source"])
+        self.assertEqual(group_of("constraint", b, c)["changes"][0]["fields"], ["axis", "type"])
+
+    def test_malformed_constraint_does_not_imply_deletion(self):
+        a = constrained(source=0)
+        for broken in (constrained(source=88), constrained(source=3), constrained(source=0, weight=True),
+                       constrained(source=0, weight=1.1), constrained("roll", source=0, rollAxis="PositiveX"),
+                       constrained("aim", source=1), constrained("other", source=0)):
+            report = {g["key"]: g for g in compare_vrm(a, broken, {})}
+            self.assertEqual(report["constraint"]["status"], "unknown")
+            self.assertTrue(report["constraint"]["issues"])
+            self.assertFalse(report["constraint"]["changes"])
+            self.assertEqual(report["skeleton"]["status"], "same")
+
+
+class BindingTests(unittest.TestCase):
+    def test_only_unused_joint_changes_grouped_by_scope(self):
+        def copies(d, blob, extra=False):
+            for name in ("button", "collar"):
+                d["nodes"].append(dict(name=name, skin=0, mesh=0))
+            if extra:
+                d["skins"][0]["joints"].append(7)
+        g = group_of("skin", model(copies), model(lambda d, b: copies(d, b, True)), {"skin": ["button"]})
+        self.assertEqual(g["status"], "changed")
+        self.assertEqual(g["changes"], [])
+        self.assertEqual({t["scope"]: t["meshes"] for t in g["binding_only"]},
+                         {"expected": ["button"], "unexpected": ["cloth", "collar"]})
+
+    def test_weight_or_topology_change_not_collapsed(self):
+        def edit(d, blob):
+            d["skins"][0]["joints"].append(7)
+            blob[d["bufferViews"][1]["byteOffset"]] = 2
+        g = diff(edit)["skin"]
+        self.assertFalse(g["binding_only"])
+        self.assertEqual(g["changes"][0]["changed_rows"], 1)
+        def remap(d, blob):
+            d["skins"][0]["joints"].append(7)
+            struct.pack_into("<3H", blob, d["bufferViews"][5]["byteOffset"], 3, 2, 0)
+        g = diff(remap)["skin"]
+        self.assertFalse(g["binding_only"])
+        self.assertIn("拓扑", g["changes"][0]["note"])
+
+    def test_used_inverse_bind_matrices_stay_prominent(self):
+        def edit(d, blob):
+            d["skins"][0]["inverseBindMatrices"] = len(d["accessors"])
+            d["accessors"].append(dict(bufferView=len(d["bufferViews"]), count=5, type="MAT4", componentType=5126))
+            d["bufferViews"].append(dict(buffer=0, byteOffset=len(blob), byteLength=320))
+            blob.extend(struct.pack("<16f", *([2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])) * 5)
+            d["buffers"][0]["byteLength"] = len(blob)
+        g = diff(edit)["skin"]
+        self.assertFalse(g["binding_only"])
+        self.assertIn("leftHand", g["changes"][0]["changed_bind_matrices"])
+        self.assertEqual(g["changes"][0]["changed_rows"], 0)

@@ -24,7 +24,7 @@ async function request(session, action, args = {}) {
   return data;
 }
 
-const groups = { mesh: "网格", skin: "蒙皮", skeleton: "骨架", physics: "物理",
+const groups = { mesh: "网格", skin: "蒙皮", skeleton: "骨架", constraint: "约束", physics: "物理",
   expression: "表情", gaze: "视线", material: "材质" };
 const checks = { head: "头发与头颈", hands: "手部与袖口", face: "表情口型",
   gaze: "八向视线", walk: "基准行走", drag: "静止横拖", stop: "停步回落" };
@@ -35,22 +35,52 @@ function scopeInputs() {
   for (const [key, name] of Object.entries(groups)) {
     const label = el("label", name), input = el("input", "");
     input.name = key;
-    input.placeholder = "对象名称或 *";
+    input.placeholder = key === "constraint" ? "受约束节点名称或 *" : "对象名称或 *";
     label.append(input);
     list.append(label);
   }
 }
 
-function describe(change) {
+const scopes = { expected: "预期内", unexpected: "范围外", undeclared: "待核对" };
+
+function ruleLabel(value) {
+  if (!value) return "";
+  const types = { rotation: "旋转", aim: "朝向", roll: "单轴旋转", COPY_ROTATION: "复制旋转", DAMPED_TRACK: "阻尼跟踪" };
+  return (Array.isArray(value) ? value : [value]).map(c => {
+    const source = c.source || c.subtarget || c.target || "无目标";
+    const axis = c.axis || c.track_axis || "";
+    return [types[c.type], axis, "来源 " + source, "跟随量 " + (c.weight ?? c.influence), c.mute && "已停用"].filter(Boolean).join(" · ");
+  }).join("、");
+}
+
+function bindingDetails(table) {
+  const row = el("details", "", "rd-bindings");
+  const label = scopes[table.scope] + " · 仅绑定表变化 · " + table.meshes.length + " 件";
+  row.append(el("summary", label, table.scope),
+    el("small", "顶点权重和这些顶点使用的逆绑定矩阵均未变。仍需复查骨架和动作。"),
+    el("pre", table.meshes.join("、")));
+  return row;
+}
+
+function describe(change, key) {
   const row = el("details", "");
-  const scope = { expected: "预期内", unexpected: "范围外", undeclared: "待核对" }[change.scope];
+  const scope = scopes[change.scope];
   const verb = { added: "新增", removed: "移除", changed: "修改" }[change.state];
   let info = change.note || "";
-  if (change.changed_rows != null) {
+  if (key === "constraint") {
+    const before = ruleLabel(change.before), after = ruleLabel(change.after);
+    if (change.fields.length === 1 && change.fields[0] === "weight") {
+      info = before + " → " + change.after.weight;
+    } else {
+      info = before === after ? change.fields.join("、") : [before, after].filter(Boolean).join(" → ");
+    }
+  } else if (change.changed_bind_matrices) {
+    info = "权重未变 · 使用中的逆绑定矩阵变化 · " + change.changed_bind_matrices.join("、");
+  } else if (change.changed_rows != null) {
     const bones = Object.keys(change.bones).sort((a, b) => change.bones[b] - change.bones[a]);
     info = change.changed_rows + " / " + change.total_rows + " 顶点行 · " + bones.slice(0, 3).join("、") +
       (bones.length > 3 ? " 等 " + bones.length + " 根骨骼" : "");
-  } else if (change.state === "changed") info = change.fields.slice(0, 3).join("、");
+  } else if (!info && change.state === "changed") info = change.fields.slice(0, 3).join("、");
   else if ((change.after || change.before)?.primitives) {
     const parts = (change.after || change.before).primitives;
     info = parts.reduce((n, p) => n + p.vertices, 0) + " 顶点 · " +
@@ -76,30 +106,39 @@ function showDiff(data) {
     body.replaceChildren();
     [...list.children].forEach((b, i) => b.setAttribute("aria-pressed", diff.sources[i] === source));
     const changes = source.groups.flatMap(g => g.changes);
+    const tables = source.groups.flatMap(g => g.binding_only || []);
+    const total = tables.reduce((sum, t) => sum + t.meshes.length, 0);
+    const outside = tables.reduce((sum, t) => sum + (t.scope === "unexpected" ? t.meshes.length : 0), 0);
     const extra = changes.filter(c => c.scope === "unexpected").length;
     const count = state => changes.filter(c => c.state === state).length;
-    const scope = Object.keys(diff.expected).length ? "范围外 " + extra : "未声明预期范围 · 请逐项核对";
-    body.append(el("div", "新增 " + count("added") + " 项　修改 " + count("changed") +
-      " 项　移除 " + count("removed") + " 项　•　" + scope, extra ? "rd-alert" : "rd-stats"),
-      el("p", source.path + "　SHA-256　" + source.original.slice(0, 12) + " → " + source.preview.slice(0, 12)));
+    const declared = Object.keys(diff.expected).length > 0;
+    const scope = declared ? "范围外 " + extra + " 项" : "未声明预期范围 · 请逐项核对";
+    const separate = total ? "　另有 " + total + " 件仅绑定表变化" + (outside ? "（范围外 " + outside + " 件）" : "") : "";
+    const stats = el("div", "新增 " + count("added") + " 项　修改 " + count("changed") +
+      " 项　移除 " + count("removed") + " 项　•　", "rd-stats");
+    stats.append(el("span", scope, extra ? "rd-alert" : ""), el("span", separate));
+    body.append(stats, el("p", source.path + "　SHA-256　" + source.original.slice(0, 12) + " → " + source.preview.slice(0, 12)));
     for (const issue of source.issues) body.append(el("p", issue));
     for (const g of source.groups) {
       const row = el("div", "", "rd-group");
       const status = { same: "未见变化", changed: g.changes.length + " 项变化", unknown: "待核实", missing: "两版均缺失" };
+      if (g.binding_only?.length && !g.changes.length) status.changed = "仅绑定表变化";
+      if (g.key === "constraint") status.missing = "均无此类约束";
       const title = el("div", "", "rd-title");
       title.append(el("strong", g.label), el("small", g.before + " → " + g.after + " 条记录"),
-        el("span", status[g.status], g.status));
+        el("span", status[g.status], g.key === "constraint" && g.status === "missing" ? "same" : g.status));
       row.append(title);
       const sorted = [...g.changes].sort((a, b) => Number(b.scope === "unexpected") - Number(a.scope === "unexpected"));
-      row.append(...sorted.slice(0, 3).map(describe));
+      row.append(...sorted.slice(0, 3).map(c => describe(c, g.key)));
       if (sorted.length > 3) {
         const more = el("details", "");
         more.append(el("summary", "另有 " + (sorted.length - 3) + " 项变化"));
         more.ontoggle = () => {
-          if (more.open && more.childElementCount === 1) more.append(...sorted.slice(3).map(describe));
+          if (more.open && more.childElementCount === 1) more.append(...sorted.slice(3).map(c => describe(c, g.key)));
         };
         row.append(more);
       }
+      for (const table of g.binding_only || []) row.append(bindingDetails(table));
       const unique = new Set(g.issues.map(s => s.replace(/^(原件|副本) · /, "")));
       for (const text of unique) {
         const sides = g.issues.filter(s => s.endsWith(" · " + text)).map(s => s.split(" · ")[0]);
@@ -235,6 +274,12 @@ export function setupRework(getProject) {
     ui("DiffHint").textContent = data.diff_stale ? "旧报告已失效，请重新比较" : data.diff ?
       (Object.keys(data.diff.expected).length ? "各文件合计 · " + (data.diff.counts.unexpected || 0) +
         " 条范围外记录" : "已有本轮报告 · 待核对") : "只读检查，结果保存在工作区";
+    const separate = data.diff?.binding_counts;
+    if (separate && Object.keys(separate).length) {
+      const count = Object.values(separate).reduce((a, b) => a + b, 0);
+      ui("DiffHint").textContent += " · 另有 " + count + " 件仅绑定表变化" +
+        (separate.unexpected ? "（范围外 " + separate.unexpected + " 件）" : "");
+    }
     ui("Text").textContent = data.agent_instruction;
     ui("Accept").disabled = !data.can_accept;
     message("接受前请核对变化范围，并通过只读验收逐项复查实际效果。");

@@ -12,7 +12,7 @@ from server.services.skirt_weights import _accessor, _at, _glb, _vertices
 
 GROUPS = {
     "mesh": "网格与拓扑", "skin": "蒙皮权重", "skeleton": "骨架与静置姿态",
-    "physics": "弹簧链与碰撞体", "expression": "表情与形变", "gaze": "视线",
+    "constraint": "节点约束", "physics": "弹簧链与碰撞体", "expression": "表情与形变", "gaze": "视线",
     "material": "材质、贴图与 UV",
 }
 FACE = "blink blinkLeft blinkRight aa ih ou ee oh happy relaxed surprised angry sad".split()
@@ -38,6 +38,7 @@ class Model:
         self.issues = defaultdict(list)
         self.unreadable = set()
         self.active = self.scene_nodes()
+        self.bindings = {}
         self.weights = {}
         self.targets = {}
         self.effective = set()
@@ -51,6 +52,7 @@ class Model:
                     raise InvalidInput("节点存在多个父级。")
                 self.parents[i] = parent["name"]
         self.read(["skeleton", "skin"], self.skeleton)
+        self.read(["constraint"], self.constraints)
         self.read(["physics"], self.physics)
         self.read(["material"], self.material)
         for i, node in enumerate(self.nodes):
@@ -106,10 +108,42 @@ class Model:
                 out.setdefault("bind/" + joint, []).append(matrix)
             for n in self.nodes:
                 if "skin" in n and _at(self.doc["skins"], n["skin"]) is skin:
+                    self.bindings[n["name"]] = binding
                     self.groups["skin"][n["name"]] = dict(binding=skin_id)
         for key, value in out.items():
             if key.startswith("bind/"):
                 out[key] = _sorted(value)
+
+    def constraints(self):
+        # VRMC_node_constraint 1.0 lives on the destination, including mesh nodes.
+        axes = {"roll": ("X", "Y", "Z"),
+                "aim": ("PositiveX", "NegativeX", "PositiveY", "NegativeY", "PositiveZ", "NegativeZ")}
+        out = self.groups["constraint"]
+        for node in self.nodes:
+            ext = node.get("extensions", {})
+            if "VRMC_node_constraint" not in ext:
+                continue
+            name = node["name"]
+            spec = ext["VRMC_node_constraint"]
+            if spec["specVersion"] != "1.0":
+                raise InvalidInput(f"{name} 的节点约束版本不受支持")
+            rules = spec["constraint"]
+            kinds = set(rules) - {"extensions", "extras"}
+            if len(kinds) != 1 or not kinds <= {"rotation", "aim", "roll"}:
+                raise InvalidInput(f"{name} 的约束类型不明确")
+            kind = kinds.pop()
+            rule = rules[kind]
+            source = self.node(rule["source"])
+            weight = rule.get("weight", 1)
+            if source == name or type(weight) not in (int, float) or not 0 <= weight <= 1:
+                raise InvalidInput(f"{name} 的来源或跟随量无效")
+            entry = dict(type=kind, source=source, weight=weight)
+            if kind in axes:
+                axis = rule[kind + "Axis"]
+                if axis not in axes[kind]:
+                    raise InvalidInput(f"{name} 的约束轴无效")
+                entry["axis"] = axis
+            out[name] = entry
 
     def physics(self):
         ext = self.doc["extensions"].get("VRMC_springBone", {})

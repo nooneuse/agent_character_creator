@@ -2291,6 +2291,8 @@ dialog #lightPanel {
 .rd-title .changed { background: #efecff; color: #6043ca; }
 .rd-group pre { background: #f5f6fb; padding: 10px; white-space: pre-wrap; max-height: 230px; overflow: auto; }
 .rd-group .unexpected, .rd-alert { color: #b13414; font-weight: 650; }
+.rd-bindings { background: #f6f6fc; border-radius: 8px; margin-top: 6px; padding: 6px 10px; }
+.rd-bindings pre { overflow-wrap: anywhere; }
 .rd-note { color: #915020; font-size: 12px; margin-top: 4px; }
 .rd-stats { font-weight: 600; }
 #rwChecks a { display: inline-block; padding: 4px 0; margin-left: 16px; color: var(--accent); }

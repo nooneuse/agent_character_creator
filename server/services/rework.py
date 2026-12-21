@@ -297,7 +297,7 @@ def _attach_diff(directory, task, report):
     try:
         record = json.loads(history._path(directory, "diff.json").read_bytes())
         diff = record["diff"]
-        if (diff["version"] != 1 or record["digest"] != history._hash(diff)
+        if (diff["version"] != rework_diff.REPORT_VERSION or record["digest"] != history._hash(diff)
                 or diff["token"] != report["token"]):
             return
     except (ValueError, KeyError, OSError, TypeError):
@@ -306,6 +306,10 @@ def _attach_diff(directory, task, report):
     scope = (f"各文件合计范围外 {diff['counts'].get('unexpected', 0)} 条记录"
              if diff["expected"] else "未声明预期范围，请逐项核对")
     report["agent_instruction"] += f"\n本轮差异 · {path} · {scope}"
+    if diff["binding_counts"]:
+        counts = diff["binding_counts"]
+        outside = f"（范围外 {counts.get('unexpected', 0)} 件）" if diff["expected"] else ""
+        report["agent_instruction"] += f"。另有 {sum(counts.values())} 件仅绑定表变化{outside}，详见 skin.binding_only"
     if diff["checks"]:
         report["agent_instruction"] += "\n建议复查（验收链接追加 &compare=项目名） · " + " → ".join(diff["checks"])
 

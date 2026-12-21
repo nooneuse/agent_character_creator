@@ -20,12 +20,35 @@ def matrix(value):
     return [list(row) for row in value]
 
 
+def rotation_constraints(result, name, owner):
+    """Keep the stack order. Scene settings and exported VRM rules are separate evidence."""
+    stack = []
+    for c in owner.constraints:
+        if c.type not in {"COPY_ROTATION", "DAMPED_TRACK"}:
+            continue
+        data = dict(type=c.type, target=c.target.name if c.target else None, subtarget=c.subtarget,
+                    influence=c.influence, mute=c.mute, owner_space=c.owner_space, target_space=c.target_space)
+        if c.type == "COPY_ROTATION":
+            data.update(mix_mode=c.mix_mode, euler_order=c.euler_order,
+                        axes=[c.use_x, c.use_y, c.use_z], invert=[c.invert_x, c.invert_y, c.invert_z])
+        else:
+            data.update(track_axis=c.track_axis, head_tail=c.head_tail)
+        stack.append(data)
+    if stack:
+        if name in result["constraint"]:
+            raise ValueError("Ambiguous constraint owner")
+        result["constraint"][name] = stack
+
+
 def snapshot(path):
     bpy.ops.wm.open_mainfile(filepath=path, load_ui=False, use_scripts=False)
-    result = {key: {} for key in ("mesh", "skin", "skeleton", "expression", "material")}
+    result = {key: {} for key in ("mesh", "skin", "skeleton", "constraint", "expression", "material")}
     for obj in bpy.context.scene.objects:
         name = obj.name
+        rotation_constraints(result, name, obj)
         if obj.type == "ARMATURE":
+            for pose in obj.pose.bones:
+                rotation_constraints(result, name + "/" + pose.name, pose)
             for bone in obj.data.bones:
                 result["skeleton"][name + "/" + bone.name] = dict(
                     parent=bone.parent.name if bone.parent else None, rest=matrix(bone.matrix_local),
