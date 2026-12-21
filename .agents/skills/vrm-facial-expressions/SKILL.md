@@ -35,6 +35,7 @@ For eye work, treat detected parts as candidates. Toggle visibility on a copy an
 
 Consult only the references relevant to the task.
 
+- [Illustrated expression guide](references/expression-style.md) when choosing a blink curve, smile shape or emotional intensity. Open the relevant comparison image and adapt the change from neutral to this face. User direction and approved designs take priority.
 - [Optional generator and backup conventions](references/expression-generator.md) for compatible first builds and full rebuilds.
 - [Eye and eyelid troubleshooting](references/eye-eyelid-polish.md) for iris depth, lash contact, crease artifacts and legacy eyeliner.
 - [Mouth troubleshooting](references/mouth-polish.md) for lip seams, stretching, vowel contours and oral cavity shading.
