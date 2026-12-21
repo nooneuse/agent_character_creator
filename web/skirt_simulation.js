@@ -10,14 +10,19 @@ import { gazeSupport } from "./gaze.js";
 import { library, bindMotions, loadMotions } from "./motion_library.js";
 import { FPS, WARMUP, handPose, scenarios, poseAt, observeContacts, contactStats, record } from "./skirt_motion.js";
 
-export async function readInspectionVrm(url, signal) {
+export async function readInspectionVrm(url, signal, embeddedOnly = false) {
   const response = await fetch(url, { cache: "no-store", signal });
   if (!response.ok) throw Error("无法读取当前 VRM，请刷新。");
   const bytes = await response.arrayBuffer();
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
   signal.throwIfAborted();
-  const loader = new GLTFLoader().register(parser => new VRMLoaderPlugin(parser));
+  // A locally chosen reference must not cause any remote resource requests.
+  const manager = embeddedOnly ? new THREE.LoadingManager().setURLModifier(uri => {
+    if (!/^(data|blob):/i.test(uri)) throw Error("原件 VRM 需要内嵌贴图和几何数据。");
+    return uri;
+  }) : undefined;
+  const loader = new GLTFLoader(manager).register(parser => new VRMLoaderPlugin(parser));
   return { gltf: await loader.parseAsync(bytes, ""), sha256 };
 }
 

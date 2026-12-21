@@ -398,7 +398,8 @@ export async function viewRework(params, controller, setTab, setSource) {
     const mark = (group, index) => group.forEach((btn, i) => btn.setAttribute("aria-pressed", i === index));
     async function load(index) {
       mark(buttons, index);
-      setSource({ ...session, id: session.id + " · " + buttons[index].textContent });
+      setSource({ ...session, id: session.id + " · " + buttons[index].textContent,
+        reference: !trial && index === 1 ? links[0] : null });
       buttons.forEach(btn => { btn.disabled = true; });
       hash.textContent = "SHA-256 " + links[index].sha.slice(0, 12);
       await controller.loadProjectData({ files: { vrm_preview: links[index].url } }, true);
