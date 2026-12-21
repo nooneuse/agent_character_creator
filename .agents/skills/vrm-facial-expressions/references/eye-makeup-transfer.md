@@ -30,6 +30,10 @@ For a clipped wing, compare the liner alone, liner with the posed lid, then the 
 
 In Studio Tab 6, use the full model for acceptance. For first builds and rebuilds check the following cases. For a local edit repeat the affected cases and any linked expressions.
 
+Check ordinary blinks and smiles separately. With the camera fixed, compare the liner's thickness, tapered tips and wing shape at neutral, half weight and full weight. Correct excessive thinning even when it happens gradually. Preserve naturally fine strokes.
+
+If hair or accessories obscure either corner, temporarily hide the obstruction on a diagnostic copy. Inspect the inner and outer corners of both eyes through blinks and smiles, including transitions. Restore the hidden parts at the same poses to verify overlap and depth.
+
 | View or action | What to compare |
 | --- | --- |
 | Neutral and return to center | Match the reference on both sides. Look for lost forks, filled gaps, changes in lash spacing or eye opening, and shifted irises or highlights. |

@@ -29,7 +29,9 @@ Apply these checks to first builds, rebuilds and edits affecting the eyes. Keep 
 
 ## Choose a method
 
-Inspect the actual face at its current scale. Check which surfaces carry the visible eyes, lips and makeup. Features may share one mesh or span several objects. Choose tools that suit the geometry, including project-specific Blender scripts when useful. For a read-only [face and mouth check](references/expression-generator.md#inspect-a-copy), use the existing eye inspector before or after authoring. If a measurement misses the intended surface, check that surface directly.
+Inspect the face at its current scale. Eyes, lips and makeup may share a mesh or span several objects. If the optional read-only [face and mouth check](references/expression-generator.md#inspect-a-copy) misses the intended surface, inspect it directly.
+
+For eye work, treat detected parts as candidates. Toggle visibility on a copy and check base color and depth to identify the visible sclera, iris, pupil, highlights and liner on each side. If detection fails or picks the wrong surface, work from the verified geometry and UVs, using a custom Blender script when useful.
 
 Consult only the references relevant to the task.
 
