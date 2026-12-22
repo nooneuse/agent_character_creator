@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+import { repairOptions } from "./attachment_repair.js";
 import { categories as groups, scopes, reviewHint, scopeText, historyPanel, renderSummary, weightShots } from "./rework_review.js";
 import { library } from "./motion_library.js";
 import { requestPlan } from "./rig_trials.js";
 
 const stages = { refs: "参考图", candidates: "候选模型", groups: "分件分组",
   proportion: "贴图与比例", rig: "绑骨物理", expressions: "表情制作" };
+const stageName = task => task.repair || task.assembly ? "部件组装" : stages[task.stage];
 const pair = ["work/character_vrm_ready.blend", "exports/avatar_preview.vrm"];
 const ui = id => document.getElementById("rw" + id);
 
@@ -90,7 +92,9 @@ function confirmDecision(data, addition, proceed) {
       history.open = true;
       list.append(history);
     }
-    ui("ConfirmNote").textContent = "请确认已验收并核对保护要求。系统将先保存当前阶段，再接回 " +
+    const reminder = data.task.repair ? "将一并接回手调组装和本次物理修复。"
+      : data.attachment_options ? "将接回手调组装版，不包含另建的物理修复。" : "请确认已验收并核对保护要求。";
+    ui("ConfirmNote").textContent = reminder + "系统将先保存当前阶段，再接回 " +
       data.changed.length + " 个工作文件及对应登记副本。正式发布包保持原样。";
   }
   ui("Proceed").textContent = addition ? "确认追加并继续" : "确认接回";
@@ -216,7 +220,7 @@ function showDiff(data) {
   if (diff.checks.length) routes.append(el("strong", "同帧对照"));
   for (const key of diff.checks) {
     const link = el("a", library[key]?.label ?? checks[key]);
-    link.href = ui("View").href + "&compare=" + key;
+    link.href = data.viewer + "&compare=" + key;
     link.target = "_blank";
     link.rel = "noopener";
     routes.append(link);
@@ -247,8 +251,8 @@ export function setupRework(getProject) {
     list.append(el("p", "进行中 · " + open.length));
     for (const task of open) {
       const button = el("button", "");
-      button.append(el("strong", task.goal), el("small", stages[task.stage] + " · 基线 rev " + task.base_revision +
-        " · 第 " + (task.feedback.length + 1) + " 轮"));
+      button.append(el("strong", task.goal), el("small", stageName(task) + " · 基线 rev " + task.base_revision +
+        " · 第 " + (task.feedback.length + 1) + " 轮 · " + task.workspace.slice(0, 8)));
       button.setAttribute("aria-current", task.workspace === current?.task.workspace);
       button.title = task.goal + " · " + task.workspace;
       button.onclick = () => run("inspect", { workspace: task.workspace });
@@ -311,11 +315,13 @@ export function setupRework(getProject) {
     ui("Form").hidden = true;
     ui("Review").hidden = false;
     ui("Name").textContent = task.goal;
-    ui("Base").textContent = stages[task.stage] + " · 基线 rev " + task.base_revision +
+    ui("Base").textContent = stageName(task) + " · 基线 rev " + task.base_revision +
       " · 第 " + (task.feedback.length + 1) + " 轮 · " + task.workspace.slice(0, 8);
     ui("Keep").textContent = "必须保留 · " + task.preserve +
       (task.feedback.length ? "\n本轮补充 · " + task.feedback.at(-1) : "");
     ui("Issues").replaceChildren(...data.problems.map(p => el("div", p)));
+    repairOptions(ui("Repair"), data.attachment_options, selection => run("repair", {...selected(), ...selection}));
+    if (task.repair) ui("Base").textContent += " · 对照手调快照 " + task.repair.source.slice(0, 8);
     ui("Changes").replaceChildren();
     for (const path of task.paths) {
       const line = el("div", path);
@@ -329,7 +335,8 @@ export function setupRework(getProject) {
     if (data.static_comparison) ui("Static").href = data.static_comparison.url;
     else ui("Static").removeAttribute("href");
     ui("View").hidden = !data.preview;
-    if (data.preview) ui("View").href = data.viewer;
+    ui("View").textContent = task.repair ? "修复前后同帧对照 ↗" : "打开只读验收 ↗";
+    if (data.preview) ui("View").href = data.viewer + (task.repair ? "&compare=stride" : "");
     ui("Blend").parentElement.hidden = !task.paths.some(p => p.endsWith(".blend"));
     ui("DiffActions").hidden = !task.paths.some(p => p.endsWith(".blend") || p === pair[1]);
     ui("Diff").disabled = !!data.problems.length;
@@ -349,9 +356,13 @@ export function setupRework(getProject) {
       const data = await request(session, action, args);
       if (action === "list") {
         tasks = data.tasks;
-        const open = autoOpen && tasks.find(t => t.status === "open");
+        const open = autoOpen && tasks.find(t => t.status === "open" &&
+          (autoOpen === true || t.workspace === autoOpen));
         if (open) review(await request(session, "inspect", { workspace: open.workspace }));
-        else form(data.choices);
+        else {
+          form(data.choices);
+          if (typeof autoOpen === "string") message("这份工作区已结束或不存在，请查看左侧记录。", true);
+        }
       } else if (action === "accept") {
         const label = data.backup.version ? "定稿 v" + data.backup.version : "保护点 #" + data.backup.sequence;
         try { sessionStorage.setItem("reworkNotice", JSON.stringify({ id: session.id, rev: data.revision, label })); }
@@ -366,6 +377,7 @@ export function setupRework(getProject) {
       } else {
         review(data);
         if (openReport) showDiff(data);
+        if (action === "repair") message("修复副本已创建。复制任务包交给 Agent，修好后刷新检查。");
         if (action === "continue") {
           ui("Feedback").value = "";
           message("已补充要求，复制最新任务包即可在同一副本上继续。");
@@ -384,7 +396,7 @@ export function setupRework(getProject) {
   for (const [stage, title] of Object.entries(stages)) ui("Stage").add(new Option(title, stage));
   ui("Open").onclick = () => openForm();
   document.addEventListener("texture-polish", event => openForm(event.detail));
-  async function openForm(hint) {
+  async function openForm(hint, workspace) {
     session = getProject();
     if (!session.id) return;
     ui("Project").textContent = session.id + " · rev " + session.revision;
@@ -394,7 +406,7 @@ export function setupRework(getProject) {
     ui("Tasks").replaceChildren();
     current = null;
     dialog.showModal();
-    await run("list", { stage: ui("Stage").value }, !hint);
+    await run("list", { stage: ui("Stage").value }, workspace || !hint);
     if (!hint || ui("Form").hidden) return;
     const boxes = [...ui("Files").querySelectorAll("input[type=checkbox]")];
     for (const box of boxes) box.checked = box.value === hint.path;
@@ -451,6 +463,7 @@ export function setupRework(getProject) {
   }
   ui("Copy").onclick = () => copy(current.agent_instruction);
   ui("Path").onclick = () => copy(current.directory);
+  return workspace => openForm(null, workspace);
 }
 
 // A separate tab never bootstraps production controllers or a writable project.
@@ -495,8 +508,10 @@ export async function viewRework(params, controller, setTab, setSource) {
         if (!shot) throw new Error("定位依据已失效，请重新比较模型后打开。");
         target = { name, ...shot };
       }
-      files.push(prefix + pair[1], prefix + ".rework/" + workspace + "/files/" + pair[1]);
-      labels.push("项目原件", "返工副本");
+      const folder = prefix + ".rework/" + workspace + "/";
+      files.push((data.task.repair ? folder + "baseline/" : prefix) + pair[1], folder + "files/" + pair[1]);
+      if (data.task.repair) labels.push("手调组装", "物理修复");
+      else labels.push("项目原件", "返工副本");
     }
     const links = await Promise.all(files.map(async (url, index) => {
       const response = await fetch(url, { cache: "no-store" });

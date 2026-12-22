@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { repairOptions } from "./attachment_repair.js";
 import { anchors, describe, inspect, install } from "./part_package.mjs";
 import { neutral, recipe, sha256 } from "./part_fit.mjs";
 
@@ -229,6 +230,36 @@ function base64(bytes) {
     reader.readAsDataURL(new Blob([bytes]));
   });
 }
+function createRepair(selection) {
+  return run("正在保留手调快照并创建修复副本…",async()=>{
+    const {workspace,token}=prepared;
+    const data=await post("rework",{action:"repair",workspace,token,...selection});
+    const card=document.createElement("div");
+    const title=document.createElement("b");
+    title.textContent=data.task.goal;
+    const open=document.createElement("a");
+    open.href="/?"+new URLSearchParams({project:pid,tab:"expressions",reviewWorkspace:data.task.workspace});
+    open.target="_blank"; open.rel="noopener";
+    open.textContent="查看与验收 ↗";
+    const copy=document.createElement("button");
+    copy.textContent="复制任务包";
+    const text=document.createElement("textarea");
+    text.readOnly=true; text.hidden=true; text.value=data.agent_instruction;
+    text.setAttribute("aria-label","附件物理修复任务包");
+    copy.onclick=async()=>{
+      try {
+        await navigator.clipboard.writeText(text.value);
+        copy.textContent="已复制";
+      } catch {
+        text.hidden=false; text.select(); status("请手动复制选中的任务包。");
+      }
+    };
+    card.append(title,copy,open,text);
+    ui("repairs").prepend(card);
+    status("修复副本已创建。交给 Agent 后，在「查看与验收」里比较两版。");
+    card.scrollIntoView({block:"nearest"});
+  });
+}
 async function project() {
   const res=await fetch(api,{cache:"no-store"});
   if (!res.ok || (await res.json()).project.revision!==revision)
@@ -277,12 +308,14 @@ async function start() {
     ui("pair").hidden=!prepared.comparison;
     ui("pair").href=prepared.comparison||"#";
     ui("dynamic").href=prepared.viewer;
+    ui("repairs").replaceChildren();
+    repairOptions(ui("repair"),prepared.attachment_options,createRepair);
     ui("review").hidden=false;
     status("验收副本已就绪。也可在第六阶段「局部返工」里找回。");
     ui("review").scrollIntoView({block:"nearest"});
   });
   ui("accept").onclick=()=>run("正在保护原版并接回…",async()=>{
-    if (!prepared || !confirm("已验收这份副本？将保护当前版本，并用副本更新工程和预览。已发布的文件需重新发布。")) return;
+    if (!prepared || !confirm("接回手调组装版？将保护当前版本并更新工程和预览。若有修复副本，它们将无法再直接接回。")) return;
     const {workspace,token}=prepared;
     const data=await post("rework",{action:"accept",workspace,token});
     dirty=false;

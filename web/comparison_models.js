@@ -62,7 +62,7 @@ export async function readPair(query) {
   }
   const pair = info.pairs[index];
   const record = data.records?.find(r => r.id === snapshot);
-  const labels = workspace ? ["原件 · rev " + revision, "返工副本"] :
+  const labels = data.task?.repair ? ["手调组装", "物理修复"] : workspace ? ["原件 · rev " + revision, "返工副本"] :
     ["历史 #" + record.sequence + " · rev " + record.revision, "当前 · rev " + revision];
   const warning = pair.changed ? "" : info.warning || "这组预览文件相同。选择带 ● 的文件查看变化。";
   return { labels, index, pairs: info.pairs, warning, models: await Promise.all([side(pair.before), side(pair.after)]) };

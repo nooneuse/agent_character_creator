@@ -97,9 +97,12 @@ def prepare(store, pid, body, runner):
             with tempfile.TemporaryDirectory(dir=work) as build:
                 _build(Path(build), directory / "files", plan, packages, runner)
             (work / "assembly.json").write_text(json.dumps(plan, ensure_ascii=False), encoding="utf8")
+            task["assembly"] = True
+            rework._save(directory, task)
             _, _, report = rework._inspect(root, project, task, directory)
             if not report["can_accept"]:
                 raise InvalidInput("组装副本未通过检查 · " + "、".join(report["problems"]))
             directory.rename(base / task["workspace"])
             return dict(revision=project["revision"], workspace=task["workspace"], token=report["token"],
+                        attachment_options=report.get("attachment_options"),
                         viewer=report["viewer"], comparison=report.get("static_comparison", {}).get("url"))

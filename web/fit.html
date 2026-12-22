@@ -14,6 +14,7 @@
 }}
 </script>
 <script type="module" src="/fit.mjs"></script>
+<link rel="stylesheet" href="/attachment_repair.css">
 </head>
 <body>
 <header>
@@ -71,7 +72,9 @@
    <div id="review" hidden>
     <p>已生成可编辑工程与预览。请先检查贴合、物理和表情。</p>
     <nav><a id="dynamic" target="_blank" rel="noopener">动作验收 ↗</a><a id="pair" target="_blank" rel="noopener">静态对照 ↗</a></nav>
-    <button id="accept" class="primary">确认接回项目…</button>
+    <div class="attachment-repair" id="repair" hidden></div>
+    <div id="repairs"></div>
+    <button id="accept" class="primary">接回手调组装版…</button>
    </div>
  </aside>
 </main>

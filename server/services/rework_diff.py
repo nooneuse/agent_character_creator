@@ -145,11 +145,14 @@ def compare_blend(paths, expected, runner):
 
 def build(root, directory, task, report, expected, blend, runner, preview):
     sources = []
+    before = task.get("repair", task["origin"])["files"]
+    if "repair" in task:
+        root = directory / "baseline"
     for path in task["paths"]:
         if path != preview and not path.endswith(".blend"):
             continue
         paths = [history._path(base, path) for base in (root, directory / "files")]
-        item = dict(path=path, original=task["origin"]["files"][path], preview=_sha256_file(paths[1]),
+        item = dict(path=path, original=before[path], preview=_sha256_file(paths[1]),
                     groups=[], issues=[])
         sources.append(item)
         if path == preview:
@@ -177,7 +180,9 @@ def build(root, directory, task, report, expected, blend, runner, preview):
         checks = ["walk", "drag", "stop", "hands", "head", "face", "gaze"]
     elif changed & {"expression", "gaze"}:
         checks = ["face", "gaze", "head", "hands", "walk", "drag", "stop"]
-    if task["stage"] == "rig":
+    if "repair" in task:
+        checks = ["stride", "run", "aboutTurn", "crouch", "stop"]
+    elif task["stage"] == "rig":
         checks = ["squat", "crouch", "run", "pickup", *checks]
     return dict(version=REPORT_VERSION, binding_counts=dict(binding_counts),
                 token=report["token"], workspace=task["workspace"], expected=expected,

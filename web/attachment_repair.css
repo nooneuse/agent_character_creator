@@ -1,0 +1,16 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.attachment-repair {margin:14px 0; padding:12px; border-radius:12px; background:#f8f8ff; border:1px solid #dddaf9; color:#252342}
+.attachment-repair summary {color:#5740b6; font-weight:650; cursor:pointer}
+.attachment-repair p {margin:9px 0; font-size:13px; line-height:1.55; color:#5c5776}
+:is(#rwRepair, #repair) details > label {margin:0;display:flex;align-items:center;gap:6px;padding:4px 0;cursor:pointer}
+.attachment-repair b {overflow-wrap:anywhere}
+.attachment-repair small {margin-left:auto;text-align:right; font-size:12px}
+.attachment-repair input {width:auto; margin:0; accent-color:#6951cf}
+.attachment-repair fieldset {margin:9px 0 0; padding:0; border:0; display:flex;flex-wrap:wrap;gap:4px}
+.attachment-repair legend {font-size:13px; margin-bottom:6px}
+:is(#rwRepair, #repair) fieldset label {margin:0;position:relative; flex:1; min-width:76px;cursor:pointer}
+.attachment-repair fieldset input {position:absolute; opacity:0}
+.attachment-repair span {background:white;display:block; text-align:center; padding:7px 2px; border:1px solid #dedfeb; border-radius:8px; font-size:13px}
+.attachment-repair input:checked + span {border-color:#8270df; background:#eeeaff; color:#533cae; font-weight:650}
+.attachment-repair input:focus-visible + span {outline:2px solid #6752d9}
+.attachment-repair button {width:100%}

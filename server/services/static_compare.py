@@ -10,7 +10,7 @@ ASSEMBLY = {
 }
 
 
-def comparison(project, stage, original, current, *, workspace=None, snapshot=None):
+def comparison(project, stage, original, current, *, workspace=None, snapshot=None, baseline=False):
     """Rework overlays only the selected files. A checkpoint never inherits live files."""
     def sources(files, archive=False, copy=False):
         result = {}
@@ -19,6 +19,8 @@ def comparison(project, stage, original, current, *, workspace=None, snapshot=No
             source = path
             if archive:
                 source = ".history/objects/" + digest
+            elif baseline and not copy:
+                source = f".rework/{workspace}/baseline/{path}"
             elif copy:
                 source = f".rework/{workspace}/files/{path}"
             result[path] = dict(path=source, sha256=digest)
