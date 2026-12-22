@@ -161,7 +161,9 @@ export function createMaterialsController({
       groupSelect.value = uploadGroupSelect.value = next;
       renderGroupMatrix();
       if (agentOutput) agentOutput.textContent = "";
-      texStatus.textContent = "分图方案已更新。请按当前任务准备引导图、参考图和贴图。";
+      if (copyAgentBtn) copyAgentBtn.disabled = true;
+      agentBox?.classList.add("hidden");
+      texStatus.textContent = "分图已更新。请重新生成贴图任务包，按新编号准备引导图、参考图和贴图。";
     });
   };
   const texDetails = document.getElementById("matTexDetails");
@@ -603,10 +605,11 @@ export function createMaterialsController({
 
   agentBundleBtn?.addEventListener("click", async () => {
     if (!projectId) return;
+    const requestedProject = projectId;
     agentBundleBtn.disabled = true;
     agentUvProviderSelect.disabled = true;
     if (copyAgentBtn) copyAgentBtn.disabled = true;
-    if (agentOutput) agentOutput.textContent = "正在生成 Agent 贴图重绘任务包…";
+    if (agentOutput) agentOutput.textContent = "正在核对现有结果、估算待展开组的分图收益…";
     agentBox?.classList.remove("hidden");
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/textures/agent-bundle`, {
@@ -616,6 +619,8 @@ export function createMaterialsController({
       });
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (requestedProject !== projectId || out.revision !== getRevision())
+        throw new Error("项目或版本已变化，请刷新状态后重新生成。");
       if (agentOutput) agentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
       if (copyAgentBtn) copyAgentBtn.disabled = false;
       texStatus.textContent = "已生成 Agent 贴图任务包！完成后点「↻ 刷新状态」即可预览。";
