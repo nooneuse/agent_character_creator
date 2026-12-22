@@ -13,7 +13,7 @@ from pathlib import Path
 
 from server.services.static_compare import comparison
 from server.project_store import _now_iso, _sha256_file
-from server.services import InvalidInput, expressions, history, impact, rework_diff, rigging, skirt_weights
+from server.services import InvalidInput, attachment_repair, expressions, history, impact, rework_diff, rigging, skirt_weights
 
 STAGES = {
     "refs": "参考图", "candidates": "候选模型", "groups": "分件分组",
@@ -118,6 +118,31 @@ def _create(root, base, project, body):
     return task
 
 
+def _repair(directory, source, files, report, body, revision):
+    if not report["can_accept"] or set(source["paths"]) != PAIR:
+        raise InvalidInput("请先检查组装副本。")
+    repair, fields = attachment_repair.selection(report.get("attachment_options"), body)
+    key = uuid.uuid4().hex
+    repair.update(source=source["workspace"], files={p: files[p]["sha256"] for p in PAIR})
+    task = dict(project=source["project"], workspace=key, stage=source["stage"], status="open",
+                created_at=_now_iso(), base_revision=revision, feedback=[], paths=sorted(PAIR),
+                origin=source["origin"], repair=repair, **fields)
+    with tempfile.TemporaryDirectory(dir=directory.parent) as tmp:
+        pending = Path(tmp) / key
+        (pending / "scratch").mkdir(parents=True)
+        for path, digest in repair["files"].items():
+            src = history._path(directory / "files", path)
+            for folder in ("baseline", "files"):
+                dest = pending / folder / path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+                history._check(dest, digest)
+                src = dest
+        _save(pending, task)
+        pending.rename(directory.parent / key)
+    return task
+
+
 def _next_round(task, body, studio):
     change = body.get("scope_change")
     if "expected" in body:
@@ -157,15 +182,20 @@ def _scope_notes(task):
 
 
 def _instruction(task, directory, revision):
-    paths = "\n".join(f"- {p} · SHA-256 {task['origin']['files'][p]}" for p in task["paths"])
+    baseline = task.get("repair", task["origin"])["files"]
+    paths = "\n".join(f"- {p} · SHA-256 {baseline[p]}" for p in task["paths"])
     if any(p.startswith("textures/texture_") and p.endswith(".glb") for p in task["paths"]):
         paths += "\n可用 blender/texture_polish.py 导出独占掩码并合成底色，记录非目标像素、接缝和体积。见 docs/texture-batches.md。"
     review = ""
-    if task["stage"] == "rig":
+    title = STAGES[task["stage"]]
+    if "repair" in task:
+        title = "附件物理精修"
+        review = attachment_repair.brief(task["repair"], directory)
+    elif task["stage"] == "rig":
         review = rigging.BODY_REVIEW + "\n"
     elif task["stage"] == "expressions":
         review = "按局部返工范围复查目标和受影响的联动。目录和交付以本返工任务为准。\n" + expressions.EXPRESSION_REVIEW + "\n"
-    return (f"# 局部返工 · {STAGES[task['stage']]} · {task['project']} · 基线 rev {task['base_revision']}\n"
+    return (f"# 局部返工 · {title} · {task['project']} · 基线 rev {task['base_revision']}\n"
             f"工作区 {task['workspace']} · 当前项目 rev {revision}\n"
             f"修改目标 · {task['goal']}\n必须保留 · {task['preserve']}\n"
             + "".join(f"第 {i} 轮补充 · {note}\n" for i, note in enumerate(task["feedback"], 2))
@@ -180,9 +210,9 @@ def _instruction(task, directory, revision):
             "有 static_comparison 时主动交付 Studio 地址加其 url，可按 docs/static-compare.md 附上局部机位。含预览 VRM 时在只读验收中做同帧对照，记录两版摘要、机位、动作、帧号和观察结果，交由用户验收。见 docs/rework.md。")
 
 
-def _scan(directory, paths):
+def _scan(directory, paths, subdir="files"):
     """Do not follow links or import Blender backups, scripts or generated extras."""
-    folder = directory / "files"
+    folder = directory / subdir
     if folder.is_symlink() or not folder.is_dir():
         return {}, ["找不到独立副本目录或目录为链接。"]
     files, problems = {}, []
@@ -213,7 +243,16 @@ def _inspect(root, project, task, directory):
     files, problems = _scan(directory, task["paths"])
     if not set(task["paths"]).issubset(_choices(state)):
         problems.append("原件缺失或文件不在允许的阶段范围内。")
-    changed = sorted(p for p, meta in files.items() if meta["sha256"] != base["files"][p])
+    repair = task.get("repair")
+    reference = state["files"]
+    if repair:
+        reference, issues = _scan(directory, task["paths"], "baseline")
+        if issues or {p: m["sha256"] for p, m in reference.items()} != repair["files"]:
+            problems.append("手调组装快照已变化或缺失，请从组装副本重新生成任务包。")
+        if any(m["sha256"] == base["files"][p] for p, m in files.items()):
+            problems.append("修复副本中有文件退回未组装的原件，请检查附件。")
+    before = repair["files"] if repair else base["files"]
+    changed = sorted(p for p, meta in files.items() if meta["sha256"] != before[p])
     drift = impact._diff(base["files"], origin["files"])
     if drift:
         problems.append("原件或输入已变化，请以最新成果重新创建 · " + "、".join(drift))
@@ -221,9 +260,10 @@ def _inspect(root, project, task, directory):
         problems.append("阶段配置或资产登记路径已变化，请以最新成果重新创建。")
     if PAIR.intersection(changed) and not PAIR.issubset(changed):
         problems.append("请同时更新可编辑场景和对应预览 VRM。")
+    assembled = None
     if PREVIEW in changed:
         try:
-            skirt_weights._glb((directory / "files" / PREVIEW).read_bytes())
+            assembled, _ = skirt_weights._glb((directory / "files" / PREVIEW).read_bytes())
         except (struct.error, InvalidInput, ValueError, AttributeError, TypeError):
             problems.append("预览文件无法解析为 VRM 1.0。")
     for rel in changed:
@@ -243,14 +283,20 @@ def _inspect(root, project, task, directory):
     report = dict(changed=changed, mirrors=copies, problems=problems, token=token,
                   can_accept=bool(changed and not problems), directory=str(directory),
                   agent_instruction=_instruction(task, directory, project["revision"]))
-    if PREVIEW in files and PREVIEW in state["files"]:
+    if (assembled and not problems and not repair and task["stage"] == "expressions"
+            and set(task["paths"]) == PAIR):
+        options = attachment_repair.options(task, directory, root / PREVIEW, assembled)
+        if options:
+            report["attachment_options"] = options
+    if PREVIEW in files and PREVIEW in reference and not (repair and problems):
         report["preview"] = files[PREVIEW]["sha256"]
-        report["original"] = state["files"][PREVIEW]["sha256"]
+        report["original"] = reference[PREVIEW]["sha256"]
         report["viewer"] = "/?" + urlencode(dict(project=project["id"], rework=task["workspace"],
-            revision=project["revision"], sha=report["preview"], original=report["original"], tab=task["stage"]))
+            revision=project["revision"], sha=report["preview"], original=report["original"], tab="rig" if repair else task["stage"]))
         report["agent_instruction"] += "\n当前只读验收（相对 Studio，副本更新后重新 inspect） · " + report["viewer"]
     if not problems:
-        view = comparison(project, task["stage"], state["files"], files, workspace=task["workspace"])
+        view = comparison(project, task["stage"], reference, files,
+                          workspace=task["workspace"], baseline=bool(repair))
         if view:
             report["static_comparison"] = view
             report["agent_instruction"] += "\n向用户提供静态版本对照链接（相对 Studio，修改后重新 inspect） · " + view["url"]
@@ -371,7 +417,7 @@ def execute(store, pid, body, runner=None, *, studio=False):
         if "scope_change" in body and action != "continue":
             raise InvalidInput("仅继续修改时可补充预期范围。")
         revision = project["revision"]
-        if action not in ACTIONS:
+        if action not in ACTIONS and not (studio and action == "repair"):
             raise InvalidInput("请选择有效的返工操作。")
         if action in ("list", "create"):
             stage = body.get("stage")
@@ -395,7 +441,10 @@ def execute(store, pid, body, runner=None, *, studio=False):
         elif action not in ("create", "inspect"):
             if body.get("token") != report["token"]:
                 raise InvalidInput("工作区或原件已变化，请刷新并重新检查。")
-            if action == "accept":
+            if action == "repair":
+                task = _repair(directory, task, files, report, body, revision)
+                directory = base / task["workspace"]
+            elif action == "accept":
                 if "review_digest" in body:
                     _attach_diff(directory, task, report)
                     if body["review_digest"] != report.get("review_digest"):
@@ -405,8 +454,9 @@ def execute(store, pid, body, runner=None, *, studio=False):
                 task = dict(task, status="discarded", closed_at=_now_iso(), changed=report["changed"])
                 _save(directory, task)
                 return dict(revision=revision, task=_summary(task))
-            task = _next_round(task, body, studio)
-            _save(directory, task)
+            if action == "continue":
+                task = _next_round(task, body, studio)
+                _save(directory, task)
             _, _, report = _inspect(root, project, task, directory)
         _attach_diff(directory, task, report)
         return dict(revision=revision, task=_summary(task), **report)

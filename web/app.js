@@ -535,7 +535,7 @@ function loadGlb(url) {
   });
 }
 
-async function loadProject(projectId) {
+async function loadProject(projectId, workspace) {
   ++previewGeneration;
   visualButton.disabled = true;
   inspection.setReady(false);
@@ -554,6 +554,11 @@ async function loadProject(projectId) {
     currentRevision = data.project.revision;
     revisionBadge.textContent = `rev ${currentRevision}`;
     propState = data.proportion_state;
+
+    // Inspect the requested workspace before background asset downloads
+    // acquire shared project locks.
+    if (workspace) await openWorkspace(workspace);
+    if (currentProjectId !== projectId) return;
 
     // Feed all stage controllers cleanly without blocking earlier stages if later GLBs aren't built yet
     refsController.loadProjectData(data);
@@ -786,7 +791,7 @@ const vrmPipelineController = createVrmPipelineController({
   },
 });
 
-setupRework(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
+const openWorkspace = setupRework(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
 setupImpact(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
 setupHistory(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
 setupApprovals(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }),
@@ -830,7 +835,13 @@ async function bootstrap() {
   const initial = reqId && projects.some((p) => p.id === reqId) ? reqId : projects[0]?.id;
   if (initial) {
     projectSelect.value = initial;
-    await loadProject(initial);
+    const workspace = reqId === initial ? qs.get("reviewWorkspace") : null;
+    if (/^[0-9a-f]{32}$/.test(workspace)) {
+      const url = new URL(location.href);
+      url.searchParams.delete("reviewWorkspace");
+      window.history.replaceState({}, "", url);
+      await loadProject(initial, workspace);
+    } else await loadProject(initial);
     let restored, accepted;
     try {
       accepted = JSON.parse(sessionStorage.getItem("reworkNotice"));
