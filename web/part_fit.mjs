@@ -24,13 +24,15 @@ export function placement(pivot,pose) {
 
 export function recipe(plan,hash,ids) {
   const parts = plan?.parts;
-  if (plan?.version!==1 || plan.target!==hash) throw new Error("方案与当前角色版本不匹配，请核对原预览。");
+  if (![1,2].includes(plan?.version) || plan.target!==hash) throw new Error("方案与当前角色版本不匹配，请核对原预览。");
   if (!Array.isArray(parts) || parts.length!==ids.length || new Set(ids).size!==ids.length ||
       new Set(parts.map(p=>p.id)).size!==ids.length) throw new Error("方案中的部件数量不一致或有重复。");
   return ids.map(id=>{
     const row = parts.find(p=>p.id===id);
     if (!row) throw new Error("部件与方案不匹配，请核对部件包。");
-    return {id, pose:[...validatePose(row.pose)], recommended:[...validatePose(row.recommended ?? row.pose)]};
+    if (row.anchor!==undefined && (plan.version!==2 || typeof row.anchor!=="string" || !row.anchor))
+      throw new Error("自选挂点需要版本 2 的方案和有效的人形骨骼名。");
+    return {id, anchor:row.anchor, pose:[...validatePose(row.pose)], recommended:[...validatePose(row.recommended ?? row.pose)]};
   });
 }
 

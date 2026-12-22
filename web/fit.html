@@ -55,9 +55,11 @@
    <small>隐藏仅用于观察。移除后才会从组装方案中排除。</small>
    <fieldset disabled id="tune">
     <div class="line"><h2>挂点微调</h2><button id="restore">恢复推荐位置</button></div>
-    <nav id="modes"><button data-tool="translate">移动</button><button data-tool="rotate">旋转</button><button data-tool="scale">缩放</button><button data-tool="off" class="active">收起轴</button></nav>
+    <label class="line anchor">跟随骨骼<select id="anchor"></select></label>
+    <small id="anchorNote"></small>
+    <nav id="modes"><button data-tool="translate">移动</button><button data-tool="rotate">旋转</button><button data-tool="scale">缩放</button></nav>
     <div id="values"></div>
-    <small>沿挂点局部坐标调整。拖动滑杆或输入数值，播放时自动收起操作轴。</small>
+    <small>沿挂点局部坐标调整。轻点画面空白处收起操作轴，拖动空白处转动视角。</small>
    </fieldset>
    <div class="line"><h2>安装方案</h2><small id="state"></small></div>
    <nav>
@@ -73,4 +75,11 @@
    </div>
  </aside>
 </main>
+<dialog id="choose">
+ <form method="dialog">
+  <p id="missing"></p>
+  <label class="line anchor">跟随骨骼<select id="alternative"></select></label>
+  <nav><button value="cancel">取消添加</button><button value="ok" id="confirmAnchor" disabled class="primary">使用此挂点</button></nav>
+ </form>
+</dialog>
 </body></html>

@@ -192,10 +192,44 @@ export async function viewer(onEdit) {
   ui("seek").oninput=e=>{pause(); seek(+e.target.value);};
   ui("physics").onchange=ui("reset").onclick=()=>seek(frame,true);
   for (const b of document.querySelectorAll("[data-angle]")) b.onclick=()=>aim(+b.dataset.angle);
-  for (const b of document.querySelectorAll("[data-tool]")) b.onclick=()=>{
-    mode=b.dataset.tool; pause();
-    for (const item of document.querySelectorAll("[data-tool]")) item.classList.toggle("active",item===b);
-  };
+  const buttons=document.querySelectorAll("[data-tool]");
+  function setTool(next) {
+    mode=next;
+    pause();
+    for (const item of buttons) item.classList.toggle("active",item.dataset.tool===next);
+  }
+  for (const b of buttons) b.onclick=()=>setTool(b.dataset.tool);
+
+  // Only a tap on the background dismisses the handles. Orbit and gizmo drags
+  // can both finish over empty space, including after returning to the start.
+  let tap;
+  const travelled=e=>Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>4;
+  canvas.addEventListener("pointerdown",e=>{
+    tap=e.isPrimary && e.button===0 && tool.object && !tool.dragging ?
+      {id:e.pointerId,x:e.clientX,y:e.clientY} : null;
+  });
+  canvas.addEventListener("pointermove",e=>{if (tap && travelled(e)) tap=null;});
+  canvas.addEventListener("pointercancel",()=>{tap=null;});
+  canvas.addEventListener("pointerup",e=>{
+    const dismiss=tap && tap.id===e.pointerId && !travelled(e) && tool.object && !tool.dragging;
+    tap=null;
+    if (!dismiss) return;
+    const rect=canvas.getBoundingClientRect();
+    const ray=new T.Raycaster();
+    ray.setFromCamera(new T.Vector2(2*(e.clientX-rect.left)/rect.width-1,
+      1-2*(e.clientY-rect.top)/rect.height),camera);
+    const meshes=[];
+    avatar.scene.traverseVisible(o=>{
+      if (!o.isMesh) return;
+      // A cached skinned bound may still describe the previous pose.
+      if (o.isSkinnedMesh) {
+        o.computeBoundingSphere();
+        if (o.boundingBox) o.computeBoundingBox();
+      }
+      meshes.push(o);
+    });
+    if (!ray.intersectObjects(meshes,false).length) setTool("off");
+  });
   ui("compare").onpointerdown=e=>{
     e.currentTarget.setPointerCapture(e.pointerId); holding=true; visibility();
   };
@@ -205,6 +239,19 @@ export async function viewer(onEdit) {
   aim(145);
   requestAnimationFrame(loop);
 
+  // Convert in the bind pose. Sampling the active action here would bake a
+  // head turn or a crouch into the saved installation.
+  let rest;
+  function relocate(p,anchor) {
+    const delta=rest.get(anchor).clone().invert().multiply(rest.get(p.anchor));
+    const pivot=new V(...p.pivot);
+    const offset=new V(...p.pose.slice(0,3)).multiplyScalar(.001)
+      .add(pivot).applyQuaternion(delta).sub(pivot).multiplyScalar(1000);
+    const rotation=delta.multiply(new T.Quaternion(...placement(p.pivot,p.pose).rotation));
+    const angles=new T.Euler().setFromQuaternion(rotation,"XYZ");
+    const values=[...offset.toArray(),...angles.toArray().slice(0,3).map(a=>a/rad)];
+    return [...values.map(x=>Math.round(x*1e6)/1e6),p.pose[6]];
+  }
   async function load(bytes,rows) {
     pause();
     const loader=new GLTFLoader().register(parser=>new VRMLoaderPlugin(parser));
@@ -212,6 +259,11 @@ export async function viewer(onEdit) {
     const next=gltf.userData.vrm;
     if (!next) throw Error("请选择 VRM 1.0 角色。");
     const nodes=gltf.parser.json.nodes;
+    const orientations=new Map();
+    for (const role of Object.keys(gltf.parser.json.extensions.VRMC_vrm.humanoid.humanBones)) {
+      const bone=next.humanoid.getRawBoneNode(role);
+      if (bone) orientations.set(role,bone.getWorldQuaternion(new T.Quaternion()).normalize());
+    }
     for (const p of rows) {
       const i=nodes.findIndex(n=>n.extras?.accPart?.id===p.id);
       const data=nodes[i].extras.accPart;
@@ -221,7 +273,7 @@ export async function viewer(onEdit) {
     }
     select(null);
     if (avatar) {root.remove(avatar.scene); VRMUtils.deepDispose(avatar.scene);}
-    avatar=next;
+    avatar=next; rest=orientations;
     parts=rows;
     root.position.set(0,0,0); root.quaternion.identity();
     root.add(avatar.scene);
@@ -236,7 +288,7 @@ export async function viewer(onEdit) {
     changeAction(action,frame);
     framing(false);
   }
-  return {load,select,visibility,edit(done) {
+  return {load,select,visibility,relocate,focus:()=>framing(true),edit(done) {
     pause(); adjust(current); if (done) seek(frame,true); mark();
   }};
 }

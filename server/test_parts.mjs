@@ -164,3 +164,26 @@ test("bind the plan to the exact target and package ids, reject unsafe values",a
     assert.throws(()=>fitRecipe({...plan,parts:[{id,pose}]},hash,[id]),/缩放/);
   }
 });
+
+test("override one mount in the fit without rebinding physics or changing the package",async()=>{
+  const part=await pack(character(),recipe), other=await pack(character(),{...recipe,name:"other"});
+  const {id}=await inspect(part),otherId=(await inspect(other)).id;
+  const target=character(), pose=[12,-5,7,0,0,0,100];
+  assert.deepEqual(describe(target).anchors,["hips","upperChest","head"]);
+  const plan={version:2,target:await sha256(target),parts:[{id:otherId,pose:neutral},{id,pose,anchor:"head"}]};
+  const d=parse(await install(target,[part,other],plan)).doc;
+  const mount=d.nodes.findIndex(n=>n.extras?.accPart?.id===id);
+  assert.ok(d.nodes[2].children.includes(mount));
+  assert.equal(d.nodes[mount].extras.accPart.anchor,"head");
+  assert.deepEqual(d.nodes[mount].extras.accPart.pose,pose);
+  assert.ok(d.nodes[1].children.some(i=>d.nodes[i].extras?.accPart?.id===otherId));
+  const sb=d.extensions.VRMC_springBone;
+  assert.equal(sb.springs[1].center,0);
+  assert.equal(sb.colliders[sb.colliderGroups[sb.springs[1].colliderGroups[0]].colliders[0]].node,0);
+  assert.equal((await inspect(part)).anchor,"upperChest");
+  await assert.rejects(install(target,[part,other],{...plan,version:1}),/版本 2/);
+  for (const anchor of ["shoulder","jaw","",false,null]) {
+    plan.parts[1].anchor=anchor;
+    await assert.rejects(install(target,[part,other],plan),/挂点|缺少人形骨骼/);
+  }
+});
