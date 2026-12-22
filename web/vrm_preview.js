@@ -509,7 +509,7 @@ export function createVrmPreviewController(els) {
           ? "尚未生成 VRM 预览：请先在第 5 页完成绑骨物理装配后再进入第 6 页制作表情。"
           : viewMode === "vrm"
           ? "尚未生成 VRM 预览：请先完成第 5 页绑骨物理后即可总检并发布。"
-          : "尚未生成预览 VRM：请在右侧 ① 选「Agent 任务包」或「Tripo 绑骨 + 本地装配」生成！";
+          : "完成绑定后，角色会在这里试演动作。";
       loadingBanner.classList.remove("hidden");
       return;
     }
@@ -1091,7 +1091,7 @@ export function createVrmPreviewController(els) {
           ? "尚未生成 VRM 预览：请先在第 5 页完成绑骨物理装配后再进入第 6 页制作表情。"
           : viewMode === "vrm"
           ? "尚未生成 VRM 预览：请先完成第 5 页绑骨物理后即可总检并发布。"
-          : "尚未生成预览 VRM：请在右侧 ① 选「Agent 任务包」或「Tripo 绑骨 + 本地装配」生成！";
+          : "完成绑定后，角色会在这里试演动作。";
     }
   }
 

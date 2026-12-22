@@ -146,7 +146,8 @@ class TestHTTPBoundary(unittest.TestCase):
             export.assert_called_once()
 
     def test_expression_inspection_modules(self):
-        for path, marker in [("/expression_inspection.js", b"setupExpressionInspection"),
+        for path, marker in [("/vrm_guide.js", b"createVrmGuide"),
+                             ("/expression_inspection.js", b"setupExpressionInspection"),
                              ("/expression_details.js", b"drawLashSheet"),
                              ("/lash_course.js", b"drawCourse"),
                              ("/skin_review.js", b"drawSkinSheet"),

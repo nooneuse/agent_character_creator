@@ -141,7 +141,9 @@ Local Core 为「生成、重拓扑/UV、分件、贴图、绑骨」定义统一
 
 ### 5.3 传权重前的骨架检查
 
-第 5 页拿到 FBX 和比例元数据后，可点击「检查骨架」或生成「Agent 校正任务包」。CLI 使用 `python3 -m server.cli inspect-rig --id <id> --expected-revision <revision>`，对应 `POST /api/projects/<id>/rig/inspect`。仅检查时更新诊断文件，保持项目版本和预览不变。需要本机 Blender Workbench 渲染支持。
+第 5 页按「准备骨架 → 检查关节 → 动作验收」引导。已有预览时优先验收动作。只试做时可在「制作方式」勾选生成候选，更新进度后打开只读验收，确认采用才替换当前绑定。第 6 页按「制作表情 → 试演检查 → 局部精修」引导，已有表情先看实际效果。绑定数量仅表示进度。两个阶段都可从验收进入对应的返工副本，对照满意后再接回。
+
+拿到 FBX 和比例元数据后，可在「检查关节」点击「生成骨架对照图」或「准备关节校正任务包」。CLI 使用 `python3 -m server.cli inspect-rig --id <id> --expected-revision <revision>`，对应 `POST /api/projects/<id>/rig/inspect`。仅检查时更新诊断文件，保持项目版本和预览不变。需要本机 Blender Workbench 渲染支持。
 
 - 从原始骨架和本地分件生成全身四视图、双手正侧视图和 JSON。按角色高度估算关节间隙和指尖聚集程度，比较相邻骨长与左右骨长。有手部标注时，额外测量腕骨及指尖骨起点到同侧手部最近顶点的距离。标记用于引导目视复核，仍需独立验收权重与动作。
 - Agent 结合参考图和本地网格测量确认错位的关节。将完整的局部修改写到独立文件，追加 `--corrections <file>` 校验并保存，或用 `--disable` / `--enable` 切换。HTTP 分别传入 `corrections` 对象或 `enabled` 布尔值。这些写入均推进版本。具体格式见 [阶段 5 技能](../.agents/skills/vrm-rigging-and-springbone/SKILL.md)。

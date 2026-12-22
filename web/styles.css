@@ -2280,7 +2280,7 @@ dialog #lightPanel {
 #rwDiscard { margin-right: auto; color: #a73434; }
 #rwDialog button:disabled { cursor: default; opacity: .55; }
 #rwMessage.error { color: #b24021; }
-.rw-viewer :is(#vrmRigPanel, #vrmExprPanel) > .card:first-child,
+.rw-viewer .vrm-guide,
 .rw-viewer :is(#skInspect, #sdBundle) { display: none !important; }
 .rw-viewer .topbar { padding: 10px 16px; }
 .rw-viewer .topbar strong { font-size: 14px; }
@@ -2682,3 +2682,28 @@ dialog #lightPanel {
 #matAgentNotesInput { width: 100%; padding: 7px; border-radius: 6px; border: 1px solid var(--border); }
 #matAgentOutput { max-height: 170px; overflow: auto; }
 #matEmptyGroups { margin-top: 8px; font-size: 12px; }
+
+/* The read-only comparison page shares playback controls, never production actions. */
+.vrm-guide { display: grid; gap: 10px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.vrm-guide [hidden], .vrm-guide .save-status:empty { display: none; }
+body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
+.vrm-guide .step-drawer :is(select, input[type=text]), .vrm-guide .secondary-btn { width: 100%; }
+.vrm-guide .step-focus .step-drawer, #rigAgentPanel, #rigApiPanel, #rigUploadPanel { margin-top: 10px; }
+.vrm-guide .step-drawer input[type=text] { padding: 7px; border: 1px solid var(--border); border-radius: 7px; }
+.vrm-guide .step-drawer label { font-size: 12px; }
+.vrm-guide .step-drawer p { margin-top: 8px; }
+.vrm-guide .code-preview { max-height: 152px; overflow: auto; overflow-wrap: anywhere; }
+.vrm-guide :is(#rigCheck, #rigUploadPanel):not([hidden]) { display: grid; gap: 6px; }
+#rigCheck .primary-btn { order: -1; }
+#rigCheck .secondary-btn { font-size: 12px; color: var(--accent-hover); border: 1px solid var(--border); background: white; }
+#rigApiPanel :is(.primary-btn, .secondary-btn) { margin: 0 0 6px; }
+.vrm-guide .step-focus:has(#rigAgentBox:not(.hidden)) > :is(#rigPrepare, #rigCheck, .step-links),
+.vrm-guide .step-focus:has(#exprAgentBox:not(.hidden)) > #exprMake { display: none; }
+#rtView { text-align: center; }
+#rigTrials summary { justify-content: space-between; }
+#rigTrials .hint { font-size: 12px; }
+#rigTrials #rtSelection { min-width: 0; }
+#rigCheck .secondary-btn:disabled, #rtAdopt:disabled { opacity: .55; cursor: default; }
+#rigTrials:has(#rtSelection[hidden]) #rtRefresh, #rigTrials #rtSelection:not([hidden]) #rtView {
+  background: var(--accent); color: white; padding: 9px 12px; border-radius: 8px;
+}
