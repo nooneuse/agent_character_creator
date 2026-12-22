@@ -234,7 +234,7 @@ function setupFields() {
     const line=document.createElement("div"), axis=document.createElement("b");
     line.className="setting"; line.append(axis);
     axis.textContent=i===6?"%":axes[i%3];
-    axis.style.color=i===6?"#654ec8":["#c74560","#168663","#3265bf"][i%3];
+    axis.style.color=i===6?"var(--accent)":["var(--pink)","var(--ok)","var(--blue)"][i%3];
     const slider=document.createElement("input"), number=document.createElement("input");
     for (const c of [slider,number]) {
       c.type=c===slider?"range":"number"; c.dataset.index=i;

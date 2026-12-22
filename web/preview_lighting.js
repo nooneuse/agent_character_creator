@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as THREE from "three";
-import { angles, backgrounds, presets, profiles, resolveLighting } from "./lighting_settings.js";
+import { angles, backgrounds, presets, previewBackground, profiles, resolveLighting } from "./lighting_settings.js";
 
 const storageKey = "studio.proportion.lighting.v1";
 let current = presets.original;
+let liveBg = "auto";
 const changes = new EventTarget();
 const rad = THREE.MathUtils.degToRad;
 const up = new THREE.Vector3(0, 1, 0);
@@ -56,9 +57,11 @@ export function connectLights(scene, profile, { renderer, neutral } = {}) {
   const lights = createLights(scene, profile);
   function refresh() {
     const { exposure } = lights.update(neutral?.());
+    scene.background.set(previewBackground(profile, liveBg, document.documentElement.dataset.theme));
     if (renderer) renderer.toneMappingExposure = exposure;
   }
   changes.addEventListener("change", refresh);
+  window.addEventListener("studio-theme-change", refresh);
   refresh();
   return refresh;
 }
@@ -86,6 +89,9 @@ export function setupLightingControls() {
         if (Number.isInteger(n) && n >= +input.min && n <= +input.max) settings[name] = n;
       }
       settings.bg = saved.bg;
+      // Older saves had just one background, defaulting to light.
+      liveBg = saved.liveBg === "auto" || Object.hasOwn(backgrounds, saved.liveBg)
+        ? saved.liveBg : saved.bg === "light" ? "auto" : saved.bg;
       settings.native = saved.native !== false && settings.Azimuth === 22 && settings.Elevation === 34;
     }
   } catch { /* Preferences are optional in private browsing. */ }
@@ -103,9 +109,14 @@ export function setupLightingControls() {
       button.setAttribute("aria-pressed", String(selected));
       if (selected) mode = button.textContent;
     }
+    const inspection = !!active?.closest("dialog");
+    const bg = inspection ? current.bg : liveBg;
+    const group = panel.querySelector(".light-background");
+    group.querySelector("span").textContent = inspection ? "检查图背景" : "预览背景";
     for (const button of panel.querySelectorAll("[data-bg]")) {
-      button.style.setProperty("--sample", backgrounds[button.dataset.bg]);
-      button.setAttribute("aria-pressed", String(button.dataset.bg === current.bg));
+      button.hidden = inspection && button.dataset.bg === "auto";
+      if (button.dataset.bg !== "auto") button.style.setProperty("--sample", backgrounds[button.dataset.bg]);
+      button.setAttribute("aria-pressed", String(button.dataset.bg === bg));
     }
     for (const input of sliders) {
       const name = keyOf(input);
@@ -119,6 +130,7 @@ export function setupLightingControls() {
     panel.querySelector("p").textContent = profile === "weights" ? "各视角以镜头方向为 0°。权重图保持白光，便于读色。" :
       profile === "groups" ? "分组着色保持白光。切到原贴图可查看色温。" :
       "0° 为角色正前方。各视窗共用打光，仅影响预览和检查图。";
+    if (!inspection) panel.querySelector("p").textContent += " 预览背景不影响检查图。";
     compare.disabled = !comparing && mode === "原光";
     compare.textContent = comparing ? "返回调光" : "对照原光";
     compare.setAttribute("aria-pressed", String(comparing));
@@ -140,11 +152,15 @@ export function setupLightingControls() {
     }
     Object.assign(settings, values);
     render();
-    try { localStorage.setItem(storageKey, JSON.stringify(settings)); } catch { /* session only */ }
+    try { localStorage.setItem(storageKey, JSON.stringify({ ...settings, liveBg })); } catch { /* session only */ }
   }
   for (const input of sliders) input.oninput = () => change({ [keyOf(input)]: Number(input.value) });
   for (const button of panel.querySelectorAll("[data-light]")) button.onclick = () => change(presets[button.dataset.light]);
-  for (const button of panel.querySelectorAll("[data-bg]")) button.onclick = () => change({ bg: button.dataset.bg });
+  for (const button of panel.querySelectorAll("[data-bg]")) button.onclick = () => {
+    if (active.closest("dialog")) return change({ bg: button.dataset.bg });
+    liveBg = button.dataset.bg;
+    change({});
+  };
   compare.onclick = () => { comparing = !comparing; render(); };
 
   function close() {

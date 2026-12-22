@@ -10,6 +10,12 @@ export const profiles = {
   weights: { fill: 2.15, direct: 1.45, position: [0, 0.6, 1], background: 0xe6eaf3 },
 };
 export const backgrounds = { light: "#e5e7ef", mid: "#949aa9", dark: "#414658" };
+// Live viewports can follow the UI without changing inspection lights or exports.
+export function previewBackground(profile, choice, theme) {
+  if (choice === "auto") return theme === "dark" ? backgrounds.dark : profiles[profile].background;
+  return backgrounds[choice];
+}
+
 export const presets = {
   original: { Power: 100, Contrast: 0, Azimuth: 22, Elevation: 34, Kelvin: 6500, bg: "light", native: true },
   soft: { Power: 66, Contrast: 32, Azimuth: -35, Elevation: 30, Kelvin: 5500, bg: "light", native: false },

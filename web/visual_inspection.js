@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { lightingLabel } from "/preview_lighting.js";
+import { resolveLighting } from "/lighting_settings.js";
+import { lightingLabel, lightingSnapshot } from "/preview_lighting.js";
 import * as THREE from "three";
 
 const modes = {
@@ -89,7 +90,17 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
       view.setViewOffset(width, height, (x-limit)*width, (y-limit)*height, width/zoom, height/zoom);
       el("Factor").textContent = zoom.toFixed(1) + "×";
       for (const [canvas, select] of panes) {
-        const draw = () => renderer.render(scene, view);
+        // This inspection borrows the live scene. Keep both panes and saved PNGs
+        // on the inspection backdrop, preserving the null background of the wire pass.
+        const draw = () => {
+          const live = scene.background;
+          try {
+            if (live) scene.background = new THREE.Color(resolveLighting(profile, lightingSnapshot(profile)).background);
+            renderer.render(scene, view);
+          } finally {
+            scene.background = live;
+          }
+        };
         if (select.value === "wire") {
           // Keep the surface depth so the back of the skull cannot obscure lip edges.
           renderMode(meshes, "surface", draw);

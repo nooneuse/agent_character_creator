@@ -145,8 +145,8 @@ class TestHTTPBoundary(unittest.TestCase):
             self.assertEqual(len(json.loads(raw)["protection"]), 1)
             export.assert_called_once()
 
-    def test_shared_guide_assets(self):
-        for name in ("flow_guide.js", "stage_guide.js", "stage_guide.css"):
+    def test_shared_studio_assets(self):
+        for name in ("flow_guide.js", "stage_guide.js", "stage_guide.css", "theme.css", "theme.js"):
             status, _, payload = self.request("GET", "/" + name)
             self.assertEqual(status, 200)
             self.assertEqual(payload, (StudioHandler.web_root / name).read_bytes())

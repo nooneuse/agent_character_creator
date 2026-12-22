@@ -4,7 +4,7 @@ import { sampleFrames, crossingRanges } from "./attachment_motion.js";
 import { intersections, posed } from "./attachment_crossing.js";
 import { scenarios } from "./skirt_motion.js";
 
-const colors = ["#6251bc", "#00836e"];
+const series = ["--accent", "--ok"];
 const mm = value => value.toFixed(1) + " mm";
 const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
 const partKey = p => JSON.stringify([p.name,p.primitive]);
@@ -79,7 +79,7 @@ export function attachmentReview({ ui, sims, names, labels, signal, jump, pause,
       const line = lines.length === 1 ? lines[0] : null;
       const row = el("div", "");
       const title = el("strong", labels[i]);
-      title.style.color = colors[i];
+      title.style.color = `var(${series[i]})`;
       row.append(title);
       if (!line?.motion) row.append(lines.length>1 ? "链重名" : line ? "无可用关节" : "缺失此链");
       else {
@@ -124,6 +124,9 @@ export function attachmentReview({ ui, sims, names, labels, signal, jump, pause,
     }
     choose(!primary.value);
   }
+  // This chart is part of the sidebar. Keep the actual frame annotations fixed.
+  const style = getComputedStyle(plot);
+  const color = name => style.getPropertyValue(name).trim();
   function chart(f) {
     const ctx = plot.getContext("2d"), w = plot.width, h = plot.height;
     ctx.clearRect(0,0,w,h);
@@ -133,14 +136,14 @@ export function attachmentReview({ ui, sims, names, labels, signal, jump, pause,
       if (!line?.motion) continue;
       const m = line.motion;
       if (m.stop != null && rows.find(r=>r.line?.motion).i === i) {
-        ctx.fillStyle = "#e5eaf5"; ctx.fillRect(x(m.stop),0,w,h);
+        ctx.fillStyle = color("--raised"); ctx.fillRect(x(m.stop),0,w,h);
       }
-      ctx.strokeStyle = colors[i]; ctx.lineWidth = 3;
+      ctx.strokeStyle = color(series[i]); ctx.lineWidth = 3;
       ctx.setLineDash(i ? [10,5] : []);
       ctx.beginPath();
       m.distanceMm.forEach((v,n)=>ctx.lineTo(x(n),y(v)));
       ctx.stroke();
-      ctx.fillStyle = colors[i];
+      ctx.fillStyle = color(series[i]);
       ctx.beginPath(); ctx.arc(x(f),y(m.distanceMm[f]),5,0,Math.PI*2);ctx.fill();
     }
     ctx.fillStyle = "#ef6333";
@@ -148,7 +151,7 @@ export function attachmentReview({ ui, sims, names, labels, signal, jump, pause,
       if (!issue) for (const r of frames) if (r.pairs) ctx.fillRect(x(r.f),i*6,Math.max(2,x(1)),5);
     }
     ctx.setLineDash([]);
-    ctx.fillStyle = "#303751"; ctx.fillRect(x(f)-1,0,2,h);
+    ctx.fillStyle = color("--ink"); ctx.fillRect(x(f)-1,0,2,h);
   }
 
   function showSamples() {
@@ -252,6 +255,9 @@ export function attachmentReview({ ui, sims, names, labels, signal, jump, pause,
     return record;
   }
 
+  window.addEventListener("studio-theme-change", () => {
+    if (!box.hidden && !ui("Measurements").hidden && current != null) chart(current);
+  }, options);
   plot.addEventListener("click",e=>{
     const r=plot.getBoundingClientRect();
     jump(Math.round((e.clientX-r.left)/r.width*scenarios[action][1]));
