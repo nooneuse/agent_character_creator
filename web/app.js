@@ -113,6 +113,10 @@ let lastSavedPropJson = null;
 let saveFlashTimer = null;
 
 let reviewSource = null;
+document.getElementById("partsLink").addEventListener("click", event => {
+  const params = new URLSearchParams({ project: currentProjectId, revision: currentRevision });
+  event.currentTarget.href = currentProjectId && !reviewSource ? "/parts.html?" + params : "/parts.html";
+});
 const vrmController = createVrmPreviewController({
   getProject: () => reviewSource || { id: currentProjectId, revision: currentRevision },
   container: document.getElementById("vrmStageContainer"),

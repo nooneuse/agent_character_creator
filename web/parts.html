@@ -1,0 +1,68 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>部件导出与导入 · Studio</title>
+  <link rel="stylesheet" href="parts.css">
+  <script type="module" src="parts.mjs"></script>
+</head>
+<body>
+<main>
+  <header><div><b>STUDIO　 /　 PARTS</b>
+    <h1>部件导出与导入</h1></div>
+    <a href="/compare.html" target="_blank" rel="noopener">对照本地模型 ↗</a>
+  </header>
+  <p class="lead">文件只在本机处理。可单独导出或导入，试装只生成新副本，项目保持原样。</p>
+  <div class="grid">
+    <fieldset id="export">
+      <h2><span>01</span> 导出部件</h2>
+      <p>从 VRM 1.0 挑选同一挂点的网格，或使用以挂点为原点的静态 GLB。</p>
+      <div class="row">
+        <label class="button">选择源模型<input type="file" id="source" accept=".vrm,.glb"></label>
+        <button hidden id="currentSource">使用当前预览</button>
+      </div>
+      <div id="sourceName" class="file">尚未选择源模型</div>
+      <div class="row">
+        <input type="search" placeholder="搜索名称、编号、物理组" aria-label="筛选网格" id="filter">
+        <button id="all" disabled>选中结果</button>
+        <button id="clear" disabled>清空</button>
+      </div>
+      <div id="list"><p>选择源模型后，网格会显示在这里。</p></div>
+      <div class="row"><b id="count">已选 0 件</b><small id="anchorHint">按骨骼自动识别挂点</small></div>
+      <label hidden id="mountRow">挂点 <input id="mount" list="mounts" placeholder="填写 VRM 人形骨骼名">
+        <datalist id="mounts"></datalist>
+      </label>
+      <label>部件名称<input id="name" maxlength="100" placeholder="例如　巡演双翼与翼扣"></label>
+      <label>使用范围<input id="usage" maxlength="240" value="仅限本地试装，复用和发布前核对原授权"></label>
+      <p>请确认有权复用。部件会携带引用的整张贴图，共用图集可能包含其他部位。</p>
+      <button class="primary" disabled id="pack">导出 .accpart</button>
+      <output role="status" id="exportStatus"></output>
+    </fieldset>
+    <fieldset id="import">
+      <h2><span>02</span> 导入试装</h2>
+      <p>选择目标角色和一个或多个部件包。保留源部件相对挂点的位置、朝向和尺寸。</p>
+      <div class="row">
+        <label class="button">选择目标 VRM<input type="file" id="target" accept=".vrm"></label>
+        <button hidden id="currentTarget">使用当前预览</button>
+      </div>
+      <div id="targetName" class="file">尚未选择目标角色</div>
+      <div class="row">
+        <label class="button">添加部件包<input type="file" id="bundles" accept=".accpart" multiple></label>
+        <b id="total">0 个部件</b>
+      </div>
+      <div id="parts"><p>添加后可查看来源、挂点和物理链。</p></div>
+      <aside>
+        <strong>下载前自动校验</strong>
+        <p>检查文件完整性、目标挂点、物理中心与碰撞体。若无法唯一匹配，将提示原因并停止生成。</p>
+        <p>通过后仍需检查贴合和动作。可打开右上角的本地对照，左边选原角色，右边选试装副本。</p>
+      </aside>
+      <button class="primary" disabled id="install">下载试装副本 .vrm</button>
+      <output role="status" id="importStatus"></output>
+    </fieldset>
+  </div>
+</main>
+</body>
+</html>
