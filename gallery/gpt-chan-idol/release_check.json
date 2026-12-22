@@ -1,11 +1,12 @@
 {
-  "vrm_path": "gallery/gemini-chan-sweater/avatar.vrm",
+  "vrm_path": "gallery/gpt-chan-idol/avatar.vrm",
   "vrm_spec_version": "1.0",
   "spring_spec_version": "1.0",
   "extensions_used": [
     "KHR_materials_unlit",
     "KHR_materials_emissive_strength",
     "VRMC_materials_mtoon",
+    "VRMC_node_constraint",
     "VRMC_vrm",
     "VRMC_springBone"
   ],
@@ -23,18 +24,18 @@
     "creditNotation": "required",
     "licenseUrl": "https://vrm.dev/licenses/1.0/",
     "modification": "allowModificationRedistribution",
-    "name": "Gemini Chan Sweater",
+    "name": "GPT酱（打歌服）",
     "otherLicenseUrl": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
     "references": [
       "zipzippipe"
     ],
-    "thumbnailImage": 15,
+    "thumbnailImage": 25,
     "version": "1.0.0"
   },
   "thumbnail_embedded": true,
   "humanoid_bone_count": 52,
   "expression_preset_count": 18,
-  "bound_expression_count": 13,
+  "bound_expression_count": 17,
   "bound_expressions": [
     "aa",
     "angry",
@@ -44,18 +45,41 @@
     "ee",
     "happy",
     "ih",
+    "lookDown",
+    "lookLeft",
+    "lookRight",
+    "lookUp",
     "oh",
     "ou",
     "relaxed",
     "sad",
     "surprised"
   ],
-  "mesh_count": 193,
-  "material_count": 17,
-  "mtoon_material_count": 15,
+  "base_expression_count": 13,
+  "gaze": {
+    "type": "expression",
+    "eye_nodes": {},
+    "bound_expressions": [
+      "lookLeft",
+      "lookRight",
+      "lookUp",
+      "lookDown"
+    ],
+    "available": [
+      "lookLeft",
+      "lookRight",
+      "lookUp",
+      "lookDown"
+    ],
+    "missing": [],
+    "status": "complete"
+  },
+  "mesh_count": 275,
+  "material_count": 20,
+  "mtoon_material_count": 16,
   "uv_normal_mismatch_count": 0,
   "missing_uv_primitive_count": 0,
-  "spring_count": 23,
+  "spring_count": 15,
   "collider_count": 9,
-  "total_length": 52877612
+  "total_length": 91250388
 }

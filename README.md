@@ -2,7 +2,7 @@
 
 独立、开源、跨 Agent（兼容 Codex 与 Antigravity）的 3D 角色制作套件，覆盖从原画到可编辑 `.blend` 与可用 **VRM 1.0** 的完整流程。
 
-详细设计见：[精简 MVP 规格书](docs/mvp-spec.md) · 演进路线见：[Roadmap](docs/roadmap.md) · 许可边界见：[LICENSING.md](LICENSING.md) · 作品展廊见：[Gallery](gallery/README.md)（[Gemini Chan](gallery/gemini-chan/README.md) · [Gemini Chan Sweater](gallery/gemini-chan-sweater/README.md)）
+详细设计见：[精简 MVP 规格书](docs/mvp-spec.md) · 演进路线见：[Roadmap](docs/roadmap.md) · 许可边界见：[LICENSING.md](LICENSING.md) · 作品展廊见：[Gallery](gallery/README.md)（[GPT 酱 · 打歌服](gallery/gpt-chan-idol/README.md)）
 
 ## 核心特性
 
@@ -27,7 +27,7 @@ agent_character_creator/
 ├── .agents/skills/  # Codex 与 Antigravity 共享 7 阶段工作流技能 (Apache-2.0)
 ├── blender/         # 独立 Blender Python 子进程处理脚本，含眼白/眼皮帘精修、无损材质热更新与 VRM 导出 (GPL-3.0-or-later)
 ├── assets/donor/    # 基于 MPFB2/MakeHuman 独立制作的 CC0 权重素体 (CC0-1.0)
-├── gallery/         # 示范角色作品展廊（含 Gemini Chan 与 Gemini Chan Sweater，各自遵循 VRM Meta 许可）
+├── gallery/         # 示范角色作品展廊（GPT 酱 · 打歌服，遵循角色的 VRM Meta 许可）
 ├── mcp/             # stdio MCP 接入说明与配置约定 (Apache-2.0)
 └── docs/            # 规格书、Roadmap 与工程文档 (Apache-2.0)
 ```

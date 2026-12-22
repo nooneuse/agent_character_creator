@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-08T11:38:24Z",
+  "generated_at": "2026-12-22T13:16:32Z",
   "release_meta": {
-    "name": "Gemini Chan Sweater",
+    "name": "GPT酱（打歌服）",
     "version": "1.0.0",
     "authors": [
       "rorospica"
@@ -27,30 +27,26 @@
   "verification": {
     "vrm_spec_version": "1.0",
     "humanoid_bone_count": 52,
-    "bound_expression_count": 13,
-    "spring_count": 23,
+    "bound_expression_count": 17,
+    "spring_count": 15,
     "collider_count": 9,
-    "mtoon_material_count": 15,
+    "mtoon_material_count": 16,
     "uv_normal_mismatch_count": 0,
     "missing_uv_primitive_count": 0,
     "thumbnail_embedded": true
   },
   "artifacts": {
     "avatar.vrm": {
-      "sha256": "35eea9fec61cc5d61331e9175c0192693175daea32395207a1cd6b789dadd231",
-      "bytes": 52877612
-    },
-    "avatar.blend": {
-      "sha256": "052b0bee153682de8bf94c3e24a8a2a190f479225b665098f91d27446267d219",
-      "bytes": 48509313
+      "sha256": "29e3f6c10a00ff1bd3280b7e1a3f12d47af8223f3ae1c2386a32a5481bcbd1d8",
+      "bytes": 91250388
     },
     "thumbnail.png": {
-      "sha256": "94112f8362994324c16e979417a148d85ae24bc110f44c54aec71a314eec5c20",
-      "bytes": 367735
-    },
-    "bundle.zip": {
-      "sha256": "c31f6ba3818f7c1752cc0f5cda4e1cb7c73aade3466a9368c35b43c994c23f33",
-      "bytes": 98631729
+      "sha256": "0e60a7754991cb4bb5d8f4668e0429458b32298ed751656caba23eae8e89e434",
+      "bytes": 391639
     }
+  },
+  "source_vrm": {
+    "sha256": "e77dba53babff3178517151f2e61ac48b1039669c48edb39cbc2dd9d586743d0",
+    "bytes": 110863928
   }
 }
