@@ -113,12 +113,13 @@ let lastSavedPropJson = null;
 let saveFlashTimer = null;
 
 let reviewSource = null;
-for (const id of ["partsLink","fitLink"]) document.getElementById(id).addEventListener("click", event => {
+for (const id of ["partsLink","fitLink","releaseFit"]) document.getElementById(id).addEventListener("click", event => {
   const params = new URLSearchParams({ project: currentProjectId, revision: currentRevision });
-  const path = id==="fitLink" ? "/fit.html" : "/parts.html";
+  const path = id==="partsLink" ? "/parts.html" : "/fit.html";
   event.currentTarget.href = currentProjectId && !reviewSource ? path+"?"+params : path;
 });
 const vrmController = createVrmPreviewController({
+  navigate: setActiveTab,
   getProject: () => reviewSource || { id: currentProjectId, revision: currentRevision },
   container: document.getElementById("vrmStageContainer"),
   loadingBanner: document.getElementById("vrmLoadingBanner"),
@@ -640,12 +641,15 @@ const settingsController = createSettingsController({
 });
 
 const refsController = createRefsController({
+  navigate: setActiveTab,
   getRevision: () => currentRevision,
   onMutated: handleRevisionUpdate,
   openSettings: () => settingsController.open(),
 });
 
 const candidatesController = createCandidatesController({
+  onSelected: selected => groupsController.updateSelected(selected),
+  navigate: setActiveTab,
   getRevision: () => currentRevision,
   onMutated: handleRevisionUpdate,
   openSettings: () => settingsController.open(),
@@ -655,6 +659,11 @@ const candidatesController = createCandidatesController({
 });
 
 const groupsController = createGroupsController({
+  chooseCandidate(role) {
+    setActiveTab("candidates");
+    candidatesController.chooseRole(role);
+  },
+  navigate: setActiveTab,
   getRevision: () => currentRevision,
   onMutated: handleRevisionUpdate,
   openSettings: () => settingsController.open(),

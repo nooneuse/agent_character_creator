@@ -15,6 +15,7 @@
 </script>
 <script type="module" src="/fit.mjs"></script>
 <link rel="stylesheet" href="/attachment_repair.css">
+<link rel="stylesheet" href="/stage_guide.css">
 </head>
 <body>
 <header>
@@ -24,7 +25,7 @@
  <label class="btn" id="local">选择底模<input type="file" id="base" accept=".vrm"></label>
  <a id="parts" class="btn" href="/parts.html" target="_blank" rel="noopener">制作部件包 ↗</a>
  <button id="save">保存草稿</button>
- <button class="primary" id="prepare">生成验收副本</button>
+ <a hidden id="skip" href="/">跳过组装，去发布 →</a>
  </nav>
 </header>
 <main>
@@ -50,11 +51,13 @@
   <nav id="keys"></nav>
  </section>
  <aside>
-   <div class="line"><h2>试装部件</h2><label class="btn active">＋ 添加部件<input type="file" id="files" accept=".accpart" multiple></label></div>
+   <div data-flow="add tune">
+   <div class="line"><h2>试装部件</h2><label class="btn">＋ 添加部件<input type="file" id="files" accept=".accpart" multiple></label></div>
    <div id="items"></div>
    <small id="usage"></small>
    <small>隐藏仅用于观察。移除后才会从组装方案中排除。</small>
-   <fieldset disabled id="tune">
+   </div>
+   <fieldset data-flow="tune" disabled id="tune">
     <div class="line"><h2>挂点微调</h2><button id="restore">恢复推荐位置</button></div>
     <label class="line anchor">跟随骨骼<select id="anchor"></select></label>
     <small id="anchorNote"></small>
@@ -62,19 +65,24 @@
     <div id="values"></div>
     <small>沿挂点局部坐标调整。轻点画面空白处收起操作轴，拖动空白处转动视角。</small>
    </fieldset>
+   <div data-flow="add tune">
    <div class="line"><h2>安装方案</h2><small id="state"></small></div>
    <nav>
     <label class="btn">载入 JSON<input type="file" id="recipe" accept=".json"></label>
     <button id="plan">导出 JSON</button><button id="download">试装 VRM</button>
    </nav>
    <p>草稿保存在当前浏览器。可将 JSON 和部件包交给 Agent 继续调节。</p>
+   </div>
+   <div data-flow="review"><button id="prepare">生成验收副本</button></div>
    <output role="status" id="status"></output>
+   <div data-flow="review">
    <div id="review" hidden>
-    <p>已生成可编辑工程与预览。请先检查贴合、物理和表情。</p>
+    <p>接回将更新工程和预览，并保留原版。</p>
     <nav><a id="dynamic" target="_blank" rel="noopener">动作验收 ↗</a><a id="pair" target="_blank" rel="noopener">静态对照 ↗</a></nav>
     <div class="attachment-repair" id="repair" hidden></div>
     <div id="repairs"></div>
-    <button id="accept" class="primary">接回手调组装版…</button>
+    <button id="accept">确认接回手调组装版…</button>
+   </div>
    </div>
  </aside>
 </main>

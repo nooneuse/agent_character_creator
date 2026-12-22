@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createFlow, candidateProgress, roleName, unfinishedJob } from "./flow_guide.js";
 import { connectLights } from "/preview_lighting.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -68,7 +69,7 @@ function clearGroup(group) {
   }
 }
 
-export function createCandidatesController({ getRevision, onMutated, openSettings, onViewPrefsChanged }) {
+export function createCandidatesController({ navigate, onSelected, getRevision, onMutated, openSettings, onViewPrefsChanged }) {
   const stageContainer = document.getElementById("candStageContainer");
   const loadingBanner = document.getElementById("candLoadingBanner");
   const errorBanner = document.getElementById("candErrorBanner");
@@ -148,9 +149,82 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
   });
   let currentSlot = null;
   let loadSeq = 0;
-  let pollTimer = null;
+  let pollTimer = null, pollVersion = 0;
+
+  const draw = createFlow(document.getElementById("candidatesFlow"), "候选步骤",
+    { make: "获取候选", compare: "对照定稿", next: "准备拆件" }, visit);
+  let step, request = 0;
+  const progress = () => candidateProgress(candidates, projectData?.project?.selected);
+
+  function visit(next) {
+    step = next;
+    showGuide();
+  }
+
+  function changeRole(role) {
+    roleSelect.value = role;
+    request++;
+    agentOutput.classList.add("hidden");
+    copyAgentBtn.classList.add("hidden");
+    dryRunOutput.classList.add("hidden");
+    showGuide();
+  }
+  roleSelect.addEventListener("change", () => changeRole(roleSelect.value));
+
+  function continuePicking() {
+    const next = progress();
+    changeRole(next.role);
+    step = next.step;
+    if (step === "compare") setRoleFilter(next.role);
+    showGuide();
+  }
+
+  function showGuide() {
+    if (!projectId || !step) return;
+    const { chosen, role, step: suggested } = progress();
+    const current = candidates.find(c => c.slot === currentSlot);
+    const done = candidates.length ? ["make"] : [];
+    if (chosen.length === 2) done.push("compare");
+    const status = `已定稿 ${chosen.length} / 2 个部位`;
+    const get = ["获取更多候选", () => {
+      changeRole(current && current.role !== "other" ? current.role : role);
+      visit("make");
+    }];
+    const next = suggested === "next" ? ["去拆件与分组 →", () => navigate("groups")]
+      : [`${suggested === "compare" ? "对照" : "获取"}${roleName(role)}候选`, continuePicking];
+    if (step === "make") {
+      const part = roleName(roleSelect.value);
+      const job = unfinishedJob(projectData.project.jobs, ["candidates", "generation"], roleSelect.value);
+      const api = API_PROVIDERS.has(providerSelect.value);
+      generateBtn.hidden = !!job;
+      draw(step, { done, progress: status, title: job ? `先同步${part}候选` : `准备${part}候选`,
+        hint: job ? "已记录云端任务，先查看结果，避免重复付费。"
+          : api ? "先检查参数。下方付费按钮会提交一次生成任务。已有模型也可直接导入。"
+          : "任务包交给 Agent 在网页制作，生成任务包本身不扣费。已有模型可以直接拖入下方。",
+        action: job ? ["同步已有任务", () => pollCandidateJob(job.job_id)]
+          : api ? "candDryRunBtn" : "candAgentBundleBtn",
+        more: [["返回参考图", () => navigate("refs")], candidates.length && ["对照已有候选", () => visit("compare")]] });
+    } else if (step === "compare") {
+      const quad = viewMode === "quad";
+      const pick = !quad && current && !current.selected;
+      adoptBtn.hidden = quad || !current;
+      inspectBtn.hidden = quad || !current;
+      draw(step, { done, progress: status,
+        title: quad ? "比较同一部位的轮廓" : current ? `查看${roleName(current.role)} · ${current.slot}` : "选择候选模型",
+        hint: quad ? "点击画面上的「精看」检查细节，或直接采纳对应格的候选。"
+          : current ? "旋转模型查看侧面和背面。定稿只记录选择，可随时换成另一版。"
+          : "切换左侧筛选或先导入模型，再分别选定头部和身体。",
+        action: quad && getFilteredCandidates().length ? ["精看第一版", () => setViewMode("single", getFilteredCandidates()[0])]
+          : pick ? "candAdoptBtn" : next, more: [get] });
+    } else {
+      draw(step, { done, progress: status, title: chosen.length === 2 ? "头部和身体都选好了" : "核对要拆件的版本",
+        hint: "拆件会使用下方定稿。已有拆好的模型时，可直接到下一页导入。",
+        action: next, more: [chosen.length < 2 && ["直接导入分件 →", () => navigate("groups")], get] });
+    }
+  }
 
   function stopPolling() {
+    pollVersion++;
     if (pollTimer) {
       clearTimeout(pollTimer);
       pollTimer = null;
@@ -329,11 +403,13 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       candidates = out.candidates || candidates;
       projectData.project.selected = out.selected;
+      onSelected(out.selected);
+      step = progress().step === "next" ? "next" : "compare";
       renderSelectedSummary();
       renderFilmstrip();
       if (viewMode === "quad") renderQuadOverlay();
       updateAdoptBtn();
-      selectStatus.textContent = `已将 ${slot} 设为 ${normRole} 定稿 (rev ${out.revision})`;
+      selectStatus.textContent = `已将 ${slot} 设为${roleName(normRole)}定稿 (rev ${out.revision})`;
       selectStatus.className = "save-status ok";
       onMutated(out.revision, false);
     } catch (err) {
@@ -363,6 +439,7 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
       meshCache.delete(slot);
       candidates = out.candidates || [];
       projectData.project.selected = out.selected;
+      onSelected(out.selected);
       if (currentSlot === slot) {
         currentSlot = candidates[0]?.slot || null;
       }
@@ -519,6 +596,8 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
     modeSingleBtn?.classList.toggle("active", viewMode === "single");
     modeQuadBtn?.classList.toggle("active", viewMode === "quad");
     if (focusCand) currentSlot = focusCand.slot;
+    if (focusCand || viewMode === "quad") step = "compare";
+    showGuide();
     refreshActiveViewport();
   }
 
@@ -594,6 +673,7 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
   });
 
   function updateAdoptBtn() {
+    showGuide();
     inspectBtn.disabled = checking || !currentSlot;
     if (currentSlot !== checkedSlot) checkStatus.textContent = "";
     const cand = candidates.find((c) => c.slot === currentSlot);
@@ -602,11 +682,11 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
       adoptBtn.textContent = "采纳当前预览候选为定稿";
       return;
     }
-    const roleLabel = cand.role === "head" ? "头部 (head)" : cand.role === "body" ? "身体 (body)" : "通用";
+    const roleLabel = cand.role === "head" ? "头部" : cand.role === "body" ? "身体" : "通用";
     adoptBtn.disabled = cand.selected;
     adoptBtn.textContent = cand.selected
       ? `已选为当前 ${roleLabel} 定稿`
-      : `采纳 ${cand.slot} 为 ${roleLabel} 定稿`;
+      : `选为${roleLabel}定稿`;
   }
 
   function renderSelectedSummary() {
@@ -676,6 +756,7 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
       card.appendChild(meta);
       card.appendChild(delBtn);
       card.addEventListener("click", () => {
+        step = "compare";
         if (viewMode === "quad") {
           setViewMode("single", cand);
         } else {
@@ -748,13 +829,12 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
 
   providerSelect.addEventListener("change", () => {
     syncProviderModeUi();
-    dryRunOutput?.classList.add("hidden");
-    agentOutput?.classList.add("hidden");
-    copyAgentBtn?.classList.add("hidden");
+    changeRole(roleSelect.value);
   });
   openSettingsBtn?.addEventListener("click", () => openSettings?.());
 
   function renderJobs() {
+    showGuide();
     const jobs = projectData?.project?.jobs || {};
     const stage2Jobs = Object.values(jobs).filter((j) =>
       j.stage === "candidates" || j.stage === "generation"
@@ -790,6 +870,8 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
 
   function setRoleFilter(nextRole) {
     roleFilter = nextRole || "all";
+    if (getFilteredCandidates().length) step = "compare";
+    showGuide();
     filterBtns.forEach((b) => b.classList.toggle("active", b.dataset.role === roleFilter));
     renderFilmstrip();
     refreshActiveViewport();
@@ -869,6 +951,8 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
 
   async function pollCandidateJob(jobId) {
     if (!projectId || !jobId) return;
+    stopPolling();
+    const turn = pollVersion;
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/jobs/sync`, {
         method: "POST",
@@ -876,6 +960,7 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
         body: JSON.stringify({ job_id: jobId, auto_download: true }),
       });
       const out = await res.json();
+      if (turn !== pollVersion) return;
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
 
       if (out.job && projectData?.project?.jobs) {
@@ -885,22 +970,26 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
 
       const st = out.status || "running";
       if (st === "success") {
-        stopPolling();
         candidates = out.candidates || candidates;
         const dlKeys = Object.keys(out.downloaded_slots || {});
-        if (dlKeys.length) currentSlot = dlKeys[0];
+        if (dlKeys.length) {
+          step = "compare";
+          currentSlot = dlKeys[0];
+          roleFilter = "all";
+          filterBtns.forEach(b => b.classList.toggle("active", b.dataset.role === roleFilter));
+        }
         renderSelectedSummary();
         renderFilmstrip();
         updateAdoptBtn();
         await refreshActiveViewport();
+        if (turn !== pollVersion) return;
         selectStatus.textContent = `3D 候选生成并自动入库：${dlKeys.join(", ") || "已同步"} (rev ${out.revision})`;
         selectStatus.className = "save-status ok";
         if (generateBtn) generateBtn.disabled = false;
         onMutated(out.revision, false);
         return;
       }
-      if (st === "failed" || st === "cancelled" || st === "unknown") {
-        stopPolling();
+      if (["failed", "error", "cancelled", "canceled", "unknown"].includes(st)) {
         selectStatus.textContent = `云端 3D 生成未成功 (${st})`;
         selectStatus.className = "save-status err";
         if (generateBtn) generateBtn.disabled = false;
@@ -910,6 +999,7 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
       selectStatus.className = "save-status";
       pollTimer = setTimeout(() => pollCandidateJob(jobId), 3000);
     } catch (err) {
+      if (turn !== pollVersion) return;
       stopPolling();
       selectStatus.textContent = `同步状态出错：${err.message || err}`;
       selectStatus.className = "save-status err";
@@ -919,6 +1009,8 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
 
   agentBundleBtn?.addEventListener("click", async () => {
     if (!projectId) return;
+    if (API_PROVIDERS.has(providerSelect.value)) return;
+    const serial = ++request;
     agentBundleBtn.disabled = true;
     agentOutput.classList.remove("hidden");
     agentOutput.textContent = "正在组装 Agent / Tripo 网页端多候选任务包…";
@@ -929,12 +1021,14 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
         body: JSON.stringify(buildGeneratePayload(true)),
       });
       const out = await res.json();
+      if (serial !== request) return;
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       agentOutput.textContent = out.agent_instruction || "";
       copyAgentBtn?.classList.remove("hidden");
       selectStatus.textContent = "已生成网页端多候选任务包，可点击「一键复制指令」交给 Agent 或对照操作。";
       selectStatus.className = "save-status ok";
     } catch (err) {
+      if (serial !== request) return;
       agentOutput.textContent = `生成任务包失败：${err.message || err}`;
       copyAgentBtn?.classList.add("hidden");
     } finally {
@@ -954,6 +1048,7 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
 
   dryRunBtn?.addEventListener("click", async () => {
     if (!projectId) return;
+    const serial = ++request;
     dryRunBtn.disabled = true;
     dryRunOutput.classList.remove("hidden");
     dryRunOutput.textContent = "正在校验 3D 候选生成参数 (Safe Dry-Run)…";
@@ -965,8 +1060,10 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
       });
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (serial !== request) return;
       dryRunOutput.textContent = `# 预检通过（未发起计费请求）\n# 目标槽位: ${out.target_slot} | 凭据就绪: ${out.provider_configured ? "YES" : "NO"}\n# 输入视图: ${(out.source_slots || []).join(", ")}\n# ${out.provider} · ${out.model} · rev ${out.revision} · ${out.estimated_tasks} 个任务\n\n${JSON.stringify(out.params, null, 2)}`;
     } catch (err) {
+      if (serial !== request) return;
       dryRunOutput.textContent = `参数预检出错：${err.message || err}`;
     } finally {
       dryRunBtn.disabled = false;
@@ -974,7 +1071,7 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
   });
 
   generateBtn?.addEventListener("click", async () => {
-    if (!projectId) return;
+    if (!projectId || !API_PROVIDERS.has(providerSelect.value)) return;
     stopPolling();
     generateBtn.disabled = true;
     selectStatus.textContent = "正在上传四视图并提交云端 3D 候选生成任务…";
@@ -1069,6 +1166,7 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
     selectStatus.textContent = `已批量导入 ${importedSlots.length} 个${role === "head" ? "头部" : "身体"}候选：${importedSlots.join(", ")}`;
     selectStatus.className = "save-status ok";
 
+    step = "compare";
     currentSlot = importedSlots[0] || currentSlot;
     roleFilter = role;
     filterBtns.forEach((b) => b.classList.toggle("active", b.dataset.role === roleFilter));
@@ -1137,6 +1235,14 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
       projectData = data;
       projectId = data.project.id;
       candidates = data.candidates || [];
+      step = progress().step;
+      roleSelect.value = progress().role;
+      request++;
+      roleFilter = "all";
+      filterBtns.forEach(b => b.classList.toggle("active", b.dataset.role === roleFilter));
+      viewMode = "single";
+      modeSingleBtn.classList.add("active");
+      modeQuadBtn.classList.remove("active");
       const vpYaw = Number(data.view_prefs?.model_yaw_deg ?? -90);
       modelYawDeg = [-90, 0, 90, 180].includes(vpYaw) ? vpYaw : -90;
       if (yawSelect) yawSelect.value = String(modelYawDeg);
@@ -1150,13 +1256,19 @@ export function createCandidatesController({ getRevision, onMutated, openSetting
       renderSelectedSummary();
       renderProviders();
       renderJobs();
-      const initial = candidates.find((c) => c.selected) || candidates[0] || null;
+      const initial = candidates.find(c => c.role === roleSelect.value && (step === "next" ? c.selected : !c.selected))
+        || candidates.find(c => c.selected) || candidates[0] || null;
       currentSlot = initial?.slot || null;
       renderFilmstrip();
       updateAdoptBtn();
       if (active) {
         refreshActiveViewport();
       }
+    },
+    chooseRole(role) {
+      changeRole(role);
+      if (candidates.some(c => c.role === role)) setRoleFilter(role);
+      else visit("make");
     },
     updateProviderStatus(providers, defaults) {
       if (!projectData) projectData = {};

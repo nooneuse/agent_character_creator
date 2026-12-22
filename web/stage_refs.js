@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { createFlow, referenceProgress, roleName } from "./flow_guide.js";
+
 const SLOT_LABELS = {
   concept_three_view: "全身三视图参考",
   head_front: "头部正视图",
@@ -96,7 +98,7 @@ function readFileAsBase64(file) {
   });
 }
 
-export function createRefsController({ getRevision, onMutated, openSettings }) {
+export function createRefsController({ navigate, getRevision, onMutated, openSettings }) {
   const refsGrid = document.getElementById("refsGrid");
   const summaryPill = document.getElementById("refsSummaryPill");
   const activeProviderText = document.getElementById("refsActiveProviderText");
@@ -244,20 +246,68 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
       return;
     }
     const state = info.builtin ? "免密钥" : info.configured ? "已就绪" : "未配置密钥";
-    activeProviderText.textContent = `默认生图：${info.label || defImg}（${state}）`;
+    activeProviderText.textContent = info.builtin ? "默认由 Agent 或手动制作" : `默认生图：${info.label || defImg}（${state}）`;
+    openSettingsBtn.textContent = info.builtin ? "更改设置" : "设置密钥";
+  }
+
+  const draw = createFlow(document.getElementById("refsFlow"), "参考图步骤",
+    { make: "制作视图", review: "逐张审图", next: "准备建模" }, visit);
+  let step;
+  function visit(next, image) {
+    step = next;
+    if (next === "review" && !image && !hasImage(selectedSlot)) {
+      image = referenceProgress(images, reviewState).pending[0] || images.find(i => i.url);
+    }
+    if (image) {
+      selectedSlot = image.slot;
+      if (activeFilter !== "all" && slotGroup(selectedSlot) !== activeFilter) {
+        activeFilter = "all";
+        filterBtns.forEach(b => b.classList.toggle("active", b.dataset.filter === "all"));
+      }
+    }
+    renderActiveEditor();
+    renderGrid();
   }
 
   function updateSummary() {
-    const counts = { approved: 0, needs_fix: 0, pending: 0 };
-    images.forEach((img) => {
-      const st = reviewState.slots[img.slot]?.status || "pending";
-      counts[st] = (counts[st] || 0) + 1;
-    });
-    const present = images.filter((i) => Boolean(i.url)).length;
-    summaryPill.textContent = `已就绪 ${present}/${images.length} · 通过 ${counts.approved} · 待修 ${counts.needs_fix}`;
-    progressSummary.textContent = `共 ${images.length} 个参考槽位（已就绪 ${present} 张）。${
-      reviewState.updated_at ? `上次保存：${reviewState.updated_at}` : "选择左侧视图后可直接审图或点「✨ AI 生图」。"
-    }`;
+    const { count, pending, fixes, ready, missing } = referenceProgress(images, reviewState);
+    const current = SLOT_LABELS[selectedSlot] || "参考图";
+    const unfinished = pending.find(i => i.slot !== selectedSlot);
+    const progress = `已有 ${count} / ${images.length} 张`;
+    const done = missing || !count ? [] : ["make"];
+    if (count && !missing && !pending.length) done.push("review");
+    summaryPill.textContent = `${progress} · 通过 ${count - pending.length} · 待修 ${fixes.length}`;
+    progressSummary.textContent = step === "next"
+      ? `头部和身体各用四张图。已齐备的部位：${ready.map(roleName).join("、") || "暂无"}。`
+      : "单击左图切换视图，双击放大。";
+    const go = ["去选 3D 候选 →", () => navigate("candidates")];
+    if (step === "make") {
+      openGenModalBtn.textContent = `选择生图方式 · ${current}`;
+      draw(step, { progress, done, disabled: count ? [] : ["review"], title: count ? "补齐角色的不同视角" : "先准备角色参考图",
+        hint: count ? "选中左侧视图后生成或上传。头部和身体分别准备正、左、背、右四个方向。"
+          : "建议从全身三视图开始。可以上传手里的图，也可以打开生图设置，选择 Agent 或付费通道。",
+        action: "refOpenGenModalBtn",
+        more: [count && ["开始审图", () => visit("review", pending[0] || images.find(i => i.url))],
+          missing && missing.slot !== selectedSlot && ["查看下一张缺图", () => visit("make", missing)],
+          ["已有模型，直接导入 →", () => navigate("candidates")]] });
+    } else if (step === "review") {
+      openGenModalBtn.textContent = "选择生图方式";
+      draw(step, { progress: `待审 ${pending.length - fixes.length} 张 · 待修 ${fixes.length} 张`, done,
+        title: current, hint: "对照发型、服装和配饰。下方可标记通过或待修，保存会记录所有视图的标记与备注。",
+        action: "refSaveReviewBtn", more: [
+          unfinished && ["下一张待处理", () => visit("review", unfinished)],
+          ["查看建模准备情况 →", () => visit("next")]] });
+    } else {
+      const issues = [missing && `缺 ${images.length - count} 张图`,
+        pending.length > fixes.length && `${pending.length - fixes.length} 张待审`,
+        fixes.length && `${fixes.length} 张待修`].filter(Boolean);
+      draw(step, { progress, done, disabled: count ? [] : ["review"],
+        title: ready.length === 2 ? "头部和身体四视图已齐" : "核对四视图",
+        hint: (issues.length ? issues.join("，") + "。" : "已标记通过全部视图。") +
+          "进入下一步不会自动保存标记或提交生成任务。已有模型可直接导入。",
+        action: ready.length ? go : ["继续准备参考图", () => visit("make", missing)],
+        more: [!ready.length && go, fixes.length && ["查看待修图", () => visit("review", fixes[0])]] });
+    }
   }
 
   function openLightbox(img) {
@@ -305,9 +355,7 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
       jump.type = "button";
       jump.textContent = "跳转";
       jump.addEventListener("click", () => {
-        selectedSlot = d.slot;
-        renderGrid();
-        renderActiveEditor();
+        visit("review", images.find(i => i.slot === d.slot));
       });
       row.appendChild(jump);
     } else {
@@ -370,8 +418,8 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
       return;
     }
     const rev = ensureSlotReview(img.slot);
-    activeSlotLabel.textContent = `${SLOT_LABELS[img.slot] || img.slot} (${img.slot})`;
-    slotStatusSelect.disabled = false;
+    activeSlotLabel.textContent = SLOT_LABELS[img.slot] || img.slot;
+    slotStatusSelect.disabled = !img.url;
     slotNoteInput.disabled = false;
     openGenModalBtn.disabled = false;
     slotStatusSelect.value = rev.status || "pending";
@@ -420,9 +468,14 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
       tile.appendChild(foot);
 
       tile.addEventListener("click", () => {
+        // Keep the tile mounted so the browser can still deliver a double click.
         selectedSlot = img.slot;
-        renderGrid();
+        if (!img.url) step = "make";
+        else if (step === "next") step = "review";
+        refsGrid.querySelector(".selected")?.classList.remove("selected");
+        tile.classList.add("selected");
         renderActiveEditor();
+        updateSummary();
       });
       tile.addEventListener("dblclick", () => openLightbox(img));
       refsGrid.appendChild(tile);
@@ -893,6 +946,10 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
   filterBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       activeFilter = btn.dataset.filter || "all";
+      if (activeFilter !== "all" && slotGroup(selectedSlot || "") !== activeFilter) {
+        const first = images.find(i => slotGroup(i.slot) === activeFilter);
+        if (first) visit(first.url ? "review" : "make", first);
+      }
       filterBtns.forEach((b) => b.classList.toggle("active", b === btn));
       renderGrid();
     });
@@ -901,6 +958,7 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
   slotStatusSelect.addEventListener("change", () => {
     if (!selectedSlot) return;
     ensureSlotReview(selectedSlot).status = slotStatusSelect.value;
+    step = "review";
     renderGrid();
     renderDefects();
   });
@@ -947,7 +1005,7 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       reviewState = out.ref_review;
-      saveStatus.textContent = `已保存至 work/ref_review.json (rev ${out.revision})`;
+      saveStatus.textContent = `已保存审图标记和备注 (rev ${out.revision})`;
       saveStatus.className = "save-status ok";
       updateSummary();
       onMutated(out.revision, false);
@@ -1201,7 +1259,11 @@ export function createRefsController({ getRevision, onMutated, openSettings }) {
       savedPrompts = data.ref_prompts ? { ...data.ref_prompts } : {};
       characterProfile = data.character_profile ? structuredClone(data.character_profile) : {};
       cacheBust = Date.now();
-      selectedSlot = images.find((i) => i.url)?.slot || images[0]?.slot || null;
+      const progress = referenceProgress(images, reviewState);
+      step = progress.step;
+      selectedSlot = (progress.missing || progress.pending[0] || images[0])?.slot || null;
+      activeFilter = "all";
+      filterBtns.forEach(b => b.classList.toggle("active", b.dataset.filter === "all"));
       providerStatusMap = data.provider_status || providerStatusMap;
       settingsDefaults = data.settings_defaults || settingsDefaults;
       saveStatus.textContent = "";

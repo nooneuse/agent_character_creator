@@ -1,0 +1,44 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Stage guide */
+.stage-guide > * { flex: none; }
+.stage-guide .save-status:empty, .stage-guide p:empty { display: none; }
+.step-nav, .step-links, .step-info { display: flex; gap: 8px; }
+.step-nav { margin: 4px 0 6px; }
+.step-nav button, .step-links button:not(.primary-btn), .step-info button {
+  border: 0; padding: 0; background: transparent; cursor: pointer;
+  font-size: 12px; font-weight: 600; color: var(--accent-hover);
+}
+.step-nav button {
+  flex: 1; border-top: 3px solid var(--border); padding: 9px 0 2px;
+  text-align: left; color: var(--muted);
+}
+.step-nav span { margin-right: 6px; }
+.step-nav .done { color: #137b59; border-color: currentColor; }
+.step-nav [aria-current] { color: var(--accent-hover); border-color: currentColor; }
+.step-nav :disabled { opacity: .7; cursor: default; }
+.stage-guide button:not(:disabled):hover { text-decoration: underline; text-underline-offset: 3px; }
+.step-focus { background: #f4f2ff; border-radius: 12px; padding: 16px; overflow-wrap: anywhere; }
+.step-info { justify-content: space-between; font-size: 12px; font-weight: 600; color: var(--accent-hover); }
+.step-info button { color: var(--muted); }
+.step-focus h2 { margin: 9px 0 6px; font-size: 18px; }
+.stage-guide p { margin: 0 0 8px; font-size: 12.5px; line-height: 1.65; color: #555b74; }
+.step-focus .primary-btn { min-height: 39px; }
+.step-links { align-items: center; flex-wrap: wrap; gap: 10px 16px; margin-top: 12px; }
+.step-links > .primary-btn { order: -1; margin: 0; }
+.step-links:not(:has(button:not(.hidden))) { display: none; }
+.step-drawer { border: 1px solid var(--border); background: white; border-radius: 10px; padding: 12px; }
+.step-drawer > summary { display: flex; gap: 6px; align-items: center; font-size: 13px; font-weight: 600; cursor: pointer; }
+.step-drawer > summary::-webkit-details-marker { display: none; }
+.step-drawer > summary::after { content: "›"; font-size: 17px; line-height: 1; color: var(--muted); }
+.step-drawer > summary small { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 500; }
+.step-drawer[open] > summary { margin-bottom: 12px; }
+.step-drawer[open] > summary::after { transform: rotate(90deg); }
+/* First three stages and release share the step navigation with stages 4–6. */
+.flow [data-flow][hidden] { display: none !important; }
+.flow .flow-action > .primary-btn {
+  display: block; width: 100%; margin: 0; text-decoration: none; text-align: center;
+}
+.flow .flow-action > a.primary-btn { padding: 10px; }
+.flow .step-focus p { margin-bottom: 14px; }
+.flow .step-focus .step-links:empty, .flow .actions-row-tight:empty { display: none; }
+.flow .step-focus p:last-child { overflow-wrap: anywhere; }

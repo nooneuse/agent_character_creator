@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createFlow } from "./flow_guide.js";
 import { repairOptions } from "./attachment_repair.js";
 import { anchors, describe, inspect, install } from "./part_package.mjs";
 import { neutral, recipe, sha256 } from "./part_fit.mjs";
@@ -9,6 +10,40 @@ const pid=params.get("project"), revision=Number(params.get("revision"));
 const api="/api/projects/"+encodeURIComponent(pid);
 let target,hash,view,active,prepared,dirty=false,rows=[];
 let available=[];
+const draw=createFlow(document.querySelector("aside"), "部件组装步骤",
+  {add:"添加部件",tune:"调整位置",review:pid?"验收接回":"下载试装"},visit);
+let step="add";
+function visit(next) {
+  step=next;
+  ui("prepare").hidden=!pid || !!prepared;
+  const progress=rows.length ? `已添加 ${rows.length} 个部件` : "可选阶段";
+  const disabled=rows.length ? [] : ["tune","review"];
+  const done=rows.length ? ["add"] : [];
+  const tune=["微调位置与挂点 →",()=>visit("tune")];
+  const add=["选择部件包 .accpart",()=>ui("files").click()];
+  if (step==="add") {
+    draw(step,{progress,done,disabled,title:target?"为角色添加附件":pid?"读取当前角色":"选择要试装的角色",
+      hint:target?"可以同时添加翅膀、尾巴等部件。没有部件包时，可从其他模型制作。"
+        :pid?"需要第五、六阶段生成的预览。没有附件也可以直接去发布。":"先打开本地 VRM，再添加部件。试装只生成新文件。",
+      action:target?(rows.length?tune:add):pid?["返回表情制作",()=>location.assign("/?"+new URLSearchParams({project:pid,tab:"expressions"}))]
+        :["选择本地 VRM",()=>ui("base").click()]});
+  } else if (step==="tune") {
+    draw(step,{progress,done,disabled,title:"检查位置和动作跟随",
+      hint:"选择部件调整挂点、角度和大小，播放动作检查贴合。隐藏的部件也会一起装入。",
+      action:[pid?"去生成验收副本 →":"去下载试装版 →",()=>visit("review")],
+      more:[["继续添加",()=>visit("add")]]});
+  } else {
+    draw(step,{progress,done,disabled,
+      title:prepared?"先看动作，再决定是否接回":pid?"在副本中验收组装":"保留原版，下载试装结果",
+      hint:prepared?"检查贴合、碰撞和表情。可选做物理修复，确认接回后才会更新角色。"
+        :pid?"生成可编辑的验收副本和预览。不会改动当前项目里的正式模型。":"本地试装不写入项目。要接回角色，请从 Studio 的部件组装入口打开。",
+      action:prepared?"dynamic":pid?"prepare":"download",more:[tune]});
+  }
+}
+if (pid) {
+  ui("skip").hidden=false;
+  ui("skip").href="/?"+new URLSearchParams({project:pid,tab:"vrm"});
+}
 function plan(parts=rows) {
   // Old clients ignore extra fields, so require v2 when dropping an override would change the fit.
   const entries=parts.map(({id,name,pose,recommended,anchor,original})=>({
@@ -24,7 +59,9 @@ const status=(text,error=false)=>{
 function changed(value=true) {
   dirty=value;
   ui("state").textContent=value?"有未保存调整":"";
+  const wasPrepared=!!prepared;
   prepared=null; ui("review").hidden=true;
+  if (wasPrepared) visit(rows.length?"tune":"add");
 }
 function busy(message) {
   ui("loading").textContent=message;
@@ -164,6 +201,7 @@ async function replace(next,selected) {
   await view.load(bytes,next);
   rows=next;
   active=rows.find(p=>p.id===selected)??rows[0];
+  visit(rows.length?"tune":"add");
   render();
 }
 async function load(bytes,title) {
@@ -270,7 +308,7 @@ async function start() {
   view=await viewer(()=>{fields();changed();});
   setupFields();
   ui("local").hidden=!!pid;
-  ui("prepare").hidden=!pid;
+  visit("add");
   render();
   files("base",async ([file])=>{
     if (dirty && !confirm("切换底模会放弃未保存调整，继续吗？")) return;
@@ -311,8 +349,9 @@ async function start() {
     ui("repairs").replaceChildren();
     repairOptions(ui("repair"),prepared.attachment_options,createRepair);
     ui("review").hidden=false;
+    visit("review");
     status("验收副本已就绪。也可在第六阶段「局部返工」里找回。");
-    ui("review").scrollIntoView({block:"nearest"});
+    document.querySelector(".flow-head").scrollIntoView({block:"nearest"});
   });
   ui("accept").onclick=()=>run("正在保护原版并接回…",async()=>{
     if (!prepared || !confirm("接回手调组装版？将保护当前版本并更新工程和预览。若有修复副本，它们将无法再直接接回。")) return;

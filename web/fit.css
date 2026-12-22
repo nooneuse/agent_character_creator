@@ -66,3 +66,10 @@ aside nav {margin:12px 0}
 #repairs b {display:block;margin-bottom:8px}
 #repairs a {margin-left:12px}
 #repairs textarea {width:100%;height:8em}
+
+.flow {--accent-hover:#5742b6;--muted:#70728f}
+.flow-head {margin-bottom:16px}
+.flow-head .step-nav {margin:0 0 12px;flex-wrap:nowrap}
+.flow-head .primary-btn {background:var(--purple);color:white;font-weight:600;border-radius:9px;font-size:14px}
+.flow-head .step-links button {white-space:normal}
+.flow #review .primary-btn {background:white;color:var(--purple);border:1px solid var(--border)}

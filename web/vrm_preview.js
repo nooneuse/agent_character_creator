@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createFlow, releaseProgress } from "./flow_guide.js";
 import { connectLights } from "/preview_lighting.js";
 import { guardedFetch } from "./impact.js";
 import { showRegression } from "./regression.js";
@@ -78,7 +79,7 @@ export function createVrmPreviewController(els) {
     exportStatus,
     releaseDownloads,
     relThumbPreview,
-    vrmRelDownloadVrm: relDownloadVrm,
+    relDownloadVrm,
     relDownloadBlend,
     relDownloadBundle,
     rigPanel,
@@ -410,6 +411,38 @@ export function createVrmPreviewController(els) {
     vrmRoot.position.set(0, 0, 0);
   }
 
+  const drawRelease = createFlow(releasePanel, "验收与发布步骤",
+    { check: "检查预览", publish: "署名与许可", download: "下载成品" }, visitRelease);
+  let release;
+  function visitRelease(step) {
+    const { preview, current, downloads } = release;
+    const disabled = [];
+    if (!downloads.length) disabled.push("download");
+    if (!preview) disabled.push("publish");
+    const progress = downloads.length ? "已有导出记录" : "尚未正式导出";
+    const download = ["查看已导出文件", () => visitRelease("download")];
+    if (step === "check") {
+      drawRelease(step, { progress, disabled,
+        title: preview ? "最后看看完整角色" : "先生成角色预览",
+        hint: preview ? "核对动作、表情和材质。不加附件可以直接填写署名与许可，填写后再导出本地文件。"
+          : "回到绑骨与物理，完成绑定后再来验收。",
+        action: preview ? ["填写署名与许可 →", () => visitRelease("publish")]
+          : ["去绑骨与物理", () => els.navigate("rig")],
+        more: [downloads.length && download, preview && ["回看表情", () => els.navigate("expressions")]] });
+    } else if (step === "publish") {
+      drawRelease(step, { progress, disabled, title: "确认作者和使用范围",
+        hint: "填写名称和作者，逐项核对许可。底部按钮会把信息写入模型，生成 VRM、Blender 工程和 ZIP，文件都留在本机。",
+        more: [downloads.length && download] });
+    } else {
+      const archive = downloads.includes("release_bundle");
+      drawRelease(step, { progress, disabled, title: current ? "下载已导出的角色" : "查看上次导出",
+        hint: current ? "下方可单独下载文件。修改模型、署名或许可后，需要重新导出。"
+          : "这些是上次导出的文件，可能与当前预览不同。要包含最新修改，请重新检查并导出。",
+        action: archive ? "vrmRelDownloadBundle" : downloads.includes("release_vrm") ? "vrmRelDownloadVrm" : "vrmRelDownloadBlend",
+        more: [preview && ["检查预览并重新导出", () => visitRelease("check")]] });
+    }
+  }
+
   function syncReleaseUi(data) {
     const meta = data?.release_meta || {};
     const files = data?.files || {};
@@ -472,6 +505,8 @@ export function createVrmPreviewController(els) {
     bindLink(relDownloadVrm, files.release_vrm);
     bindLink(relDownloadBlend, files.release_blend);
     bindLink(relDownloadBundle, files.release_bundle);
+    release = releaseProgress(files);
+    visitRelease(release.step);
     if (relThumbPreview) {
       if (files.release_thumbnail) {
         relThumbPreview.src = `${files.release_thumbnail}?t=${ts}`;
@@ -485,6 +520,15 @@ export function createVrmPreviewController(els) {
   async function loadProjectData(data, forceReload = false) {
     showError("");
     if (data?.project?.id) {
+      if (activeProjectId !== data.project.id) {
+        // Never carry another creator's identity or permissions to a new project.
+        for (const field of releasePanel.querySelectorAll("input, select, textarea")) {
+          if (field.type === "checkbox") field.checked = field.defaultChecked;
+          else if (field.tagName === "SELECT") field.selectedIndex = 0;
+          else field.value = field.defaultValue;
+        }
+        exportStatus.textContent = "";
+      }
       activeProjectId = data.project.id;
     }
     if (data?.project?.revision !== undefined) {
@@ -969,6 +1013,7 @@ export function createVrmPreviewController(els) {
       return;
     }
 
+    const id = activeProjectId;
     exportReleaseBtn.disabled = true;
     if (exportStatus) {
       exportStatus.textContent = "正在渲染 512×512 头像缩略图并打包正式 VRM + Blend + ZIP…";
@@ -986,11 +1031,13 @@ export function createVrmPreviewController(els) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      if (id !== activeProjectId) return;
       if (!res) {
         if (exportStatus) exportStatus.textContent = "已取消，未执行本次操作。";
         return;
       }
       const out = await res.json();
+      if (id !== activeProjectId) return;
       if (!res.ok) {
         throw new Error(out.error || `HTTP ${res.status}`);
       }
@@ -1008,14 +1055,17 @@ export function createVrmPreviewController(els) {
       };
       await loadProjectData(nextData, true);
 
+      if (id !== activeProjectId) return;
+      if (release.downloads.length) visitRelease("download");
       const chk = out.release_check || {};
       if (exportStatus) {
         exportStatus.textContent =
-          `正式发布导出成功（rev ${out.revision} · 表情 ${chk.bound_expression_count ?? 13} · ` +
-          `物理 ${chk.spring_count ?? 20} · MToon ${chk.mtoon_material_count ?? "--"}）！`;
+          `正式发布导出成功（rev ${out.revision} · 表情 ${chk.bound_expression_count ?? "未确认"} · ` +
+          `物理 ${chk.spring_count ?? "未确认"} · MToon ${chk.mtoon_material_count ?? "--"}）！`;
         exportStatus.className = "save-status ok";
       }
     } catch (err) {
+      if (id !== activeProjectId) return;
       if (exportStatus) {
         exportStatus.textContent = `导出失败：${err.message || err}`;
         exportStatus.className = "save-status err";
