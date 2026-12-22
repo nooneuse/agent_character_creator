@@ -186,3 +186,50 @@ def build(root, directory, task, report, expected, blend, runner, preview):
                 goal=task["goal"], preserve=task["preserve"], sources=sources,
                 counts=dict(counts), checks=checks if "preview" in report else [],
                 other_files=[p for p in report["changed"] if p not in {s["path"] for s in sources}])
+
+
+def review(diff):
+    """Group matching identities, never sum vertex rows or infer equivalence of fields."""
+    entries = {}
+    coverage = []
+    for index, source in enumerate(diff["sources"]):
+        groups = {g["key"]: g for g in source["groups"]}
+        coverage.append((Path(source["path"]).suffix, groups))
+        for key, g in groups.items():
+            for pos, change in enumerate(g["changes"]):
+                entry = entries.setdefault((key, change["name"]), dict(
+                    key=key, name=change["name"], scope=change["scope"], records={}))
+                entry["records"][index] = pos
+
+    items = []
+    for entry in entries.values():
+        positions = entry.pop("records")
+        formats = {coverage[i][0] for i in positions}
+        vrm_binding = entry["key"] == "expression" and entry["name"].startswith(("preset/", "custom/"))
+        states = []
+        for index, (suffix, groups) in enumerate(coverage):
+            group_data = groups.get(entry["key"])
+            if index in positions:
+                state = group_data["changes"][positions[index]]["state"]
+            elif not group_data:
+                state = "unchecked" if not groups else "unsupported"
+            elif (suffix == ".blend" and entry["key"] == "material"
+                  and not entry["name"].startswith("slots/")):
+                # rework_snapshot.py captures assignments and UVs, not texture bytes.
+                state = "unsupported"
+            elif group_data["issues"] or group_data["status"] == "unknown":
+                state = "unknown"
+            elif suffix not in formats and (entry["key"] == "skeleton" or (suffix == ".blend" and vrm_binding)):
+                # VRM nodes/bind matrices and expression bindings have no direct
+                # scene counterpart. Mesh/shape keys remain comparable by name.
+                state = "format_specific"
+            elif any(entry["name"] in t["meshes"] for t in group_data.get("binding_only", [])):
+                state = "binding_only"
+            else:
+                state = "unreported"
+            states.append(dict(state=state, index=positions.get(index)))
+        recorded = {s["state"] for s in states if s["index"] is not None}
+        discrepancy = len(recorded) > 1 or any(s["state"] in ("unreported", "binding_only") for s in states)
+        items.append(dict(entry, sources=states, discrepancy=discrepancy))
+    return dict(items=items, counts=dict(Counter(item["scope"] for item in items)),
+                discrepancies=sum(item["discrepancy"] for item in items))

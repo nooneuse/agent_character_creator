@@ -335,6 +335,77 @@ class ReworkTests(unittest.TestCase):
         self.assertTrue(report["diff_stale"])
         self.assertNotIn("diff", report)
 
+    def test_expected_discrepancy_survives_inspect_without_blocking_acceptance(self):
+        from server.services.rework_diff import group
+        expected = {"skin": ["coat"]}
+        self.start(expected=expected)
+        self.change()
+        vrm = group("skin", {}, {"coat": 1}, expected)
+        blend = group("skin", {"coat": 1}, {}, expected)
+        with patch("server.services.rework_diff.compare_vrm", return_value=[vrm]), \
+             patch("server.services.rework_diff.compare_blend", return_value=[blend]):
+            result = self.call("diff", workspace=self.key, blend=True)
+        report = self.inspect()
+        self.assertEqual(report["review_digest"], result["review_digest"])
+        self.assertEqual(report["diff"]["review"]["discrepancies"], 1)
+        self.assertIn("有 1 项在不同文件中的记录有差异", report["agent_instruction"])
+        self.assertTrue(report["can_accept"])
+
+    def test_scope_additions_are_explicit_additive_and_bound_to_this_round(self):
+        original = {"material": ["cloth"]}
+        self.start(expected=original)
+        self.change()
+        prior = self.call("diff", workspace=self.key)
+        change = dict(add={"skin": ["left", "right"]}, reason="接缝开裂", confirmed=True)
+        args = dict(expected_revision=1, workspace=self.key, action="continue", feedback="补接缝",
+                    token=prior["token"], scope_change=change)
+        def studio(**extra):
+            return rework.execute(self.store, "demo", {**args, **extra}, studio=True)
+        with self.assertRaises(InvalidInput):
+            rework.execute(self.store, "demo", dict(args, studio=True))
+        for bad in [None, {}, dict(change, confirmed=1), dict(change, reason=" "), dict(change, reason="x"*801),
+                    *[dict(change, add=a) for a in ({}, {"mesh":["*"]}, {"skin":["x","x"]},
+                                                    {"material":["cloth"]}, {"bad":["x"]}, {"skin":[" * "]})]]:
+            with self.subTest(change=bad), self.assertRaises(InvalidInput):
+                studio(scope_change=bad)
+        with self.assertRaises(InvalidInput):
+            studio(expected={"skin": ["*"]})
+        with self.assertRaises(InvalidInput):
+            studio(action="accept")
+        self.assertEqual(self.inspect()["token"], prior["token"])
+        result = studio()
+        self.assertTrue(result["diff_stale"])
+        task = result["task"]
+        self.assertEqual(task["paths"], prior["task"]["paths"])
+        self.assertEqual(task["preserve"], prior["task"]["preserve"])
+        self.assertEqual(task["expected"], dict(original, skin=["left","right"]))
+        event, = task["scope_history"]
+        self.assertEqual((event["round"], event["before"], event["after"]), (2, original, task["expected"]))
+        self.assertIn("接缝开裂", result["agent_instruction"])
+        with self.assertRaises(InvalidInput):
+            self.accept(prior)
+        with self.assertRaises(InvalidInput):
+            studio()
+        again = studio(token=result["token"], scope_change=dict(change, add={"skin":["feet"]}))
+        final = self.call("diff", workspace=self.key)
+        self.assertEqual(final["diff"]["scope_history"][1]["before"], task["expected"])
+        self.assertEqual(final["diff"]["expected"]["skin"], ["left","right","feet"])
+        self.assertEqual(self.accept(again)["task"]["scope_history"][0], event)
+
+    def test_studio_accept_binds_the_reviewed_report_even_when_files_match(self):
+        self.start()
+        changed = self.change()
+        def accept(digest):
+            return self.call("accept", workspace=self.key, token=changed["token"], review_digest=digest)
+        before = self.call("diff", workspace=self.key)
+        with self.assertRaises(InvalidInput):
+            accept(None)
+        with patch("server.services.rework_diff.compare_blend", return_value=[]):
+            after = self.call("diff", workspace=self.key, blend=True)
+        with self.assertRaises(InvalidInput):
+            accept(before["review_digest"])
+        self.assertEqual(accept(after["review_digest"])["revision"], 2)
+
     def test_changes_during_blender_check_do_not_publish(self):
         self.start()
         def during_check(*args):

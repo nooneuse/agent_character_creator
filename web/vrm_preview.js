@@ -1111,9 +1111,9 @@ export function createVrmPreviewController(els) {
   }
 
   return {
-    compare: (links, mode, id) => {
+    compare: (links, mode, id, target) => {
       const initial = viewMode === "rig" && !vrmaMixer && library[activeMotion] ? activeMotion : "head";
-      return showRegression(renderer, scene, links, mode || initial, id);
+      return showRegression(renderer, scene, links, mode || initial, id, target);
     },
     setActive,
     setMode,

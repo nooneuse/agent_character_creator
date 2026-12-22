@@ -135,3 +135,18 @@ test("distinguish single, paired and candidate-only contour exports", () => {
   assert.notEqual(comparisonName(frame), comparisonName({ ...frame, silhouette: false }));
   assert.notEqual(comparisonName(frame), comparisonName({ ...frame, crop: cropAt(4) }));
 });
+
+test("weight review isolates exactly one shared node and restores original visibility", () => {
+  const a = tracker(part(1, "腿"), part(1, "腿"), part(4, "裙"), part(5, "饰", false));
+  const b = tracker(part(7, "腿"), part(1, "裙"));
+  const view = createVisibility([a, b]);
+  assert.equal(view.isolate("腿"), true);
+  assert.deepEqual(a.parts.map(p => p.mesh.visible), [true, true, false, false]);
+  assert.deepEqual(view.snapshot(1), [{ node: 1, name: "裙" }]);
+  view.restore();
+  assert.deepEqual(a.parts.map(p => p.mesh.visible), [true, true, true, false]);
+  b.parts.push(part(8, "腿"));
+  for (const invalid of ["腿", "饰", "", "missing"]) assert.equal(view.isolate(invalid), false);
+  assert.deepEqual(view.snapshot(0), []);
+  assert.deepEqual(view.snapshot(1), []);
+});

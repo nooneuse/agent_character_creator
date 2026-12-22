@@ -118,6 +118,44 @@ def _create(root, base, project, body):
     return task
 
 
+def _next_round(task, body, studio):
+    change = body.get("scope_change")
+    if "expected" in body:
+        raise InvalidInput("继续修改不能替换原预期范围。")
+    if "scope_change" in body:
+        if not studio or not isinstance(change, dict) or change.get("confirmed") is not True:
+            raise InvalidInput("请由用户在 Studio 核对并确认补充范围。")
+        reason = change.get("reason")
+        if not isinstance(reason, str) or not 0 < len(reason.strip()) <= 800:
+            raise InvalidInput("请填写补充范围的原因，最多 800 字。")
+        additions = rework_diff.scope(change.get("add"))
+        if not additions:
+            raise InvalidInput("请选择要补充的对象。")
+        before = task.get("expected", {})
+        after = dict(before)
+        for key, names in additions.items():
+            old = before.get(key, [])
+            if ("*" in old or "*" in names or len(set(names)) != len(names) or
+                    set(old).intersection(names) or any(name.strip() != name for name in names)):
+                raise InvalidInput("只可追加未声明的对象全名，不能重复或使用通配符。")
+            after[key] = [*old, *names]
+        event = dict(round=len(task["feedback"]) + 2, at=_now_iso(), reason=reason.strip(),
+                     before=before, add=additions, after=after)
+        task = dict(task, expected=after, scope_history=[*task.get("scope_history", []), event])
+    return dict(task, feedback=[*task["feedback"], _require_text(body, "feedback")])
+
+
+def _scope_notes(task):
+    events = task.get("scope_history", [])
+    if not events:
+        return ""
+    text = "初始预期范围 · " + json.dumps(events[0]["before"], ensure_ascii=False) + "\n"
+    for event in events:
+        names = json.dumps(event["add"], ensure_ascii=False)
+        text += f"第 {event['round']} 轮追加范围 · {names} · 原因 · {event['reason']}\n"
+    return text
+
+
 def _instruction(task, directory, revision):
     paths = "\n".join(f"- {p} · SHA-256 {task['origin']['files'][p]}" for p in task["paths"])
     if any(p.startswith("textures/texture_") and p.endswith(".glb") for p in task["paths"]):
@@ -130,7 +168,9 @@ def _instruction(task, directory, revision):
     return (f"# 局部返工 · {STAGES[task['stage']]} · {task['project']} · 基线 rev {task['base_revision']}\n"
             f"工作区 {task['workspace']} · 当前项目 rev {revision}\n"
             f"修改目标 · {task['goal']}\n必须保留 · {task['preserve']}\n"
-            + "".join(f"第 {i} 轮补充 · {note}\n" for i, note in enumerate(task["feedback"], 1))
+            + "".join(f"第 {i} 轮补充 · {note}\n" for i, note in enumerate(task["feedback"], 2))
+            + _scope_notes(task)
+            + "预期变化仅供核对。若需追加对象，请说明原因，由用户在 Studio 确认，禁止代为扩大范围。\n"
             + f"只编辑 {directory / 'files'} 下列文件，摘要为创建时的原件。\n{paths}\n"
             f"脚本、对照图和临时结果写入 {directory / 'scratch'}。从当前副本继续，禁止覆盖原项目、"
             "登记资产、提交付费任务或自行接受、放弃。必要时先检查 Blender 外部依赖。\n"
@@ -275,7 +315,7 @@ def _comparison(root, project, task, directory, report, body, runner):
         raise InvalidInput("请先处理文件检查问题，再比较模型。")
     expected = task.get("expected") or {}
     if "expected" in body and body["expected"] != expected:
-        raise InvalidInput("预期范围在创建时声明，本轮不能改写。")
+        raise InvalidInput("比较不能更改预期范围。请在 Studio 继续修改时确认补充。")
     diff = rework_diff.build(root, directory, task, report, expected,
                              body.get("blend") is True, runner, PREVIEW)
     latest = _read(directory.parent, task["workspace"], project["id"])
@@ -302,10 +342,18 @@ def _attach_diff(directory, task, report):
             return
     except (ValueError, KeyError, OSError, TypeError):
         return
-    report.update(diff=diff, diff_stale=False)
-    scope = (f"各文件合计范围外 {diff['counts'].get('unexpected', 0)} 条记录"
+    # Derived on read so existing v2 reports retain their original evidence and digest.
+    diff["review"] = rework_diff.review(diff)
+    diff["scope_history"] = task.get("scope_history", [])
+    report.update(diff=diff, diff_stale=False, review_digest=record["digest"])
+    scope = (f"范围外 {diff['review']['counts'].get('unexpected', 0)} 项（按类别和对象名汇总），"
+             f"各文件合计 {diff['counts'].get('unexpected', 0)} 条记录"
              if diff["expected"] else "未声明预期范围，请逐项核对")
     report["agent_instruction"] += f"\n本轮差异 · {path} · {scope}"
+    if diff["review"]["discrepancies"]:
+        report["agent_instruction"] += (f"。有 {diff['review']['discrepancies']} 项在不同文件中的记录有差异，"
+                                        "请核对 rework inspect 返回的 diff.review.items 中 discrepancy 为 true 的项，"
+                                        "包括预期内的变化")
     if diff["binding_counts"]:
         counts = diff["binding_counts"]
         outside = f"（范围外 {counts.get('unexpected', 0)} 件）" if diff["expected"] else ""
@@ -314,12 +362,14 @@ def _attach_diff(directory, task, report):
         report["agent_instruction"] += "\n建议复查（验收链接追加 &compare=项目名） · " + " → ".join(diff["checks"])
 
 
-def execute(store, pid, body, runner=None):
+def execute(store, pid, body, runner=None, *, studio=False):
     with impact._locked(store, pid, body) as (root, project):
         base = root / ".rework"
         if base.is_symlink():
             raise InvalidInput("工作区目录不能是链接。")
         action = body.get("action")
+        if "scope_change" in body and action != "continue":
+            raise InvalidInput("仅继续修改时可补充预期范围。")
         revision = project["revision"]
         if action not in ACTIONS:
             raise InvalidInput("请选择有效的返工操作。")
@@ -346,12 +396,16 @@ def execute(store, pid, body, runner=None):
             if body.get("token") != report["token"]:
                 raise InvalidInput("工作区或原件已变化，请刷新并重新检查。")
             if action == "accept":
+                if "review_digest" in body:
+                    _attach_diff(directory, task, report)
+                    if body["review_digest"] != report.get("review_digest"):
+                        raise InvalidInput("差异报告已变化，请刷新检查并重新确认。")
                 return _accept(store, root, project, task, directory, state, files, report)
             if action == "discard":
                 task = dict(task, status="discarded", closed_at=_now_iso(), changed=report["changed"])
                 _save(directory, task)
                 return dict(revision=revision, task=_summary(task))
-            task = dict(task, feedback=[*task["feedback"], _require_text(body, "feedback")])
+            task = _next_round(task, body, studio)
             _save(directory, task)
             _, _, report = _inspect(root, project, task, directory)
         _attach_diff(directory, task, report)

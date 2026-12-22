@@ -2257,7 +2257,25 @@ dialog #lightPanel {
 #rwKeep { border-left: 3px solid var(--accent); background: #f5f3ff; padding: 9px 12px; margin-bottom: 12px; white-space: pre-line; }
 #rwIssues:not(:empty) { color: #944414; background: #fff0de; padding: 9px 12px; margin-bottom: 12px; border-radius: 8px; }
 #rwView, #rwStatic, #historyDialog a { color: var(--accent); }
-#rwDetails { margin-top: 10px; }
+#rwDetails, #rwAmend, #rwHistory { margin: 10px 0; }
+#rwAmend[open] { background: #f6f6fc; padding: 10px 12px; border-radius: 8px; }
+#rwSuggestions { max-height: 136px; overflow-y: auto; margin-bottom: 10px; }
+#rwSuggestions input { width: auto; margin-right: 7px; }
+#rwConfirm { width: min(700px, 95vw); }
+#rwConfirmNote { margin-top: 14px; white-space: pre-line; }
+#rwConfirm footer { margin: 0; }
+#rwHistory strong { display: block; margin-top: 6px; }
+#rwSummary { margin-top: 10px; }
+.rd-list { margin: 8px 0; border: 1px solid var(--border); border-radius: 10px; max-height: 34vh; overflow-y: auto; }
+.rd-list > *, .rd-list details > .rd-item { padding: 9px 12px; }
+.rd-list > * + * { border-top: 1px solid var(--border); }
+.rd-item span { color: var(--muted); margin-right: 10px; }
+.rd-item .unexpected, .rd-item .rd-note { color: #9f3c14; }
+.rd-links a { margin-right: 14px; color: var(--accent); }
+#rgTarget { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 650px) {
+  #rwDialog :is(#rwExpected, #rwAdd) { grid-template-columns: 1fr; }
+}
 .rw-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 #rwDiscard { margin-right: auto; color: #a73434; }
 #rwDialog button:disabled { cursor: default; opacity: .55; }
@@ -2275,9 +2293,9 @@ dialog #lightPanel {
 }
 
 /* Model diff and paired regression */
-#rwExpected { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 14px; }
-#rwExpected label { display: flex; gap: 6px; align-items: center; margin: 0; }
-#rwExpected input { width: auto; min-width: 0; flex: 1; font-size: 12px; padding: 6px; }
+:is(#rwExpected, #rwAdd) { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 14px; }
+:is(#rwExpected, #rwAdd) label { display: flex; gap: 6px; align-items: center; margin: 0; }
+:is(#rwExpected, #rwAdd) input { width: auto; min-width: 0; flex: 1; font-size: 12px; padding: 6px; }
 #rwDiffGoal, #rgTitle { margin-right: auto; }
 #rwDiffKeep { padding: 9px 12px; background: #f5f3ff; border-left: 3px solid var(--accent); }
 #rwSources, #rgOptions, #rwDiffActions { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; margin: 12px 0; }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { categories as groups, scopes, reviewHint, scopeText, historyPanel, renderSummary, weightShots } from "./rework_review.js";
 import { library } from "./motion_library.js";
 import { requestPlan } from "./rig_trials.js";
 
@@ -24,24 +25,80 @@ async function request(session, action, args = {}) {
   return data;
 }
 
-const groups = { mesh: "网格", skin: "蒙皮", skeleton: "骨架", constraint: "约束", physics: "物理",
-  expression: "表情", gaze: "视线", material: "材质" };
-const checks = { head: "头发与头颈", hands: "手部与袖口", face: "表情口型",
+const checks = { raise: "放下与抬臂", grasp: "摊手与握拳", head: "头发与头颈", hands: "手部与袖口", face: "表情口型",
   gaze: "八向视线", walk: "基准行走", drag: "静止横拖", stop: "停步回落" };
 
-function scopeInputs() {
-  const list = ui("Expected");
+function scopeInputs(list = ui("Expected")) {
   list.replaceChildren();
   for (const [key, name] of Object.entries(groups)) {
     const label = el("label", name), input = el("input", "");
     input.name = key;
     input.placeholder = key === "constraint" ? "受约束节点名称或 *" : "对象名称或 *";
+    if (list === ui("Add")) input.placeholder = "对象全名，英文逗号分隔";
     label.append(input);
     list.append(label);
   }
 }
 
-const scopes = { expected: "预期内", unexpected: "范围外", undeclared: "待核对" };
+function readScope(id) {
+  const scope = {};
+  for (const input of ui(id).querySelectorAll("input")) {
+    const names = input.value.split(",").map(x => x.trim()).filter(Boolean);
+    if (names.length) scope[input.name] = names;
+  }
+  if (id === "Add") for (const box of ui("Suggestions").querySelectorAll(":checked")) {
+    (scope[box.name] ??= []).push(box.value);
+  }
+  return scope;
+}
+
+function prepareScope(data) {
+  ui("Amend").open = false;
+  ui("Reason").value = "";
+  scopeInputs(ui("Add"));
+  prepareSuggestions(data);
+}
+
+function prepareSuggestions(data) {
+  const suggestions = ui("Suggestions");
+  suggestions.replaceChildren();
+  for (const item of data.diff?.review?.items || []) {
+    if (item.scope === "expected") continue;
+    const label = el("label", ""), box = el("input", "");
+    box.type = "checkbox";
+    box.name = item.key;
+    box.value = item.name;
+    label.append(box, groups[item.key] + " · " + item.name);
+    suggestions.append(label);
+  }
+}
+
+function confirmDecision(data, addition, proceed) {
+  const modal = ui("Confirm"), list = ui("ConfirmList");
+  ui("ConfirmTitle").textContent = addition ? "确认下一轮补充范围" : "接回前核对";
+  ui("ConfirmGoal").textContent = data.task.goal;
+  ui("ConfirmKeep").textContent = "必须保留 · " + data.task.preserve;
+  list.replaceChildren();
+  if (addition) {
+    list.append(el("p", "当前预期 · " + scopeText(data.task.expected)),
+      el("strong", "追加 · " + scopeText(addition.add)), el("div", "原因 · " + addition.reason));
+    ui("ConfirmNote").textContent = "保留原有范围和可编辑文件，记录本轮追加内容。旧报告将失效。";
+  } else {
+    renderSummary(list, data, true);
+    if (data.task.scope_history?.length) {
+      const history = historyPanel(data.task);
+      history.open = true;
+      list.append(history);
+    }
+    ui("ConfirmNote").textContent = "请确认已验收并核对保护要求。系统将先保存当前阶段，再接回 " +
+      data.changed.length + " 个工作文件及对应登记副本。正式发布包保持原样。";
+  }
+  ui("Proceed").textContent = addition ? "确认追加并继续" : "确认接回";
+  ui("Proceed").onclick = () => { modal.close(); proceed(); };
+  ui("Cancel").onclick = () => modal.close();
+  modal.showModal();
+  modal.querySelector("section").scrollTop = 0;
+}
 
 function ruleLabel(value) {
   if (!value) return "";
@@ -94,6 +151,7 @@ function describe(change, key) {
 function showDiff(data) {
   const diff = data.diff;
   if (!diff) throw Error("差异已失效，请重新检查。");
+  renderSummary(ui("Summary"), data);
   ui("DiffGoal").textContent = data.task.goal;
   ui("DiffKeep").textContent = "必须保留 · " + data.task.preserve;
   if (Object.keys(diff.expected).length) ui("DiffKeep").append(el("div", "预期变化 · " +
@@ -203,6 +261,7 @@ export function setupRework(getProject) {
       for (const task of closed) {
         details.append(el("p", (task.status === "accepted" ? "已接受 · rev " + task.revision : "已放弃") +
           " · " + task.goal + " · " + task.workspace.slice(0, 8)));
+        if (task.scope_history?.length) details.append(historyPanel(task));
       }
       list.append(details);
     }
@@ -243,6 +302,9 @@ export function setupRework(getProject) {
       ui("Blend").checked = false;
       ui("Feedback").value = "";
     }
+    if (data.token !== current?.token) prepareScope(data);
+    else if (data.review_digest !== current?.review_digest) prepareSuggestions(data);
+    ui("History").replaceChildren(historyPanel(data.task));
     current = data;
     const task = data.task;
     tasks = [task, ...tasks.filter(t => t.workspace !== task.workspace)];
@@ -271,15 +333,9 @@ export function setupRework(getProject) {
     ui("Blend").parentElement.hidden = !task.paths.some(p => p.endsWith(".blend"));
     ui("DiffActions").hidden = !task.paths.some(p => p.endsWith(".blend") || p === pair[1]);
     ui("Diff").disabled = !!data.problems.length;
-    ui("DiffHint").textContent = data.diff_stale ? "旧报告已失效，请重新比较" : data.diff ?
-      (Object.keys(data.diff.expected).length ? "各文件合计 · " + (data.diff.counts.unexpected || 0) +
-        " 条范围外记录" : "已有本轮报告 · 待核对") : "只读检查，结果保存在工作区";
-    const separate = data.diff?.binding_counts;
-    if (separate && Object.keys(separate).length) {
-      const count = Object.values(separate).reduce((a, b) => a + b, 0);
-      ui("DiffHint").textContent += " · 另有 " + count + " 件仅绑定表变化" +
-        (separate.unexpected ? "（范围外 " + separate.unexpected + " 件）" : "");
-    }
+    ui("DiffHint").textContent = reviewHint(data) || (data.diff ? "已比较 · 未见范围外变化" : "");
+    ui("DiffHint").classList.toggle("rd-alert", !!data.diff?.review?.discrepancies ||
+      !!data.diff?.counts.unexpected || !!data.diff?.binding_counts.unexpected);
     ui("Text").textContent = data.agent_instruction;
     ui("Accept").disabled = !data.can_accept;
     message("接受前请核对变化范围，并通过只读验收逐项复查实际效果。");
@@ -359,8 +415,7 @@ export function setupRework(getProject) {
   ui("Stage").onchange = () => run("list", { stage: ui("Stage").value });
   ui("Create").onclick = () => run("create", {
     stage: ui("Stage").value, goal: ui("Goal").value, preserve: ui("Preserve").value,
-    expected: Object.fromEntries([...ui("Expected").querySelectorAll("input")].map(input =>
-      [input.name, input.value.split(",").map(x => x.trim()).filter(Boolean)]).filter(([, names]) => names.length)),
+    expected: readScope("Expected"),
     paths: [...ui("Files").querySelectorAll(":checked")].map(node => node.value),
   });
   const selected = () => ({ workspace: current.task.workspace, token: current.token });
@@ -371,10 +426,21 @@ export function setupRework(getProject) {
     run(cached ? "inspect" : "diff", { ...selected(), blend }, false, true);
   };
   ui("Refresh").onclick = () => run("inspect", selected());
-  ui("Continue").onclick = () => run("continue", { ...selected(), feedback: ui("Feedback").value });
+  ui("Continue").onclick = () => {
+    const args = { ...selected(), feedback: ui("Feedback").value.trim() };
+    const add = readScope("Add"), reason = ui("Reason").value.trim();
+    if (!reason && !Object.keys(add).length) return run("continue", args);
+    if (!reason || !Object.keys(add).length || Object.values(add).flat().includes("*")) {
+      ui("Amend").open = true;
+      return message("请填写补充原因和对象全名，不可追加整类。", true);
+    }
+    args.feedback ||= reason;
+    confirmDecision(current, { add, reason }, () =>
+      run("continue", { ...args, scope_change: { add, reason, confirmed: true } }));
+  };
   ui("Accept").onclick = () => {
-    if (window.confirm("已验收「" + current.task.goal + "」并核对保护要求？将先保存当前阶段，再接回 " +
-      current.changed.length + " 个工作文件及对应登记副本。正式发布包保持原样。")) run("accept", selected());
+    const args = { ...selected(), review_digest: current.review_digest ?? null };
+    confirmDecision(current, null, () => run("accept", args));
   };
   ui("Discard").onclick = () => {
     if (window.confirm("放弃这个工作区？将结束返工并保留副本，不会写回项目。")) run("discard", selected());
@@ -401,6 +467,7 @@ export async function viewRework(params, controller, setTab, setSource) {
   try {
     const prefix = "/api/projects/" + encodeURIComponent(session.id) + "/files/";
     const files = [], labels = [];
+    let target;
     if (trial) {
       const data = await requestPlan(session.id, session.revision, "list");
       const candidate = key => {
@@ -420,6 +487,14 @@ export async function viewRework(params, controller, setTab, setSource) {
     } else {
       const data = await request(session, "inspect", { workspace });
       if (!data.preview || data.preview !== params.get("sha")) throw new Error("副本已变化，请刷新检查后重新打开。");
+      const name = params.get("part");
+      if (name) {
+        const source = data.diff?.sources.find(s => s.path === pair[1]);
+        const change = source?.groups.find(g => g.key === "skin")?.changes.find(c => c.name === name);
+        const shot = change?.changed_rows > 0 && weightShots(change.bones).find(s => s.mode === params.get("compare"));
+        if (!shot) throw new Error("定位依据已失效，请重新比较模型后打开。");
+        target = { name, ...shot };
+      }
       files.push(prefix + pair[1], prefix + ".rework/" + workspace + "/files/" + pair[1]);
       labels.push("项目原件", "返工副本");
     }
@@ -439,7 +514,7 @@ export async function viewRework(params, controller, setTab, setSource) {
     const compare = el("button", "同帧对照", "secondary-btn");
     bar.replaceChildren(title, hash, ...buttons, ...tabs, compare);
     compare.disabled = files.length < 2;
-    compare.onclick = () => controller.compare(links, params.get("compare"), session.id);
+    compare.onclick = () => controller.compare(links, params.get("compare"), session.id, target);
     const mark = (group, index) => group.forEach((btn, i) => btn.setAttribute("aria-pressed", i === index));
     async function load(index) {
       mark(buttons, index);
