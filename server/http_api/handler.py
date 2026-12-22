@@ -104,6 +104,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/visual_inspection.js": ("visual_inspection.js", "application/javascript; charset=utf-8"),
     "/texture_batches.js": ("texture_batches.js", "application/javascript; charset=utf-8"),
     "/texture_check.js": ("texture_check.js", "application/javascript; charset=utf-8"),
+    "/stage_guide.js": ("stage_guide.js", "application/javascript; charset=utf-8"),
     "/stage_materials.js": ("stage_materials.js", "application/javascript; charset=utf-8"),
     "/stage_vrm_pipeline.js": ("stage_vrm_pipeline.js", "application/javascript; charset=utf-8"),
     "/approvals.js": ("approvals.js", "application/javascript; charset=utf-8"),
@@ -666,7 +667,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     @local_endpoint()
     def _handle_export_part_groups(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         result = parts.export_part_groups(self.store, project_id, body, self.blender_runner)
-        return self._with_project_views(project_id, result, "part_groups_exported", "files")
+        return self._with_project_views(project_id, result, "part_groups_exported", "files", "stage4_textures")
 
     @local_endpoint()
     def _handle_generate_texture_guides(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

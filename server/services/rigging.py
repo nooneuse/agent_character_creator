@@ -54,7 +54,7 @@ def export_input(store: ProjectStore, project_id: str, runner: BlenderRunner) ->
     pdir = store.project_dir(project_id)
     char_blend = pdir / "work" / "character.blend"
     if not char_blend.is_file():
-        raise InvalidInput("尚未生成 work/character.blend，请先完成第 4 页「一键组装」与比例保存。")
+        raise InvalidInput("尚未生成 work/character.blend，请先在第 4 阶段组装模型。如有调整，请保存比例。")
 
     out_glb = pdir / "work" / "rig_input_hairless.glb"
     out_meta = pdir / "work" / "rig_input_meta.json"

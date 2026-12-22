@@ -1026,6 +1026,9 @@ class TestWebServerRelease(unittest.TestCase):
             )
         self.assertEqual(st_exp, 200)
         self.assertEqual(len(b_exp["exported"]), 2)
+        textures = b_exp["stage4_textures"]
+        self.assertTrue(textures["classified_blend_exists"])
+        self.assertTrue(textures["groups"]["upper_body"]["group_glb"]["exists"])
         self.assertTrue(any("80,000" in w for w in b_exp["warnings"]))
         self.assertEqual([g["group"] for g in b_exp["part_groups_exported"]], ["head", "upper_body"])
 

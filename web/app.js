@@ -350,6 +350,7 @@ function writeParamsToUi(saved) {
 function applyTransformLive() {
   if (!propState) return;
   const p = readParams();
+  if (lastSavedPropJson) materialsController.setPreviewState(true, JSON.stringify(p) !== lastSavedPropJson);
   const [, py] = propState.pivot_three;
   const { bH, hH } = transformPreview(bodyGroup, headGroup, propState.pivot_three, p);
 
@@ -482,14 +483,16 @@ const inspection = createAssemblyInspection({
 let previewGeneration = 0;
 async function loadProportionMeshesFromData(data) {
   const generation = ++previewGeneration;
+  lastSavedPropJson = null;
+  materialsController.setPreviewState(false, false);
   visualButton.disabled = true;
   inspection.setReady(false);
   if (!data.files?.body_glb || !data.files?.head_glb || !propState?.pivot_three) {
     clearGroup(bodyGroup);
     clearGroup(headGroup);
     refCard.classList.add("hidden");
-    baseNote.textContent = "可先在右侧完成「① 5 组 UV / 4K 贴图」或直接点击「一键组装并刷新 3D 预览」。";
-    loadingBanner.textContent = "尚未生成第 4 页预览模型：可在右侧 ① 点击「一键组装并刷新 3D 预览」直接试看！";
+    baseNote.textContent = "组装后即可查看身高和头身比。";
+    loadingBanner.textContent = "组装后，角色会显示在这里。贴图未完成时也可以先组装灰模。";
     loadingBanner.classList.remove("hidden");
     return;
   }
@@ -521,6 +524,7 @@ async function loadProportionMeshesFromData(data) {
 
   writeParamsToUi(propState.params || {});
   lastSavedPropJson = JSON.stringify(readParams());
+  materialsController.setPreviewState(true, false);
   updateOverlayStyle();
   inspection.setReady(true);
   visualButton.disabled = false;
@@ -603,7 +607,8 @@ saveBtn.addEventListener("click", async () => {
     currentRevision = out.revision;
     revisionBadge.textContent = `rev ${currentRevision}`;
     propState = out.proportion_state;
-    lastSavedPropJson = JSON.stringify(readParams());
+    lastSavedPropJson = JSON.stringify(p);
+    materialsController.setPreviewState(true, lastSavedPropJson !== JSON.stringify(readParams()));
     saveStatus.textContent = `已成功保存至 work/character.blend（rev ${currentRevision} · 约 ${out.proportion_state?.current_metrics?.heads_tall ?? "--"} 头身）！`;
     saveStatus.className = "save-status ok";
   } catch (err) {
@@ -656,13 +661,14 @@ const groupsController = createGroupsController({
   onViewPrefsChanged(prefs) {
     candidatesController.applyViewPrefs?.(prefs);
   },
-  onGroupsUpdated(nextGroups) {
+  onGroupsUpdated(nextGroups, textures) {
     if (currentProjectData) currentProjectData.groups = nextGroups;
-    materialsController.updateGroups?.(nextGroups);
+    materialsController.updateGroups?.(nextGroups, textures);
   },
 });
 
 const materialsController = createMaterialsController({
+  navigate: setActiveTab,
   getRevision: () => currentRevision,
   onMutated: handleRevisionUpdate,
   openSettings: () => settingsController.open(),
@@ -960,7 +966,8 @@ async function saveAllProjectState() {
       currentRevision = out.revision;
       revisionBadge.textContent = `rev ${currentRevision}`;
       propState = out.proportion_state;
-      lastSavedPropJson = JSON.stringify(readParams());
+      lastSavedPropJson = JSON.stringify(p);
+      materialsController.setPreviewState(true, lastSavedPropJson !== JSON.stringify(readParams()));
     }
 
     saveProjectBtn.textContent = "✓ 已保存";
