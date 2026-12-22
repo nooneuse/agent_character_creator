@@ -5,6 +5,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>部件组装 · Studio</title>
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/fit.css">
 <script type="importmap">
 {"imports":{
@@ -24,6 +26,7 @@
  <nav>
  <label class="btn" id="local">选择底模<input type="file" id="base" accept=".vrm"></label>
  <a id="parts" class="btn" href="/parts.html" target="_blank" rel="noopener">制作部件包 ↗</a>
+ <select class="theme-picker" aria-label="界面主题"></select>
  <button id="save">保存草稿</button>
  <a hidden id="skip" href="/">跳过组装，去发布 →</a>
  </nav>
@@ -34,6 +37,7 @@
    <button data-angle="0">正面</button><button data-angle="90">侧面</button><button data-angle="145" class="active">斜后</button><button data-angle="180">背面</button>
    <button id="focus">挂点特写</button><button id="whole">全身</button>
    <select aria-label="光照" id="light"><option value="original">原光</option><option value="soft">柔光</option><option value="contour">轮廓光</option></select>
+   <select aria-label="预览背景" id="bg"><option value="auto">背景随主题</option><option value="light">浅灰</option><option value="mid">中灰</option><option value="dark">深灰</option></select>
    <button id="compare" title="隐藏全部新附件，保持动作与镜头">按住看原版</button>
   </nav>
   <div id="viewport">

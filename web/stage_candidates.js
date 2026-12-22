@@ -691,8 +691,8 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
 
   function renderSelectedSummary() {
     const sel = projectData?.project?.selected || {};
-    const headTxt = sel.head ? `<code>${sel.head}</code>` : "<span style='color:#c93b3b'>未定稿</span>";
-    const bodyTxt = sel.body ? `<code>${sel.body}</code>` : "<span style='color:#c93b3b'>未定稿</span>";
+    const headTxt = sel.head ? `<code>${sel.head}</code>` : "<span style='color:var(--err)'>未定稿</span>";
+    const bodyTxt = sel.body ? `<code>${sel.body}</code>` : "<span style='color:var(--err)'>未定稿</span>";
     selectedSummary.innerHTML = `<div>头部定稿：${headTxt}</div><div>身体定稿：${bodyTxt}</div><div>当前候选总数：${candidates.length} 个</div>`;
   }
 

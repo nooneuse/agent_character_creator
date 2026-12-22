@@ -6,6 +6,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>静态版本对照 · Studio</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/theme.css">
   <link rel="stylesheet" href="/compare.css">
   <script type="importmap">
     {"imports":{
@@ -20,6 +22,7 @@
     <h1>静态版本对照</h1>
     <span id="project">Studio</span><small>只读</small>
     <select id="pair" aria-label="版本文件" hidden></select>
+    <select class="theme-picker" aria-label="界面主题"></select>
     <nav id="mode" aria-label="对照模式">
       <button value="split" aria-pressed="true">并排</button><button value="wipe">滑动对照</button>
       <button value="before">仅左版</button><button value="after">仅右版</button>
@@ -59,7 +62,7 @@
     <button id="hair" hidden>隐藏头发</button><button id="ornaments" hidden>隐藏饰品</button>
     <button id="gray" aria-pressed="false">灰模</button>
     <button id="mark" aria-pressed="false" title="按同名网格的局部顶点位置匹配三角面。重拓扑、重命名或微小坐标变化都可能产生大面积标记。">标出变面</button>
-    <label>背景<select id="bg"><option value="#e5e7ef">浅灰</option><option value="#949aa9">中灰</option><option value="#343c51">深灰</option><option value="#285767">蓝绿</option><option value="#ffffff">白</option></select></label>
+    <label>背景<select id="bg" title="随主题时，导出图片统一使用浅灰背景"><option value="auto">随主题</option><option value="#e5e7ef">浅灰</option><option value="#949aa9">中灰</option><option value="#343c51">深灰</option><option value="#285767">蓝绿</option><option value="#ffffff">白</option></select></label>
     <label>打光<select id="light"><option value="original">原光</option><option value="soft">柔光</option><option value="contour">轮廓</option></select></label>
     <label>强度<input type="range" id="power" min="15" max="150" value="100"><output for="power">100%</output></label>
     <label>缩放<input type="range" id="zoom" min="-3" max="7" step=".01" value="0"><output for="zoom"></output></label>

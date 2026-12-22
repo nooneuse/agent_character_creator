@@ -2,7 +2,7 @@
 import * as T from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { createLights } from "./preview_lighting.js";
-import { presets } from "./lighting_settings.js";
+import { presets, previewBackground } from "./lighting_settings.js";
 import { readPair, localPair, partsFor } from "./comparison_models.js";
 import { framing, watchViews, cameraRect } from "./comparison_core.js";
 
@@ -121,10 +121,10 @@ function viewer({ labels, models, pairs, index, warning }) {
   let mode = "split", divider = 0.5, az, el, span, unit, frame, gray = false, mark = false;
   let lighting, pending = false, width = 0, height = 0;
   function request() {
-    if (!pending) requestAnimationFrame(draw);
+    if (!pending) requestAnimationFrame(() => draw());
     pending = true;
   }
-  function draw() {
+  function draw(exporting = false) {
     pending = false;
     const w = stage.clientWidth, h = stage.clientHeight;
     if (!w || !h) return;
@@ -146,7 +146,10 @@ function viewer({ labels, models, pairs, index, warning }) {
     for (const [i, { scene, lights }] of scenes.entries()) {
       if (mode === (i ? "before" : "after")) continue;
       renderer.toneMappingExposure = lights.update(gray, lighting).exposure;
-      scene.background.set(ui("bg").value);
+      const bg = ui("bg").value;
+      scene.background.set(bg === "auto"
+        ? previewBackground("assembly", bg, exporting ? "light" : document.documentElement.dataset.theme)
+        : bg);
       renderer.setViewport(split && i ? half : 0, 0, split ? half : w, h);
       const both = split || mode === "wipe";
       renderer.setScissor(both && i ? cut : 0, 0, both ? (i ? w - cut : cut) : w, h);
@@ -224,7 +227,7 @@ function viewer({ labels, models, pairs, index, warning }) {
     } catch { status("机位已写入地址栏，请复制当前网址。"); }
   };
   ui("png").onclick = () => {
-    draw();
+    draw(true);
     const output = document.createElement("canvas");
     output.width = canvas.width;
     const noteHeight = warning ? Math.round(32 * canvas.height / height) : 0;
@@ -239,6 +242,8 @@ function viewer({ labels, models, pairs, index, warning }) {
     }
     ctx.translate(0, noteHeight);
     ctx.drawImage(canvas, 0, 0);
+    // Restore before the next paint to avoid flashing a light frame in the dark UI.
+    if (ui("bg").value === "auto" && document.documentElement.dataset.theme === "dark") draw();
     ctx.scale(canvas.width / width, canvas.height / height);
     const root = stage.getBoundingClientRect();
     if (!line.hidden) {
@@ -268,6 +273,7 @@ function viewer({ labels, models, pairs, index, warning }) {
     ui("power").value = presets[ui("light").value].Power;
     light();
   };
+  window.addEventListener("studio-theme-change", request);
   ui("bg").onchange = request;
   ui("gray").onclick = () => { gray = !gray; refresh(); };
   ui("mark").onclick = () => { mark = !mark; refresh(); };

@@ -5,6 +5,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Agent Character Creator · 3D 角色工坊</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/theme.css">
   <link rel="stylesheet" href="/styles.css" />
   <script type="importmap">
     {
@@ -31,7 +33,7 @@
         <button id="tabProportionBtn" class="tab-btn active" data-tab="proportion" role="tab">4. 贴图与比例</button>
         <button id="tabRigBtn" class="tab-btn" data-tab="rig" role="tab">5. 绑骨物理</button>
         <button id="tabExprBtn" class="tab-btn" data-tab="expressions" role="tab">6. 表情制作</button>
-        <a class="tab-btn" style="text-decoration:none;color:#674bc9" id="fitLink" href="/fit.html" target="_blank" rel="noopener">部件组装 · 可选 ↗</a>
+        <a class="tab-btn" style="text-decoration:none;color:var(--accent-hover)" id="fitLink" href="/fit.html" target="_blank" rel="noopener">部件组装 · 可选 ↗</a>
         <button id="tabVrmBtn" class="tab-btn" data-tab="vrm" role="tab">7. 验收发布</button>
       </div>
     </div>
@@ -45,6 +47,7 @@
       <button id="rwOpen" class="ghost-btn small-btn" title="创建独立副本并验收修改">局部返工</button>
       <button id="apOpen" class="ghost-btn small-btn" type="button">阶段预授权</button>
       <button id="histOpen" class="ghost-btn small-btn" title="保存、比较或恢复已写入磁盘的阶段成果">定稿与历史</button>
+      <select class="theme-picker" aria-label="界面主题"></select>
       <button id="settingsBtn" class="ghost-btn small-btn" title="全局 API 密钥文件与本地工具设置"><span id="settingsDot" class="status-dot"></span>⚙ 设置</button>
       <button id="impactOpen" class="badge" title="检查输入变化与重建范围">制作状态 · <span id="revisionBadge">rev -</span></button>
     </div>
@@ -672,8 +675,9 @@
           <label>水平角<input id="lightAzimuth" type="range" min="-180" max="180" /><output for="lightAzimuth"></output></label>
           <label>仰角<input id="lightElevation" type="range" min="-45" max="90" /><output for="lightElevation"></output></label>
           <label>色温<input id="lightKelvin" type="range" min="3000" max="9000" step="100" /><output for="lightKelvin"></output></label>
-          <div class="light-background" role="group" aria-label="预览背景">
-            背景
+          <div class="light-background" role="group" aria-labelledby="backgroundLabel">
+            <span id="backgroundLabel">预览背景</span>
+            <button data-bg="auto">随主题</button>
             <button data-bg="light">浅灰</button>
             <button data-bg="mid">中灰</button>
             <button data-bg="dark">深灰</button>

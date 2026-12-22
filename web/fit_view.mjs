@@ -6,7 +6,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 import { createLights } from "./preview_lighting.js";
-import { presets } from "./lighting_settings.js";
+import { presets, previewBackground } from "./lighting_settings.js";
 import { library, bindMotions, loadMotions, addMotionOptions } from "./motion_library.js";
 import { dynamicsActions, poseAt, scenarios, FPS, WARMUP } from "./skirt_motion.js";
 import { attachmentActions } from "./attachment_motion.js";
@@ -40,7 +40,14 @@ export async function viewer(onEdit) {
   orbit.addEventListener("change",mark);
   tool.addEventListener("change",mark);
   new ResizeObserver(mark).observe(canvas);
-  ui("light").onchange=()=>{lights.update(false,presets[ui("light").value]); mark();};
+  function refreshLighting() {
+    lights.update(false,presets[ui("light").value]);
+    scene.background.set(previewBackground("vrm",ui("bg").value,document.documentElement.dataset.theme));
+    mark();
+  }
+  ui("light").onchange=ui("bg").onchange=refreshLighting;
+  window.addEventListener("studio-theme-change",refreshLighting);
+  refreshLighting();
 
   function adjust(p) {
     const trs = placement(p.pivot,p.pose);
