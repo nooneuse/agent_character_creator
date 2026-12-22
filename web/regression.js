@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { attachmentActions } from "./attachment_motion.js";
+import { attachmentReview } from "./attachment_review.js";
 import { lightingSnapshot } from "/preview_lighting.js";
 import * as THREE from "three";
 import { loadSimulation } from "./skirt_simulation.js";
@@ -98,7 +100,30 @@ export async function showRegression(renderer, lighting, links, initial, project
     play.textContent = "慢放 ½×";
   }
   pause();
+  const names = links[0].attachmentNames || [];
+  const accessory = ui("Accessory");
+  let enabled = names.length > 0 || !!attachmentActions[initial];
   const labels = links.map((l, i) => l.label || (i ? "副本" : "原件"));
+  const review = attachmentReview({ ui, sims, names, labels, signal:abort.signal, pause, redraw:draw,
+    jump(f,point) {
+      pause();
+      if (point) {
+        region.value = "";
+        resetCrop();
+      }
+      seek(f);
+      if (point) {
+        // A tail below the floor can lie outside the initial image. Project
+        // into a fresh camera crop without clamping it to the original frame.
+        const below = point[1] < 0;
+        const p = new THREE.Vector3(...point);
+        if (below) p.y *= .5;
+        p.project(sharedCamera);
+        crop = { zoom: below ? 2 : 4, x:p.x, y:p.y };
+        zoom.value = String(crop.zoom);
+        draw();
+      }
+    } });
   const uv = motionUV({ ui, size, header, labels, sims, pause, redraw: draw, signal: abort.signal,
     focus(projectPoint) {
       region.value = "";
@@ -268,6 +293,7 @@ export async function showRegression(renderer, lighting, links, initial, project
         record.material = material.decorate(ctx, panels, currentShot());
         if (uv.active()) record.material.uv = uv.decorate(ctx, camera, panels, view.surface);
       }
+      if (!shot) record.attachment = review.decorate(ctx, camera, f, size, header);
       message.textContent = warnings.join("　") || (shot ? "同机位 · 静置姿态 · " + label :
         state + " · 60 帧/秒 · " + label + " / " + slider.max);
       canvas.hidden = false;
@@ -286,7 +312,9 @@ export async function showRegression(renderer, lighting, links, initial, project
 
   function updateContacts() {
     const panels = sides();
-    contacts(!items && physics.checked ? panels.map(i => takes[i].report) : [],
+    accessory.setAttribute("aria-pressed", String(enabled && !material.active()));
+    review.update(!items && enabled && !material.active(), panels, takes, mode.value, physics.checked);
+    contacts(!items && !enabled && physics.checked ? panels.map(i => takes[i].report) : [],
       f => { pause(); seek(f); }, panels.map(i => labels[i]));
   }
 
@@ -307,15 +335,16 @@ export async function showRegression(renderer, lighting, links, initial, project
       restoreParts();
     } else picking(false);
     region.hidden = !!items;
-    takes = items ? [] : sims.map(sim => sim.simulate(id));
+    if (attachmentActions[id]) enabled = true;
+    takes = items ? [] : sims.map(sim => sim.simulate(id, enabled));
     const choices = items ? items.map(s => s.label) : scenarios[id][2];
     frame.replaceChildren();
     for (const [key, label] of Object.entries(choices)) frame.add(new Option(items ? label : label + " · F" + key, key));
     if (!items) frame.add(new Option("自选帧", "-1", false, false));
     slider.max = items ? items.length - 1 : scenarios[id][1];
-    angle.value = items ? 0 : library[id]?.angle ?? 135;
+    angle.value = items ? 0 : enabled && !target ? 135 : library[id]?.angle ?? 135;
     updateContacts();
-    seek(Number(library[id] ? frame.options[1].value : frame.value));
+    seek(Number(library[id] || attachmentActions[id] ? frame.options[1].value : frame.value));
   }
 
   try {
@@ -340,6 +369,17 @@ export async function showRegression(renderer, lighting, links, initial, project
     };
     picking(false);
     const options = { signal: abort.signal };
+    accessory.addEventListener("click", () => {
+      pause();
+      if (material.active()) {
+        material.toggle(false);
+        picking(false);
+        enabled = true;
+      } else enabled = !enabled;
+      if (enabled && !takes[0].report.attachments) takes = sims.map(sim => sim.simulate(mode.value, true));
+      updateContacts();
+      draw();
+    }, options);
     physics.addEventListener("change", () => { material.clear(); updateContacts(); draw(); }, options);
     ui("UV").addEventListener("click", () => {
       pause();
@@ -356,6 +396,7 @@ export async function showRegression(renderer, lighting, links, initial, project
     ui("Surface").onclick = () => {
       pause();
       material.toggle(!material.active());
+      updateContacts();
       picking(false);
       ink.setAttribute("aria-pressed", "false");
       draw();
@@ -367,7 +408,7 @@ export async function showRegression(renderer, lighting, links, initial, project
       draw();
     };
     ink.onclick = () => {
-      if (material.active()) { material.toggle(false); picking(false); }
+      if (material.active()) { material.toggle(false); picking(false); updateContacts(); }
       ink.setAttribute("aria-pressed", String(ink.getAttribute("aria-pressed") !== "true"));
       draw();
     };
@@ -434,6 +475,10 @@ export async function showRegression(renderer, lighting, links, initial, project
     }
     const hasLibrary = sims.every(s => s.hasLibrary);
     material.setupShots(hasLibrary);
+    const group = element("optgroup");
+    group.label = "附件动态";
+    for (const [key,[label]] of Object.entries(attachmentActions)) group.append(new Option(label,key));
+    mode.append(group);
     if (hasLibrary) addMotionOptions(mode);
     for (const [key, [label]] of Object.entries(dynamicsActions)) mode.add(new Option(label, key));
     for (const id of ["raise", "grasp"]) mode.add(new Option(deformationActions[id][0], id));

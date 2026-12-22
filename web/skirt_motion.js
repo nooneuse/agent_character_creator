@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { attachmentActions, attachmentPose } from "./attachment_motion.js";
 import { libraryActions } from "./motion_library.js";
 
 // Preserve the original procedural tests and their published frame numbers.
@@ -54,7 +55,7 @@ export const dynamicsActions = {
   jump: ["轻跳与落地", 120, { 18: "屈膝", 39: "腾空", 54: "落地", 102: "回落" }],
   turn: ["左右转身", 168, { 36: "左转", 72: "转回", 108: "右转", 156: "回落" }],
 };
-export const scenarios = { ...libraryActions, ...dynamicsActions, ...deformationActions };
+export const scenarios = { ...libraryActions, ...attachmentActions, ...dynamicsActions, ...deformationActions };
 
 function ease(t) {
   t = Math.max(0, Math.min(1, t));
@@ -62,6 +63,7 @@ function ease(t) {
 }
 
 export function poseAt(action, f, root, hips, restY, rotate) {
+  if (Object.hasOwn(attachmentActions, action)) return attachmentPose(action, f, root, rotate);
   if (action === "raise") {
     const z = -1.42 * ease(f/48) + 2.3 * ease((f-48)/48) - .88 * ease((f-96)/48);
     rotate("leftUpperArm", 0, 0, z);

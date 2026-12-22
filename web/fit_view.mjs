@@ -9,6 +9,7 @@ import { createLights } from "./preview_lighting.js";
 import { presets } from "./lighting_settings.js";
 import { library, bindMotions, loadMotions, addMotionOptions } from "./motion_library.js";
 import { dynamicsActions, poseAt, scenarios, FPS, WARMUP } from "./skirt_motion.js";
+import { attachmentActions } from "./attachment_motion.js";
 import { placement } from "./part_fit.mjs";
 
 const ui = id=>document.getElementById(id);
@@ -90,10 +91,12 @@ export async function viewer(onEdit) {
       for (const [o,p,q,s] of initial) {o.position.copy(p); o.quaternion.copy(q); o.scale.copy(s);}
       for (const p of parts) adjust(p);
       if (library[action]) animate(action,0);
+      if (attachmentActions[action]) poseAt(action,0,root,hips,hipY,
+        (b,x,y,z)=>avatar.humanoid.getNormalizedBoneNode(b)?.rotation.set(x,y,z));
       avatar.humanoid.update();
       root.updateMatrixWorld(true);
       avatar.springBoneManager?.reset();
-      if (ui("physics").checked) for (let j=0;j<WARMUP;j++) step(0);
+      if (ui("physics").checked) for (let j=0;j<(attachmentActions[action] ? FPS*2 : WARMUP);j++) step(0);
       frame=-1;
     }
     while (frame<f) step(++frame);
@@ -179,7 +182,7 @@ export async function viewer(onEdit) {
     requestAnimationFrame(loop);
   }
   addMotionOptions(ui("motion"));
-  for (const id of [...Object.keys(dynamicsActions),"raise","rest"])
+  for (const id of [...Object.keys(attachmentActions),...Object.keys(dynamicsActions),"raise","rest"])
     ui("motion").add(new Option(actions[id][0],id));
   ui("motion").onchange=e=>changeAction(e.target.value);
   ui("play").onclick=()=>{

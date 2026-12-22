@@ -2622,3 +2622,22 @@ dialog #lightPanel {
   #tbDialog { padding: 8px; }
   #tbAdvice { padding: 10px; }
 }
+
+/* Attachment motion inspection */
+#rgDialog:has(#rgAttachments:not([hidden])) #rgSheet {width:min(100%, max(440px, min(82vh, 174vh - 1000px)))}
+#rgDialog:has(#rgAttachments:not([hidden])) #rgSheet.solo {width:min(100%, max(220px, min(41vh, 87vh - 500px)))}
+#rgAttachments {margin-top:8px; border:1px solid #dfdff2; border-radius:12px; background:#f8f9ff; padding:10px 12px; font-size:13px; font-variant-numeric:tabular-nums}
+#rgAttachHelp, #rgCrossings small {color:var(--muted)}
+.rg-spring-controls {display:grid; grid-template-columns: minmax(100px, 18%) minmax(130px, 1fr) auto; gap:10px; align-items:center; margin:6px 0}
+#rgCurve {width:100%; height:57px; cursor:crosshair; background:#fff; border:1px solid #dedff1; border-radius:7px}
+#rgReadout > div, #rgCrossings > div, .rg-sample-controls, .rg-sample-controls label {display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:0}
+#rgReadout > div, #rgCrossings > div {min-height:30px}
+#rgAttachments button {padding:4px 7px; font-size:12px}
+#rgAttachments select {font-size:13px; padding:5px}
+#rgSpring {width:100%}
+.rg-sample-controls label:has(select) {flex:1; min-width:170px}
+.rg-sample-controls select {flex:1; width:0}
+#rgSample {width:112px; white-space:nowrap}
+#rgAttachments #rgRange {flex:none; width:auto}
+#rgMarks3D {width:auto}
+@media(max-width:900px){.rg-spring-controls {grid-template-columns: 30% 1fr} #rgReadout {grid-column:1/-1}}
