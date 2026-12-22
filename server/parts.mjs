@@ -13,13 +13,20 @@ async function main([command,input,...args]) {
     await writeFile(args[1],result,{flag:"wx"});
     return inspect(result);
   }
+  if (command==="fit" && args.length>=3) {
+    const [plan,output,...files] = args;
+    const result = await install(bytes,await Promise.all(files.map(f=>readFile(f))),
+      JSON.parse(await readFile(plan,"utf8")));
+    await writeFile(output,result,{flag:"wx"});
+    return {output,parts:files.length,bytes:result.length};
+  }
   if (command==="install" && args.length>=2) {
     const [output,...files] = args;
     const result = await install(bytes,await Promise.all(files.map(f=>readFile(f))));
     await writeFile(output,result,{flag:"wx"});
     return {output,parts:files.length,bytes:result.length};
   }
-  throw new Error("list SOURCE | pack SOURCE RECIPE.json OUT.accpart | inspect PART | install TARGET.vrm OUT.vrm PART...");
+  throw new Error("list SOURCE | pack SOURCE RECIPE.json OUT.accpart | inspect PART | install TARGET.vrm OUT.vrm PART... | fit TARGET.vrm PLAN.json OUT.vrm PART...");
 }
 try {
   console.log(JSON.stringify(await main(process.argv.slice(2)),null,2));

@@ -23,7 +23,7 @@ from server.project_store import ProjectNotFoundError, ProjectStore, RevisionCon
 from server.release_service import save_release_meta
 from server.services import (
     SAFE_SLOT_RE, BlenderStepError, ImageProviderError, InvalidInput, MissingAsset, ProjectResult, StaleRevision,
-    approvals, candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, parts, references, rework, rigging, skirt_weights, texture_advice, texture_batches, texture_check,
+    approvals, candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, part_assembly, parts, references, rework, rigging, skirt_weights, texture_advice, texture_batches, texture_check,
 )
 from server.services.pricing import lookup_enabled
 from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
@@ -33,6 +33,11 @@ ALLOWED_UPLOAD_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".fbx", ".glb", ".gltf"
 STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/fit.html": ("fit.html", "text/html; charset=utf-8"),
+    "/fit.css": ("fit.css", "text/css; charset=utf-8"),
+    "/fit.mjs": ("fit.mjs", "application/javascript; charset=utf-8"),
+    "/fit_view.mjs": ("fit_view.mjs", "application/javascript; charset=utf-8"),
+    "/part_fit.mjs": ("part_fit.mjs", "application/javascript; charset=utf-8"),
     "/parts.html": ("parts.html", "text/html; charset=utf-8"),
     "/parts.css": ("parts.css", "text/css; charset=utf-8"),
     "/parts.mjs": ("parts.mjs", "application/javascript; charset=utf-8"),
@@ -224,7 +229,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         # Checkpoint and build services hold an exclusive lock through publication.
         route = "/".join(parts[3:])
         if (parts[:2] == ("api", "projects") and len(parts) >= 4
-                and route not in ("history", "impact", "rework", "approvals", "textures/batches") and route not in impact.OPERATIONS):
+                and route not in ("history", "impact", "rework", "parts/prepare", "approvals", "textures/batches") and route not in impact.OPERATIONS):
             with project_access(getattr(self, "store", None), parts[2]):
                 routes.dispatch_post(self, path, parts)
         else:
@@ -778,6 +783,10 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     def _handle_rig_upload_fbx(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         result = rigging.upload_fbx(self.store, project_id, body)
         return self._with_project_views(project_id, result, "stage56_vrm")
+
+    @local_endpoint()
+    def _handle_prepare_parts(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return part_assembly.prepare(self.store, project_id, body, self.blender_runner)
 
     @local_endpoint()
     def _handle_rework(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

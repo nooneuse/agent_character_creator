@@ -2,6 +2,8 @@
 import { parse, at, Output, requireValue as check } from "./part_glb.mjs";
 import { transform, palette, meshWriter } from "./part_mesh.mjs";
 
+import { placement, recipe, sha256 } from "./part_fit.mjs";
+
 const magic = new TextEncoder().encode("ACCPART1");
 const digest = async bytes => new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
 const hex = bytes => Array.from(bytes,x=>x.toString(16).padStart(2,"0")).join("");
@@ -213,7 +215,7 @@ function appendPhysics(out,springs,map,resolve) {
   }
 }
 
-function append(out,part,resolve,names) {
+function append(out,part,resolve,names,fit) {
   const {src,info,id} = part;
   const nodes = out.doc.nodes;
   check(!nodes.some(n=>n.extras?.accPart?.id===id),"已经安装此部件 " + info.name);
@@ -224,6 +226,15 @@ function append(out,part,resolve,names) {
     dest.name = unique(names,dest.name || info.name);
     if (!i) dest.extras = {accPart:{id,name:info.name,anchor:info.anchor,source:info.source,usage:info.usage}};
     map.set(i,out.add("nodes",dest));
+  }
+  if (fit) {
+    const children = src.doc.nodes[0].children ?? [];
+    const base = children.length===1 && src.doc.nodes[children[0]];
+    const pivot = base && base.mesh==null && base.translation || [0,0,0];
+    const root = nodes[map.get(0)];
+    check(!root.matrix && !root.translation && !root.rotation && !root.scale,"部件包挂点应为单位变换。");
+    Object.assign(root,placement(pivot,fit.pose));
+    Object.assign(root.extras.accPart,{pivot,pose:fit.pose,meshes:src.doc.nodes.flatMap((n,i)=>n.mesh!=null?[map.get(i)]:[])});
   }
   child(nodes[anchor],map.get(0));
   const write = meshWriter(src,out,map);
@@ -243,8 +254,9 @@ export async function inspect(bytes) {
     images:src.doc.images?.length ?? 0};
 }
 
-export async function install(target,packages) {
+export async function install(target,packages,plan) {
   check(packages.length,"请选择至少一个部件包。");
+  const fits = plan===undefined ? [] : recipe(plan,await sha256(target),packages.map(b=>hex(b.subarray(8,40))));
   const src = parse(target), out = new Output(src);
   const byName = new Map([...roles(src)].map(([i,k])=>[k,i]));
   const names = new Set(src.doc.nodes.map(n=>n.name));
@@ -252,10 +264,10 @@ export async function install(target,packages) {
     check(byName.has(name),"目标角色缺少人形骨骼 " + name);
     return byName.get(name);
   };
-  for (const bytes of packages) {
+  for (const [index,bytes] of packages.entries()) {
     const part = await unpack(bytes);
     try {
-      append(out,part,resolve,names);
+      append(out,part,resolve,names,fits[index]);
     } catch (e) {
       throw new Error(part.info.name + " · " + e.message);
     }

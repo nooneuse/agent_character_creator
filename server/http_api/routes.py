@@ -65,6 +65,7 @@ PROJECT_POST_ROUTES = {
     "candidates/batch-upload": PostRoute("_handle_batch_upload_candidates", UPLOAD_BODY_LIMIT),
     "candidates/delete": PostRoute("_handle_delete_candidate"),
     "groups": PostRoute("_handle_save_groups"),
+    "parts/prepare": PostRoute("_handle_prepare_parts", UPLOAD_BODY_LIMIT),
     "parts/segment": PostRoute("_handle_segment_parts"),
     "parts/upload": PostRoute("_handle_upload_segmented_part", UPLOAD_BODY_LIMIT),
     "parts/group-bundle": PostRoute("_handle_parts_group_bundle"),
