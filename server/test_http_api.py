@@ -28,7 +28,7 @@ class TestRouteTable(unittest.TestCase):
             "release-meta", "ref-review", "ref-prompts", "profile/extract-bundle", "profile",
             "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
             "candidates/inspect", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
-            "parts/segment", "parts/upload", "parts/group-bundle", "parts/export-groups",
+            "parts/prepare", "parts/segment", "parts/upload", "parts/group-bundle", "parts/export-groups",
             "textures/advice", "textures/batches", "textures/inspect", "textures/guides", "textures/agent-bundle", "textures/run-api", "textures/upload",
             "material-styles", "materials/reapply", "assemble", "rig/export-input", "rig/agent-bundle",
             "rig/run-api", "rig/upload-fbx", "rig/plan", "rig/inspect", "rig/skirt-weights", "rig/skirt-dynamics", "rig/build-vrm", "expressions/agent-bundle",
@@ -40,7 +40,7 @@ class TestRouteTable(unittest.TestCase):
     def test_request_body_limits(self):
         default_limit = 40 * 1024 * 1024
         upload_limit = 120 * 1024 * 1024
-        large_uploads = {"candidates/batch-upload", "parts/upload", "textures/upload", "rig/upload-fbx"}
+        large_uploads = {"candidates/batch-upload", "parts/prepare", "parts/upload", "textures/upload", "rig/upload-fbx"}
         for route in routes.POST_ROUTES.values():
             self.assertEqual(route.body_limit, default_limit)
         for suffix, route in routes.PROJECT_POST_ROUTES.items():

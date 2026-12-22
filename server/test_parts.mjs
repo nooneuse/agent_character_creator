@@ -4,6 +4,8 @@ import test from "node:test";
 import { parse, read, Output, store } from "../web/part_glb.mjs";
 import { describe, inspect, pack, install } from "../web/part_package.mjs";
 
+import { placement, recipe as fitRecipe, sha256, neutral } from "../web/part_fit.mjs";
+
 const recipe = {name:"羽翼",nodes:[5],revision:11};
 function character(edit = () => {}) {
   const out = new Output(), d = out.doc;
@@ -127,4 +129,38 @@ test("attach an Agent's rigid GLB in local coordinates alongside a skinned part"
   const mount=d.nodes[d.nodes[2].children[0]];
   assert.deepEqual(d.nodes[mount.children[0]].translation,[.1,0,0]);
   assert.equal(d.meshes.length,3);
+});
+
+
+test("fit rotates and scales around the attachment pivot, with independent recommendations",async()=>{
+  const part=await pack(character(),recipe);
+  const target=character(), {id}=await inspect(part), hash=await sha256(target);
+  const plan={version:1,target:hash,parts:[{id,pose:[10,20,-5,0,0,90,200]}]};
+  const [fit]=fitRecipe(plan,hash,[id]);
+  fit.pose[0]=50;
+  assert.equal(fit.recommended[0],10);
+  assert.equal(plan.parts[0].pose[0],10);
+  // This skin uses both the mount itself and an offset joint.
+  const d=parse(await install(target,[part],plan)).doc;
+  const mount=d.nodes.find(n=>n.extras?.accPart?.id===id);
+  assert.deepEqual(mount.extras.accPart.pivot,[0,.5,0]);
+  assert.equal(mount.extras.accPart.meshes.length,1);
+  assert.deepEqual(mount.scale,[2,2,2]);
+  const [x,y,z]=mount.translation;
+  assert.ok(Math.abs(x-1.01)<1e-7 && Math.abs(y-.52)<1e-7 && z===-.005);
+  assert.ok(Math.abs(mount.rotation[2]-Math.SQRT1_2)<1e-7);
+  assert.deepEqual(placement([0,.5,0],neutral).translation,[0,0,0]);
+});
+
+test("bind the plan to the exact target and package ids, reject unsafe values",async()=>{
+  const part=await pack(character(),recipe),{id}=await inspect(part);
+  const target=character(),hash=await sha256(target);
+  const plan={version:1,target:hash,parts:[{id,pose:neutral}]};
+  await assert.rejects(install(character(d=>d.nodes[0].name="other"),[part],plan),/角色版本/);
+  await assert.rejects(install(target,[await pack(character(),{...recipe,name:"新版"})],plan),/部件与方案/);
+  await assert.rejects(install(target,[part,part],plan),/数量/);
+  for (const value of [0,Infinity,NaN,501,null,"100"]) {
+    const pose=[0,0,0,0,0,0,value];
+    assert.throws(()=>fitRecipe({...plan,parts:[{id,pose}]},hash,[id]),/缩放/);
+  }
 });
