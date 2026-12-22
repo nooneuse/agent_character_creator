@@ -1790,7 +1790,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       saveStatus.textContent = `已导出 ${(out.exported || []).length} 个纹理组 GLB 并保存 work/parts_classified.blend (rev ${out.revision})${warnSuffix}`;
       saveStatus.className = out.warnings?.length ? "save-status" : "save-status ok";
       onMutated(out.revision, false);
-      onGroupsUpdated?.(rawGroups);
+      onGroupsUpdated?.(rawGroups, out.stage4_textures);
     } catch (err) {
       saveStatus.textContent = `导出失败：${err.message || err}`;
       saveStatus.className = "save-status err";

@@ -684,144 +684,145 @@
       </div>
 
       <div class="viewport-hint">
-        左键旋转 · 右键平移 · 滚轮缩放 · 打光仅供预览 · 比例满意后点击右侧「保存并应用」写回 <code>work/character.blend</code>
+        左键旋转 · 右键平移 · 滚轮缩放 · 打光仅供预览 · 调整比例后可保存到工作模型
       </div>
     </section>
 
-    <aside class="control-pane">
-      <div class="card">
-        <details id="matTexDetails" class="grp-details" open>
-          <summary class="grp-details-summary">
-            <span>① 分组 UV / 4K 贴图与组装</span>
-            <span id="matTexSummaryPill" class="badge">0/0 已贴图</span>
-          </summary>
-          <div class="grp-details-body">
-            <div class="actions-row-tight" style="margin-bottom:6px;">
-              <button id="matGenGuidesBtn" type="button" class="ghost-btn small-btn">导出分组引导图</button>
-              <button id="matReloadBtn" type="button" class="ghost-btn small-btn">↻ 刷新状态</button>
-            </div>
-            <button id="matBatchesBtn" type="button" class="ghost-btn small-btn" style="width:100%;margin-bottom:8px">按零件分图 · 智能建议（可选）</button>
-            <button id="matCheckRefsBtn" type="button" disabled class="ghost-btn small-btn" style="width:100%;margin:0 0 8px">参考图与 UV 清晰度检查</button>
-            <div id="matGroupMatrix" class="mat-matrix"></div>
+    <aside class="control-pane stage-guide" id="matGuide">
+      <nav class="step-nav" aria-label="贴图与组装步骤">
+        <button data-step="texture" type="button"><span>1</span>准备贴图</button>
+        <button data-step="assemble" type="button"><span>2</span>组装模型</button>
+        <button data-step="proportion" type="button"><span>3</span>调整比例</button>
+      </nav>
+      <section class="step-focus" aria-labelledby="matStepTitle">
+        <div class="step-info">
+          <span id="matStepProgress"></span>
+          <button type="button" id="matReloadBtn">↻ 更新进度</button>
+        </div>
+        <div aria-live="polite">
+          <h2 id="matStepTitle">正在读取制作进度…</h2>
+          <p id="matStepHint"></p>
+        </div>
+        <button id="matHistory" type="button" class="primary-btn hidden">查看定稿与历史</button>
+        <button id="matBackGroups" type="button" class="primary-btn hidden">去第 3 阶段分件分组</button>
+        <div id="matPrepare" class="hidden">
+          <button id="matAgentBundleBtn" type="button" class="primary-btn">准备贴图任务包</button>
+          <div id="matAgentBox" class="hidden">
+            <button id="matCopyAgentBtn" type="button" class="primary-btn">复制任务包，交给 Agent</button>
+            <pre id="matAgentOutput" class="code-preview"></pre>
+            <button id="matCloseAgentBtn" type="button" class="ghost-btn small-btn">收起任务包</button>
+          </div>
+          <details id="matMethod" class="step-drawer">
+            <summary>制作方式 <small id="matMethodName"></small></summary>
+            <label class="release-field" style="margin-bottom:6px;">
+              贴图生成通道
+              <select id="matChannelSelect">
+                <option value="agent_bundle">Agent 贴图任务包</option>
+                <option value="tripo_api">Tripo 官方 API（国内站 / 国际站）</option>
+                <option value="manual_upload">手动上传本地贴图 (.glb / 参考图)</option>
+              </select>
+            </label>
 
-            <div class="sub-box" style="margin-top:8px;">
+            <div id="matAgentPanel">
               <label class="release-field" style="margin-bottom:6px;">
-                贴图生成通道
-                <select id="matChannelSelect">
-                  <option value="agent_bundle">Agent 贴图任务包（零串色推荐）</option>
-                  <option value="tripo_api">Tripo 官方 API（国内站 / 国际站）</option>
-                  <option value="manual_upload">手动上传本地贴图 (.glb / 参考图)</option>
+                UV 生成通道
+                <select id="matAgentUvProviderSelect">
+                  <option value="">跟随设置中的 Tripo 站点（官方 API）</option>
+                  <option value="tripo_cn">Tripo 官方 API · 国内站</option>
+                  <option value="tripo_global">Tripo 官方 API · 国际站</option>
+                  <option value="tripo_web_cn">Tripo Studio 网页端 · 国内站</option>
+                  <option value="tripo_web_global">Tripo Studio 网页端 · 国际站</option>
                 </select>
               </label>
-
-              <div id="matAgentPanel">
-                <label class="release-field" style="margin-bottom:6px;">
-                  UV 生成通道
-                  <select id="matAgentUvProviderSelect">
-                    <option value="">跟随设置中的 Tripo 站点（官方 API）</option>
-                    <option value="tripo_cn">Tripo 官方 API · 国内站</option>
-                    <option value="tripo_global">Tripo 官方 API · 国际站</option>
-                    <option value="tripo_web_cn">Tripo Studio 网页端 · 国内站</option>
-                    <option value="tripo_web_global">Tripo Studio 网页端 · 国际站</option>
-                  </select>
+              <input id="matAgentNotesInput" type="text" placeholder="补充贴图要求（如材质细节、配色强调，可选）" style="margin-bottom:6px;" />
+            </div>
+          </details>
+          <div id="matApiPanel" class="hidden">
+            <div class="release-two-col">
+              <label class="release-field">
+                目标纹理组
+                <select id="matGroupSelect">
+                  <option value="head">head (头部/脸)</option>
+                  <option value="hair">hair (头发)</option>
+                  <option value="upper_body">upper_body (上装)</option>
+                  <option value="lower_body">lower_body (下装/腿鞋)</option>
+                  <option value="accessories">accessories (配饰)</option>
+                </select>
+              </label>
+              <label class="release-field">
+                API 工序
+                <select id="matStageSelect">
+                  <option value="uv">1) Smart UV 展平 (mesh/uv)</option>
+                  <option value="texture">2) 4K 零串色重绘 (models/texture)</option>
+                </select>
+              </label>
+            </div>
+            <div class="release-two-col">
+              <label class="release-field">
+                云端站点
+                <select id="matProviderSelect">
+                  <option value="tripo_cn">Tripo 官方 API 国内站</option>
+                  <option value="tripo_global">Tripo 官方 API 国际站</option>
+                </select>
+              </label>
+              <div style="display:flex; align-items:flex-end; padding-bottom:4px;">
+                <label style="display:flex; align-items:center; gap:5px; font-size:11.5px; cursor:pointer;">
+                  <input type="checkbox" id="matReuseUvCheck" checked /> 复用已有 UV 省积分
                 </label>
-                <input id="matAgentNotesInput" type="text" placeholder="补充贴图要求（如材质细节、配色强调，可选）" style="margin-bottom:6px;" />
-                <button id="matAgentBundleBtn" type="button" class="secondary-btn small-btn" style="width:100%;">✨ 生成 Agent 贴图任务包</button>
-                <div id="matAgentBox" class="hidden" style="margin-top:6px;">
-                  <div class="actions-row-tight">
-                    <button id="matCopyAgentBtn" type="button" class="secondary-btn small-btn">一键复制任务包</button>
-                    <button id="matCloseAgentBtn" type="button" class="ghost-btn small-btn">收起</button>
-                  </div>
-                  <pre id="matAgentOutput" class="code-preview" style="max-height:170px; overflow-y:auto;"></pre>
-                </div>
-              </div>
-
-              <div id="matApiPanel" class="hidden">
-                <div class="release-two-col">
-                  <label class="release-field">
-                    目标纹理组
-                    <select id="matGroupSelect">
-                      <option value="head">head (头部/脸)</option>
-                      <option value="hair">hair (头发)</option>
-                      <option value="upper_body">upper_body (上装)</option>
-                      <option value="lower_body">lower_body (下装/腿鞋)</option>
-                      <option value="accessories">accessories (配饰)</option>
-                    </select>
-                  </label>
-                  <label class="release-field">
-                    API 工序
-                    <select id="matStageSelect">
-                      <option value="uv">1) Smart UV 展平 (mesh/uv)</option>
-                      <option value="texture">2) 4K 零串色重绘 (models/texture)</option>
-                    </select>
-                  </label>
-                </div>
-                <div class="release-two-col">
-                  <label class="release-field">
-                    云端站点
-                    <select id="matProviderSelect">
-                      <option value="tripo_cn">Tripo 官方 API 国内站</option>
-                      <option value="tripo_global">Tripo 官方 API 国际站</option>
-                    </select>
-                  </label>
-                  <div style="display:flex; align-items:flex-end; padding-bottom:4px;">
-                    <label style="display:flex; align-items:center; gap:5px; font-size:11.5px; cursor:pointer;">
-                      <input type="checkbox" id="matReuseUvCheck" checked /> 复用已有 UV 省积分
-                    </label>
-                  </div>
-                </div>
-                <div class="stage-prov-strip">
-                  <span id="matActiveProviderInfo" style="overflow:hidden; text-overflow:ellipsis;">正在读取配置…</span>
-                  <button id="matOpenSettingsBtn" type="button" class="ghost-btn small-btn">⚙ 设置密钥</button>
-                </div>
-                <div class="actions-row-tight">
-                  <button id="matDryRunBtn" type="button" class="ghost-btn small-btn">参数预检 (不扣费)</button>
-                  <button id="matRunApiBtn" type="button" class="primary-btn small-btn">提交当前组云端任务</button>
-                </div>
-                <pre id="matDryRunOutput" class="code-preview hidden"></pre>
-                <div id="matJobsTable" class="jobs-ledger"></div>
-              </div>
-
-              <div id="matUploadPanel" class="hidden">
-                <label class="release-field" style="margin-bottom:6px;">
-                  目标纹理组
-                  <select id="matUploadGroupSelect">
-                    <option value="head">head (头部/脸)</option>
-                    <option value="hair">hair (头发)</option>
-                    <option value="upper_body">upper_body (上装)</option>
-                    <option value="lower_body">lower_body (下装/腿鞋)</option>
-                    <option value="accessories">accessories (配饰)</option>
-                  </select>
-                </label>
-                <div class="release-two-col">
-                  <select id="matUploadKindSelect">
-                    <option value="texture_glb">上传贴图结果 (.glb)</option>
-                    <option value="uv_glb">上传 UV 结果 (.glb)</option>
-                    <option value="ref_front">上传正面参考图 (.png/.jpg)</option>
-                    <option value="ref_back">上传背面参考图 (.png/.jpg)</option>
-                  </select>
-                  <label class="secondary-btn small-btn file-btn">
-                    选择本地文件上传
-                    <input type="file" id="matUploadInput" accept=".glb,.gltf,.png,.jpg,.jpeg,.webp" hidden />
-                  </label>
-                </div>
               </div>
             </div>
-            <div id="matTexStatus" class="save-status"></div>
+            <div class="stage-prov-strip">
+              <span id="matActiveProviderInfo" style="overflow:hidden; text-overflow:ellipsis;">正在读取配置…</span>
+              <button id="matOpenSettingsBtn" type="button" class="ghost-btn small-btn">⚙ 设置密钥</button>
+            </div>
+            <div class="actions-row-tight">
+              <button id="matDryRunBtn" type="button" class="ghost-btn small-btn">参数预检 (不扣费)</button>
+              <button id="matRunApiBtn" type="button" class="primary-btn small-btn">提交本组付费任务</button>
+            </div>
+            <pre id="matDryRunOutput" class="code-preview hidden"></pre>
+            <div id="matJobsTable" class="jobs-ledger"></div>
           </div>
-        </details>
-        <div id="matPreviewStaleBanner" class="stale-preview-banner hidden">
-          贴图或分图方案有变化。请核对当前任务，缺少贴图的零件会以灰模组装。
-        </div>
-        <div>
-          <button id="matAssembleBtn" type="button" class="primary-btn" style="margin-top:8px;">一键组装并刷新 3D 预览</button>
-          <div id="matAssembleStatus" class="save-status"></div>
-          <details id="matRecovery" hidden></details>
-        </div>
-      </div>
 
-      <div class="card sliders-card">
-        <div class="card-title">② 头部与身体比例微调</div>
+          <div id="matUploadPanel" class="hidden">
+            <label class="release-field" style="margin-bottom:6px;">
+              目标纹理组
+              <select id="matUploadGroupSelect">
+                <option value="head">head (头部/脸)</option>
+                <option value="hair">hair (头发)</option>
+                <option value="upper_body">upper_body (上装)</option>
+                <option value="lower_body">lower_body (下装/腿鞋)</option>
+                <option value="accessories">accessories (配饰)</option>
+              </select>
+            </label>
+            <div class="release-two-col">
+              <select id="matUploadKindSelect">
+                <option value="texture_glb">上传贴图结果 (.glb)</option>
+                <option value="uv_glb">上传 UV 结果 (.glb)</option>
+                <option value="ref_front">上传正面参考图 (.png/.jpg)</option>
+                <option value="ref_back">上传背面参考图 (.png/.jpg)</option>
+              </select>
+              <button type="button" id="matChooseUpload" class="secondary-btn small-btn">选择本地文件上传</button>
+              <input type="file" id="matUploadInput" accept=".glb,.gltf,.png,.jpg,.jpeg,.webp" hidden />
+            </div>
+          </div>
+        </div>
+        <button id="matAssembleBtn" type="button" class="primary-btn hidden">组装并查看模型</button>
+        <button id="matOpenProportions" type="button" class="primary-btn hidden">打开比例工具</button>
+        <button id="saveBtn" type="button" class="primary-btn hidden">保存比例到工作模型</button>
+        <div class="step-links">
+          <button id="matBatchesBtn" type="button">按零件分图 · 智能建议</button>
+          <button id="matCheckRefsBtn" type="button" disabled>检查参考图与 UV 清晰度</button>
+          <button id="matPreviewClay" type="button">先看灰模</button>
+          <button id="matContinue" type="button">继续准备贴图</button>
+          <button id="matGoRig" type="button">比例满意，去绑骨 →</button>
+        </div>
+      </section>
+      <div id="matPreviewStaleBanner" class="stale-preview-banner hidden"></div>
+      <div id="matTexStatus" class="save-status" role="status"></div>
+      <div id="matAssembleStatus" class="save-status" role="status"></div>
+      <div id="saveStatus" class="save-status" role="status"></div>
+      <details id="matProportions" class="step-drawer sliders-card hidden">
+        <summary>头部与身体比例 <small>微调工具</small></summary>
         <div class="metrics-row" style="margin-bottom:6px;">
           <div>
             <div class="metric-label">当前头身比（含头顶）</div>
@@ -958,13 +959,16 @@
           </div>
           <pre id="propAgentOutput" class="code-preview" style="max-height:170px; overflow-y:auto;"></pre>
         </div>
-
-        <button id="saveBtn" class="primary-btn">保存比例到 character.blend</button>
-        <div id="saveStatus" class="save-status"></div>
-      </div>
-
-      <div class="card">
-        <div class="card-title">③ 材质风格混搭 (MToon × PBR)</div>
+      </details>
+      <details id="matRecovery" hidden></details>
+      <details id="matTexDetails" class="step-drawer">
+        <summary>分组进度 <small id="matTexSummaryPill"></small></summary>
+        <div id="matGroupMatrix" class="mat-matrix"></div>
+        <p id="matEmptyGroups"></p>
+        <button id="matGenGuidesBtn" type="button" class="ghost-btn small-btn">导出分组引导图</button>
+      </details>
+      <details class="step-drawer">
+        <summary>材质风格 <small>MToon / PBR</small></summary>
         <div class="preset-chips-row" style="margin-bottom:8px;">
           <button class="mat-preset-btn ghost-btn small-btn" data-preset="all_mtoon" type="button">全员卡通 MToon</button>
           <button class="mat-preset-btn secondary-btn small-btn" data-preset="hybrid_pbr_clothes" type="button">脸/发/皮肤卡通 + 衣着/饰品 PBR 亮光</button>
@@ -973,11 +977,11 @@
         <div id="matStyleList" class="mat-style-list"></div>
         <div class="actions-row-tight" style="margin-top:8px;">
           <button id="matSaveStylesBtn" type="button" class="secondary-btn">仅保存材质配置</button>
-          <button id="matApplyMaterialsBtn" type="button" class="primary-btn" style="margin-top:0;">热更新材质到 character.blend</button>
+          <button id="matApplyMaterialsBtn" type="button" class="secondary-btn" style="margin-top:0;">应用材质到工作模型</button>
         </div>
         <button id="matHotSwapVrmBtn" type="button" class="secondary-btn hidden" style="width:100%; margin-top:6px;">⚡ 无损热更新材质到已绑骨 VRM（免重做 5~6 步）</button>
         <div id="matStyleStatus" class="save-status"></div>
-      </div>
+      </details>
     </aside>
   </main>
 
