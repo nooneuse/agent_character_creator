@@ -1143,6 +1143,7 @@
       </div>
       <div id="rgMotionTools" hidden>
         <select id="rgView" aria-label="显示版本"></select>
+        <button type="button" class="ghost-btn" id="rgAccessory" aria-pressed="false">附件动态</button>
         <button type="button" class="ghost-btn" id="rgInk" aria-pressed="false">剪影</button>
         <button type="button" class="ghost-btn" id="rgSurface" aria-pressed="false">材质检查</button>
         <select id="rgZoom" aria-label="轮廓放大倍率">
@@ -1202,6 +1203,24 @@
           <div id="rgResults"></div>
           <small>扫描无光照底色中的局部色带。快捷扫描聚焦机位中央。花纹、褶皱也可能入选，没标记仍需看原图。</small>
         </aside>
+      </div>
+      <div id="rgAttachments" hidden>
+        <div id="rgAttachHelp"></div>
+        <div id="rgMeasurements">
+          <div class="rg-spring-controls">
+            <select id="rgSpring" aria-label="观察骨链"></select>
+            <canvas id="rgCurve" width="940" height="88" aria-label="末端偏移曲线，阴影区为停稳后"></canvas>
+            <div id="rgReadout"></div>
+          </div>
+          <div class="rg-sample-controls">
+            <label>附件 <select id="rgPartA"></select></label>
+            <label>对照 <select id="rgPartB"></select></label>
+            <select id="rgRange" aria-label="网格检查范围"><option value="keys">关键帧</option><option value="all">整个动作</option></select>
+            <button class="secondary-btn" id="rgSample" type="button">检查网格</button>
+            <label><input type="checkbox" id="rgMarks3D" checked> 标出位置</label>
+          </div>
+          <div id="rgCrossings"></div>
+        </div>
       </div>
       <div id="rgStats"></div>
     </section>

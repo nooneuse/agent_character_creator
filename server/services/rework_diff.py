@@ -181,7 +181,7 @@ def build(root, directory, task, report, expected, blend, runner, preview):
     elif changed & {"expression", "gaze"}:
         checks = ["face", "gaze", "head", "hands", "walk", "drag", "stop"]
     if "repair" in task:
-        checks = ["stride", "run", "aboutTurn", "crouch", "stop"]
+        checks = ["quickLook", "reversal", "sideStop", "stride", "run", "aboutTurn", "crouch", "stop"]
     elif task["stage"] == "rig":
         checks = ["squat", "crouch", "run", "pickup", *checks]
     return dict(version=REPORT_VERSION, binding_counts=dict(binding_counts),

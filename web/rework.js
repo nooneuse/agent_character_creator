@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { attachmentActions } from "./attachment_motion.js";
 import { repairOptions } from "./attachment_repair.js";
 import { categories as groups, scopes, reviewHint, scopeText, historyPanel, renderSummary, weightShots } from "./rework_review.js";
 import { library } from "./motion_library.js";
@@ -27,7 +28,8 @@ async function request(session, action, args = {}) {
   return data;
 }
 
-const checks = { raise: "放下与抬臂", grasp: "摊手与握拳", head: "头发与头颈", hands: "手部与袖口", face: "表情口型",
+const checks = { ...Object.fromEntries(Object.entries(attachmentActions).map(([k,[v]]) => [k,v])),
+  raise: "放下与抬臂", grasp: "摊手与握拳", head: "头发与头颈", hands: "手部与袖口", face: "表情口型",
   gaze: "八向视线", walk: "基准行走", drag: "静止横拖", stop: "停步回落" };
 
 function scopeInputs(list = ui("Expected")) {
@@ -336,7 +338,7 @@ export function setupRework(getProject) {
     else ui("Static").removeAttribute("href");
     ui("View").hidden = !data.preview;
     ui("View").textContent = task.repair ? "修复前后同帧对照 ↗" : "打开只读验收 ↗";
-    if (data.preview) ui("View").href = data.viewer + (task.repair ? "&compare=stride" : "");
+    if (data.preview) ui("View").href = data.viewer + (task.repair ? "&compare=reversal" : "");
     ui("Blend").parentElement.hidden = !task.paths.some(p => p.endsWith(".blend"));
     ui("DiffActions").hidden = !task.paths.some(p => p.endsWith(".blend") || p === pair[1]);
     ui("Diff").disabled = !!data.problems.length;
@@ -480,7 +482,7 @@ export async function viewRework(params, controller, setTab, setSource) {
   try {
     const prefix = "/api/projects/" + encodeURIComponent(session.id) + "/files/";
     const files = [], labels = [];
-    let target;
+    let target, attachmentNames;
     if (trial) {
       const data = await requestPlan(session.id, session.revision, "list");
       const candidate = key => {
@@ -500,6 +502,8 @@ export async function viewRework(params, controller, setTab, setSource) {
     } else {
       const data = await request(session, "inspect", { workspace });
       if (!data.preview || data.preview !== params.get("sha")) throw new Error("副本已变化，请刷新检查后重新打开。");
+      const parts = data.task.repair?.parts || data.attachment_options?.parts;
+      attachmentNames = parts?.flatMap(p => p.chains.map(c => c.name));
       const name = params.get("part");
       if (name) {
         const source = data.diff?.sources.find(s => s.path === pair[1]);
@@ -520,7 +524,7 @@ export async function viewRework(params, controller, setTab, setSource) {
       const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
       const sha = [...new Uint8Array(digest)].map(n => n.toString(16).padStart(2, "0")).join("");
       if (sha !== params.get(index === files.length - 1 ? "sha" : "original")) throw new Error("验收文件已变化，请刷新检查后重新打开。");
-      return { url: URL.createObjectURL(blob), sha, label: labels[index] };
+      return { url: URL.createObjectURL(blob), sha, label: labels[index], attachmentNames };
     }));
     const title = el("strong", "只读验收 · " + session.id + " · " + workspace.slice(0, 8));
     const hash = el("small", "");
@@ -529,7 +533,7 @@ export async function viewRework(params, controller, setTab, setSource) {
     const compare = el("button", "同帧对照", "secondary-btn");
     bar.replaceChildren(title, hash, ...buttons, ...tabs, compare);
     compare.disabled = files.length < 2;
-    compare.onclick = () => controller.compare(links, params.get("compare"), session.id, target);
+    compare.onclick = () => controller.compare(links, params.get("compare") || (attachmentNames?.length ? "reversal" : null), session.id, target);
     const mark = (group, index) => group.forEach((btn, i) => btn.setAttribute("aria-pressed", i === index));
     async function load(index) {
       mark(buttons, index);

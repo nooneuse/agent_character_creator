@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { attachmentActions, motionSummary, tipSeries } from "./attachment_motion.js";
 import { renderMode } from "./visual_inspection.js";
 import { applyCrop, drawSilhouette } from "./regression_view.js";
 import { createLights } from "/preview_lighting.js";
@@ -74,14 +75,15 @@ export async function loadSimulation(url, lighting, signal) {
     const manager = vrm.springBoneManager;
     const nodeId = obj => gltf.parser.associations.get(obj)?.nodes;
     const springs = gltf.parser.json.extensions?.VRMC_springBone?.springs || [];
-    const chains = springs.flatMap((spring, id) => {
-      if (!/^skirt/i.test(spring.name)) return [];
-      const ids = new Set(spring.joints.map(j => j.node));
-      const joints = [...(manager?.joints || [])].filter(j => ids.has(nodeId(j.bone)));
-      return [{ id, name: spring.name, joints }];
+    const runtime = [...(manager?.joints || [])];
+    const allChains = springs.map((spring, id) => {
+      const nodes = (spring.joints || []).map(j => j.node);
+      const name = spring.name || gltf.parser.json.nodes[nodes[0]]?.name || "";
+      const joints = runtime.filter(j => nodes.includes(nodeId(j.bone)));
+      joints.sort((a,b) => nodes.indexOf(nodeId(a.bone))-nodes.indexOf(nodeId(b.bone)));
+      return { id, name, joints };
     });
-    const colliders = [...new Set(chains.flatMap(c => c.joints.flatMap(j =>
-      j.colliderGroups.flatMap(group => group.colliders))))];
+    const chains = allChains.filter(c => /^skirt/i.test(c.name));
     const rotate = (name, x, y, z) => vrm.humanoid.getNormalizedBoneNode(name)?.rotation.set(x, y, z);
 
     const support = gazeSupport(vrm, gltf.parser.json.extensions?.VRMC_vrm?.lookAt);
@@ -135,16 +137,22 @@ export async function loadSimulation(url, lighting, signal) {
       return { camera, warning };
     }
 
-    function simulate(action) {
+    function simulate(action, attachments = false) {
       resetPose();
       const clip = library[action];
       if (clip && !playMotion) throw Error("内置动作数据未载入，请刷新。");
-      const warmup = clip ? FPS : WARMUP;
+      const stress = attachmentActions[action];
+      const warmup = stress ? FPS*2 : clip ? FPS : WARMUP;
+      const selected = attachments ? allChains : chains;
+      const colliders = [...new Set(selected.flatMap(c => c.joints.flatMap(j =>
+        j.colliderGroups.flatMap(group => group.colliders))))];
+      const series = new Map();
       const end = scenarios[action][1];
       const frames = [[], []];
       const hits = Array.from({ length: end + 1 }, () => new Set());
       const tracking = new Map();
-      const stats = chains.map(({ id, name, joints }) => {
+      const stats = selected.map(({ id, name, joints }) => {
+        if (attachments && joints.length) series.set(id, tipSeries(joints[0], joints.at(-1)));
         const chain = { id, name, ...contactStats(), pairs: [] };
         for (const joint of joints) {
           const pairs = new Map();
@@ -187,8 +195,9 @@ export async function loadSimulation(url, lighting, signal) {
           }
           stage.updateMatrixWorld(true);
         };
-        if (clip) {
-          playMotion(action, 0);
+        if (clip || stress) {
+          if (clip) playMotion(action, 0);
+          else poseAt(action, 0, root, hips, restY, rotate);
           vrm.humanoid.update();
           stage.updateMatrixWorld(true);
           manager?.reset();
@@ -198,10 +207,14 @@ export async function loadSimulation(url, lighting, signal) {
           for (frame = 0; frame <= end; frame++) {
             step(frame);
             frames[physics].push(capture());
+            if (physics) for (const line of series.values()) line.capture();
           }
         });
       }
-      return { frames, hits, report: { sha256, action, fps: FPS, warmup, end, chains: stats,
+      if (attachments) for (const c of stats) c.motion = motionSummary(series.get(c.id)?.samples || [], action);
+      return { frames, hits, report: { sha256, action, fps: FPS, warmup, end,
+        chains: attachments ? stats.filter(c => chains.includes(allChains[c.id])) : stats,
+        ...(attachments && { attachments: stats }),
         ...(clip && { motion: { version: 1, label: clip.label, source: clip.source } }),
         colliders: colliders.map(c => ({ bone: c.parent.name, node: nodeId(c.parent),
           type: c.shape.type, radius: c.shape.radius, inside: !!c.shape.inside,
@@ -249,7 +262,7 @@ export async function loadSimulation(url, lighting, signal) {
       const center = anchor || limb?.center || view.local?.center() || regionCenter(view.region);
       let scale = take.report.action === "jump" ? 1.67 : 1.44;
       if (setup) scale = anchor ? 2.25 / setup.zoom : 2.25;
-      else if (take.report.motion) scale = view.region ? 1.05 : 2.4;
+      else if (attachmentActions[take.report.action] || take.report.motion) scale = view.region ? 1.05 : 2.4;
       const span = limb?.span ?? (view.local && !anchor ? view.local.span / view.zoom : Math.max(0.5, height) * scale);
       const camera = new THREE.OrthographicCamera(-span/2, span/2, span/2, -span/2, 0.01, 12);
       const angle = view.angle * Math.PI / 180;
@@ -282,7 +295,7 @@ export async function loadSimulation(url, lighting, signal) {
         else renderSelection(stage, view.tracking, paint);
         ctx.drawImage(renderer.domElement, x, y, size, size);
       }
-      if (!view.surface && ["drag", "brake"].includes(take.report.action)) {
+      if (!view.surface && ["drag", "brake", "sideStop"].includes(take.report.action)) {
         // A tracking camera can otherwise hide the entire translation when center = hips.
         const dx = root.position.x;
         const mid = x + size / 2, base = y + size - 17;
@@ -304,7 +317,7 @@ export async function loadSimulation(url, lighting, signal) {
       return camera;
     }
     const strain = (take, options) => inspectDeformation(vrm, tracker, restore, take, options, rest);
-    return { sha256, hasLibrary: !!banks, simulate, still, draw, frameCamera, tracker, pick, strain, dispose: () => VRMUtils.deepDispose(vrm.scene) };
+    return { sha256, restore, allChains, hasLibrary: !!banks, simulate, still, draw, frameCamera, tracker, pick, strain, dispose: () => VRMUtils.deepDispose(vrm.scene) };
   } catch (error) {
     VRMUtils.deepDispose(gltf.scene);
     throw error;

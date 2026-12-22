@@ -66,6 +66,7 @@ class RepairTests(unittest.TestCase):
         files = folder / "files"
         self.assertEqual(repair["task"]["expected"], {"physics": ["swish"]})
         self.assertIn("碰撞体 hips", repair["agent_instruction"])
+        self.assertIn("转身反向", repair["agent_instruction"])
         self.assertNotIn("wingL", repair["agent_instruction"])
         self.assertFalse(repair["can_accept"])
         self.assertEqual(repair["changed"], [])
@@ -75,7 +76,7 @@ class RepairTests(unittest.TestCase):
         diff = self.act("diff", key)
         self.assertTrue(diff["can_accept"])
         self.assertEqual(diff["diff"]["counts"], {"expected": 1})
-        self.assertEqual(diff["diff"]["checks"], ["stride", "run", "aboutTurn", "crouch", "stop"])
+        self.assertEqual(diff["diff"]["checks"], ["quickLook", "reversal", "sideStop", "stride", "run", "aboutTurn", "crouch", "stop"])
         self.assertEqual(diff["original"], _sha256_file(self.original / "files" / rework.PREVIEW))
         self.assertEqual(diff["diff"]["sources"][0]["original"], diff["original"])
         self.assertIn("tab=rig", diff["viewer"])

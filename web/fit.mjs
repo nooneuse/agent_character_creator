@@ -307,7 +307,7 @@ async function start() {
     prepared=await post("parts/prepare",{plan:plan(),packages});
     ui("pair").hidden=!prepared.comparison;
     ui("pair").href=prepared.comparison||"#";
-    ui("dynamic").href=prepared.viewer;
+    ui("dynamic").href=prepared.viewer+(prepared.attachment_options ? "&compare=reversal" : "");
     ui("repairs").replaceChildren();
     repairOptions(ui("repair"),prepared.attachment_options,createRepair);
     ui("review").hidden=false;

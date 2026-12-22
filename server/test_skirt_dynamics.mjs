@@ -4,6 +4,7 @@ import test from "node:test";
 
 import { pairedChains, handPose, scenarios, poseAt, sheetFrames, observeContacts, contactStats, record }
   from "../web/skirt_motion.js";
+import { attachmentActions } from "../web/attachment_motion.js";
 import { library } from "../web/motion_library.js";
 
 function pose(action, frame) {
@@ -25,6 +26,7 @@ test("fixed keys and four adjacent frames stay in the recording at both ends", (
     const start = pose(id, 0);
     assert.equal(start.height, 1);
     assert.equal(start.x, 0);
+    if (attachmentActions[id]) continue; // Resting arms, not T-pose.
     assert.ok(Object.values(start.bones).flat().every(v => v === 0));
   }
 });
