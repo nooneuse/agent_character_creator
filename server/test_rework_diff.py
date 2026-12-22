@@ -4,7 +4,7 @@ import json
 import struct
 import unittest
 
-from server.services.rework_diff import compare_vrm
+from server.services.rework_diff import compare_vrm, group, review
 from server.services.skirt_weights import _glb
 from server.test_skirt_weights import fixture
 
@@ -49,6 +49,25 @@ def diff(edit, expected=None):
 
 
 class ModelDiffTests(unittest.TestCase):
+    def test_cross_file_review_keeps_categories_and_unverified_sources_separate(self):
+        expected = {"material": ["left"]}
+        skin = group("skin", {}, {"left": 1, "right": 1}, expected)
+        other = group("skin", {"left": 1, "right": 1}, {}, expected)
+        mat = group("material", {}, {"left": 1}, expected)
+        def summary(groups):
+            return review(dict(sources=[dict(path="a.vrm", groups=[skin, mat]), dict(path="a.blend", groups=groups)]))
+        result = summary([other, group("material", {}, {}, expected)])
+        self.assertEqual(result["counts"], {"expected": 1, "unexpected": 2})
+        a, b, c = result["items"]
+        self.assertEqual([s["state"] for s in a["sources"]], ["added", "removed"])
+        self.assertEqual(b["sources"][1]["index"], 1)
+        self.assertEqual(c["sources"][1]["state"], "unsupported")
+        self.assertEqual(summary([group("skin", {}, {}, expected)])["items"][0]["sources"][1]["state"], "unreported")
+        self.assertEqual(summary([])["items"][0]["sources"][1]["state"], "unchecked")
+        self.assertEqual(summary([other])["items"][2]["sources"][1]["state"], "unsupported")
+        broken = group("skin", {}, {}, expected, ["error"])
+        self.assertEqual(summary([broken])["items"][0]["sources"][1]["state"], "unknown")
+
     def test_indices_are_not_identity(self):
         def reorder(d, blob):
             d["nodes"][0], d["nodes"][4] = d["nodes"][4], d["nodes"][0]

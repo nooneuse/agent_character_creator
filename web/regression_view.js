@@ -107,5 +107,20 @@ export function createVisibility(trackers) {
     hidden.forEach(m => m.clear());
   }
 
-  return { hide, restore, snapshot: i => Array.from(hidden[i], ([node, name]) => ({ node, name })) };
+  function isolate(name) {
+    const nodes = trackers.map(t => new Set(t.parts.filter(p => p.nodeName === name).map(p => p.node)));
+    if (!name || nodes.some(matches => matches.size !== 1)) return false;
+    restore();
+    trackers.forEach((tracker, index) => {
+      for (const p of tracker.parts) {
+        if (nodes[index].has(p.node) || !p.mesh.visible) continue;
+        changed.add(p.mesh);
+        p.mesh.visible = false;
+        hidden[index].set(p.node, p.name);
+      }
+    });
+    return true;
+  }
+
+  return { hide, restore, isolate, snapshot: i => Array.from(hidden[i], ([node, name]) => ({ node, name })) };
 }

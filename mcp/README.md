@@ -6,7 +6,7 @@
 
 ## history、impact 与 rework
 
-使用 [rework](../docs/rework.md) 创建独立工作区、检查改动并继续返工。创建时可用 `expected` 声明预期对象。用 `diff` 检查模型差异和未验证项，可信场景可加 `blend: true`。按 `viewer` 链接和 `diff.checks` 做同帧对照。验收后按用户确认的决定接受或放弃。
+使用 [rework](../docs/rework.md) 创建独立工作区、检查改动并继续返工。创建时可用 `expected` 声明预期对象。中途需要补充时向用户说明原因，由用户在 Studio 确认，MCP 的 `continue` 仅追加意见。用 `diff` 检查模型差异和未验证项，可信场景可加 `blend: true`。按 `viewer` 链接和 `diff.checks` 做同帧对照。验收后按用户确认的决定接受或放弃。
 
 提供版本管理工具 `history` 和[输入依赖与覆盖保护工具 `impact`](../docs/stage-impact.md)，与 Studio、CLI 共用 Local Core 的[定稿服务](../server/services/history.py)。支持 [MCP stdio](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)，仅使用 Python 标准库，不需要先启动 Studio。
 

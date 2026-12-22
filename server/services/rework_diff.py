@@ -186,3 +186,41 @@ def build(root, directory, task, report, expected, blend, runner, preview):
                 goal=task["goal"], preserve=task["preserve"], sources=sources,
                 counts=dict(counts), checks=checks if "preview" in report else [],
                 other_files=[p for p in report["changed"] if p not in {s["path"] for s in sources}])
+
+
+def review(diff):
+    """Group matching identities, never sum vertex rows or infer equivalence of fields."""
+    entries = {}
+    coverage = []
+    for index, source in enumerate(diff["sources"]):
+        groups = {g["key"]: g for g in source["groups"]}
+        coverage.append(groups)
+        for key, g in groups.items():
+            for pos, change in enumerate(g["changes"]):
+                entry = entries.setdefault((key, change["name"]), dict(
+                    key=key, name=change["name"], scope=change["scope"], records={}))
+                entry["records"][index] = pos
+
+    items = []
+    for entry in entries.values():
+        positions = entry.pop("records")
+        states = []
+        for index, groups in enumerate(coverage):
+            group_data = groups.get(entry["key"])
+            if index in positions:
+                state = group_data["changes"][positions[index]]["state"]
+            elif not group_data:
+                state = "unchecked" if not groups else "unsupported"
+            elif (diff["sources"][index]["path"].endswith(".blend") and entry["key"] == "material"
+                  and not entry["name"].startswith("slots/")):
+                # rework_snapshot.py captures assignments and UVs, not texture bytes.
+                state = "unsupported"
+            elif group_data["issues"] or group_data["status"] == "unknown":
+                state = "unknown"
+            elif any(entry["name"] in t["meshes"] for t in group_data.get("binding_only", [])):
+                state = "binding_only"
+            else:
+                state = "unreported"
+            states.append(dict(state=state, index=positions.get(index)))
+        items.append(dict(entry, sources=states))
+    return dict(items=items, counts=dict(Counter(item["scope"] for item in items)))

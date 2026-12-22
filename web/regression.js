@@ -61,10 +61,17 @@ function download(url, name) {
 }
 
 // A single preview or two private VRMs with a shared camera.
-export async function showRegression(renderer, lighting, links, initial, project) {
+export async function showRegression(renderer, lighting, links, initial, project, target) {
   const dialog = ui("Dialog"), mode = ui("Mode"), angle = ui("Angle"), frame = ui("Frame");
   const region = ui("Region"), version = ui("View"), zoom = ui("Zoom"), ink = ui("Ink"), play = ui("Play");
   const single = links.length === 1;
+  const focus = ui("Target");
+  focus.hidden = !target;
+  function clearFocus() {
+    focus.setAttribute("aria-pressed", "false");
+    focus.textContent = target ? "仅看 " + target.name : "";
+  }
+  clearFocus();
   const indices = links.map((_, i) => i);
   const sides = () => !single && !items && version.value === "copy" ? [1] : indices;
   let crop = cropAt(1), animation = null;
@@ -165,9 +172,10 @@ export async function showRegression(renderer, lighting, links, initial, project
   function restoreParts() {
     material.clear();
     visibility?.restore();
+    clearFocus();
     picking(false);
   }
-  const controls = [mode, angle, region, frame, slider, play, version, zoom, ink, ui("Surface"), ui("Reset"), ui("Save"), ui("Json")];
+  const controls = [focus, mode, angle, region, frame, slider, play, version, zoom, ink, ui("Surface"), ui("Reset"), ui("Save"), ui("Json")];
   controls.forEach(el => { el.disabled = true; });
   version.replaceChildren(new Option("并排对照", "both"));
   if (!single) version.add(new Option("只看" + labels[1], "copy"));
@@ -317,6 +325,19 @@ export async function showRegression(renderer, lighting, links, initial, project
       sims.push(sim);
     }
     visibility = createVisibility(sims.map(sim => sim.tracker));
+    if (target) focus.onclick = () => {
+      pause();
+      const enable = focus.getAttribute("aria-pressed") !== "true";
+      uv.toggle(false);
+      restoreParts();
+      if (enable && visibility.isolate(target.name)) {
+        focus.setAttribute("aria-pressed", "true");
+        focus.textContent = "恢复完整造型 · " + target.name;
+      } else if (enable) {
+        focus.textContent = "两侧无法唯一配对 · " + target.name;
+      }
+      draw();
+    };
     picking(false);
     const options = { signal: abort.signal };
     physics.addEventListener("change", () => { material.clear(); updateContacts(); draw(); }, options);
@@ -435,6 +456,11 @@ export async function showRegression(renderer, lighting, links, initial, project
         { type: "application/json" })), comparisonName(record) + ".json");
     };
     update();
+    if (target && target.mode === mode.value && !items) {
+      region.value = target.region;
+      angle.value = target.angle;
+      seek(target.frame);
+    }
     controls.forEach(el => { el.disabled = false; });
   } catch (err) {
     if (!abort.signal.aborted) message.textContent = "无法生成对照 · " + err.message;
