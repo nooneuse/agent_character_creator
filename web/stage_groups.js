@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createFlow, groupProgress, roleName, unfinishedJob } from "./flow_guide.js";
 import { connectLights } from "/preview_lighting.js";
 import { guardedFetch } from "./impact.js";
 import * as THREE from "three";
@@ -186,7 +187,7 @@ function classifyPartHeuristic(rec, hasBodyMeshes) {
   };
 }
 
-export function createGroupsController({ getRevision, onMutated, openSettings, onViewPrefsChanged, onGroupsUpdated }) {
+export function createGroupsController({ navigate, chooseCandidate, getRevision, onMutated, openSettings, onViewPrefsChanged, onGroupsUpdated }) {
   const stageContainer = document.getElementById("grpStageContainer");
   const loadingBanner = document.getElementById("grpLoadingBanner");
   const errorBanner = document.getElementById("grpErrorBanner");
@@ -200,7 +201,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   const resetCamBtn = document.getElementById("grpResetCamBtn");
 
   // Section 1: Acquisition & Import
-  const acquireDetails = document.getElementById("grpAcquireDetails");
+
   const acquireSummaryPill = document.getElementById("grpAcquireSummaryPill");
   const sourceStatus = document.getElementById("grpSourceStatus");
   const roleSelect = document.getElementById("grpRoleSelect");
@@ -276,7 +277,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   let active = false;
   let loadedSig = null;
   let loadSeq = 0;
-  let pollTimer = null;
+  let pollTimer = null, pollVersion = 0;
 
   const gltfLoader = new GLTFLoader();
   const raycaster = new THREE.Raycaster();
@@ -297,7 +298,89 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   let lastSliderScreen = [0, 0, 0];
   const Y_AXIS = new THREE.Vector3(0, 1, 0);
 
+  let step, dirty = false, changedSinceExport = false;
+  const draw = createFlow(document.getElementById("groupsFlow"), "拆件与分组步骤",
+    { split: "获取分件", group: "检查分组", export: "保存导出" }, visit);
+  function progress() {
+    return groupProgress(projectFiles, rawGroups, projectData.part_groups_exported, projectData.project.selected);
+  }
+
+  function visit(next) {
+    step = next;
+    showGuide();
+  }
+
+  function showGuide() {
+    if (!projectId || !step) return;
+    const { missing, grouped } = progress();
+    const count = 2 - missing.length;
+    const done = count === 2 ? ["split"] : [];
+    const unassigned = [...partMap.values()].filter(rec => rec.texGroup === "unassigned").length;
+    const assigned = partMap.size > 0 && !unassigned;
+    if (assigned && grouped && !dirty) done.push("group");
+    const goGroup = ["检查分组 →", () => visit("group")];
+    const goSplit = ["去获取分件", () => visit("split")];
+    const goExport = ["核对并导出 →", () => visit("export")];
+    const disabled = count ? [] : ["group", "export"];
+    const progressText = `已拆件 ${count} / 2 个部位`;
+    if (step === "split") {
+      const role = roleSelect.value, name = roleName(role);
+      const job = unfinishedJob(projectData.project.jobs, ["segment"], role);
+      const api = API_PROVIDERS.has(providerSelect.value);
+      const copy = api && copyMode.value && !uploadCopy;
+      const needModel = !projectData.project.selected?.[role];
+      const ready = !missing.includes(role);
+      segmentBtn.hidden = !!job || !!copy || needModel;
+      const other = missing.find(r => r !== role);
+      const change = other && [`切换到${roleName(other)}`, () => { roleSelect.value = other; resetCopy(); }];
+      const candidates = ["去选定" + name + "模型", () => chooseCandidate(role)];
+      draw(step, { done, disabled, progress: progressText,
+        title: job ? `同步${name}拆件任务` : ready ? `${name}已有分件` : `准备${name}分件`,
+        hint: job ? "先取回原任务的结果，避免重复提交。"
+          : ready ? "若需重新拆件，可在下方选择通道或导入替换。已有分件可以直接分组。"
+          : needModel ? "先选定模型，或在下方直接导入已拆好的 GLB。"
+          : copy ? "先在本机生成上传副本，回读检查不会上传文件或扣费。"
+          : api ? "先预检定稿和拆件参数。提交付费拆件前会再次确认。也可导入本地分件。"
+          : "将任务包交给 Agent 拆件，完成后更新进度。已有分件可以直接导入。",
+        action: job ? ["同步已有任务", () => pollSegmentJob(job.job_id)]
+          : ready ? change || goGroup : needModel ? candidates : copy ? "grpBuildCopy"
+          : api ? "grpDryRunBtn" : "grpAgentBundleBtn",
+        more: [!ready && change, count && (!ready || change) && goGroup] });
+    } else if (step === "group") {
+      draw(step, { done, disabled, progress: dirty ? "有未保存的调整" : progressText,
+        title: assigned ? "核对零件归属" : "把零件分到合适的组",
+        hint: assigned ? "切换纹理、材质和物理统计，点选模型可调整归属。确认后再导出各组。"
+          : "可让 Agent 对照造型分组，完成后点「更新进度」。也可在下方试用规则分组或手动调整。",
+        action: !count ? goSplit : assigned ? goExport : "grpAutoGroupBtn",
+        more: [missing.length && goSplit, !assigned && goExport] });
+    } else {
+      const exported = projectData.part_groups_exported?.length && !changedSinceExport;
+      draw(step, { done, disabled, progress: dirty ? "有未保存的调整" : progressText,
+        title: unassigned ? `还有 ${unassigned} 件未归类` : exported ? "已有贴图分组文件" : "为贴图准备分组模型",
+        hint: unassigned ? "请先检查未归类零件。仅保存会留下分组记录，不生成贴图用的模型。"
+          : exported ? "可以继续使用下方已导出的文件。若之后改过分件或分组，请重新导出。"
+          : "导出会同时保存分组并生成贴图用的 GLB。仅保存适合稍后继续调整。",
+        action: !count ? goSplit : unassigned ? goGroup : exported ? ["去贴图与组装 →", () => navigate("proportion")] : "grpExportBtn",
+        more: [!unassigned && ["返回分组检查", () => visit("group")], missing.length && goSplit] });
+    }
+  }
+
+  function markEdited() {
+    if (dirty) return;
+    dirty = changedSinceExport = true;
+    showGuide();
+  }
+
+  function afterSplit() {
+    changedSinceExport = true;
+    const next = progress();
+    roleSelect.value = next.role;
+    resetCopy();
+    visit(next.missing.length ? "split" : "group");
+  }
+
   function stopPolling() {
+    pollVersion++;
     if (pollTimer) {
       clearTimeout(pollTimer);
       pollTimer = null;
@@ -464,6 +547,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
     const hits = raycaster.intersectObjects(targets, true);
     const first = hits.find((h) => h.object?.isMesh && h.object.visible && h.object.userData?.partKey);
     if (!first) return;
+    if (step !== "group") visit("group");
     const key = first.object.userData.partKey;
     const isMulti = ev.shiftKey || Boolean(multiSelectToggle?.checked);
     if (isMulti) {
@@ -630,13 +714,14 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
     });
     const unassignedCount = texStats.get("unassigned")?.count || 0;
     if (partMap.size > 0 && unassignedCount > 0) {
-      warnings.push(`尚有 ${unassignedCount} 个零件处于未归类 (unassigned)，可点右上角「⚡ 自动预分组」快速初始化。`);
+      warnings.push(`尚有 ${unassignedCount} 个零件处于未归类 (unassigned)，请在「检查分组」中确认归属。`);
     }
 
     return { totalTris, headTris, bodyTris, texStats, matStats, phyStats, warnings };
   }
 
   function renderStatsPanel() {
+    showGuide();
     const { totalTris, headTris, bodyTris, texStats, matStats, phyStats, warnings } = computeStatsAndWarnings();
     if (countsSummary) {
       countsSummary.innerHTML =
@@ -958,7 +1043,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       loadedSig = sig;
       if (headRoot) while (headRoot.children.length) headRoot.remove(headRoot.children[0]);
       if (bodyRoot) while (bodyRoot.children.length) bodyRoot.remove(bodyRoot.children[0]);
-      loadingBanner.textContent = "尚未生成或上传分件 GLB：请在右侧「① 分件获取与导入」发起拆件或拖入 .glb";
+      loadingBanner.textContent = "尚未生成或上传分件 GLB：请在右侧「获取分件」发起拆件或拖入 .glb";
       loadingBanner.classList.remove("hidden");
       renderStatsPanel();
       return;
@@ -1028,10 +1113,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
         acquireSummaryPill.textContent = "待拆件";
       }
     }
-    if (acquireDetails && projectData) {
-      if (hasHeadSeg && hasBodySeg) acquireDetails.open = false;
-      else if (!hasHeadSeg && !hasBodySeg) acquireDetails.open = true;
-    }
+    showGuide();
   }
 
   function renderActiveProviderBanner() {
@@ -1061,6 +1143,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   }
 
   function renderSegmentJobs() {
+    showGuide();
     if (!jobsTable) return;
     const jobs = Object.values(projectData?.project?.jobs || {}).filter((j) => j.stage === "segment");
     jobs.sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
@@ -1158,6 +1241,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
     document.getElementById("grpTriangulationNote").hidden = !["triangulated", "single"].includes(copyMode.value);
     inputModeSelect.value = copyMode.value ? "upload_file" : "auto";
     inputModeSelect.disabled = Boolean(copyMode.value);
+    showGuide();
   }
   copyMode.addEventListener("change", resetCopy);
   roleSelect.addEventListener("change", resetCopy);
@@ -1190,6 +1274,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       }
       if (!res.ok) throw new Error([out.error, out.detail].filter(Boolean).join("\n"));
       uploadCopy = out.copy_id;
+      showGuide();
       const c = out.copy;
       copyStatus.textContent = `回读通过 · ${out.slot}\n${c.source.mesh_objects} → ${c.mesh_objects} 个对象 · ${c.vertices} 顶点\n` +
         `${c.source.polygons} → ${c.polygons} 面 · 排除 ${c.excluded.length} 面\n` +
@@ -1263,6 +1348,8 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
 
   async function pollSegmentJob(jobId) {
     if (!projectId || !jobId) return;
+    stopPolling();
+    const turn = pollVersion;
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/jobs/sync`, {
         method: "POST",
@@ -1270,6 +1357,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
         body: JSON.stringify({ job_id: jobId, auto_download: true }),
       });
       const out = await res.json();
+      if (turn !== pollVersion) return;
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       if (out.job && projectData?.project?.jobs) {
         projectData.project.jobs[jobId] = out.job;
@@ -1277,15 +1365,14 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       }
       const st = out.status || "running";
       if (st === "success") {
-        stopPolling();
         if (out.files) projectFiles = out.files;
         if (typeof out.revision === "number") onMutated(out.revision, false);
+        afterSplit();
         renderSourceStatus();
         acquireStatus.textContent = `分件任务 ${jobId} 完成并已加载：${Object.values(out.downloaded_slots || {}).join(", ")}`;
         acquireStatus.className = "save-status ok";
         await ensureGlbsLoaded(true);
-      } else if (st === "failed" || st === "cancelled" || st === "error") {
-        stopPolling();
+      } else if (["failed", "error", "cancelled", "canceled", "unknown"].includes(st)) {
         acquireStatus.textContent = `分件任务 ${jobId} 失败 (${st})`;
         acquireStatus.className = "save-status err";
       } else {
@@ -1294,6 +1381,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
         pollTimer = setTimeout(() => pollSegmentJob(jobId), 3000);
       }
     } catch (err) {
+      if (turn !== pollVersion) return;
       stopPolling();
       acquireStatus.textContent = `同步拆件状态失败：${err.message || err}`;
       acquireStatus.className = "save-status err";
@@ -1322,6 +1410,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       if (out.files) projectFiles = out.files;
       onMutated(out.revision, false);
+      afterSplit();
       renderSourceStatus();
       acquireStatus.textContent = `已导入 ${out.path} (rev ${out.revision})`;
       acquireStatus.className = "save-status ok";
@@ -1376,7 +1465,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
     const mode = autoModeSelect?.value || "agent";
     const isAgent = mode === "agent";
     if (autoGroupBtn) {
-      autoGroupBtn.textContent = isAgent ? "✨ 生成分组任务包" : "⚡ 执行规则预分组";
+      autoGroupBtn.textContent = isAgent ? "准备 Agent 分组任务包" : "按规则预分组";
     }
     groupNotesInput?.classList.toggle("hidden", !isAgent);
     if (!isAgent) groupAgentBox?.classList.add("hidden");
@@ -1392,6 +1481,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
         saveStatus.className = "save-status err";
         return;
       }
+      markEdited();
       const hasBodyMeshes = Array.from(partMap.values()).some((r) => r.source === "body");
       let count = 0;
       partMap.forEach((rec) => {
@@ -1423,7 +1513,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       if (groupAgentOutput) {
         groupAgentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
       }
-      saveStatus.textContent = "已生成 Agent 视觉分组任务包！复制给 Agent 完成后点击「↻ 刷新分组」即可同步 3D 视图。";
+      saveStatus.textContent = "已生成 Agent 视觉分组任务包！复制给 Agent 完成后点击「更新进度」即可同步 3D 视图。";
       saveStatus.className = "save-status ok";
     } catch (err) {
       if (groupAgentOutput) groupAgentOutput.textContent = `生成失败：${err.message || err}`;
@@ -1452,6 +1542,8 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
 
   reloadGroupsBtn?.addEventListener("click", async () => {
     if (!projectId) return;
+    if (dirty && !confirm("重新读取会替换未保存的分组和位置调整，继续吗？")) return;
+    const id = projectId;
     reloadGroupsBtn.disabled = true;
     saveStatus.textContent = "正在从 parts/groups.json 读取最新分组…";
     saveStatus.className = "save-status";
@@ -1459,6 +1551,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`);
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (id !== projectId) return;
       projectData = out;
       projectFiles = out.files || projectFiles;
       rawGroups = out.groups || { texture_groups: {}, material_groups: {}, physics_groups: {} };
@@ -1501,7 +1594,14 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
         }
       });
 
+      dirty = false;
+      step = progress().step;
+      roleSelect.value = progress().role;
+      groupAgentBox.classList.add("hidden");
+      resetCopy();
       renderSourceStatus();
+      renderSegmentJobs();
+      onGroupsUpdated?.(rawGroups, out.stage4_textures);
       loadPartNudgesFromGroups(rawGroups);
       applyAllPartNudges();
       renderExportedList(out.part_groups_exported || []);
@@ -1537,6 +1637,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   });
 
   partTexSelect?.addEventListener("change", () => {
+    markEdited();
     const nextTex = partTexSelect.value;
     selectedPartKeys.forEach((k) => {
       const rec = partMap.get(k);
@@ -1552,6 +1653,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   });
 
   partMatSelect?.addEventListener("change", () => {
+    markEdited();
     selectedPartKeys.forEach((k) => {
       const rec = partMap.get(k);
       if (rec) rec.matGroup = partMatSelect.value;
@@ -1562,6 +1664,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   });
 
   partPhySelect?.addEventListener("change", () => {
+    markEdited();
     selectedPartKeys.forEach((k) => {
       const rec = partMap.get(k);
       if (rec) rec.phyGroup = partPhySelect.value;
@@ -1574,6 +1677,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   function onNudgeSliderInput() {
     const keys = Array.from(selectedPartKeys).filter((k) => partMap.has(k));
     if (!keys.length) return;
+    markEdited();
     const nextScreen = [
       Number(nudgeX?.value || 0),
       Number(nudgeY?.value || 0),
@@ -1610,6 +1714,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   });
 
   nudgeResetBtn?.addEventListener("click", () => {
+    markEdited();
     selectedPartKeys.forEach((k) => {
       partNudges.delete(k);
       applyPartNudgeToMesh(partMap.get(k));
@@ -1618,6 +1723,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   });
 
   nudgeClearAllBtn?.addEventListener("click", () => {
+    markEdited();
     partNudges.clear();
     applyAllPartNudges();
     syncNudgeSlidersFromSelection();
@@ -1626,6 +1732,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
   // Acquisition listeners
   providerSelect?.addEventListener("change", () => {
     renderActiveProviderBanner();
+    showGuide();
     dryRunOutput?.classList.add("hidden");
     agentOutput?.classList.add("hidden");
     copyAgentBtn?.classList.add("hidden");
@@ -1747,6 +1854,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       rawGroups = out.groups;
+      dirty = false;
       renderStatsPanel();
       saveStatus.textContent = `已保存到 parts/groups.json (rev ${out.revision})`;
       saveStatus.className = "save-status ok";
@@ -1783,6 +1891,8 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       rawGroups = out.groups;
+      dirty = changedSinceExport = false;
+      projectData.part_groups_exported = out.part_groups_exported || [];
       if (out.files) projectFiles = out.files;
       renderStatsPanel();
       renderExportedList(out.part_groups_exported);
@@ -1804,10 +1914,14 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       stopPolling();
       projectData = data;
       projectId = data.project.id;
+      step = null;
       copyMode.value = "";
-      resetCopy();
       projectFiles = data.files || {};
       rawGroups = data.groups || { texture_groups: {}, physics_groups: {} };
+      dirty = changedSinceExport = false;
+      step = progress().step;
+      roleSelect.value = progress().role;
+      resetCopy();
       loadPartNudgesFromGroups(rawGroups);
       const vpYaw = Number(data.view_prefs?.model_yaw_deg ?? -90);
       modelYawDeg = [-90, 0, 90, 180].includes(vpYaw) ? vpYaw : -90;
@@ -1842,6 +1956,12 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       syncSelectionUI(false);
       if (active) ensureGlbsLoaded();
     },
+    updateSelected(selected) {
+      projectData.project.selected = selected;
+      roleSelect.value = progress().role;
+      resetCopy();
+      renderSourceStatus();
+    },
     updateProviderStatus(providers, defaults) {
       if (!projectData) projectData = {};
       if (providers) projectData.provider_status = providers;
@@ -1859,6 +1979,7 @@ export function createGroupsController({ getRevision, onMutated, openSettings, o
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `保存分组失败 (HTTP ${res.status})`);
       rawGroups = out.groups;
+      dirty = false;
       renderStatsPanel();
       if (typeof out.revision === "number") onMutated(out.revision, false);
       onGroupsUpdated?.(rawGroups);

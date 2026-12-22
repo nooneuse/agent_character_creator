@@ -17,6 +17,7 @@
     }
   </script>
 <link rel="stylesheet" href="/attachment_repair.css">
+<link rel="stylesheet" href="/stage_guide.css">
 </head>
 <body>
   <header class="topbar">
@@ -25,8 +26,8 @@
       <strong>Agent Character Creator</strong>
       <div class="tab-switcher" role="tablist" aria-label="工作模式切换">
         <button id="tabRefsBtn" class="tab-btn" data-tab="refs" role="tab">1. 参考图</button>
-        <button id="tabCandidatesBtn" class="tab-btn" data-tab="candidates" role="tab">2. 选模与API</button>
-        <button id="tabGroupsBtn" class="tab-btn" data-tab="groups" role="tab">3. 分件分组</button>
+        <button id="tabCandidatesBtn" class="tab-btn" data-tab="candidates" role="tab">2. 候选定稿</button>
+        <button id="tabGroupsBtn" class="tab-btn" data-tab="groups" role="tab">3. 拆件分组</button>
         <button id="tabProportionBtn" class="tab-btn active" data-tab="proportion" role="tab">4. 贴图与比例</button>
         <button id="tabRigBtn" class="tab-btn" data-tab="rig" role="tab">5. 绑骨物理</button>
         <button id="tabExprBtn" class="tab-btn" data-tab="expressions" role="tab">6. 表情制作</button>
@@ -63,34 +64,34 @@
       <div id="refsGrid" class="refs-grid"></div>
     </section>
 
-    <aside class="control-pane">
+    <aside class="control-pane" id="refsFlow">
       <div class="card">
-        <div class="card-title">参考图审校与状态持久化</div>
-        <div class="stage-prov-strip">
+        <div class="card-title">参考图与审图记录</div>
+        <div class="stage-prov-strip" data-flow="make">
           <span id="refsActiveProviderText">默认生图通道：加载中…</span>
           <button id="refsOpenSettingsBtn" class="link-mini-btn" type="button">⚙ 设置密钥</button>
         </div>
         <p id="refProgressSummary" class="hint-text" style="margin-top:0;">点击左侧任意视图卡片即可放大审图、标记通过/待修，或执行水平镜像。</p>
-        <div id="refActiveSlotCard" class="sub-box">
+        <div data-flow="make review" id="refActiveSlotCard" class="sub-box">
           <div class="sub-box-head">
             <strong id="refActiveSlotLabel">未选择视图</strong>
-            <select id="refSlotStatusSelect" disabled>
+            <select id="refSlotStatusSelect" data-flow="review" aria-label="当前视图审图标记" disabled>
               <option value="pending">待审校</option>
               <option value="approved">已通过</option>
               <option value="needs_fix">需修图</option>
             </select>
           </div>
-          <textarea id="refSlotNoteInput" rows="2" placeholder="记录该角度的具体审图备注（如颈部对齐、发梢对称、手部细节）…" disabled></textarea>
-          <div class="actions-row-three">
+          <textarea id="refSlotNoteInput" data-flow="review" rows="2" placeholder="记录该角度的具体审图备注（如颈部对齐、发梢对称、手部细节）…" disabled></textarea>
+          <div class="actions-row-tight">
             <button id="refMirrorBtn" class="ghost-btn small-btn" disabled>水平镜像</button>
             <label class="ghost-btn small-btn file-btn">
-              替换/上传
+              上传或替换图片
               <input type="file" id="refUploadInput" accept=".png,.jpg,.jpeg,.webp" hidden />
             </label>
-            <button id="refOpenGenModalBtn" class="secondary-btn small-btn" type="button" disabled>✨ AI 生图</button>
+            <button id="refOpenGenModalBtn" class="secondary-btn small-btn" type="button" disabled>选择生图方式</button>
           </div>
 
-          <div id="refActiveDefectsSection" class="active-defects-section hidden">
+          <div data-flow="review" id="refActiveDefectsSection" class="active-defects-section hidden">
             <div class="sub-box-head">
               <strong>当前视图待修瑕疵记录</strong>
               <select id="refDefectSeverity" style="width:auto;">
@@ -107,17 +108,17 @@
           </div>
         </div>
 
-        <button id="refSaveReviewBtn" class="primary-btn" style="margin-top:10px;">保存审图状态到 work/ref_review.json</button>
+        <button id="refSaveReviewBtn" class="secondary-btn" data-flow="review next">保存审图标记和备注</button>
         <div id="refSaveStatus" class="save-status"></div>
 
-        <div id="refOtherDefectsWrap" class="other-defects-wrap hidden">
+        <div data-flow="review next" id="refOtherDefectsWrap" class="other-defects-wrap hidden">
           <button id="refOtherDefectsToggle" class="link-mini-btn" type="button"></button>
           <div id="refOtherDefectsList" class="defect-list hidden" style="margin-top:6px;"></div>
         </div>
 
-        <details id="refProfileDetails" class="grp-details" style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border);">
+        <details data-flow="make review" id="refProfileDetails" class="grp-details" style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border);">
           <summary class="grp-details-summary">
-            <span>🧬 角色特征提取（可选 · 注入全流程）</span>
+            <span>角色特征档案（可选）</span>
             <span id="refProfileStatusBadge" class="badge">未提取</span>
           </summary>
           <div class="grp-details-body">
@@ -155,7 +156,7 @@
                 第 3 页分组提示 (grouping_hints，JSON 或备注)
                 <textarea id="refProfileGroupHintsInput" rows="2" placeholder="可选：各纹理组与物理组对应说明"></textarea>
               </label>
-              <button id="refSaveProfileBtn" type="button" class="secondary-btn small-btn">保存特征档案到 work/character_profile.json</button>
+              <button id="refSaveProfileBtn" type="button" class="secondary-btn small-btn">保存特征档案</button>
               <div id="refProfileStatus" class="save-status"></div>
             </div>
           </div>
@@ -202,13 +203,15 @@
       <div id="candFilmstrip" class="cand-filmstrip"></div>
     </section>
 
-    <aside class="control-pane">
+    <aside class="control-pane" id="candidatesFlow">
       <div class="card">
-        <div class="card-title">候选 3D 生成、导入与定稿</div>
+        <div class="card-title">头部与身体定稿</div>
         <div id="candSelectedSummary" class="vrm-meta-summary">加载中…</div>
-        <button id="candAdoptBtn" class="primary-btn" style="margin-top:8px;" disabled>采纳当前预览候选为定稿</button>
-        <button id="candInspectBtn" type="button" class="ghost-btn link-btn" disabled>本地深度检查</button>
+        <div data-flow="compare">
+        <button id="candAdoptBtn" class="secondary-btn" disabled>采纳当前预览候选为定稿</button>
+        <button id="candInspectBtn" type="button" class="ghost-btn link-btn" disabled>检查破面和零件连接</button>
         <div id="candCheckStatus" class="vrm-meta-summary" role="status"></div>
+        </div>
         <dialog id="candCheckDialog" aria-labelledby="candCheckTitle">
           <div class="check-header">
             <strong id="candCheckTitle"></strong>
@@ -225,13 +228,15 @@
           <a id="candCheckFull" target="_blank" rel="noopener" title="打开原图"><img alt="候选几何检查图" /></a>
         </dialog>
 
-        <div class="sub-box" style="margin-top:10px;">
-          <div class="release-two-col">
+      </div>
+      <div data-flow="make">
+        <div class="sub-box">
+          <div class="flow-fields">
             <label class="release-field">
               目标部位
               <select id="candRoleSelect">
-                <option value="head">头部候选 (head)</option>
-                <option value="body">身体候选 (body)</option>
+                <option value="head">头部候选</option>
+                <option value="body">身体候选</option>
               </select>
             </label>
             <label class="release-field">
@@ -265,7 +270,7 @@
             <a id="candTripoWebLink" class="ghost-btn small-btn" href="https://studio.tripo3d.com" target="_blank" rel="noopener" style="text-decoration:none;">打开 Tripo 网页端 ↗</a>
           </div>
           <div class="actions-row-tight">
-            <button id="candAgentBundleBtn" type="button" class="secondary-btn small-btn">✨ 生成 Agent 浏览器任务包</button>
+            <button id="candAgentBundleBtn" type="button" class="secondary-btn small-btn">准备 Agent 候选任务包</button>
             <button id="candCopyAgentBtn" type="button" class="ghost-btn small-btn hidden">一键复制指令</button>
           </div>
           <pre id="candAgentOutput" class="code-preview hidden"></pre>
@@ -317,14 +322,16 @@
           <p class="hint-text" style="margin:0 0 6px;">API 按任务提交。首次建议只为需要的部位各生成 1 个候选，检查结果后再决定是否追加。</p>
           <div class="actions-row-tight">
             <button id="candDryRunBtn" type="button" class="ghost-btn">参数预检 (不扣费)</button>
-            <button id="candGenerateBtn" type="button" class="primary-btn">确认并生成 3D 候选</button>
+            <button id="candGenerateBtn" type="button" class="secondary-btn">提交付费生成</button>
           </div>
           <pre id="candDryRunOutput" class="code-preview hidden"></pre>
-          <div id="candJobsTable" class="jobs-ledger"></div>
         </div>
 
-        <div id="candSelectStatus" class="save-status"></div>
       </div>
+      <div id="candSelectStatus" class="save-status" role="status"></div>
+      <details class="step-drawer"><summary>云端任务记录</summary>
+        <div id="candJobsTable" class="jobs-ledger"></div>
+      </details>
     </aside>
   </main>
 
@@ -370,11 +377,11 @@
       </div>
     </section>
 
-    <aside class="control-pane">
-      <div class="card">
+    <aside class="control-pane" id="groupsFlow">
+      <div class="card" data-flow="split">
         <details id="grpAcquireDetails" class="grp-details" open>
           <summary class="grp-details-summary">
-            <span>① 分件获取与导入</span>
+            <span>拆件方式与本地导入</span>
             <span id="grpAcquireSummaryPill" class="badge">待拆件</span>
           </summary>
           <div class="grp-details-body">
@@ -383,8 +390,8 @@
               <label class="release-field">
                 目标部位
                 <select id="grpRoleSelect">
-                  <option value="head">头部 (head)</option>
-                  <option value="body">身体 (body)</option>
+                  <option value="head">头部</option>
+                  <option value="body">身体</option>
                 </select>
               </label>
               <label class="release-field">
@@ -442,17 +449,16 @@
               </label>
               <div class="actions-row-tight">
                 <button id="grpDryRunBtn" type="button" class="ghost-btn small-btn">参数预检 (不扣费)</button>
-                <button id="grpSegmentBtn" type="button" class="primary-btn small-btn">确认发起云端拆件</button>
+                <button id="grpSegmentBtn" type="button" class="secondary-btn small-btn">提交付费拆件</button>
               </div>
               <pre id="grpDryRunOutput" class="code-preview hidden"></pre>
-              <div id="grpJobsTable" class="jobs-ledger"></div>
             </div>
 
             <div id="grpWebPanel" class="sub-box hidden">
               <p class="vrm-meta-summary" style="margin:0 0 6px;">可直接让 Agent 准备所选副本。生成任务包不会上传或扣费。</p>
               <div class="preset-chips-row">
                 <a id="grpTripoWebLink" class="ghost-btn small-btn" href="https://studio.tripo3d.com" target="_blank" rel="noopener" style="text-decoration:none;">打开 Tripo 网页端 ↗</a>
-                <button id="grpAgentBundleBtn" type="button" class="secondary-btn small-btn">✨ 生成 Agent 拆件任务包</button>
+                <button id="grpAgentBundleBtn" type="button" class="secondary-btn small-btn">准备 Agent 拆件任务包</button>
                 <button id="grpCopyAgentBtn" type="button" class="ghost-btn small-btn hidden">一键复制指令</button>
               </div>
               <pre id="grpAgentOutput" class="code-preview hidden"></pre>
@@ -461,25 +467,27 @@
             <div id="grpUploadDropzone" class="cand-dropzone" style="margin-top:8px;" tabindex="0">
               <div>拖拽本地已拆件的 <code>.glb / .gltf</code> 到这里覆盖当前部位</div>
               <label class="secondary-btn small-btn file-btn" style="margin-top:6px;">
-                选择分件 GLB 上传 (head / body)
+                导入所选部位的 GLB
                 <input type="file" id="grpUploadInput" accept=".glb,.gltf" hidden />
               </label>
             </div>
-            <div id="grpAcquireStatus" class="save-status"></div>
+
           </div>
         </details>
       </div>
 
-      <div class="card">
-        <div class="sub-box-head" style="margin-bottom:6px;">
-          <div class="card-title" style="margin:0;">② 分组面数统计与显隐控制</div>
-          <button id="grpReloadGroupsBtn" type="button" class="ghost-btn small-btn" title="从后端重新读取 Agent 或外部写入的 parts/groups.json 并刷新 3D 着色">↻ 刷新分组</button>
-        </div>
+      <div id="grpAcquireStatus" class="save-status" role="status"></div>
+      <details class="step-drawer" data-flow="split"><summary>云端任务记录</summary>
+        <div id="grpJobsTable" class="jobs-ledger"></div>
+      </details>
+      <button id="grpReloadGroupsBtn" data-refresh type="button" title="重新读入分件和分组，替换未保存的修改">↻ 更新进度</button>
+      <div class="card" data-flow="group export">
+        <div class="card-title">分组检查</div>
         <div id="grpCountsSummary" class="vrm-meta-summary">加载中…</div>
         <div id="grpValidationWarn" class="grp-warn-box hidden"></div>
-        <div class="sub-box" style="margin-top:8px;">
+        <div class="sub-box" data-flow="group" style="margin-top:8px;">
           <div class="release-two-col">
-            <select id="grpAutoModeSelect">
+            <select aria-label="分组方式" id="grpAutoModeSelect">
               <option value="agent">✨ Agent 视觉分组任务包（推荐）</option>
               <option value="heuristic">⚡ 快速几何规则预分组</option>
             </select>
@@ -502,8 +510,8 @@
         <div id="grpStatsList" class="grp-stats-list"></div>
       </div>
 
-      <div class="card">
-        <div class="card-title">③ 选件批量改组、保存与导出</div>
+      <div class="card" data-flow="group">
+        <div class="card-title">调整所选零件</div>
         <div id="grpActivePartEmpty" class="hint-text" style="margin:0 0 8px;">在左侧 3D 视口或下方列表勾选零件后可批量改组。</div>
         <div id="grpActivePartBox" class="hidden" style="margin-bottom:8px;">
           <div class="sub-box-head" style="margin-bottom:6px;">
@@ -569,13 +577,13 @@
         </div>
         <div id="grpPartList" class="grp-part-list" style="margin-bottom:8px;"></div>
 
-        <div class="actions-row-tight">
-          <button id="grpSaveBtn" type="button" class="secondary-btn">保存 groups.json</button>
-          <button id="grpExportBtn" type="button" class="primary-btn">导出 5 组纹理 GLB</button>
+      </div>
+      <div class="actions-row-tight" data-flow="group export">
+          <button id="grpSaveBtn" type="button" class="secondary-btn">仅保存分组</button>
+          <button id="grpExportBtn" type="button" class="secondary-btn" data-flow="export">保存并导出贴图分组</button>
         </div>
         <div id="grpSaveStatus" class="save-status"></div>
-        <div id="grpExportedList" class="grp-exported-chips"></div>
-      </div>
+      <div id="grpExportedList" data-flow="export" class="grp-exported-chips"></div>
     </aside>
   </main>
 
@@ -1947,25 +1955,24 @@
       </div>
 
       <div id="vrmReleasePanel" class="vrm-stage-panel hidden">
-        <div class="card">
-          <div class="sub-box-head" style="margin-bottom:8px;">
-            <span class="card-title" style="margin-bottom:0;">① VRM 1.0 交付体检状态</span>
-            <button id="releaseReloadBtn" type="button" class="ghost-btn small-btn">↻ 刷新状态</button>
-          </div>
+        <button id="releaseReloadBtn" data-refresh type="button">↻ 更新进度</button>
+        <div class="card" data-flow="check">
+          <div class="card-title">当前预览</div>
           <div id="vrmMetaSummary" class="vrm-meta-summary">加载中…</div>
+          <a id="releaseFit" class="secondary-btn link-btn" href="/fit.html" target="_blank" rel="noopener">试装附件（可选）↗</a>
           <a id="partsLink" class="secondary-btn link-btn" href="/parts.html" target="_blank" rel="noopener">部件导出与导入 ↗</a>
           <a id="vrmDownloadLink" class="secondary-btn link-btn hidden" href="#" download>下载当前预览 VRM</a>
         </div>
 
-        <div class="card" id="vrmReleaseCard">
-          <div class="card-title">② 正式 VRM 1.0 元信息与打包导出</div>
-          <div class="sub-box" style="margin-bottom:10px;">
-            <div class="sub-box-head" style="margin-bottom:4px;">
-              <strong>材质混搭同步</strong>
-              <button id="vrmSyncMaterialsBtn" type="button" class="secondary-btn small-btn">🎨 同步最新材质混搭到当前 VRM</button>
-            </div>
-            <div id="vrmSyncMaterialsStatus" class="hint-text" style="margin:0;">修改第 3 页材质组或第 4 页混搭后可直接在此热更新，免重做第 5~6 步绑骨与表情；满意后再点下方正式导出。</div>
+        <details class="step-drawer" data-flow="check">
+          <summary>同步材质修改 <small>可选</small></summary>
+          <div>
+            <button id="vrmSyncMaterialsBtn" type="button" class="secondary-btn small-btn">🎨 把最新材质写入当前 VRM</button>
           </div>
+          <div id="vrmSyncMaterialsStatus" class="hint-text" style="margin:0;">修改第 3 页材质组或第 4 页混搭后可直接在此热更新，免重做第 5~6 步绑骨与表情；满意后再点下方正式导出。</div>
+        </details>
+        <div class="card" id="vrmReleaseCard" data-flow="publish">
+          <div class="card-title">署名与使用许可</div>
           <div class="release-form">
             <div class="release-two-col">
               <label class="release-field">
@@ -1984,7 +1991,7 @@
             </label>
 
             <label class="release-field">
-              <span>参考 / 致谢 references（可选，逗号分隔）</span>
+              <span>参考与致谢（可选，逗号分隔）</span>
               <input type="text" id="vrmMetaReferences" placeholder="可选，例如参考作品或素材来源" />
             </label>
 
@@ -2000,7 +2007,7 @@
             </div>
 
             <div class="release-field">
-              <span>其他许可证链接 (otherLicenseUrl)</span>
+              <span>其他许可证链接</span>
               <input type="url" id="vrmMetaOtherLicenseUrl" placeholder="可选，例如 https://creativecommons.org/licenses/by-nc-sa/4.0/" />
               <div class="license-preset-row">
                 <button type="button" class="ghost-btn small-btn license-preset-btn" data-license-url="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</button>
@@ -2011,7 +2018,7 @@
             </div>
 
             <label class="release-field">
-              <span>第三方 / 补充许可说明 (thirdPartyLicenses)</span>
+              <span>第三方与补充许可说明</span>
               <textarea id="vrmMetaThirdPartyLicenses" rows="2" placeholder="可选，填写额外授权条款、CC 协议说明或第三方素材许可声明"></textarea>
             </label>
 
@@ -2053,13 +2060,15 @@
             </div>
 
             <label class="toggle-chip" style="width: 100%; justify-content: space-between;">
-              <span>允许再分发原模型 (allowRedistribution)</span>
+              <span>允许再分发原模型</span>
               <input type="checkbox" id="vrmMetaRedist" />
             </label>
 
-            <button id="vrmExportReleaseBtn" class="primary-btn">写入元信息并导出正式版 (VRM + Blend + ZIP)</button>
-            <div id="vrmExportStatus" class="save-status"></div>
-
+            <button id="vrmExportReleaseBtn" class="primary-btn">写入署名与许可，导出正式版</button>
+          </div>
+        </div>
+        <div id="vrmExportStatus" class="save-status" role="status"></div>
+        <div class="card" data-flow="download">
             <div id="vrmReleaseDownloads" class="release-downloads hidden">
               <div class="release-thumb-row">
                 <img id="vrmRelThumbPreview" class="release-thumb hidden" alt="512x512 角色缩略图" />
@@ -2070,7 +2079,6 @@
                 </div>
               </div>
             </div>
-          </div>
         </div>
       </div>
     </aside>
