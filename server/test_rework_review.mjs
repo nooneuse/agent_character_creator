@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { weightShots, reviewHint, scopeText } from "../web/rework_review.js";
+import { weightShots, reviewHint, scopeText, renderSummary } from "../web/rework_review.js";
 
 test("use the dominant affected limb for the camera, keep hips in frame for shared seams", () => {
   const left = weightShots({ hips: 4, leftUpperLeg: 13, rightUpperLeg: 9 });
@@ -24,4 +24,33 @@ test("scope warnings keep source counts separate and never equate a missing repo
   assert.match(reviewHint({ task }), /尚未比较/);
   assert.match(reviewHint({ task, diff: { ...diff, expected:{} } }), /未声明/);
   assert.equal(scopeText({ skin:["A","B"] }), "蒙皮权重 · A、B");
+});
+
+test("confirmation retains expected discrepancies and skips routine or format-specific changes", t => {
+  const element = () => ({
+    children: [], textContent: "",
+    replaceChildren() { this.children = []; },
+    append(...nodes) { this.children.push(...nodes); },
+    get childElementCount() { return this.children.length; },
+    get text() { return [this.textContent, ...this.children.map(node => node.text)].join(" "); },
+  });
+  globalThis.document = { createElement: element };
+  t.after(() => { delete globalThis.document; });
+  const item = (key, name, a, b, discrepancy) => ({ key, name, scope: "expected", discrepancy,
+    sources: [{ state: a }, { state: b }] });
+  const items = [item("skin", "coat", "added", "removed", true),
+    item("mesh", "leg", "changed", "unreported", true),
+    item("skeleton", "node/hips", "changed", "format_specific", false),
+    item("mesh", "hat", "changed", "changed", false)];
+  const diff = { expected: { mesh: ["*"], skin: ["*"], skeleton: ["*"] }, counts: {}, binding_counts: {},
+    sources: ["a.vrm", "a.blend"].map(path => ({ path, issues: [], groups: [] })),
+    review: { items, discrepancies: 2 } };
+  const panel = element();
+  renderSummary(panel, { diff });
+  assert.match(panel.text, /node\/hips.*两种格式记录方式不同/);
+  renderSummary(panel, { diff }, true);
+  assert.match(panel.text, /有 2 项在不同文件中的记录有差异/);
+  assert.match(panel.text, /预期内.*coat.*VRM · 新增.*a.blend · 移除/);
+  assert.match(panel.text, /leg.*未检出此项/);
+  assert.doesNotMatch(panel.text, /node\/hips|hat|范围外/);
 });

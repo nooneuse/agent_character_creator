@@ -335,6 +335,22 @@ class ReworkTests(unittest.TestCase):
         self.assertTrue(report["diff_stale"])
         self.assertNotIn("diff", report)
 
+    def test_expected_discrepancy_survives_inspect_without_blocking_acceptance(self):
+        from server.services.rework_diff import group
+        expected = {"skin": ["coat"]}
+        self.start(expected=expected)
+        self.change()
+        vrm = group("skin", {}, {"coat": 1}, expected)
+        blend = group("skin", {"coat": 1}, {}, expected)
+        with patch("server.services.rework_diff.compare_vrm", return_value=[vrm]), \
+             patch("server.services.rework_diff.compare_blend", return_value=[blend]):
+            result = self.call("diff", workspace=self.key, blend=True)
+        report = self.inspect()
+        self.assertEqual(report["review_digest"], result["review_digest"])
+        self.assertEqual(report["diff"]["review"]["discrepancies"], 1)
+        self.assertIn("有 1 项在不同文件中的记录有差异", report["agent_instruction"])
+        self.assertTrue(report["can_accept"])
+
     def test_scope_additions_are_explicit_additive_and_bound_to_this_round(self):
         original = {"material": ["cloth"]}
         self.start(expected=original)

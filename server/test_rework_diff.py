@@ -68,6 +68,40 @@ class ModelDiffTests(unittest.TestCase):
         broken = group("skin", {}, {}, expected, ["error"])
         self.assertEqual(summary([broken])["items"][0]["sources"][1]["state"], "unknown")
 
+    def test_expected_changes_can_still_disagree_across_files(self):
+        expected = {"skin": ["*"]}
+        def source(path, before, after, issues=()):
+            return dict(path=path, groups=[group("skin", before, after, expected, issues)])
+        vrm = source("a.vrm", {"leg": 1}, {"leg": 2, "coat": 1})
+        blend = source("a.blend", {"leg": 1, "coat": 1}, {"leg": 1})
+        result = review(dict(sources=[vrm, blend]))
+        self.assertEqual(result["counts"], {"expected": 2})
+        self.assertEqual(result["discrepancies"], 2)
+        self.assertEqual([[s["state"] for s in i["sources"]] for i in result["items"]],
+                         [["added", "removed"], ["changed", "unreported"]])
+        for other in [dict(path="a.blend", groups=[]), source("a.blend", {}, {}, ["error"]), vrm]:
+            self.assertEqual(review(dict(sources=[vrm, other]))["discrepancies"], 0)
+        vrm["groups"][0]["binding_only"] = [dict(meshes=["skirt"])]
+        other = source("a.blend", {"leg": 1}, {"leg": 2, "coat": 1, "skirt": 1})
+        result = review(dict(sources=[vrm, other]))
+        self.assertEqual([i["name"] for i in result["items"] if i["discrepancy"]], ["skirt"])
+
+    def test_format_specific_records_do_not_mask_comparable_shape_keys(self):
+        def source(path, bones, expressions):
+            return dict(path=path, groups=[group(key, {}, dict.fromkeys(names, 1), {})
+                         for key, names in (("skeleton", bones), ("expression", expressions))])
+        vrm = source("a.vrm", ["node/hips", "bind/hips", "humanoid"],
+                     ["preset/happy", "custom/smile", "Face/happy"])
+        blend = source("a.blend", ["Armature/hips"], ["Face/happy", "Face/blink"])
+        for sources in ([vrm, blend], [blend, vrm]):
+            result = review(dict(sources=sources))
+            self.assertEqual([i["name"] for i in result["items"] if i["discrepancy"]], ["Face/blink"])
+            for item in result["items"]:
+                if not item["name"].startswith("Face/"):
+                    self.assertIn("format_specific", [s["state"] for s in item["sources"]])
+        other = source("b.blend", [], [])
+        self.assertEqual(review(dict(sources=[blend, other]))["discrepancies"], 3)
+
     def test_indices_are_not_identity(self):
         def reorder(d, blob):
             d["nodes"][0], d["nodes"][4] = d["nodes"][4], d["nodes"][0]

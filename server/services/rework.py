@@ -350,6 +350,10 @@ def _attach_diff(directory, task, report):
              f"各文件合计 {diff['counts'].get('unexpected', 0)} 条记录"
              if diff["expected"] else "未声明预期范围，请逐项核对")
     report["agent_instruction"] += f"\n本轮差异 · {path} · {scope}"
+    if diff["review"]["discrepancies"]:
+        report["agent_instruction"] += (f"。有 {diff['review']['discrepancies']} 项在不同文件中的记录有差异，"
+                                        "请核对 rework inspect 返回的 diff.review.items 中 discrepancy 为 true 的项，"
+                                        "包括预期内的变化")
     if diff["binding_counts"]:
         counts = diff["binding_counts"]
         outside = f"（范围外 {counts.get('unexpected', 0)} 件）" if diff["expected"] else ""

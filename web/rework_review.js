@@ -5,7 +5,8 @@ export const categories = { mesh: "网格", skin: "蒙皮权重", skeleton: "骨
   physics: "物理", expression: "表情", gaze: "视线", material: "材质" };
 export const scopes = { expected: "预期内", unexpected: "范围外", undeclared: "待核对" };
 const states = { changed: "修改", added: "新增", removed: "移除", unchecked: "未检查",
-  unsupported: "未覆盖", unknown: "待核实", unreported: "未检出此项", binding_only: "仅绑定表变化" };
+  unsupported: "未覆盖", unknown: "待核实", unreported: "未检出此项", binding_only: "仅绑定表变化",
+  format_specific: "两种格式记录方式不同，请分别核对" };
 const extraModes = { raise: "放下与抬臂", grasp: "摊手与握拳", walk: "基准行走" };
 
 function el(tag, text, cls = "") {
@@ -66,6 +67,7 @@ export function reviewHint(data) {
   else if (d.counts.unexpected) {
     notes.push("范围外 " + d.review.counts.unexpected + " 项 · 共 " + d.counts.unexpected + " 条文件记录");
   }
+  if (d.review.discrepancies) notes.push("有 " + d.review.discrepancies + " 项在不同文件中的记录有差异，请分别核对");
   const bindings = Object.values(d.binding_counts).reduce((sum, n) => sum + n, 0);
   if (bindings) notes.push("另有 " + bindings + " 件仅绑定表变化" +
     (d.binding_counts.unexpected ? "（范围外 " + d.binding_counts.unexpected + " 件）" : ""));
@@ -79,7 +81,6 @@ function itemRow(item, diff, viewer) {
   title.append(el("span", scopes[item.scope], item.scope), el("strong", categories[item.key] + " · " + item.name));
   row.append(title);
   const sourceText = [];
-  const recorded = new Set();
   for (const [i, entry] of item.sources.entries()) {
     const source = diff.sources[i];
     const vrm = source.path.endsWith(".vrm");
@@ -87,7 +88,6 @@ function itemRow(item, diff, viewer) {
       "未覆盖贴图内容，仅查材质槽和 UV" : states[entry.state];
     sourceText.push((vrm ? "VRM" : source.path.split("/").pop()) + " · " + detail);
     if (entry.index == null) continue;
-    recorded.add(entry.state);
     if (!vrm || item.key !== "skin") continue;
     const change = source.groups.find(g => g.key === item.key).changes[entry.index];
     if (change.changed_rows != null) {
@@ -108,8 +108,7 @@ function itemRow(item, diff, viewer) {
       row.append(links);
     }
   }
-  const different = recorded.size > 1 || item.sources.some(s => ["unreported", "binding_only"].includes(s.state));
-  row.append(el("small", (different ? "记录有差异，请分文件核对　" : "") + sourceText.join("　"), different ? "rd-note" : ""));
+  row.append(el("small", (item.discrepancy ? "记录有差异　" : "") + sourceText.join("　"), item.discrepancy ? "rd-note" : ""));
   return row;
 }
 
@@ -119,8 +118,9 @@ export function renderSummary(target, data, confirming = false) {
   const hint = reviewHint(data);
   if (hint) target.append(el("strong", hint, "rd-alert"));
   if (!d?.review) return;
-  const items = d.review.items.filter(i => !confirming || i.scope !== "expected");
-  items.sort((a, b) => Number(b.scope === "unexpected") - Number(a.scope === "unexpected"));
+  const items = d.review.items.filter(i => !confirming || i.scope !== "expected" || i.discrepancy);
+  items.sort((a, b) => Number(b.discrepancy) - Number(a.discrepancy) ||
+    Number(b.scope === "unexpected") - Number(a.scope === "unexpected"));
   if (!confirming) target.append(el("div", "按类别与对象全名汇总 · " + items.length + " 项。同名记录不代表两个文件的数值一致。"));
   const list = el("div", "", "rd-list");
   const limit = 20;

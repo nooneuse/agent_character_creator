@@ -334,7 +334,8 @@ export function setupRework(getProject) {
     ui("DiffActions").hidden = !task.paths.some(p => p.endsWith(".blend") || p === pair[1]);
     ui("Diff").disabled = !!data.problems.length;
     ui("DiffHint").textContent = reviewHint(data) || (data.diff ? "已比较 · 未见范围外变化" : "");
-    ui("DiffHint").classList.toggle("rd-alert", !!data.diff?.counts.unexpected || !!data.diff?.binding_counts.unexpected);
+    ui("DiffHint").classList.toggle("rd-alert", !!data.diff?.review?.discrepancies ||
+      !!data.diff?.counts.unexpected || !!data.diff?.binding_counts.unexpected);
     ui("Text").textContent = data.agent_instruction;
     ui("Accept").disabled = !data.can_accept;
     message("接受前请核对变化范围，并通过只读验收逐项复查实际效果。");
