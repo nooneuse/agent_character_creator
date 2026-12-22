@@ -677,6 +677,7 @@ const materialsController = createMaterialsController({
     applyMaterialStylesLive(headGroup, styles);
   },
   async onAssembled(out) {
+    vrmPipelineController.updateStage(out);
     propState = out.proportion_state || propState;
     if (currentProjectData) {
       currentProjectData.files = out.files || currentProjectData.files;
@@ -690,6 +691,7 @@ const materialsController = createMaterialsController({
     });
   },
   async onReloaded(out) {
+    vrmPipelineController.updateStage(out);
     propState = out.proportion_state || propState;
     if (currentProjectData) {
       currentProjectData = out;
@@ -698,6 +700,7 @@ const materialsController = createMaterialsController({
     await loadProportionMeshesFromData(out);
   },
   async onVrmMaterialsHotSwapped(out) {
+    vrmPipelineController.updateStage(out);
     if (currentProjectData) {
       if (out.files) currentProjectData.files = out.files;
       if (out.stage56_vrm) currentProjectData.stage56_vrm = out.stage56_vrm;
@@ -783,6 +786,7 @@ vrmSyncMaterialsBtn?.addEventListener("click", async () => {
 });
 
 const vrmPipelineController = createVrmPipelineController({
+  navigate: setActiveTab,
   guardedFetch,
   getRevision: () => currentRevision,
   onMutated: handleRevisionUpdate,
@@ -892,6 +896,7 @@ function setActiveTab(tab, pushUrl = true) {
   groupsController.setActive(activeTab === "groups");
   const isVrmTab = VRM_TABS.has(activeTab);
   if (isVrmTab) {
+    if (pushUrl) activeWsEl.querySelector(".control-pane").scrollTop = 0;
     vrmController.setMode(activeTab);
   }
   vrmController.setActive(isVrmTab);

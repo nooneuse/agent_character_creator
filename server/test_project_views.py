@@ -115,3 +115,22 @@ class TestProjectViews(unittest.TestCase):
                 self.assertEqual(detail["files"]["release_vrm"], "/api/projects/demo/files/exports/avatar.vrm")
                 self.assertTrue(detail["stage56_vrm"]["preview_vrm_exists"])
                 self.assertEqual(detail["stage56_vrm"]["vrm_check"], report)
+
+    def test_stage_guide_follows_visible_preview_and_discovers_trials(self):
+        release = self.pdir / "exports/avatar.vrm"
+        preview = self.pdir / "exports/avatar_preview.vrm"
+        preview.touch()
+        release.touch()
+        os.utime(release, (100, 100))
+        (self.pdir / "exports/release_check.json").write_text('{"base_expression_count":13}')
+        (self.pdir / "work/vrm_preview_check.json").write_text('{"base_expression_count":0}')
+        detail = self.detail()["stage56_vrm"]
+        self.assertEqual(detail["vrm_check"]["base_expression_count"], 0)
+        self.assertFalse(detail["has_rig_trials"])
+        trial = self.pdir / "work/rig_trials" / ("a" * 32)
+        trial.mkdir(parents=True)
+        (trial / "manifest.json").write_text("{}")
+        os.utime(preview, (50, 50))
+        detail = self.detail()["stage56_vrm"]
+        self.assertEqual(detail["vrm_check"]["base_expression_count"], 13)
+        self.assertTrue(detail["has_rig_trials"])

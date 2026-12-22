@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { createVrmGuide } from "./vrm_guide.js";
 import { setupRigTrials } from "./rig_trials.js";
 
 function readFileAsBase64(file) {
@@ -12,6 +13,7 @@ function readFileAsBase64(file) {
 }
 
 export function createVrmPipelineController({
+  navigate,
   guardedFetch,
   getRevision,
   onMutated,
@@ -27,10 +29,6 @@ export function createVrmPipelineController({
 
   const rigAgentNotesInput = document.getElementById("rigAgentNotesInput");
   const rigAgentBundleBtn = document.getElementById("rigAgentBundleBtn");
-  const rigAgentBox = document.getElementById("rigAgentBox");
-  const rigCopyAgentBtn = document.getElementById("rigCopyAgentBtn");
-  const rigCloseAgentBtn = document.getElementById("rigCloseAgentBtn");
-  const rigAgentOutput = document.getElementById("rigAgentOutput");
 
   const rigExportInputBtn = document.getElementById("rigExportInputBtn");
   const rigExportInputBtn2 = document.getElementById("rigExportInputBtn2");
@@ -54,10 +52,6 @@ export function createVrmPipelineController({
   const exprAgentNotesInput = document.getElementById("exprAgentNotesInput");
   const exprAgentBundleBtn = document.getElementById("exprAgentBundleBtn");
   const exprBuildLocalBtn = document.getElementById("exprBuildLocalBtn");
-  const exprAgentBox = document.getElementById("exprAgentBox");
-  const exprCopyAgentBtn = document.getElementById("exprCopyAgentBtn");
-  const exprCloseAgentBtn = document.getElementById("exprCloseAgentBtn");
-  const exprAgentOutput = document.getElementById("exprAgentOutput");
   const exprStatus = document.getElementById("exprStatus");
 
   const releaseReloadBtn = document.getElementById("releaseReloadBtn");
@@ -65,9 +59,13 @@ export function createVrmPipelineController({
   let projectId = null;
   let projectData = null;
   let stage56 = {};
-  let pollTimer = null;
+  let pollTimer = null, pollGeneration = 0;
+
+  const guide = document.getElementById("rigGuide") && createVrmGuide(navigate, pollRigJob, clearBundles);
+  const rigTrialMode = document.getElementById("rigTrialMode");
 
   function stopPolling() {
+    pollGeneration++;
     if (pollTimer) {
       clearTimeout(pollTimer);
       pollTimer = null;
@@ -77,7 +75,6 @@ export function createVrmPipelineController({
   function syncRigChannelVisibility() {
     const ch = rigChannelSelect?.value || "agent_bundle";
     rigAgentPanel?.classList.toggle("hidden", ch !== "agent_bundle");
-    rigBuildVrmBtn?.classList.toggle("hidden", ch === "agent_bundle");
     rigApiPanel?.classList.toggle("hidden", ch !== "tripo_api");
     rigUploadPanel?.classList.toggle("hidden", ch !== "manual_upload");
   }
@@ -166,7 +163,7 @@ export function createVrmPipelineController({
       if (!res.ok) throw new Error([out.error, out.detail].filter(Boolean).join(" ") || `HTTP ${res.status}`);
       stage56 = out.stage56_vrm;
       onMutated(out.revision, false);
-      renderInspection();
+      renderStatusPills();
       rigStatus.className = "save-status ok";
       rigStatus.textContent = "检查完成。校正将在下次本地装配时生效。";
     } catch (err) {
@@ -182,7 +179,9 @@ export function createVrmPipelineController({
   rigInspectBtn?.addEventListener("click", () => inspectRig());
   rigToggleBtn?.addEventListener("click", () => inspectRig({ enabled: !stage56.rig_inspection.enabled }));
 
-  function renderStatusPills() {
+  function renderStatusPills(reset = false) {
+    clearBundles();
+    guide?.update(stage56, projectData?.project?.jobs, reset);
     renderInspection();
     const s = stage56 || {};
     if (rigStatusPills) {
@@ -242,21 +241,26 @@ export function createVrmPipelineController({
       statusEl.textContent = "正在刷新最新状态与 VRM 3D 预览…";
       statusEl.className = "save-status";
     }
+    const id = projectId;
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`);
+      const res = await fetch(`/api/projects/${encodeURIComponent(id)}`);
       const out = await res.json();
+      if (id !== projectId) return;
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       projectData = out;
+      trials.reset();
       if (out.stage56_vrm) stage56 = out.stage56_vrm;
-      renderStatusPills();
+      renderStatusPills(true);
       renderRigJobs();
       onMutated(out.project.revision, false);
       await onVrmUpdated?.(out, true);
+      if (id !== projectId) return;
       if (statusEl) {
         statusEl.textContent = `已刷新最新状态 (rev ${out.project.revision})`;
         statusEl.className = "save-status ok";
       }
     } catch (err) {
+      if (id !== projectId) return;
       if (statusEl) {
         statusEl.textContent = `刷新失败：${err.message || err}`;
         statusEl.className = "save-status err";
@@ -268,13 +272,16 @@ export function createVrmPipelineController({
 
   async function pollRigJob(jobId) {
     if (!projectId || !jobId) return;
+    stopPolling();
+    const id = projectId, turn = pollGeneration;
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/jobs/sync`, {
+      const res = await fetch(`/api/projects/${encodeURIComponent(id)}/jobs/sync`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ job_id: jobId, auto_download: true }),
       });
       const out = await res.json();
+      if (id !== projectId || turn !== pollGeneration) return;
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       if (out.job && projectData?.project?.jobs) {
         projectData.project.jobs[jobId] = out.job;
@@ -287,9 +294,10 @@ export function createVrmPipelineController({
       const st = out.status || "running";
       if (st === "success") {
         stopPolling();
-        rigStatus.textContent = "Tripo VRM 骨骼下载完成！建议先点击「检查骨架」，再进行本地装配。";
+        if (stage56.rig_input_meta_exists && stage56.rig_fbx_exists) guide?.selectRig("inspect");
+        rigStatus.textContent = "骨架已下载。请核对关节位置再绑定。";
         rigStatus.className = "save-status ok";
-      } else if (st === "failed" || st === "cancelled" || st === "error") {
+      } else if (st === "failed" || st === "cancelled" || st === "canceled" || st === "error") {
         stopPolling();
         rigStatus.textContent = `绑骨任务 ${jobId} 失败 (${st})`;
         rigStatus.className = "save-status err";
@@ -299,6 +307,7 @@ export function createVrmPipelineController({
         pollTimer = setTimeout(() => pollRigJob(jobId), 3500);
       }
     } catch (err) {
+      if (id !== projectId || turn !== pollGeneration) return;
       stopPolling();
       rigStatus.textContent = `同步失败：${err.message || err}`;
       rigStatus.className = "save-status err";
@@ -351,25 +360,30 @@ export function createVrmPipelineController({
     if (btn) btn.disabled = true;
     rigStatus.textContent = "正在执行权重传递、SpringBone 物理装配与预览 VRM 导出（约 10~25 秒）…";
     rigStatus.className = "save-status";
+    const id = projectId;
     try {
-      const res = await guardedFetch(`/api/projects/${encodeURIComponent(projectId)}/rig/build-vrm`, {
+      const res = await guardedFetch(`/api/projects/${encodeURIComponent(id)}/rig/build-vrm`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ expected_revision: getRevision(), ...options }),
       });
+      if (id !== projectId) return;
       if (!res) {
         if (rigStatus) rigStatus.textContent = "已取消，未执行本次操作。";
         return;
       }
       const out = await res.json();
+      if (id !== projectId) return;
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       if (out.stage56_vrm) stage56 = out.stage56_vrm;
-      renderStatusPills();
+      renderStatusPills(true);
       onMutated(out.revision, false);
       await onVrmUpdated?.(out, true);
+      if (id !== projectId) return;
       rigStatus.textContent = `绑骨、物理与预览 VRM 装配完成！(rev ${out.revision})`;
       rigStatus.className = "save-status ok";
     } catch (err) {
+      if (id !== projectId) return;
       rigStatus.textContent = `本地装配失败：${err.message || err}`;
       rigStatus.className = "save-status err";
     } finally {
@@ -379,7 +393,11 @@ export function createVrmPipelineController({
   }
 
   const trials = setupRigTrials(() => projectId, getRevision, buildRigAndSprings);
-  rigChannelSelect?.addEventListener("change", syncRigChannelVisibility);
+  rigChannelSelect?.addEventListener("change", () => {
+    clearBundles();
+    syncRigChannelVisibility();
+    guide?.renderRig();
+  });
   rigProviderSelect?.addEventListener("change", renderProviderBanner);
   rigOpenSettingsBtn?.addEventListener("click", () => openSettings?.());
 
@@ -391,61 +409,85 @@ export function createVrmPipelineController({
   rigExportInputBtn2?.addEventListener("click", () => exportRigInput(rigExportInputBtn2));
   rigBuildVrmBtn?.addEventListener("click", () => buildRigAndSprings(rigBuildVrmBtn));
 
-  async function requestRigBundle(inspectionOnly) {
-    if (!projectId) return;
-    const id = projectId;
-    rigFixBundleBtn.disabled = rigAgentBundleBtn.disabled = true;
-    if (rigAgentOutput) rigAgentOutput.textContent = inspectionOnly
-      ? "正在生成本地骨架检查与校正任务包…"
-      : "正在生成 Agent 绑骨与物理装配任务包…";
-    rigAgentBox?.classList.remove("hidden");
-    try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rig/agent-bundle`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ inspection_only: inspectionOnly, trial: !inspectionOnly && !!document.getElementById("rigTrialMode")?.checked, notes: rigAgentNotesInput?.value || "" }),
-      });
-      const out = await res.json();
-      if (id !== projectId) return;
-      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
-      if (rigAgentOutput) rigAgentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
-      rigStatus.textContent = inspectionOnly
-        ? "已生成校正任务包。检查后对照骨架图，校正将在下次本地装配时生效。"
-        : document.getElementById("rigTrialMode")?.checked ? "候选任务包已生成。试做后在「角色绑定方案」刷新候选。"
-        : "已生成任务包，Agent 完成后点击「刷新预览」查看最新状态。";
-      rigStatus.className = "save-status ok";
-    } catch (err) {
-      if (id !== projectId) return;
-      if (rigAgentOutput) rigAgentOutput.textContent = `生成失败：${err.message || err}`;
-      rigStatus.textContent = `生成失败：${err.message || err}`;
-      rigStatus.className = "save-status err";
-    } finally {
-      rigFixBundleBtn.disabled = rigAgentBundleBtn.disabled = false;
+  // A task can only be copied for the same project, revision and options.
+  function bundlePanel(prefix, notes, status) {
+    const ui = name => document.getElementById(prefix + name);
+    const box = ui("AgentBox"), output = ui("AgentOutput");
+    const copy = ui("CopyAgentBtn"), close = ui("CloseAgentBtn");
+    const stage = prefix === "rig" ? "rig" : "expressions";
+    let generation = 0, version;
+    function clear() {
+      generation++;
+      if (!box) return;
+      if (!box.classList.contains("hidden")) status.textContent = "";
+      box.classList.add("hidden");
+      output.textContent = "";
+      copy.disabled = true;
     }
+    close?.addEventListener("click", clear);
+    notes?.addEventListener("input", clear);
+    copy?.addEventListener("click", async () => {
+      if (version !== getRevision()) {
+        clear();
+        status.textContent = "项目版本已变化，请重新生成任务包。";
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(output.textContent);
+        status.textContent = "已复制。交给 Agent 制作后，点「更新进度」查看结果。";
+      } catch {
+        status.textContent = "请手动选择上方任务包文字复制。";
+      }
+    });
+    async function generate(options = {}) {
+      const id = projectId, rev = getRevision(), turn = ++generation;
+      if (!id) return;
+      copy.disabled = true;
+      box.classList.remove("hidden");
+      output.textContent = "正在准备任务包…";
+      status.textContent = "";
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(id)}/${stage}/agent-bundle`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ notes: notes.value, ...options }),
+        });
+        const out = await res.json();
+        if (turn !== generation || id !== projectId) return;
+        if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+        if (rev !== getRevision() || rev !== out.revision) throw new Error("项目版本已变化，请更新进度再生成。");
+        version = rev;
+        output.textContent = out.agent_instruction;
+        copy.disabled = false;
+        status.className = "save-status ok";
+        status.textContent = options.trial ? "试做后点「更新进度」，再查看试做版本。" : "任务包已准备好。制作后点「更新进度」。";
+      } catch (err) {
+        if (turn !== generation || id !== projectId) return;
+        clear();
+        status.className = "save-status err";
+        status.textContent = `生成失败：${err.message || err}`;
+      }
+    }
+    return { clear, generate };
   }
 
-  rigAgentBundleBtn?.addEventListener("click", () => requestRigBundle(false));
-  rigFixBundleBtn?.addEventListener("click", () => requestRigBundle(true));
-
-  rigCopyAgentBtn?.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(rigAgentOutput?.textContent || "");
-      rigCopyAgentBtn.textContent = "已复制 ✓";
-      setTimeout(() => {
-        rigCopyAgentBtn.textContent = "一键复制任务包";
-      }, 1500);
-    } catch {
-      // Ignore
-    }
-  });
-  rigCloseAgentBtn?.addEventListener("click", () => rigAgentBox?.classList.add("hidden"));
+  const rigBundle = bundlePanel("rig", rigAgentNotesInput, rigStatus);
+  const exprBundle = bundlePanel("expr", exprAgentNotesInput, exprStatus);
+  function clearBundles() {
+    rigBundle.clear();
+    exprBundle.clear();
+  }
+  rigTrialMode?.addEventListener("change", () => { rigBundle.clear(); guide?.renderRig(); });
+  rigAgentBundleBtn?.addEventListener("click", () => rigBundle.generate({ trial: rigTrialMode.checked }));
+  rigFixBundleBtn?.addEventListener("click", () => rigBundle.generate({ inspection_only: true }));
+  exprAgentBundleBtn?.addEventListener("click", () => exprBundle.generate());
 
   rigDryRunBtn?.addEventListener("click", async () => {
     if (!projectId) return;
     rigDryRunOutput.textContent = "正在参数预检…";
     rigDryRunOutput.classList.remove("hidden");
+    const id = projectId;
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rig/run-api`, {
+      const res = await fetch(`/api/projects/${encodeURIComponent(id)}/rig/run-api`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -455,9 +497,11 @@ export function createVrmPipelineController({
         }),
       });
       const out = await res.json();
+      if (id !== projectId) return;
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       rigDryRunOutput.textContent = JSON.stringify(out, null, 2);
     } catch (err) {
+      if (id !== projectId) return;
       rigDryRunOutput.textContent = `预检失败：${err.message || err}`;
     }
   });
@@ -467,8 +511,9 @@ export function createVrmPipelineController({
     rigRunApiBtn.disabled = true;
     rigStatus.textContent = "正在提交 Tripo VRM 绑骨任务…";
     rigStatus.className = "save-status";
+    const id = projectId;
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rig/run-api`, {
+      const res = await fetch(`/api/projects/${encodeURIComponent(id)}/rig/run-api`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -478,14 +523,17 @@ export function createVrmPipelineController({
         }),
       });
       const out = await res.json();
+      if (id !== projectId) return;
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       onMutated(out.revision, false);
       if (out.job && projectData?.project?.jobs) {
         projectData.project.jobs[out.job.job_id] = out.job;
         renderRigJobs();
+        renderStatusPills();
         pollRigJob(out.job.job_id);
       }
     } catch (err) {
+      if (id !== projectId) return;
       rigStatus.textContent = `提交失败：${err.message || err}`;
       rigStatus.className = "save-status err";
     } finally {
@@ -499,9 +547,11 @@ export function createVrmPipelineController({
     if (!file || !projectId) return;
     rigStatus.textContent = `正在上传 ${file.name}…`;
     rigStatus.className = "save-status";
+    const id = projectId;
     try {
       const b64 = await readFileAsBase64(file);
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rig/upload-fbx`, {
+      if (id !== projectId) return;
+      const res = await fetch(`/api/projects/${encodeURIComponent(id)}/rig/upload-fbx`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -511,81 +561,50 @@ export function createVrmPipelineController({
         }),
       });
       const out = await res.json();
+      if (id !== projectId) return;
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       if (out.stage56_vrm) stage56 = out.stage56_vrm;
       renderStatusPills();
       onMutated(out.revision, false);
-      rigStatus.textContent = `已导入 ${out.path}，建议先点击「检查骨架」，再进行本地装配。`;
+      if (stage56.rig_input_meta_exists) guide?.selectRig("inspect");
+      rigStatus.textContent = `已导入 ${out.path}，请核对关节位置再绑定。`;
       rigStatus.className = "save-status ok";
     } catch (err) {
+      if (id !== projectId) return;
       rigStatus.textContent = `上传失败：${err.message || err}`;
       rigStatus.className = "save-status err";
     }
   });
-
-  exprAgentBundleBtn?.addEventListener("click", async () => {
-    if (!projectId) return;
-    exprAgentBundleBtn.disabled = true;
-    if (exprAgentOutput) exprAgentOutput.textContent = "正在生成 Agent 表情制作任务包…";
-    exprAgentBox?.classList.remove("hidden");
-    try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/expressions/agent-bundle`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notes: exprAgentNotesInput?.value || "" }),
-      });
-      const out = await res.json();
-      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
-      if (exprAgentOutput) exprAgentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
-      exprStatus.textContent = "已生成 Agent 表情制作任务包！完成后点「↻ 刷新预览」检视。";
-      exprStatus.className = "save-status ok";
-    } catch (err) {
-      if (exprAgentOutput) exprAgentOutput.textContent = `生成失败：${err.message || err}`;
-      exprStatus.textContent = `生成失败：${err.message || err}`;
-      exprStatus.className = "save-status err";
-    } finally {
-      exprAgentBundleBtn.disabled = false;
-    }
-  });
-
-  exprCopyAgentBtn?.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(exprAgentOutput?.textContent || "");
-      exprCopyAgentBtn.textContent = "已复制 ✓";
-      setTimeout(() => {
-        exprCopyAgentBtn.textContent = "一键复制任务包";
-      }, 1500);
-    } catch {
-      // Ignore
-    }
-  });
-  exprCloseAgentBtn?.addEventListener("click", () => exprAgentBox?.classList.add("hidden"));
 
   exprBuildLocalBtn?.addEventListener("click", async () => {
     if (!projectId) return;
     exprBuildLocalBtn.disabled = true;
     exprStatus.textContent = "正在备份并调用 Blender 生成 13 套 VRM 1.0 面部表情（约 10~20 秒）…";
     exprStatus.className = "save-status";
+    const id = projectId;
     try {
-      const res = await guardedFetch(`/api/projects/${encodeURIComponent(projectId)}/expressions/build`, {
+      const res = await guardedFetch(`/api/projects/${encodeURIComponent(id)}/expressions/build`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ expected_revision: getRevision() }),
       });
+      if (id !== projectId) return;
       if (!res) {
         if (exprStatus) exprStatus.textContent = "已取消，未执行本次操作。";
         return;
       }
       const out = await res.json();
+      if (id !== projectId) return;
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       if (out.stage56_vrm) stage56 = out.stage56_vrm;
-      renderStatusPills();
+      renderStatusPills(true);
       onMutated(out.revision, false);
       await onVrmUpdated?.(out, true);
-      const cnt = out.stage56_vrm?.vrm_check?.bound_expression_count ?? 13;
-      exprStatus.textContent = `13 套表情绑定生成完成（已绑定 ${cnt} 项 · rev ${out.revision}），请在左侧切换「微仰角检视」试试看！`;
+      if (id !== projectId) return;
+      exprStatus.textContent = `本地生成完成（rev ${out.revision}），请试演表情和口型。`;
       exprStatus.className = "save-status ok";
     } catch (err) {
+      if (id !== projectId) return;
       exprStatus.textContent = `生成失败：${err.message || err}`;
       exprStatus.className = "save-status err";
     } finally {
@@ -600,15 +619,26 @@ export function createVrmPipelineController({
       projectData = data;
       projectId = data.project.id;
       trials.reset();
+      if (guide) {
+        rigChannelSelect.value = "agent_bundle";
+        rigTrialMode.checked = false;
+        rigAgentNotesInput.value = exprAgentNotesInput.value = "";
+        document.getElementById("rigMethod").open = document.getElementById("exprMethod").open = false;
+      }
       stage56 = data.stage56_vrm || {};
       if (rigStatus) rigStatus.textContent = "";
       if (exprStatus) exprStatus.textContent = "";
       rigDryRunOutput?.classList.add("hidden");
-      rigAgentBox?.classList.add("hidden");
-      exprAgentBox?.classList.add("hidden");
       syncRigChannelVisibility();
       renderProviderBanner();
-      renderStatusPills();
+      renderStatusPills(true);
+      renderRigJobs();
+    },
+    updateStage(data) {
+      if (!data.stage56_vrm || !projectId || (data.project && data.project.id !== projectId)) return;
+      if (data.project) projectData = data;
+      stage56 = data.stage56_vrm;
+      renderStatusPills(true);
       renderRigJobs();
     },
     updateProviderStatus(providers) {

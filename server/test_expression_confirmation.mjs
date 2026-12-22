@@ -65,3 +65,31 @@ test("directional bindings cannot fill a missing base expression", () => {
   assert.match(pills.innerHTML, /表情 12\/13/);
   assert.doesNotMatch(pills.innerHTML, /16\/13/);
 });
+
+test("a delayed expression result must not update another project's progress or preview", async () => {
+  let build, finish;
+  const elements = {
+    exprBuildLocalBtn: { addEventListener(event, fn) { build = fn; } },
+    exprStatus: {}, exprStatusPills: {},
+  };
+  globalThis.document = { getElementById: id => elements[id] };
+  const updates = [];
+  const controller = createVrmPipelineController({
+    getRevision: () => 5,
+    guardedFetch: () => new Promise(resolve => { finish = resolve; }),
+    onMutated: revision => updates.push(revision),
+    onVrmUpdated: data => updates.push(data),
+  });
+  controller.loadProjectData({ project: { id: "first" } });
+  const pending = build();
+  controller.loadProjectData({ project: { id: "second" },
+    stage56_vrm: { vrm_check: { base_expression_count: 3 } } });
+  finish({ ok: true, json: async () => ({
+    revision: 6, stage56_vrm: { vrm_check: { base_expression_count: 13 } },
+  }) });
+  await pending;
+  assert.deepEqual(updates, []);
+  assert.match(elements.exprStatusPills.innerHTML, /表情 3\/13/);
+  assert.equal(elements.exprStatus.textContent, "");
+  assert.equal(elements.exprBuildLocalBtn.disabled, false);
+});

@@ -288,9 +288,11 @@ def build_stage56_payload(
     work_dir = pdir / "work"
     exports_dir = pdir / "exports"
     rig_fbx_fp = resolve_rig_fbx_path(pdir, assets)
+    preview = preview_path(pdir, assets)
     check_fp = work_dir / "vrm_preview_check.json"
-    if not check_fp.is_file():
-        check_fp = exports_dir / "release_check.json"
+    release_check = exports_dir / "release_check.json"
+    if not check_fp.is_file() or (preview == "exports/avatar.vrm" and release_check.is_file()):
+        check_fp = release_check
     vrm_check: Dict[str, Any] = {}
     if check_fp.is_file():
         try:
@@ -313,11 +315,13 @@ def build_stage56_payload(
         "rig_input_meta_exists": (work_dir / "rig_input_meta.json").is_file(),
         "rig_fbx_exists": bool(rig_fbx_fp and rig_fbx_fp.is_file()),
         "rig_inspection": inspection_summary(work_dir, rig_fbx_fp),
+        # Just a discovery hint. Validate inputs and file hashes on explicit review.
+        "has_rig_trials": any((work_dir / "rig_trials").glob("*/manifest.json")),
         "rig_fbx_path": rig_fbx_fp.relative_to(pdir).as_posix() if rig_fbx_fp else None,
         "rigged_blend_exists": (work_dir / "character_rigged.blend").is_file(),
         "vrm_ready_blend_exists": (work_dir / "character_vrm_ready.blend").is_file(),
         "pre_expressions_backup_exists": (work_dir / "character_vrm_pre_expressions.blend").is_file(),
-        "preview_vrm_exists": (exports_dir / "avatar_preview.vrm").is_file() or (exports_dir / "avatar.vrm").is_file(),
+        "preview_vrm_exists": bool(preview),
         "springs_json_exists": (work_dir / "springs.json").is_file(),
         "donor_blend_exists": donor_blend.is_file(),
         "vrm_check": vrm_check,
