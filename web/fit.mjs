@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, inspect, install } from "./part_package.mjs";
+import { anchors, describe, inspect, install } from "./part_package.mjs";
 import { neutral, recipe, sha256 } from "./part_fit.mjs";
 
 const ui = id=>document.getElementById(id);
@@ -7,7 +7,14 @@ const params=new URLSearchParams(location.search);
 const pid=params.get("project"), revision=Number(params.get("revision"));
 const api="/api/projects/"+encodeURIComponent(pid);
 let target,hash,view,active,prepared,dirty=false,rows=[];
-const plan=()=>({version:1,target:hash,parts:rows.map(({id,name,pose,recommended})=>({id,name,pose,recommended}))});
+let available=[];
+function plan(parts=rows) {
+  // Old clients ignore extra fields, so require v2 when dropping an override would change the fit.
+  const entries=parts.map(({id,name,pose,recommended,anchor,original})=>({
+    id,name,pose,recommended,...(anchor===original?{}:{anchor})
+  }));
+  return {version:entries.some(p=>p.anchor)?2:1,target:hash,parts:entries};
+}
 const build=()=>install(target,rows.map(p=>p.bytes),plan());
 const status=(text,error=false)=>{
   ui("status").textContent=text;
@@ -62,16 +69,53 @@ function files(id,fn) {
 const read=async f=>new Uint8Array(await f.arrayBuffer());
 async function item(bytes) {
   const {id,name,anchor,springs,source,usage}=await inspect(bytes);
-  return {bytes,id,name,anchor,source,usage,count:springs.length,pose:[...neutral],recommended:[...neutral],hidden:false};
+  return {bytes,id,name,anchor,original:anchor,source,usage,count:springs.length,pose:[...neutral],recommended:[...neutral],hidden:false};
 }
 function applyPlan(next,input) {
   const settings=recipe(input,hash,next.map(p=>p.id));
-  return next.map((p,i)=>({...p,...settings[i]}));
+  return next.map((p,i)=>({...p,...settings[i],anchor:settings[i].anchor??p.original}));
+}
+const labels={hips:"骨盆",spine:"脊柱",chest:"胸部",upperChest:"上胸",neck:"颈部",head:"头部",jaw:"下颌"};
+function choices(select,p) {
+  select.replaceChildren();
+  if (!p) return;
+  for (const key of available) {
+    const text=labels[key]?labels[key]+" · "+key:key;
+    select.add(new Option(text+(key===p.original?"（默认）":""),key));
+  }
+  select.value=p.anchor;
+}
+async function chooseMissing(p) {
+  const dialog=ui("choose");
+  ui("missing").textContent=p.name+" 的默认挂点 "+p.original+" 在这个角色上不存在。要让它跟随哪根骨骼？";
+  choices(ui("alternative"),p);
+  ui("confirmAnchor").disabled=true;
+  ui("alternative").onchange=()=>{ui("confirmAnchor").disabled=!ui("alternative").value;};
+  dialog.returnValue="";
+  const closed=new Promise(resolve=>dialog.onclose=resolve);
+  dialog.showModal();
+  await closed;
+  if (dialog.returnValue!=="ok") return false;
+  p.anchor=ui("alternative").value;
+  return true;
+}
+function moveTo(anchor,pose) {
+  return run("正在更新挂点…",async()=>{
+    try {
+      const adjusted=pose??view.relocate(active,anchor);
+      const next=rows.map(p=>p===active?{...p,anchor,pose:[...adjusted]}:p);
+      const close=ui("focus").classList.contains("active");
+      await replace(next,active.id);
+      if (close) view.focus();
+      changed();
+    } finally {ui("anchor").value=active.anchor;}
+  });
 }
 function fields() {
   for (const control of ui("values").querySelectorAll("input")) {
     const i=+control.dataset.index;
-    control.value=active?.pose[i]??neutral[i];
+    const value=active?.pose[i]??neutral[i];
+    control.value=control.type==="number"?Math.round(value*1000)/1000:value;
   }
 }
 function render() {
@@ -101,6 +145,10 @@ function render() {
     ui("items").append(card);
   }
   ui("usage").textContent=active ? active.source.name+" · "+active.usage : "";
+  choices(ui("anchor"),active);
+  ui("anchorNote").textContent=!active ? "" : active.anchor===active.original ?
+    "更换后移到新挂点，保留静置朝向和缩放。" :
+    "原挂点 "+active.original+"。物理中心与碰撞体沿用包内设置，请播放动作检查。";
   view.select(active);
   fields();
   ui("tune").disabled=!active;
@@ -110,7 +158,7 @@ function render() {
   for (const id of ["plan","recipe","prepare","download","compare"]) ui(id).disabled=!rows.length;
 }
 async function replace(next,selected) {
-  const proposed={version:1,target:hash,parts:next.map(({id,pose,recommended})=>({id,pose,recommended}))};
+  const proposed=plan(next);
   const bytes=next.length ? await install(target,next.map(p=>p.bytes),proposed) : target;
   await view.load(bytes,next);
   rows=next;
@@ -118,11 +166,13 @@ async function replace(next,selected) {
   render();
 }
 async function load(bytes,title) {
-  if (describe(bytes).kind!=="VRM") throw Error("请选择 VRM 1.0 底模。");
-  const previous=[target,hash];
+  const info=describe(bytes);
+  if (info.kind!=="VRM") throw Error("请选择 VRM 1.0 底模。");
+  const previous=[target,hash,available];
+  available=anchors.filter(k=>info.anchors.includes(k));
   hash=await sha256(bytes); target=bytes;
   try {await replace([]);}
-  catch(e) {[target,hash]=previous;throw e;}
+  catch(e) {[target,hash,available]=previous;throw e;}
   changed(false);
   ui("project").textContent=title;
   try {
@@ -150,7 +200,7 @@ function setupFields() {
     for (const c of [slider,number]) {
       c.type=c===slider?"range":"number"; c.dataset.index=i;
       const max=i<3?(c===slider?150:3000):i<6?(c===slider?90:360):(c===slider?180:500);
-      c.min=i===6?(c===slider?30:5):-max; c.max=max; c.step=.1;
+      c.min=i===6?(c===slider?30:5):-max; c.max=max; c.step=c===slider ? .1 : "any";
       c.setAttribute("aria-label",["位移","旋转","缩放"][Math.floor(i/3)]+axis.textContent+(c===slider?"滑杆":"数值"));
       c.oninput=()=>{
         if (!c.value || +c.value<c.min*1 || +c.value>c.max*1) return;
@@ -197,6 +247,7 @@ async function start() {
   });
   files("files",async items=>{
     const additions=await Promise.all(items.map(async f=>item(await read(f))));
+    for (const p of additions) if (!available.includes(p.anchor) && !await chooseMissing(p)) return;
     await replace([...rows,...additions],additions[0].id);
     changed();
   });
@@ -205,7 +256,10 @@ async function start() {
     await replace(next,active.id);
     changed(); status("已载入安装方案。");
   });
+  ui("anchor").onchange=e=>moveTo(e.target.value);
   ui("restore").onclick=()=>{
+    if (active.anchor!==active.original && available.includes(active.original))
+      return moveTo(active.original,active.recommended);
     active.pose=[...active.recommended];
     fields(); view.edit(true); changed();
   };

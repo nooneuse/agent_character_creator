@@ -39,12 +39,12 @@ export function describe(bytes) {
   const src = parse(bytes);
   const kind = vrm(src) ? "VRM" : "GLB";
   check(!src.doc.extensions?.VRM, "不支持 VRM 0.x，请先转换成 VRM 1.0。");
-  if (vrm(src)) roles(src);
+  const available = vrm(src) ? [...roles(src).values()].filter(role=>anchors.includes(role)) : [];
   const nodes = src.doc.nodes.flatMap((n,i) => n.mesh == null ? [] : [{
     i, name:n.name || src.doc.meshes[n.mesh].name || "Mesh",
     group:n.extras?.acc_physics_group ?? "", skinned:n.skin != null,
   }]);
-  return {kind, name:vrm(src)?.meta?.name, nodes};
+  return {kind, name:vrm(src)?.meta?.name, nodes, anchors:available};
 }
 
 function colliderIndex(sb, node, shape, bone) {
@@ -219,12 +219,14 @@ function append(out,part,resolve,names,fit) {
   const {src,info,id} = part;
   const nodes = out.doc.nodes;
   check(!nodes.some(n=>n.extras?.accPart?.id===id),"已经安装此部件 " + info.name);
-  const anchor = resolve(info.anchor);
+  const role = fit?.anchor ?? info.anchor;
+  check(anchors.includes(role),"未知的 VRM 人形挂点 " + role);
+  const anchor = resolve(role);
   const map = new Map();
   for (const [i,n] of src.doc.nodes.entries()) {
     const dest = transform(n);
     dest.name = unique(names,dest.name || info.name);
-    if (!i) dest.extras = {accPart:{id,name:info.name,anchor:info.anchor,source:info.source,usage:info.usage}};
+    if (!i) dest.extras = {accPart:{id,name:info.name,anchor:role,source:info.source,usage:info.usage}};
     map.set(i,out.add("nodes",dest));
   }
   if (fit) {
