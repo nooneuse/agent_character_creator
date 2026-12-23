@@ -186,10 +186,15 @@ def _observe(root, project):
     return graph, observed
 
 
-def _ledger(root, observed):
+def _records(root):
     records = [history._read(history._path(root, ".history/operations/" + p.name))
                for p in (root / ".history/operations").glob("*.json")]
     records.sort(key=lambda r: r["sequence"])
+    return records
+
+
+def _ledger(root, observed):
+    records = _records(root)
     known = {}
     matching = {}
     for record in records:

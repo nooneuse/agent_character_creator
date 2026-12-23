@@ -4,7 +4,9 @@
 - 向 Codex、Antigravity 及其他支持 MCP / 终端的 Agent 暴露精简原子工具集；
 - 所有状态读写与外部任务均透传至 `server/`（Local Core），保持无状态极薄封装。
 
-## history、impact 与 rework
+## history、impact、rework 与 notebook
+
+用 [notebook](../docs/character-notebook.md) 按接收阶段查看制作记录。副本验收后的交接草稿使用 `rework handoff`，接受返工后才写入项目历史。
 
 使用 [rework](../docs/rework.md) 创建独立工作区、检查改动并继续返工。创建时可用 `expected` 声明预期对象。中途需要补充时向用户说明原因，由用户在 Studio 确认，MCP 的 `continue` 仅追加意见。用 `diff` 检查模型差异和未验证项，可信场景可加 `blend: true`。按 `viewer` 链接和 `diff.checks` 做同帧对照。验收后按用户确认的决定接受或放弃。
 

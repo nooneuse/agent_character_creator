@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from server.project_store import ProjectStore, RevisionConflictError
-from server.services import InvalidInput, history, impact, rework
+from server.services import InvalidInput, history, impact, notebook, rework
 
 
 TOOL = {
@@ -55,6 +55,30 @@ IMPACT = {
 }
 
 
+NOTE = {
+    "type": "object",
+    "properties": {
+        **{key: {"type": "string", "maxLength": limit} for key, limit in notebook.LIMITS.items()},
+        "targets": {"type": "array", "items": {"type": "string", "enum": list(notebook.DEFAULTS)}},
+    },
+    "additionalProperties": False,
+}
+NOTEBOOK = {
+    "name": "notebook",
+    "description": "List project notes, add a visual goal or check, archive or restore an entry. For trials use rework handoff.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"}, "expected_revision": {"type": "integer"},
+            "action": {"type": "string", "enum": list(notebook.ACTIONS)},
+            "stage": {"type": "string", "enum": list(notebook.DEFAULTS)},
+            "entry": {"type": "string"}, "note": NOTE,
+        },
+        "required": ["id", "action", "expected_revision"], "additionalProperties": False,
+    },
+}
+
+
 REWORK = {
     "name": "rework",
     "description": ("List a stage's editable files, create isolated copies, inspect, diff model internals or continue. "
@@ -67,6 +91,7 @@ REWORK = {
             "expected_revision": {"type": "integer"},
             "stage": {"type": "string", "enum": list(rework.STAGES)},
             "paths": {"type": "array", "items": {"type": "string"}},
+            "note": NOTE,
             "goal": {"type": "string"},
             "preserve": {"type": "string"},
             "expected": {"type": "object", "description": "create only: category -> exact item names or [*]",
@@ -80,7 +105,7 @@ REWORK = {
         "additionalProperties": False,
     },
 }
-SERVICES = {"history": history, "impact": impact, "rework": rework}
+SERVICES = {"history": history, "impact": impact, "rework": rework, "notebook": notebook}
 
 
 def dispatch(store, request):
@@ -91,7 +116,7 @@ def dispatch(store, request):
     if method == "ping":
         return {"result": {}}
     if method == "tools/list":
-        return {"result": {"tools": [TOOL, IMPACT, REWORK]}}
+        return {"result": {"tools": [TOOL, IMPACT, REWORK, NOTEBOOK]}}
     if method != "tools/call":
         return {"error": {"code": -32601, "message": "Method not found"}}
     params = request.get("params")

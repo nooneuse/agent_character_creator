@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { setupNotebook } from "./notebook.js";
+
 const stages = {
   refs: "参考图", candidates: "选模", groups: "分件分组", proportion: "贴图与比例",
   rig: "绑骨物理", expressions: "表情制作", vrm: "验收发布",
@@ -27,6 +29,7 @@ export function setupHistory(getProject) {
   const dialog = document.getElementById("historyDialog");
   const message = ui("Message"), controls = ui("Controls");
   let session, stage, selected, token;
+  setupNotebook(getProject, stages, () => ({ ...session, stage }));
   function notify(text, error = false) {
     message.textContent = text;
     message.classList.toggle("error", error);

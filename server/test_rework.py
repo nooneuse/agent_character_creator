@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from server.project_access import project_access
 from server.project_store import ProjectStore, _sha256_file
-from server.services import InvalidInput, StaleRevision, expressions, history, impact, rework
+from server.services import InvalidInput, StaleRevision, expressions, history, impact, notebook, rework
 
 
 def vrm(name):
@@ -262,13 +262,63 @@ class ReworkTests(unittest.TestCase):
         with self.assertRaises(InvalidInput):
             self.accept(first, 2)
 
+    def draft(self, report):
+        return self.call("handoff", workspace=self.key, token=report["token"],
+                         note=dict(subject="袖山", check="抬臂检查肩部", targets=["expressions"]))
+
+    def test_handoff_is_private_until_accept_and_keeps_model_diff(self):
+        initial = self.start()
+        with self.assertRaises(InvalidInput):
+            self.draft(initial)
+        self.change()
+        report = self.call("diff", workspace=self.key)
+        drafted = self.draft(report)
+        self.assertEqual(drafted["review_digest"], report["review_digest"])
+        self.assertEqual(self.inspect()["handoff"]["subject"], "袖山")
+        self.assertEqual(notebook.brief(self.store, "demo", "expressions"), "")
+        with self.assertRaises(InvalidInput):
+            self.accept(report)
+        self.accept(drafted)
+        self.assertEqual(notebook.brief(self.store, "demo", "rig"), "")
+        entry, = notebook.execute(self.store, "demo", dict(expected_revision=2, action="list"))["entries"]
+        self.assertEqual(entry["note"], drafted["handoff"])
+        self.assertEqual(entry["workspace"], self.key)
+        self.assertEqual(entry["revision"], 2)
+        self.assertIn(impact.READY, entry["files"])
+        self.assertIn("抬臂检查肩部", notebook.brief(self.store, "demo", "expressions"))
+
+    def test_file_change_or_feedback_prevents_stale_handoff(self):
+        self.start()
+        first = self.draft(self.change())
+        updated = self.call("continue", workspace=self.key, token=first["token"], feedback="再调整")
+        self.assertTrue(updated["stale_handoff"])
+        self.draft(updated)
+        (self.files / impact.READY).write_bytes(b"BLENDER final")
+        final = self.inspect()
+        self.assertTrue(final["stale_handoff"])
+        self.assertNotIn("handoff", final)
+        self.assertNotIn("handoff", final["task"])
+        self.accept(final)
+        brief = notebook.brief(self.store, "demo", "expressions")
+        self.assertNotIn("袖山", brief)
+        self.assertIn("仅原任务目标", brief)
+
+    def test_discard_and_clear_do_not_publish(self):
+        self.start()
+        drafted = self.draft(self.change())
+        cleared = self.call("handoff", workspace=self.key, token=drafted["token"], note={})
+        self.assertNotIn("handoff", cleared)
+        self.call("discard", workspace=self.key, token=self.draft(cleared)["token"])
+        self.assertEqual(notebook.brief(self.store, "demo", "expressions"), "")
+
     def test_publish_failure_rolls_back_files_and_workspace(self):
         self.start()
-        report = self.change()
+        report = self.draft(self.change())
         with patch.object(self.store, "_atomic_write", side_effect=OSError("disk full")):
             with self.assertRaises(InvalidInput):
                 self.accept(report)
         self.assertEqual(self.inspect()["task"]["status"], "open")
+        self.assertEqual(notebook.brief(self.store, "demo", "expressions"), "")
         self.assertIsNone(impact.execute(self.store, "demo", dict(expected_revision=1, action="status"))["last_build"])
         self.assertEqual(self.scene.read_bytes(), b"BLENDER original")
         self.assertEqual(self.preview.read_bytes(), vrm("original"))

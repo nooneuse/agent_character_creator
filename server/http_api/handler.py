@@ -23,7 +23,7 @@ from server.project_store import ProjectNotFoundError, ProjectStore, RevisionCon
 from server.release_service import save_release_meta
 from server.services import (
     SAFE_SLOT_RE, BlenderStepError, ImageProviderError, InvalidInput, MissingAsset, ProjectResult, StaleRevision,
-    approvals, candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, part_assembly, parts, references, rework, rigging, skirt_weights, texture_advice, texture_batches, texture_check,
+    approvals, candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, notebook, part_assembly, parts, references, rework, rigging, skirt_weights, texture_advice, texture_batches, texture_check,
 )
 from server.services.pricing import lookup_enabled
 from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
@@ -83,6 +83,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/rework_review.js": ("rework_review.js", "application/javascript; charset=utf-8"),
     "/rework.js": ("rework.js", "application/javascript; charset=utf-8"),
     "/impact.js": ("impact.js", "application/javascript; charset=utf-8"),
+    "/notebook.js": ("notebook.js", "application/javascript; charset=utf-8"),
     "/history.js": ("history.js", "application/javascript; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
     "/assembly_inspection.js": ("assembly_inspection.js", "application/javascript; charset=utf-8"),
@@ -143,6 +144,16 @@ PAID_STEPS = {
 APPROVAL_BRIEFS = {**PAID_STEPS, "_handle_texture_agent_bundle": "proportion", "_handle_rig_agent_bundle": "rig"}
 
 
+NOTE_STAGES = {
+    "_handle_generate_image": "refs", "_handle_profile_extract_bundle": "refs",
+    "_handle_generate_candidate": "candidates", "_handle_segment_parts": "groups",
+    "_handle_parts_group_bundle": "groups", "_handle_texture_advice": "proportion",
+    "_handle_texture_agent_bundle": "proportion", "_handle_inspection_bundle": "proportion",
+    "_handle_proportion_agent_bundle": "proportion", "_handle_neck_fix_agent_bundle": "proportion",
+    "_handle_rig_agent_bundle": "rig", "_handle_expressions_agent_bundle": "expressions",
+}
+
+
 def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
     """Adapt local operations to Studio's request, success and error contracts."""
     def decorate(operation):
@@ -170,6 +181,8 @@ def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
                 step = BUNDLE_STEPS.get(operation.__name__)
                 if step and not (operation.__name__ == "_handle_rig_agent_bundle" and body.get("inspection_only")):
                     fields["agent_instruction"] += impact.agent_note(self.store, project_id, step)
+                if name in NOTE_STAGES and "agent_instruction" in fields:
+                    fields["agent_instruction"] += notebook.brief(self.store, project_id, NOTE_STAGES[name])
                 stage = APPROVAL_BRIEFS.get(name)
                 if stage and "agent_instruction" in fields and not body.get("inspection_only"):
                     fields["agent_instruction"] = approvals.agent_note(self.store.project_dir(project_id), stage) + fields["agent_instruction"]
@@ -242,7 +255,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         # Checkpoint and build services hold an exclusive lock through publication.
         route = "/".join(parts[3:])
         if (parts[:2] == ("api", "projects") and len(parts) >= 4
-                and route not in ("history", "impact", "rework", "parts/prepare", "approvals", "textures/batches") and route not in impact.OPERATIONS):
+                and route not in ("history", "impact", "notebook", "rework", "parts/prepare", "approvals", "textures/batches") and route not in impact.OPERATIONS):
             with project_access(getattr(self, "store", None), parts[2]):
                 routes.dispatch_post(self, path, parts)
         else:
@@ -817,6 +830,10 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         if body.get("action") == "grant" and self.headers.get("X-Studio-Approval") != "confirm":
             raise InvalidInput("请由用户在 Studio 预授权窗口确认。")
         return approvals.execute(self, project_id, body)
+
+    @local_endpoint()
+    def _handle_notebook(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return notebook.execute(self.store, project_id, body)
 
     @local_endpoint()
     def _handle_history(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
