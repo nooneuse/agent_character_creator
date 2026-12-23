@@ -188,6 +188,153 @@ class ImpactTests(unittest.TestCase):
         for path in (self.root / ".history/operations").glob("*.json"):
             self.assertNotIn("sample private text", path.read_text())
 
+    def promotion(self, stage, files, goal, **fields):
+        records = impact._records(self.root)
+        event = impact._append(self.root, records, self.store.get_project("demo"), "rework", {},
+                               changes={stage: files}, workspace=f"{len(records):032x}", goal=goal, **fields)
+        return history._hash(event)
+
+    def test_expression_uses_pre_backup_and_keeps_upstream_goal_separate(self):
+        (self.root / impact.PRE).write_bytes(b"later neck fix")
+        self.promotion("proportion", [impact.CHAR, impact.BASE], "修顺虹膜下缘")
+        self.promotion("expressions", [impact.READY], "眼线收尾")
+        self.promotion("rig", [impact.READY, impact.PRE], "补颈顶")
+        plan = self.plan("expressions/build")
+        neck, lash, iris = plan["checks"]
+        self.assertEqual(neck["kind"], "overwrite")
+        self.assertEqual(neck["inputs"], [impact.PRE])
+        self.assertEqual(neck["files"], [impact.READY])
+        self.assertEqual(lash["inputs"], [])
+        self.assertEqual(iris["kind"], "reference")
+        self.assertFalse(iris["files"])
+        self.assertEqual(self.plan("export-release")["checks"], [])
+        self.assertEqual(self.plan("rig/export-input")["checks"], [])
+        self.assertEqual([c["original_goal"] for c in self.plan("materials/reapply", target="character")["checks"]],
+                         ["修顺虹膜下缘"])
+        self.assertEqual(len(self.plan("materials/reapply", target="vrm")["checks"]), 2)
+        self.assertFalse((self.root / ".history/snapshots").exists())
+
+    def test_assembly_and_proportion_preserve_downstream(self):
+        self.promotion("proportion", [impact.CHAR, impact.BASE], "刘海黑边")
+        self.promotion("rig", [impact.READY, impact.PRE], "头颈调整")
+        later, direct = self.plan("assemble")["checks"]
+        self.assertEqual(later["kind"], "downstream")
+        self.assertEqual(later["files"], [impact.READY])
+        self.assertEqual(direct["inputs"], [])
+        self.assertIn(impact.BASE, direct["files"])
+        self.assertEqual(self.plan()["checks"][1]["inputs"], [impact.BASE])
+        self.assertEqual(self.plan("rig/build-vrm")["checks"][0]["kind"], "overwrite")
+
+    def test_stage_note_and_archive_invalidate_confirmation_without_rev_bump(self):
+        from server.services import notebook
+        def write(**kw):
+            return notebook.execute(self.store, "demo", dict(expected_revision=1, **kw))
+        plan = self.plan("expressions/build")
+        key = write(action="add", stage="proportion",
+                    note=dict(subject="瞳孔", check="查下缘", targets=["expressions"]))["entry"]
+        with self.assertRaises(InvalidInput):
+            self.apply(plan, self.fail)
+        self.assertFalse(self.plan()["checks"])
+        noted = self.plan("expressions/build")
+        self.assertEqual(noted["checks"][0]["check"], "查下缘")
+        write(action="archive", entry=key)
+        with self.assertRaises(InvalidInput):
+            self.apply(noted, self.fail)
+        self.assertFalse(self.plan("expressions/build")["checks"])
+        self.assertFalse((self.root / ".history/snapshots").exists())
+
+    def test_post_build_recheck_is_bound_to_outputs_and_real_backup(self):
+        self.promotion("proportion", [impact.CHAR], "颈顶")
+        scene = self.root / impact.CHAR
+        saved = history.execute(self.store, "demo", dict(expected_revision=1, stage="proportion", action="save"))["saved"]
+        def change():
+            scene.write_bytes(b"adjusted")
+            return {}
+        result = self.apply(self.plan(), change)
+        receipt = result["rechecks"]["proportion"]
+        self.assertEqual(receipt["recovery"][0]["id"], saved["id"])
+        self.assertEqual(receipt["recovery"][0]["version"], 1)
+        self.assertEqual(receipt["changed"], [impact.CHAR])
+        self.assertEqual(self.apply(self.plan(), dict)["rechecks"], {})
+        row = self.rows()["proportion"]
+        self.assertEqual(row["recheck"], receipt)
+        self.assertEqual(row["state"], "review")
+        self.assertIn("颈顶", impact.agent_note(self.store, "demo"))
+        scene.write_bytes(b"external change")
+        self.assertIsNone(self.rows()["proportion"]["recheck"])
+        with self.assertRaises(InvalidInput):
+            self.call("review", step="proportion", token=row["token"])
+        scene.write_bytes(b"adjusted")
+        self.assertEqual(self.rows()["proportion"]["recheck"], receipt)
+        self.call("review", step="proportion", token=self.rows()["proportion"]["token"])
+        self.assertIsNone(self.rows()["proportion"]["recheck"])
+        self.assertEqual(self.rows()["proportion"]["state"], "reviewed")
+        self.assertEqual(scene.read_bytes(), b"adjusted")
+
+    def test_noop_and_unrelated_output_do_not_fabricate_overwrite(self):
+        self.promotion("proportion", [impact.CHAR], "发型")
+        self.assertFalse(self.apply(self.plan(), dict)["rechecks"])
+        def change():
+            (self.root / "work/assembly_params.json").write_text("{}")
+            return {}
+        self.assertFalse(self.apply(self.plan(), change)["rechecks"])
+        self.assertIsNone(self.rows()["proportion"]["recheck"])
+
+    def test_one_reminder_per_rework_and_reused_baseline_after_restore(self):
+        self.promotion("proportion", [impact.BASE, impact.CHAR], "头发")
+        def build():
+            for path in (impact.BASE, impact.CHAR):
+                (self.root / path).write_bytes(b"built")
+            return {}
+        result = self.apply(self.plan("assemble"), build)
+        self.assertEqual(list(result["rechecks"]), ["proportion"])
+        receipt = result["rechecks"]["proportion"]
+        self.assertCountEqual(receipt["checks"][0]["files"], [impact.BASE, impact.CHAR])
+        args = dict(stage="proportion", expected_revision=1, snapshot=receipt["recovery"][0]["id"])
+        compare = history.execute(self.store, "demo", dict(args, action="compare"))
+        history.execute(self.store, "demo", dict(args, action="restore", token=compare["token"]))
+        self.assertIsNone(self.rows(2)["proportion"]["recheck"])
+
+    def test_new_model_and_metadata_only_change_do_not_prompt_for_old_stage_notes(self):
+        from server.services import notebook
+        notebook.execute(self.store, "demo", dict(expected_revision=1, action="add", stage="proportion",
+                                                   note=dict(subject="虹膜", check="检查下缘")))
+        def change():
+            (self.root / "work/assembly_params.json").write_text("{}")
+            return {}
+        self.assertFalse(self.apply(self.plan(), change)["rechecks"])
+        for path in (impact.READY, "exports/avatar_preview.vrm"):
+            (self.root / path).unlink()
+        self.assertFalse(self.plan("expressions/build")["checks"])
+
+    def test_archive_only_hides_affected_check_and_invalidates_old_review_token(self):
+        from server.services import notebook
+        key = self.promotion("proportion", [impact.CHAR], "刘海")
+        self.promotion("proportion", [impact.CHAR], "虹膜")
+        def change():
+            (self.root / impact.CHAR).write_bytes(b"new")
+            return {}
+        self.apply(self.plan(), change)
+        row = self.rows()["proportion"]
+        notebook.execute(self.store, "demo", dict(expected_revision=1, action="archive", entry=key))
+        active, = self.rows()["proportion"]["recheck"]["checks"]
+        self.assertEqual(active["original_goal"], "虹膜")
+        with self.assertRaises(InvalidInput):
+            self.call("review", step="proportion", token=row["token"])
+
+    def test_rebuilt_scene_brings_back_pending_check_after_an_unrelated_build(self):
+        self.promotion("rig", [impact.PRE, impact.READY], "颈顶")
+        self.promotion("proportion", [impact.CHAR], "虹膜")
+        def build():
+            (self.root / impact.READY).write_bytes(b"new")
+            return {}
+        result = self.apply(self.plan("expressions/build"), build)
+        receipt = result["rechecks"]["preview"]
+        self.assertEqual(receipt["recovery"][0]["stage"], "expressions")
+        self.assertEqual([c["kind"] for c in receipt["checks"]], ["reference", "overwrite"])
+        self.apply(self.plan("export-release"), dict)
+        self.assertEqual(self.rows()["preview"]["recheck"], receipt)
+
     def test_linked_operation_directory_rejected(self):
         (self.root / ".history").mkdir()
         (self.root / ".history/operations").symlink_to(self.root / "exports", target_is_directory=True)

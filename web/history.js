@@ -122,7 +122,7 @@ export function setupHistory(getProject) {
       }
       if (stage !== nextStage || data.saved) ui("Note").value = "";
       stage = nextStage;
-      selected = item;
+      selected = item ? data.records.find(r => r.id === item.id) : null;
       token = data.token;
       display(data);
       notify(data.saved ? "已保存 " + label(data.saved) + " · 本次新增 " + size(data.saved.added_bytes) : "");
@@ -144,12 +144,12 @@ export function setupHistory(getProject) {
     tab.onclick = () => request("list", null, key);
     ui("Stages").append(tab);
   });
-  ui("Open").onclick = () => {
+  function open(snapshot = null) {
     session = getProject();
     if (!session.id || !session.revision) return;
     ui("Project").textContent = session.id + " · rev " + session.revision;
     ui("Note").value = "";
-    stage = session.tab;
+    stage = snapshot?.stage || session.tab;
     selected = token = null;
     ui("List").replaceChildren();
     ui("Heading").textContent = stages[stage];
@@ -159,8 +159,9 @@ export function setupHistory(getProject) {
     ui("Compare").hidden = ui("Back").hidden = true;
     ui("SavePanel").hidden = false;
     dialog.showModal();
-    request("list");
-  };
+    request(snapshot ? "compare" : "list", snapshot);
+  }
+  ui("Open").onclick = () => open();
   dialog.oncancel = event => { if (controls.disabled) event.preventDefault(); };
   ui("Close").onclick = () => dialog.close();
   ui("Save").onclick = () => request("save");
@@ -168,4 +169,5 @@ export function setupHistory(getProject) {
   ui("Restore").onclick = () => { ui("Confirm").hidden = false; ui("Restore").hidden = true; };
   ui("Cancel").onclick = () => { ui("Confirm").hidden = true; ui("Restore").hidden = false; };
   ui("Apply").onclick = () => request("restore", selected);
+  return open;
 }
