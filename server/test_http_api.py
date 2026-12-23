@@ -24,7 +24,7 @@ class TestRouteTable(unittest.TestCase):
             "api/projects", "api/settings", "api/settings/import-key-file", "api/settings/clear-key",
         })
         self.assertEqual(set(routes.PROJECT_POST_ROUTES), {
-            "approvals", "history", "impact", "rework", "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
+            "approvals", "history", "notebook", "impact", "rework", "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
             "release-meta", "ref-review", "ref-prompts", "profile/extract-bundle", "profile",
             "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
             "candidates/inspect", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
@@ -190,6 +190,20 @@ class TestHTTPBoundary(unittest.TestCase):
         status, _, raw = self.request("POST", "/api/projects/demo/rig/plan", b'{"action":"list"}')
         self.assertEqual(status, 400)
         self.assertIn("expected_revision", json.loads(raw)["error"])
+
+    def test_notebook_brief_targets_only_selected_stages(self):
+        def post(path, **args):
+            status, _, raw = self.request("POST", "/api/projects/demo/" + path, json.dumps(args).encode())
+            self.assertEqual(status, 200, raw)
+            return json.loads(raw)
+
+        self.assertEqual(self.request("GET", "/notebook.js")[0], 200)
+        note = dict(subject="虹膜", check="换片后检查下缘", targets=["expressions"])
+        with patch("server.services.impact._observe") as observe:
+            post("notebook", action="add", stage="proportion", expected_revision=1, note=note)
+            self.assertNotIn(note["check"], post("rig/agent-bundle", inspection_only=True)["agent_instruction"])
+            observe.assert_not_called()
+        self.assertIn(note["check"], post("expressions/agent-bundle")["agent_instruction"])
 
     def test_bundle_history_follows_the_requested_work(self):
         def bundle(path, **payload):

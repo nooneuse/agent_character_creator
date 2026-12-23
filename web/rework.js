@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { showHandoff } from "./notebook.js";
 import { attachmentActions } from "./attachment_motion.js";
 import { repairOptions } from "./attachment_repair.js";
 import { categories as groups, scopes, reviewHint, scopeText, historyPanel, renderSummary, weightShots } from "./rework_review.js";
@@ -96,6 +97,7 @@ function confirmDecision(data, addition, proceed) {
     ui("ConfirmNote").textContent = "保留原有范围和可编辑文件，记录本轮追加内容。旧报告将失效。";
   } else {
     renderSummary(list, data, true);
+    showHandoff(list, data, stages);
     if (data.task.scope_history?.length) {
       const history = historyPanel(data.task);
       history.open = true;
@@ -319,6 +321,7 @@ export function setupRework(getProject) {
     if (data.token !== current?.token) prepareScope(data);
     else if (data.review_digest !== current?.review_digest) prepareSuggestions(data);
     ui("History").replaceChildren(historyPanel(data.task));
+    showHandoff(ui("History"), data, stages);
     current = data;
     const task = data.task;
     tasks = [task, ...tasks.filter(t => t.workspace !== task.workspace)];

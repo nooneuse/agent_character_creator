@@ -185,7 +185,7 @@ def build(root, directory, task, report, expected, blend, runner, preview):
     elif task["stage"] == "rig":
         checks = ["squat", "crouch", "run", "pickup", *checks]
     return dict(version=REPORT_VERSION, binding_counts=dict(binding_counts),
-                token=report["token"], workspace=task["workspace"], expected=expected,
+                token=report.get("file_token", report["token"]), workspace=task["workspace"], expected=expected,
                 project=task["project"], stage=task["stage"], base_revision=task["base_revision"],
                 feedback=task["feedback"],
                 goal=task["goal"], preserve=task["preserve"], sources=sources,

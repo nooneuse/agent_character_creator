@@ -14,13 +14,13 @@ from pathlib import Path
 from server.services.materials_and_assembly import ASSEMBLY_SKILL, inspect_texture_groups, texture_preview_status
 from server.services.static_compare import comparison
 from server.project_store import _now_iso, _sha256_file
-from server.services import InvalidInput, attachment_repair, expressions, history, impact, rework_diff, rigging, skirt_weights
+from server.services import InvalidInput, attachment_repair, expressions, history, impact, notebook, rework_diff, rigging, skirt_weights
 
 STAGES = {
     "refs": "参考图", "candidates": "候选模型", "groups": "分件分组",
     "proportion": "贴图与比例", "rig": "绑骨物理", "expressions": "表情制作",
 }
-ACTIONS = ("list", "create", "inspect", "diff", "continue", "accept", "discard")
+ACTIONS = ("list", "create", "inspect", "diff", "handoff", "continue", "accept", "discard")
 TEXTURE_DETAIL = {"hair": ("发丝", "hair-strands"), "clothing": ("服饰", "clothing-and-ornaments")}
 PREVIEW = "exports/avatar_preview.vrm"
 PAIR = {impact.READY, PREVIEW}
@@ -301,10 +301,21 @@ def _inspect(root, project, task, directory):
                 problems.append("JSON 无法解析 · " + rel)
     mirrors = _mirrors(state)
     copies = {mirrors[p]: p for p in changed if p in mirrors}
-    token = history._hash([task, project["revision"], origin, files, problems, copies])
+    # A draft changes the acceptance decision, not an existing model comparison.
+    content = {key: value for key, value in task.items() if key != "handoff"}
+    file_token = history._hash([content, project["revision"], origin, files, problems, copies])
+    draft = task.get("handoff")
+    token = history._hash([file_token, draft]) if draft else file_token
     report = dict(changed=changed, mirrors=copies, problems=problems, token=token,
                   can_accept=bool(changed and not problems), directory=str(directory),
                   agent_instruction=_instruction(task, directory, project["revision"]))
+    if draft:
+        report["file_token"] = file_token
+        if (draft["files"] == history._hash(files) and draft["round"] == len(task["feedback"])
+                and report["can_accept"]):
+            report["handoff"] = draft["note"]
+        else:
+            report["stale_handoff"] = True
     if (assembled and not problems and not repair and task["stage"] == "expressions"
             and set(task["paths"]) == PAIR):
         options = attachment_repair.options(task, directory, root / PREVIEW, assembled)
@@ -363,7 +374,8 @@ def _accept(store, root, project, task, directory, current, files, report):
         rollback.callback(_save, directory, task)
         # Track the action without certifying any downstream step as rebuilt.
         impact._append(root, records, closed, "rework", {}, rollback=rollback, workspace=task["workspace"],
-                       changes={stage: sorted(sources)}, inputs=task["origin"]["files"],
+                       changes={stage: sorted(sources)}, goal=task["goal"], handoff=report.get("handoff"),
+                       inputs=task["origin"]["files"],
                        before_revision=project["revision"], backups=[backup["id"]])
 
     with tempfile.TemporaryDirectory(dir=root / ".history") as tmp:
@@ -375,7 +387,7 @@ def _accept(store, root, project, task, directory, current, files, report):
 
 
 def _summary(task):
-    return {k: v for k, v in task.items() if k != "origin"}
+    return {k: v for k, v in task.items() if k not in ("origin", "handoff")}
 
 
 def _comparison(root, project, task, directory, report, body, runner):
@@ -406,7 +418,7 @@ def _attach_diff(directory, task, report):
         record = json.loads(history._path(directory, "diff.json").read_bytes())
         diff = record["diff"]
         if (diff["version"] != rework_diff.REPORT_VERSION or record["digest"] != history._hash(diff)
-                or diff["token"] != report["token"]):
+                or diff["token"] != report.get("file_token", report["token"])):
             return
     except (ValueError, KeyError, OSError, TypeError):
         return
@@ -436,6 +448,8 @@ def execute(store, pid, body, runner=None, *, studio=False):
         if base.is_symlink():
             raise InvalidInput("工作区目录不能是链接。")
         action = body.get("action")
+        if "note" in body and action != "handoff":
+            raise InvalidInput("请用 handoff 保存交接草稿。")
         if "scope_change" in body and action != "continue":
             raise InvalidInput("仅继续修改时可补充预期范围。")
         revision = project["revision"]
@@ -476,9 +490,23 @@ def execute(store, pid, body, runner=None, *, studio=False):
                 task = dict(task, status="discarded", closed_at=_now_iso(), changed=report["changed"])
                 _save(directory, task)
                 return dict(revision=revision, task=_summary(task))
+            if action == "handoff":
+                if body.get("note") == {}:
+                    task.pop("handoff", None)
+                else:
+                    if not report["can_accept"]:
+                        raise InvalidInput("请先完成副本修改并处理文件检查问题。")
+                    task["handoff"] = dict(note=notebook.validate(body.get("note"), task["stage"]),
+                                           files=history._hash(files), round=len(task["feedback"]))
+                _save(directory, task)
             if action == "continue":
                 task = _next_round(task, body, studio)
                 _save(directory, task)
             _, _, report = _inspect(root, project, task, directory)
         _attach_diff(directory, task, report)
+        report["agent_instruction"] += ("\n有后续阶段要复查的细节时，用 rework handoff 留下交接草稿，"
+                                        "接回后才进入制作记录。见 docs/character-notebook.md。")
+        if report.get("stale_handoff"):
+            report["agent_instruction"] += "旧草稿已失效，需按最新副本重新核验。"
+        report["agent_instruction"] += notebook.brief(store, pid, task["stage"])
         return dict(revision=revision, task=_summary(task), **report)

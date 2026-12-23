@@ -1347,11 +1347,41 @@
     </fieldset>
     <footer id="rwMessage" role="status"></footer>
   </dialog>
+  <dialog id="nbDialog" aria-labelledby="nbTitle">
+    <header class="hist-head">
+      <strong id="nbTitle">角色制作记录</strong><span id="nbProject"></span>
+      <button id="nbClose" class="ghost-btn small-btn">关闭</button>
+    </header>
+    <fieldset id="nbControls">
+      <div class="hist-row">
+        <select id="nbFilter" aria-label="按接收阶段筛选"><option value="">全部记录</option></select>
+        <span id="nbCount"></span>
+        <button id="nbNew" class="ghost-btn small-btn" aria-controls="nbForm" aria-expanded="false">＋ 记一笔</button>
+      </div>
+      <p>接回返工时自动记录。各阶段任务包只摘录相关条目，历史目标需对照当前模型复查。</p>
+      <div id="nbMessage" role="status"></div>
+      <form id="nbForm" hidden>
+        <div class="hist-row">
+          <select id="nbStage" name="stage" aria-label="记录来源阶段"></select>
+          <input name="subject" placeholder="主题，例如虹膜下缘" aria-label="主题" maxlength="60" required>
+        </div>
+        <input name="goal" placeholder="希望保留的外观（与复查点至少写一项）" aria-label="外观目标" maxlength="240">
+        <input name="check" placeholder="下次需要复查什么" aria-label="复查点" maxlength="240">
+        <input name="method" placeholder="曾用做法，可替换（选填）" aria-label="曾用做法" maxlength="240">
+        <input name="evidence" placeholder="证据线索，例如对照图路径或动作帧（选填）" aria-label="证据线索" maxlength="240">
+        <div id="nbTargets">交给</div>
+        <button class="primary-btn small-btn" type="submit">保存记录</button>
+      </form>
+      <div id="nbList"></div>
+    </fieldset>
+  </dialog>
+
   <dialog id="historyDialog" aria-labelledby="histTitle">
     <header class="hist-head">
       <strong id="histTitle">定稿与历史</strong>
       <span id="histProject"></span>
       <a href="/compare.html" target="_blank" rel="noopener">对照本地模型 ↗</a>
+      <button id="nbOpen" class="ghost-btn small-btn">制作记录</button>
       <button id="histClose" class="ghost-btn small-btn">关闭</button>
     </header>
     <div id="histMessage" role="status"></div>

@@ -2704,3 +2704,36 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 .flow #refSaveReviewBtn.secondary-btn { width: 100%; margin-top: 10px; }
 #vrmReleasePanel .link-btn { margin-top: 7px; }
 #vrmReleasePanel .release-dl-links { min-width: 0; }
+
+/* Project notebook, opened from stage history. */
+#nbDialog {
+  width: min(700px, 94vw); max-height: 88vh; padding: 0; border: 0; border-radius: 16px;
+  background: var(--panel); color: var(--ink); font-size: 14px; line-height: 1.6;
+}
+#nbDialog::backdrop { background: rgb(20 24 46 / 48%); }
+#nbDialog .hist-head { flex-wrap: wrap; }
+#nbTitle { font-size: 17px; }
+#nbControls { padding: 16px 20px; border: 0; min-width: 0; margin: 0; }
+#nbDialog :is(p, small, summary), #nbCount, #nbProject { color: var(--muted); font-size: 13px; }
+#nbDialog :is(button, select) { width: auto; margin: 0; font-size: 13px; }
+#nbDialog :is(input:not([type=checkbox]), select) {
+  border: 1px solid var(--border); padding: 8px 10px; border-radius: 8px; background: var(--panel); color: var(--ink);
+}
+#nbForm:not([hidden]), #nbList { display: grid; gap: 10px; }
+#nbForm:not([hidden]) { padding: 14px; margin-bottom: 14px; background: var(--subtle); border-radius: 12px; }
+#nbForm input:not([type=checkbox]) { flex: 1; min-width: 0; }
+#nbForm button { justify-self: end; }
+#nbTargets, #nbList header { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 13px; }
+#nbTargets input { width: auto; vertical-align: middle; accent-color: var(--accent); }
+#nbMessage { color: var(--err); }
+#nbList article { background: var(--subtle); padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; overflow-wrap: anywhere; }
+#nbList header { margin-bottom: 8px; }
+#nbList header span { border-radius: 6px; color: var(--accent); background: var(--accent-soft); padding: 2px 8px; font-weight: 600; }
+#nbCount, #nbProject { margin-right: auto; }
+#nbList header small:last-child { margin-left: auto; margin-right: 0; }
+#nbList details { margin-top: 8px; font-size: 13px; }
+#nbList summary { cursor: pointer; }
+#nbList details button { margin-top: 8px; }
+.notebook-fields { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 6px 0; font-size: 13px; }
+.notebook-fields dt { color: var(--muted); }
+.notebook-fields dd { margin: 0; overflow-wrap: anywhere; }
