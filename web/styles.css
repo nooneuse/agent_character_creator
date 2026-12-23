@@ -2737,3 +2737,20 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 .notebook-fields { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 6px 0; font-size: 13px; }
 .notebook-fields dt { color: var(--muted); }
 .notebook-fields dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Show local work at risk next to the existing build confirmation. */
+.rebuild-basis { margin: 10px 0; font-weight: 600; }
+.rebuild-checks { padding: 12px 14px; margin: 10px 0; border: 1px solid var(--accent-line); border-radius: 10px; background: var(--accent-panel); }
+.rebuild-checks > small { display: block; margin: 3px 0 9px; }
+.impact-dialog .rebuild-checks > details > summary { font-weight: 600; font-size: 13px; }
+.rebuild-checks article { padding: 8px 10px; margin-top: 6px; border-radius: 7px; background: var(--panel); }
+.rebuild-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.rebuild-row b { color: var(--accent); }
+.rebuild-row .rebuild-source { margin-left: auto; color: var(--accent); }
+.impact-dialog .rebuild-checks article summary { color: var(--ink); font-size: 13px; }
+.rebuild-focus { margin-top: 3px; color: var(--secondary); }
+#recheckNotice:not([hidden]) {
+  display: block; position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 1000;
+  max-width: 92vw; width: max-content; padding: 12px 18px; border-radius: 12px;
+  color: var(--on-accent); background: var(--accent); box-shadow: 0 4px 24px #14182e36;
+}

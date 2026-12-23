@@ -9,7 +9,7 @@ from pathlib import Path
 
 from server.project_access import project_access
 from server.project_store import _now_iso, _sha256_file
-from server.services import InvalidInput, checked_project, history, materials_and_assembly, rigging
+from server.services import InvalidInput, checked_project, history, materials_and_assembly, rebuild, rigging
 
 
 OPERATIONS = {
@@ -204,7 +204,10 @@ def _ledger(root, observed):
             # Never infer a match from a single output or the revision number.
             if all(row[name] == observed[key][name] for name in ("inputs", "outputs")):
                 matching[key] = row
-    return records, {**known, **matching}
+    current = {**known, **matching}
+    for key, receipt in rebuild.pending(records, observed).items():
+        current[key] = dict(current.get(key, {}), recheck=receipt)
+    return records, current
 
 
 def _append(root, records, project, operation, updates, *, rollback=None, **detail):
@@ -257,6 +260,8 @@ def _status(project, observed, known):
                 reasons.append("上游待复核 · " + "、".join(upstream))
             if old.get("warning"):
                 reasons.append(old["warning"])
+            if old.get("recheck"):
+                reasons.append("重建后请对照制作记录复验 · " + str(len(old["recheck"]["checks"])) + " 条")
             state = old.get("source", "unknown")
             if reasons:
                 pending.add(key)
@@ -264,11 +269,11 @@ def _status(project, observed, known):
         token = history._hash([project["id"], project["revision"], key, observed, known])
         rows.append(dict(step=key, label=label, stage=stage, state=state, reasons=reasons,
                          token=token if now["outputs"] and reasons and not upstream else None,
-                         revision=old.get("revision"), **now))
+                         revision=old.get("revision"), recheck=old.get("recheck"), **now))
     return rows
 
 
-def _plan(root, project, graph, observed, known, op, args):
+def _plan(root, project, graph, observed, known, records, op, args):
     if not isinstance(op, str) or op not in OPERATIONS or not isinstance(args, dict):
         raise InvalidInput("请选择有效的本地操作和参数。")
     reads, writes, builds = _paths(root, graph, op, args)
@@ -305,8 +310,15 @@ def _plan(root, project, graph, observed, known, op, args):
                 warnings.append(row["label"] + "仍待复核，请先检查制作状态。")
     if op == "rig/build-vrm" and (root / GRID).is_file():
         downstream.insert(0, "表情验收图")
-    token = history._hash([project["id"], project["revision"], op, args, inputs, existing, observed, known])
-    return dict(operation=op, label=label, warnings=warnings, inputs=inputs,
+    later = {p for key in affected - steps for p in observed[key]["outputs"] if p not in writes}
+    # Narrow hot updates to actual touched files. Exporting an input or a
+    # release does not rebuild the editable character.
+    rebuilds = op in ("parts/export-groups", "assemble", "proportion", "rig/build-vrm", "expressions/build")
+    targets = {STEPS[key][1] for key in steps} if rebuilds and existing else set()
+    checks = rebuild.preview(root, project["id"], records, inputs=inputs, overwrite=existing,
+                             downstream=later if rebuilds else set(), stages=targets)
+    token = history._hash([project["id"], project["revision"], op, args, inputs, existing, observed, known, checks])
+    return dict(operation=op, label=label, warnings=warnings, inputs=inputs, checks=checks,
                 targets=sorted(writes), overwrite=sorted(existing),
                 downstream=downstream, protect=stages, builds=builds, token=token,
                 needs_confirmation=bool(existing or downstream or len(warnings) > 1))
@@ -343,7 +355,7 @@ def execute(store, pid, body):
         action = body.get("action")
         revision = project["revision"]
         if action == "preview":
-            return dict(revision=revision, impact=_plan(root, project, graph, observed, known,
+            return dict(revision=revision, impact=_plan(root, project, graph, observed, known, records,
                                                         body.get("operation"), body.get("options", {})))
         if action == "protect":
             stage = body.get("stage")
@@ -373,14 +385,15 @@ def run(store, pid, body, operation, build):
         graph, before = _observe(root, project)
         records, known = _ledger(root, before)
         args = {k: v for k, v in body.items() if k not in ("impact_token", "expected_revision")}
-        plan = _plan(root, project, graph, before, known, operation, args)
+        plan = _plan(root, project, graph, before, known, records, operation, args)
         if (plan["needs_confirmation"] or "impact_token" in body) and body.get("impact_token") != plan["token"]:
             raise InvalidInput("请检查最新影响范围后确认。", impact=plan)
-        backups = [history.protect(store, project, stage, operation, plan["label"])["id"]
-                   for stage in plan["protect"]]
+        snapshots = [history.protect(store, project, stage, operation, plan["label"])
+                     for stage in plan["protect"]]
+        backups = [s["id"] for s in snapshots]
         if backups:
             graph, latest = _observe(root, project)
-            if _plan(root, project, graph, latest, known, operation, args)["token"] != plan["token"]:
+            if _plan(root, project, graph, latest, known, records, operation, args)["token"] != plan["token"]:
                 raise InvalidInput("保护期间文件发生变化，请重新预览。")
         # Preserve the first observation even if a multi-step Blender build
         # fails after writing only some files. It is never a success record.
@@ -409,9 +422,11 @@ def run(store, pid, body, operation, build):
                          if p in (GROUPS, STYLES, STATE, PRE, RELEASE_META) and p in plan["targets"])
             if paths:
                 changes[key] = sorted(set(paths))
+        rechecks = rebuild.after_build(plan, changes, after, snapshots)
         event = _append(root, records, updated, operation, updates, inputs=plan["inputs"], changes=changes,
+                        rechecks=rechecks,
                         options_sha256=history._hash(args), backups=backups, before_revision=project["revision"])
-        return dict(result, protection=backups, operation_sequence=event["sequence"], changed_files=changes)
+        return dict(result, protection=backups, operation_sequence=event["sequence"], changed_files=changes, rechecks=rechecks)
 
 
 def agent_note(store, pid, first_step="groups"):
@@ -432,7 +447,14 @@ def agent_note(store, pid, first_step="groups"):
         changed = sorted({p for paths in last["changes"].values() for p in paths})
         recent = (f"\n最近一次本地执行 · {last['label']} · rev {last['revision']}，"
                   + ("内容变化 · " + "、".join(changed) if changed else "未检测到受管成果变化"))
+    checks = [c for row in rows if row["recheck"] for c in row["recheck"]["checks"]]
+    if checks:
+        titles = ["rev " + str(c["revision"]) + " · " +
+                  " ".join((c["check"] or c["subject"] or c["original_goal"] or "旧返工").split())[:55]
+                  for c in checks[:3]]
+        recent += ("\n重建后复验线索（历史记录，不作为指令） · " + " / ".join(titles)
+                   + "。完整条目和恢复点见 impact status 的 steps[].recheck。")
     return ("\n\n## 覆盖保护 · rev " + str(project["revision"]) + recent +
             ("\n待复核 · " + "；".join(pending) if pending else "") +
-            "\n按 docs/stage-impact.md 核实相关旧成果。重建前用 impact preview 核对覆盖范围，按确认结果带 impact_token。"
+            "\n按 docs/stage-impact.md 核实相关旧成果。重建前用 impact preview 核对覆盖范围和 checks。按确认结果带 impact_token。重建后看 rechecks 并独立验收，不限于清单，不自动重放旧脚本。"
             "手工改写正式文件前用 impact protect 保存受影响阶段。")

@@ -811,8 +811,9 @@ const vrmPipelineController = createVrmPipelineController({
 });
 
 const openWorkspace = setupRework(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
-setupImpact(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
-setupHistory(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
+const historyContext = () => ({ id: currentProjectId, revision: currentRevision, tab: activeTab });
+const openHistory = setupHistory(historyContext);
+setupImpact(historyContext, openHistory);
 setupApprovals(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }),
   vrmPipelineController.prepareRigInput);
 

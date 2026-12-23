@@ -93,3 +93,22 @@ test("a delayed expression result must not update another project's progress or 
   assert.equal(elements.exprStatus.textContent, "");
   assert.equal(elements.exprBuildLocalBtn.disabled, false);
 });
+
+test("successful rebuild notifies only for actual checks and preserves the caller's response", async t => {
+  const events = [];
+  const old = { fetch: globalThis.fetch, document: globalThis.document, CustomEvent: globalThis.CustomEvent };
+  t.after(() => Object.assign(globalThis, old));
+  globalThis.CustomEvent = class { constructor(type, { detail }) { Object.assign(this, { type, detail }); } };
+  globalThis.document = { dispatchEvent: e => events.push(e) };
+  for (const count of [0, 2]) {
+    const result = { revision: 7, rechecks: count ? { preview: { checks: [{}, {}] } } : {} };
+    globalThis.fetch = async url => new Response(JSON.stringify(url.endsWith("/impact") ?
+      { impact: { token: "sample", needs_confirmation: true, checks: [{}] } } : result));
+    const response = await guardedFetch("/api/projects/demo/expressions/build",
+      { body: JSON.stringify({ expected_revision: 6 }) }, () => true);
+    assert.deepEqual(await response.json(), result);
+  }
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, "studio-recheck");
+  assert.deepEqual(events[0].detail, { id: "demo", count: 2 });
+});
