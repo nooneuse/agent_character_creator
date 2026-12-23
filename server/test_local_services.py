@@ -293,7 +293,9 @@ class TestLocalServices(unittest.TestCase):
 
     def test_inspection_preserves_unsaved_settings_and_prior_sheets(self):
         png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
-        settings = {"area": "neck", "hidden": [{"index": 0, "name": "hair"}],
+        settings = {"area": "neck", "neck": {"section": True, "readings": [
+                        {"hits": 1, "samples": [{"mm": None}, {"mm": -0.8}]}]},
+                    "hidden": [{"index": 0, "name": "hair"}],
                     "variants": [{"label": "当前", "params": {"scale_mul": 1.1}}]}
         body = {"expected_revision": 1, "settings": settings, "png": "data:image/png;base64," + png}
         first = materials.inspection_bundle(self.store, "demo", body)
@@ -303,6 +305,9 @@ class TestLocalServices(unittest.TestCase):
         self.assertEqual((folder / "views.png").read_bytes(), base64.b64decode(png))
         self.assertEqual(json.loads((folder / "settings.json").read_text())["settings"], settings)
         self.assertIn(first["directory"] + "/views.png", first["agent_instruction"])
+        self.assertIn("settings.neck", first["agent_instruction"])
+        self.assertIn("未命中", first["agent_instruction"])
+        self.assertNotIn("settings.neck", second["agent_instruction"])
         for sheet in (first, second):
             self.assertIn(materials.ASSEMBLY_SKILL, sheet["agent_instruction"])
             self.assertIn("settings.json", sheet["agent_instruction"])

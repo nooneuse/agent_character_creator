@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createLights, lightingSnapshot } from "/preview_lighting.js";
+import { createNeckInspection, drawNeck } from "./neck_inspection.js";
 import * as THREE from "three";
 
 // Camera azimuth follows the proportion viewport: +X is character left.
@@ -24,7 +25,7 @@ const views = {
 const hints = {
   face: "观察仰视眼缘、嘴鼻阴影与半身观感。",
   hair: "对照原画检查发根、发尖和两侧轮廓。可切换灰模查看几何走向。",
-  neck: "观察耳下、颅底与领口。临时隐藏头发后，记得恢复再看一次。",
+  neck: "测量阶段 4 预览，后续修补可能未同步。临时隐藏头发后，请恢复造型复查仰视遮挡。",
 };
 
 export function inspectionVariants(compare, current, saved) {
@@ -97,7 +98,7 @@ function cameraFor([, yaw, elevation, mode], frame, settings) {
 }
 
 const tile = 512, row = tile + 42;
-function drawSheet(ctx, preview, settings, state) {
+function drawSheet(ctx, preview, settings, state, neck) {
   const { renderer, scene, headGroup, bodyGroup, transformPreview } = preview;
   const { area, variants, hidden, gray } = settings;
   const stage = new THREE.Scene();
@@ -108,6 +109,7 @@ function drawSheet(ctx, preview, settings, state) {
     transformPreview(body, head, state.pivot_three, params);
     return { head, body };
   });
+  if (area === "neck") settings.neck = neck.inspect(models, state, settings);
   const frame = framing(models, area, state.metrics, state.pivot_three);
   const cameras = views[area].map(view => cameraFor(view, frame, settings));
   const columns = variants.length === 2 ? 2 : 3;
@@ -136,6 +138,7 @@ function drawSheet(ctx, preview, settings, state) {
         const y = Math.floor(i / columns) * row;
         renderer.render(stage, camera);
         ctx.drawImage(renderer.domElement, x + 2, y + 42, tile - 4, tile - 4);
+        if (settings.neck) drawNeck(ctx, camera, settings.neck, index, x + 2, y + 42, tile - 4);
         ctx.fillText(views[area][i][0] + "   ·   " + variants[index].label + (gray ? "   灰模" : "   贴图"), x + 14, y + 29);
       });
       stage.remove(head, body);
@@ -229,6 +232,7 @@ export function createAssemblyInspection(preview) {
   const tabs = dialog.querySelectorAll("[data-area]");
   const zoom = get("acZoom"), x = get("acX"), y = get("acY"), gray = get("acGray"), compare = get("acCompare");
   let snapshot, area, getHidden, settings;
+  const neck = createNeckInspection(preview, refresh);
 
   const message = get("acMessage"), copy = get("acCopy");
   copy.onclick = async () => {
@@ -251,7 +255,7 @@ export function createAssemblyInspection(preview) {
       const variants = inspectionVariants(compare.value, snapshot.params, snapshot.state.params);
       const next = { area, variants, lighting: lightingSnapshot("assembly"), hidden: getHidden(), gray: gray.checked, comparison: compare.value,
         zoom: Number(zoom.value), x: Number(x.value), y: Number(y.value), views: views[area] };
-      drawSheet(sheet.getContext("2d"), preview, next, snapshot.state);
+      drawSheet(sheet.getContext("2d"), preview, next, snapshot.state, neck);
       settings = next;
       sheet.hidden = false;
       download.disabled = bundle.disabled = false;
@@ -270,6 +274,7 @@ export function createAssemblyInspection(preview) {
   }
   function selectArea(key) {
     area = key;
+    get("neckControls").hidden = key !== "neck";
     for (const tab of tabs) {
       tab.className = (tab.dataset.area === key ? "primary-btn" : "ghost-btn") + " small-btn";
       tab.setAttribute("aria-pressed", String(tab.dataset.area === key));
@@ -339,6 +344,7 @@ export function createAssemblyInspection(preview) {
   };
   dialog.onclose = () => {
     if (dialog.open) return;
+    neck.reset();
     settings = snapshot = getHidden = null;
     sheet.width = sheet.height = 1;
     get("acParts").replaceChildren();

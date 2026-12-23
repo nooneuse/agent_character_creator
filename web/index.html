@@ -616,6 +616,14 @@
         <canvas id="acSheet" tabindex="0" role="button" aria-label="点击检查图切换原始尺寸"></canvas>
       </div>
       <aside>
+        <section id="neckControls" hidden>
+          <div class="ac-row"><strong>颈顶测量</strong><label><input id="neckMarks" type="checkbox" checked> 叠加测线</label></div>
+          <label>颈顶边界<select id="neckRim"></select></label>
+          <label>下颌表面<select id="neckFace"></select></label>
+          <div id="neckReadings" role="status"></div>
+          <div class="neck-key"><b>间隔</b><b>重叠</b><b>未命中</b></div>
+          <p>沿竖直方向测量，双圈标出最大间隔或最浅重叠。标记可透视，请关掉测线看实际遮挡。</p>
+        </section>
         <div class="ac-row"><strong>调整取景</strong><button id="acReset" class="link-mini-btn">重置</button></div>
         <label>放大<input type="range" id="acZoom" min="0.4" max="3" step="0.05" value="1"></label>
         <label>上下<input type="range" id="acY" min="-1" max="1" step="0.025" value="0"></label>

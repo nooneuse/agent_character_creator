@@ -925,7 +925,9 @@ def inspection_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]
     prompts = {
         "face": "检查仰视眼缘、斜侧嘴鼻阴影和半身观感。",
         "hair": "对照参考图检查发根、弧线、发尖和侧面遮挡。",
-        "neck": "对照耳下、后颈和领口，区分真实开缝和临时隐藏导致的露底。",
+        "neck": "对照耳下、后颈和领口，区分真实开缝和临时隐藏导致的露底。"
+                "如有 settings.neck，核对所选边界与下颌表面、命中覆盖和比例变化。竖直距离以毫米计，正为间隔，负为重叠。"
+                "截面估测和未命中处请结合完整造型仰视复核。",
     }
     if not isinstance(settings, dict) or str(settings.get("area")) not in prompts:
         raise InvalidInput("请选择面部、发型或头颈检查。")
@@ -1004,7 +1006,7 @@ def proportion_agent_bundle(store: ProjectStore, project_id: str, body: Dict[str
         + (f"\n{prof_block}" if prof_block else "")
         + "\n## 对照与交付\n"
         "对照正、侧、背面和原画，说明目标部位与应保留的特征。用第 4 页「局部视觉检查」对比已保存与当前比例，"
-        "复查面部、发型、耳下、后颈和领口。只请求评估时停在建议。\n"
+        "复查面部、发型、耳下、后颈和领口。用「头颈接合」对照调整前后的间隔与重叠，再看仰视遮挡。只请求评估时停在建议。\n"
         "保存会从基准重建当前场景。先核实基准、比例状态和未回写的局部修补。基准或状态缺失时停止保存。"
         "将改动合入最新保存的全部 12 个参数，漏项会恢复默认值。按 `docs/stage-impact.md` 预览影响。"
         f"范围已获准时向 `POST /api/projects/{project_id}/proportion` 提交相同的顶层参数、当前 `expected_revision` 和 `impact_token`。"
@@ -1058,7 +1060,7 @@ def neck_fix_agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, 
         f"- 核对 `projects/{project_id}/work/character.blend`、`work/character_assembly_base.blend` 与 `work/proportion_state.json`。\n"
         f"{pivot_line}{ref_line}{notes_block}{profile}\n"
         "\n## 诊断与局部返工\n"
-        "先用第 4 页「局部视觉检查」对照两侧耳下、下颌、后颈和领口。核对比例和隐藏项，恢复遮挡后再判断是否真有开缝。"
+        "先用第 4 页「局部视觉检查」对照两侧耳下、下颌、后颈和领口。核对比例和隐藏项，用「头颈接合」核对颈顶边界、下颌表面和未命中区域，恢复遮挡后再判断是否真有开缝。"
         "只要求检查时给出观察和建议。\n"
         "要求修复时按 `docs/rework.md` 在 `proportion` 返工副本中自主试修、复验，保留已验收的比例、发丝轮廓、材质和分组。"
         "核对基准与当前场景的差异，避免下次保存丢失修补。未经同意不重设基准或重置滑杆。\n"
