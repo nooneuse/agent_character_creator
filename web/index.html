@@ -192,6 +192,7 @@
           <option value="180">朝向：180° (背面)</option>
         </select>
         <button type="button" id="candLight" data-lighting="candidates"></button>
+        <button id="candVisual" class="ghost-btn" disabled>同帧诊断</button>
         <button id="candResetCamBtn" class="ghost-btn">重置相机</button>
         <button id="candTogglePreviewBtn" class="ghost-btn">对照原缩略图</button>
       </div>
@@ -212,7 +213,7 @@
         <div id="candSelectedSummary" class="vrm-meta-summary">加载中…</div>
         <div data-flow="compare">
         <button id="candAdoptBtn" class="secondary-btn" disabled>采纳当前预览候选为定稿</button>
-        <button id="candInspectBtn" type="button" class="ghost-btn link-btn" disabled>检查破面和零件连接</button>
+        <button id="candInspectBtn" type="button" class="ghost-btn link-btn" disabled>检查破面、法线和零件连接</button>
         <div id="candCheckStatus" class="vrm-meta-summary" role="status"></div>
         </div>
         <dialog id="candCheckDialog" aria-labelledby="candCheckTitle">
@@ -225,6 +226,7 @@
           <div class="preset-chips-row">
             <button type="button" data-sheet="culling">背面剔除对照</button>
             <button type="button" data-sheet="oblique">斜角观察</button>
+            <button type="button" data-sheet="normals">表面法线</button>
             <button type="button" data-sheet="components">连通片与单点连接</button>
           </div>
           <p class="vrm-meta-summary" id="candCheckHint"></p>
@@ -2415,6 +2417,12 @@
         <canvas id="vcLeft" aria-label="左侧诊断画面"></canvas><span></span></section>
       <section><select id="vcRightMode" aria-label="右侧诊断模式"></select>
         <canvas id="vcRight" aria-label="右侧诊断画面"></canvas><span></span></section>
+    </div>
+    <div id="vcNormals" hidden>
+      <select id="vcGroup" aria-label="法线检查范围"></select>
+      <strong id="vcCounts" role="status"></strong>
+      <button id="vcReport" class="ghost-btn">导出法线报告</button>
+      <div>标记按整面显示，统计包含遮挡处。对照正常材质和底色看黑边，薄片与风格化法线也可能被标出。</div>
     </div>
     <footer><button class="ghost-btn" id="vcReset">全图</button>
       <input id="vcZoom" aria-label="同帧放大倍率" type="range" min="1" max="16" step=".1">

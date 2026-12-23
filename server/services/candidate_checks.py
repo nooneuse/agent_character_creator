@@ -78,7 +78,10 @@ def inspect_candidate(store: ProjectStore, project_id: str, body: Dict[str, Any]
             else:
                 if not report["objects"] or not report["polygons"]:
                     raise ValueError("未找到可检查的网格")
-                for key in ("culling", "components", "oblique"):
+                if not all(type(report["normals"][k]) is int and report["normals"][k] >= 0
+                           for k in ("corners", "opposed", "grazing", "unknown")):
+                    raise ValueError("法线统计不完整")
+                for key in ("culling", "components", "oblique", "normals"):
                     if not (work / f"{key}.png").stat().st_size:
                         raise ValueError("空白检查图")
         except (OSError, KeyError, ValueError, TypeError) as exc:

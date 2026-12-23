@@ -215,11 +215,34 @@ class InputTests(unittest.TestCase):
             self.segment(input_mode="upload_file", confirmed=True, expected_input=check)
         api.submit_segment.assert_not_called()
 
+    def test_normal_summary_and_sheet_are_published_together(self):
+        counts = {"corners": 4, "opposed": 1, "grazing": 2, "unknown": 0}
+        def build(_, args, **kw):
+            dest = Path(args[args.index("--out") + 1])
+            (dest / "report.json").write_text(json.dumps({"objects": [{}], "polygons": 1, "normals": counts}))
+            for name in sheets:
+                (dest / (name + ".png")).write_bytes(b"image")
+            return SimpleNamespace(returncode=0)
+
+        sheets = ["culling", "components", "oblique"]
+        runner = Mock()
+        runner.run.side_effect = build
+        with self.assertRaises(BlenderStepError):
+            self.inspect(runner)
+        sheets.append("normals")
+        result = self.inspect(runner)
+        self.assertEqual(result["normals"], counts)
+        self.assertTrue((self.project / result["directory"] / "normals.png").is_file())
+        self.assertEqual(self.store.get_project("test")["revision"], 3)
+
     def test_revision_change_during_inspection_discards_result(self):
         def build(_, args, **kw):
             dest = Path(args[args.index("--out") + 1])
-            (dest / "report.json").write_text('{"objects":[{}], "polygons":1}')
-            for name in ("culling", "oblique", "components"):
+            (dest / "report.json").write_text(json.dumps({
+                "objects": [{}], "polygons": 1,
+                "normals": {"corners": 3, "opposed": 1, "grazing": 0, "unknown": 0},
+            }))
+            for name in ("culling", "oblique", "components", "normals"):
                 (dest / (name + ".png")).write_bytes(b"image")
             self.store.select_candidates("test", {"head": self.slot}, expected_revision=3)
             return SimpleNamespace(returncode=0)

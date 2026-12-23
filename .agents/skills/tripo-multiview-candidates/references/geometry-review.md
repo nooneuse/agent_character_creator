@@ -20,6 +20,7 @@ Run Stage 2 deep inspection or `python3 -m server.cli inspect-candidate --id <id
 | Symptom | Evidence to compare |
 | --- | --- |
 | Wing, hair or hem disappears from one direction | Compare double-sided and culled rows in `culling.png`. Inspect winding and intended thickness before changing normals. |
+| Hair or folds have dark streaks | Compare `normals.png` with shaded and unlit views in 同帧诊断. Check whether marked areas coincide with visible artifacts. Preserve intentional shading and record relevant follow-up for assembly. |
 | A root sticks to a sleeve, a strap twists behind the body | Check `oblique.png` and `components.png` with the relevant mesh in `report.json`. Distinguish a shared vertex from a designed attachment. |
 | Similar extra parts appear on multiple candidates | Compare the count and root location against the source views. Identify shared input issues before requesting another draw. |
 

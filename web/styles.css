@@ -2766,3 +2766,11 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 .neck-key b::before { content: ""; display: inline-block; margin-right: 4px; width: 9px; height: 9px; border-radius: 50%; background: #ef5537; }
 .neck-key b:nth-child(2)::before { background: #00857b; }
 .neck-key b:nth-child(3)::before { background: #a78bc9; }
+
+#vcNormals:not([hidden]) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
+  padding: 10px 12px; background: var(--subtle); border-radius: 10px; margin-bottom: 12px;
+}
+#vcNormals > div { flex-basis: 100%; color: var(--muted); }
+#visualCheck #vcReport { margin-left: auto; padding: 6px 10px; }
+#visualCheck #vcGroup { max-width: min(220px, 100%); }

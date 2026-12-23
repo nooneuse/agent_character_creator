@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { inspectNormals } from "./normal_inspection.js";
 import { resolveLighting } from "/lighting_settings.js";
 import { lightingLabel, lightingSnapshot } from "/preview_lighting.js";
 import * as THREE from "three";
@@ -6,6 +7,7 @@ import * as THREE from "three";
 const modes = {
   studio: ["正常材质", "当前场景的灯光与材质"],
   base: ["无光照底色", "底色贴图与颜色因子，检查串色与残影"],
+  normals: ["法线偏离", "红 · 反向　橙 · 近切向　紫 · 未测　蓝灰 · 无明显偏离"],
   clay: ["灰模", "忽略透明与贴图，检查轮廓与遮挡"],
   material: ["材质", "按源材质着色，点击确认名称"],
   part: ["分件", "按模型节点着色，合并件无法再细分"],
@@ -65,6 +67,36 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
     if (!meshes.length) return;
     const view = camera.clone();
     const panes = ["Left", "Right"].map(side => [el(side), el(side + "Mode")]);
+    const group = el("Group"), panel = el("Normals");
+    let normals;
+    const hasNormals = () => panes.some(([, select]) => select.value === "normals");
+    function updateNormals() {
+      panel.hidden = !hasNormals();
+      if (panel.hidden) return;
+      if (!normals) {
+        normals = inspectNormals(meshes, partOf);
+        group.replaceChildren(new Option("全部网格", ""));
+        for (const key of normals.groups) group.add(new Option(key, key));
+      }
+      el("Counts").textContent = normals.summary(group.value);
+    }
+    function changeMode() {
+      el("Pick").textContent = "点击画面查看网格与材质，滚轮放大，拖动平移。";
+      el("UV").hidden = true;
+      resetSamples();
+      updateNormals();
+      paint();
+    }
+    group.onchange = changeMode;
+    el("Report").onclick = () => {
+      const data = { id, revision, label, space: "mesh", unit: "triangle corner",
+        group: group.value || null, thresholds: { opposedBelow: 0, grazingBelow: .30 }, meshes: normals.report(group.value) };
+      const a = document.createElement("a");
+      a.download = [id, revision, label, "normals"].join("-") + ".json";
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
     const { width, height } = renderer.domElement;
     let x = .5, y = .5, zoom = 1, drag, pending;
     const toggle = el("Light");
@@ -101,7 +133,9 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
             scene.background = live;
           }
         };
-        if (select.value === "wire") {
+        if (select.value === "normals") {
+          normals.render(group.value, draw);
+        } else if (select.value === "wire") {
           // Keep the surface depth so the back of the skull cannot obscure lip edges.
           renderMode(meshes, "surface", draw);
           const { background } = scene, { autoClear } = renderer;
@@ -182,20 +216,24 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
       paint();
     }
 
-    function pick(u, v) {
+    function pick(u, v, mode) {
       if (pending) paint();
       const ray = new THREE.Raycaster();
       ray.setFromCamera(new THREE.Vector2(2*u-1, 1-2*v), view);
       el("UV").hidden = true;
-      const hit = ray.intersectObjects(meshes, false)[0];
+      const intersect = () => ray.intersectObjects(meshes, false)[0];
+      const hit = mode === "normals" ? normals.render(group.value, intersect) : intersect();
       if (!hit) { el("Pick").textContent = "此处未命中模型"; return; }
       const obj = hit.object, node = partOf(obj);
-      const mat = Array.isArray(obj.material) ? obj.material[hit.face.materialIndex] : obj.material;
+      const slot = mode === "normals"
+        ? obj.geometry.groups.find(g => hit.faceIndex*3 >= g.start && hit.faceIndex*3 < g.start+g.count)?.materialIndex
+        : hit.face.materialIndex;
+      const mat = Array.isArray(obj.material) ? obj.material[slot ?? 0] : obj.material;
       const data = node.userData, image = mat.map?.image;
-      const group = data.acc_texture_group;
+      const textureGroup = data.acc_texture_group;
       const name = data.name || node.name;
-      if (sampling) sample(u, v, [group, name || mat.name].filter(Boolean).join(" · "));
-      const openUV = group && inspectUV?.(group, name);
+      if (sampling) sample(u, v, [textureGroup, name || mat.name].filter(Boolean).join(" · "));
+      const openUV = textureGroup && inspectUV?.(textureGroup, name);
       if (openUV) {
         el("UV").hidden = false;
         el("UV").onclick = () => {
@@ -204,13 +242,15 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
         };
       }
       el("Pick").textContent = [name || "网格 " + node.id, data.acc_texture_group, mat.name || "材质 " + mat.id,
-        image && image.width + " × " + image.height].filter(Boolean).join(" · ");
+        image && image.width + " × " + image.height, hasNormals() && normals.describe(hit, group.value)].filter(Boolean).join(" · ");
     }
 
     for (const [canvas, select] of panes) {
-      select.replaceChildren(...Object.entries(modes).map(([value, [title]]) => new Option(title, value)));
+      select.replaceChildren(...Object.entries(modes)
+        .filter(([key]) => key !== "normals" || profile === "assembly" || profile === "candidates")
+        .map(([value, [title]]) => new Option(title, value)));
       select.value = canvas === el("Left") ? "studio" : "base";
-      select.onchange = () => { resetSamples(); paint(); };
+      select.onchange = changeMode;
       canvas.width = width;
       canvas.height = height;
       canvas.onpointerdown = e => {
@@ -225,7 +265,7 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
       };
       canvas.onpointerup = e => {
         if (drag && Math.hypot(e.clientX-drag.u, e.clientY-drag.v) < 4)
-          pick(e.offsetX/canvas.clientWidth, e.offsetY/canvas.clientHeight);
+          pick(e.offsetX/canvas.clientWidth, e.offsetY/canvas.clientHeight, select.value);
         drag = null;
       };
       canvas.onlostpointercapture = () => { drag = null; };
@@ -245,7 +285,7 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
       if (pending) paint();
       const out = document.createElement("canvas");
       out.width = width*2+36;
-      out.height = height+96+markers.length*28;
+      out.height = height+96+markers.length*28 + (hasNormals() ? 30 : 0);
       const ctx = out.getContext("2d");
       ctx.fillStyle = "#fff";
       ctx.fillRect(0, 0, out.width, out.height);
@@ -254,13 +294,15 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
       ctx.fillText(identity + " · " + el("Factor").textContent, 12, 28, out.width-24);
       panes.forEach(([canvas, select], i) => {
         const pos = 12+i*(width+12);
-        ctx.fillText(modes[select.value][0], pos, 62);
+        const mode = modes[select.value];
+        ctx.fillText(mode[0] + (select.value === "normals" ? " · " + mode[1] : ""), pos, 62, width);
         ctx.drawImage(canvas, pos, 76);
       });
       Array.from(samples.children).forEach((row, i) => {
         ctx.fillText(row.textContent, 12, height+102+28*i, out.width-24);
       });
       const a = document.createElement("a");
+      if (hasNormals()) ctx.fillText((group.value || "全部网格") + " · " + el("Counts").textContent, 12, out.height-12, out.width-24);
       a.download = [id, revision, ...panes.map(([, s]) => s.value)].join("-") + ".png";
       a.href = out.toDataURL();
       a.click();
@@ -274,7 +316,8 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
     dialog.onclose = () => {
       dialog.removeEventListener("lightingchange", relight);
       cancelAnimationFrame(pending);
-      el("Sample").onclick = null;
+      normals?.dispose();
+      group.onchange = el("Report").onclick = el("Sample").onclick = null;
       for (const [canvas, select] of panes) {
         canvas.width = canvas.height = 1;
         select.onchange = canvas.onpointerdown = canvas.onpointermove = canvas.onpointerup =
@@ -282,6 +325,7 @@ export function setupVisualInspection(button, renderer, scene, snapshot) {
       }
       el("UV").onclick = el("Zoom").oninput = el("Reset").onclick = el("Save").onclick = dialog.onclose = null;
     };
+    updateNormals();
     dialog.showModal();
     updateIdentity();
     paint();
