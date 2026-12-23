@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { casesFor, bindingInfo, difference, rowStatus, cellAt, isolatedPatches } from "../web/expression_checks.js";
 
 test("all 13 presets are sampled independently, including both winks", () => {
@@ -9,6 +10,19 @@ test("all 13 presets are sampled independently, including both winks", () => {
     "blink", "blinkLeft", "blinkRight", "happy", "angry", "sad", "relaxed", "surprised", "aa", "ih", "ou", "ee", "oh",
   ].sort());
   for (const row of rows) assert.deepEqual(row.weights, [0, .5, 1].map(w => ({ [row.name]: w })));
+});
+
+test("Studio has a manual slider and readout for every inspected vowel", () => {
+  const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+  const inputs = html.match(/<input\b[^>]*>/g);
+  const readouts = Array.from(html.matchAll(/data-expr-val="([^"]+)"/g), match => match[1]);
+  for (const { name } of casesFor("mouth")) {
+    const sliders = inputs.filter(tag => tag.includes(`data-expr="${name}"`));
+    assert.equal(sliders.length, 1, name);
+    assert.match(sliders[0], /type="range"/);
+    assert.match(sliders[0], /\bexpr-slider\b/);
+    assert.equal(readouts.filter(key => key === name).length, 1, name);
+  }
 });
 
 test("the baseline keeps the fixed emotion, only manual blink or speech changes", () => {
