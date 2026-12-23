@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
+from server.http_api.project_views import build_stage4_textures_payload
 from server.project_store import ProjectStore
 from server.services import BlenderStepError, InvalidInput, StaleRevision, approvals, history, rework, texture_batches
 from server.services.materials_and_assembly import inspect_texture_groups, assemble_character
@@ -43,6 +44,20 @@ class TextureBatches(unittest.TestCase):
 
     def rows(self, project):
         return inspect_texture_groups(self.root, project["assets"], project["groups"])[0]
+
+    def test_preview_uses_each_active_batch_id_not_parent_or_count(self):
+        project = self.save()
+        keys = [key for key, row in self.rows(project).items() if row.get("parent") == "head"]
+        self.assertEqual(len(keys), 2)
+        for key in keys:
+            (self.root / f"textures/texture_{key}_01.glb").touch()
+        for part in ("head", "body"):
+            (self.root / f"work/preview_{part}.glb").touch()
+        for recorded, stale in ((keys[::-1], False), (["head", keys[1]], True), ([keys[0], "batchOld"], True)):
+            (self.root / "work/assembly_params.json").write_text(json.dumps(dict(textured_groups=recorded)))
+            info = build_stage4_textures_payload(self.root, "demo", project["assets"], project["groups"])
+            self.assertEqual(info["textured_count"], 2)
+            self.assertEqual(info["preview_stale"], stale)
 
     def test_partition_rejects_duplicate_missing_mixed_empty_or_ambiguous(self):
         for parts in (["ear"], ["ear", "horn"], ["ear", "face", "other"], []):

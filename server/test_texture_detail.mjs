@@ -27,7 +27,10 @@ function fixture(t, choices) {
   globalThis.Option = class {};
   const fetch = globalThis.fetch;
   globalThis.fetch = async (url, options) => {
-    requests.push([url, JSON.parse(options.body)]);
+    const payload = JSON.parse(options.body);
+    requests.push([url, payload]);
+    // Stop after capturing the form submission. No workspace is needed for a request test.
+    if (payload.action === "create") return { ok: false, json: async () => ({ error: "test" }) };
     return { ok: true, json: async () => ({ choices, tasks: [] }) };
   };
   t.after(() => {
@@ -80,4 +83,33 @@ test("UV inspection still selects just the requested source texture", async t =>
   assert.deepEqual(selected(), [source]);
   assert.match(controls.rwGoal.value, /collar/);
   assert.equal(controls.rwCreate.disabled, false);
+});
+
+test("editing both fields preserves the mode, which clears for other kinds of rework", async t => {
+  const { controls, requests, open } = fixture(t, [...assembly, source]);
+  const submit = async () => {
+    controls.rwGoal.value = "减弱高光";
+    controls.rwPreserve.value = "蓝色不变";
+    await controls.rwCreate.onclick();
+    const body = requests.at(-1)[1];
+    assert.equal(body.action, "create");
+    assert.equal(body.goal, "减弱高光");
+    assert.equal(body.preserve, "蓝色不变");
+    return body;
+  };
+  for (const mode of ["hair", "clothing"]) {
+    await open({ mode });
+    const body = await submit();
+    assert.equal(body.texture_detail, mode);
+    assert.deepEqual(body.paths.sort(), [...assembly].sort());
+  }
+  controls.rwStage.value = "rig";
+  await controls.rwStage.onchange();
+  assert.equal(controls.rwGoal.value, "减弱高光");
+  assert.equal((await submit()).texture_detail, undefined);
+  await open({ mode: "hair" });
+  await open({ path: source, group: "batch123", part: "collar" });
+  const uv = await submit();
+  assert.equal(uv.texture_detail, undefined);
+  assert.deepEqual(uv.paths, [source]);
 });

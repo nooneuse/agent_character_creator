@@ -55,6 +55,23 @@ class TestProjectViews(unittest.TestCase):
         self.assertFalse(detail["stage56_vrm"]["preview_vrm_exists"])
         self.assertEqual([p.name for p in self.pdir.rglob("*") if p.is_file()], ["project.json"])
 
+    def test_texture_preview_compares_group_ids_independent_of_order(self):
+        for group in ("head", "hair"):
+            (self.pdir / f"parts/group_{group}.glb").touch()
+            (self.pdir / f"textures/texture_{group}_01.glb").touch()
+        for part in ("head", "body"):
+            (self.pdir / f"work/preview_{part}.glb").touch()
+        meta = {}
+        self.project["assets"]["work_character_blend"] = {"source_meta": meta}
+        for recorded in (["head", "upper_body"], ["head", "hair", "cape"], ["head", "head"],
+                         ["head", {}], ["head", "hair", "hair"]):
+            meta["textured_groups"] = recorded
+            self.assertTrue(self.detail()["stage4_textures"]["preview_stale"], recorded)
+        meta["textured_groups"] = ["hair", "head"]
+        self.assertFalse(self.detail()["stage4_textures"]["preview_stale"])
+        (self.pdir / "textures/texture_hair_01.glb").unlink()
+        self.assertTrue(self.detail()["stage4_textures"]["preview_stale"])
+
     def test_legacy_project_discovers_unregistered_files(self):
         (self.pdir / "images/three_view.png").write_bytes(b"ref")
         (self.pdir / "candidates/candidate_body_02.glb").write_bytes(b"mesh")

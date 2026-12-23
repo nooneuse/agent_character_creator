@@ -12,9 +12,10 @@ const pair = ["work/character_vrm_ready.blend", "exports/avatar_preview.vrm"];
 const assemblyFiles = ["work/character_assembly_base.blend", "work/character.blend",
   "work/assembly_params.json", "work/proportion_state.json", "work/preview_head.glb", "work/preview_body.glb"];
 const detailGoals = {
-  hair: "精修发丝，沿发束走向补充有疏密变化的细线与分段高光，保护发饰和原发色。",
+  hair: "精修发丝，顺着发束增强层次与光泽，保留整体发色和发饰。",
   clothing: "精修服饰，参考现有底色还原纹样、布料明暗与饰件细节，保护标识、皮肤和头发。",
 };
+const detailPreserve = "保留已有精修、非目标像素、几何、UV、法线、分组、其他材质通道和已保存的比例。";
 const ui = id => document.getElementById("rw" + id);
 
 function el(tag, text, className = "") {
@@ -245,7 +246,7 @@ function showDiff(data) {
 }
 
 export function setupRework(getProject) {
-  let session, current, tasks;
+  let session, current, tasks, textureDetail;
   const dialog = ui("Dialog");
   function message(text, error = false) {
     ui("Message").classList.toggle("error", error);
@@ -280,6 +281,7 @@ export function setupRework(getProject) {
   }
 
   function form(choices) {
+    textureDetail = undefined;
     current = null;
     ui("Review").hidden = true;
     ui("Form").hidden = false;
@@ -427,10 +429,11 @@ export function setupRework(getProject) {
       return;
     }
     if (hint.mode) {
-      ui("Goal").value = detailGoals[hint.mode] +
-        "按 .agents/skills/uv-texture-and-mtoon-assembly/SKILL.md 的可选生图精修方法在副本试做，给出同机位对照。";
-      ui("Preserve").value = "保留已有精修、非目标像素、几何、UV、法线、分组、其他材质通道和已保存的比例。只用宿主内置生图，不另行上传或付费。";
-      message("预选了组装基准、工作模型、参数和预览。精修仅更新组装副本，从源贴图重新组装可能覆盖精修。");
+      textureDetail = hint.mode;
+      ui("Goal").value = detailGoals[textureDetail];
+      ui("Preserve").value = detailPreserve;
+      message("任务包会附上" + (textureDetail === "hair" ? "发丝" : "服饰") +
+        "精修方法，仅使用宿主内置生图。重新组装源贴图可能覆盖精修。");
       return;
     }
     ui("Goal").value = "精修 " + hint.group + " 中 " + hint.part + " 的底色细节，复查接缝、背面和邻件色差。";
@@ -443,10 +446,18 @@ export function setupRework(getProject) {
     ui("Goal").value = ui("Preserve").value = "";
     run("list", { stage: ui("Stage").value });
   };
-  ui("Stage").onchange = () => run("list", { stage: ui("Stage").value });
+  ui("Stage").onchange = () => {
+    if (textureDetail) {
+      if (ui("Goal").value === detailGoals[textureDetail]) ui("Goal").value = "";
+      if (ui("Preserve").value === detailPreserve) ui("Preserve").value = "";
+    }
+    textureDetail = undefined;
+    ui("Create").disabled = true;
+    return run("list", { stage: ui("Stage").value });
+  };
   ui("Create").onclick = () => run("create", {
     stage: ui("Stage").value, goal: ui("Goal").value, preserve: ui("Preserve").value,
-    expected: readScope("Expected"),
+    texture_detail: textureDetail, expected: readScope("Expected"),
     paths: [...ui("Files").querySelectorAll(":checked")].map(node => node.value),
   });
   const selected = () => ({ workspace: current.task.workspace, token: current.token });

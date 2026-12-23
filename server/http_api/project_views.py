@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from server.services.materials_and_assembly import inspect_texture_groups, load_material_styles
+from server.services.materials_and_assembly import inspect_texture_groups, load_material_styles, texture_preview_status
 from server.services.references import REF_SLOTS_ORDER, find_image_rel, load_character_profile, load_view_prefs
 from server.services.rigging import inspection_summary, resolve_rig_fbx_path
 from server.services.skirt_weights import preview_path
@@ -233,49 +233,13 @@ def build_stage4_textures_payload(
             rel = row[f"ref_{side}_path"]
             row[f"ref_{side}"] = file_url + rel if rel else None
 
-    preview_head = pdir / "work" / "preview_head.glb"
-    preview_body = pdir / "work" / "preview_body.glb"
-    preview_exists = preview_head.is_file() and preview_body.is_file()
-    preview_mtime = (
-        min(preview_head.stat().st_mtime, preview_body.stat().st_mtime) if preview_exists else 0.0
-    )
-
-    work_meta = (assets.get("work_character_blend") or {}).get("source_meta") or {}
-    assembled_textured = work_meta.get("textured_groups")
-    if not isinstance(assembled_textured, list):
-        asm_path = pdir / "work" / "assembly_params.json"
-        if asm_path.is_file():
-            try:
-                asm_doc = json.loads(asm_path.read_text(encoding="utf-8"))
-                if isinstance(asm_doc.get("textured_groups"), list):
-                    assembled_textured = asm_doc["textured_groups"]
-            except Exception:
-                pass
-    if not isinstance(assembled_textured, list):
-        assembled_textured = []
-
-    preview_stale = bool(
-        textured_count > 0
-        and (
-            not preview_exists
-            or latest_texture_mtime > preview_mtime + 0.5
-            or len(assembled_textured) < textured_count
-        )
-    )
-
-    plan = pdir / "textures/texturePlan.json"
-    if plan.is_file() and "texturePlan" in assets and preview_exists:
-        preview_stale |= plan.stat().st_mtime > preview_mtime
-    preview_stale |= any(row.get("problem") for row in group_rows.values())
     return {
         "groups": group_rows,
         "classified_blend_exists": (pdir / "work" / "parts_classified.blend").is_file(),
         "character_blend_exists": (pdir / "work" / "character.blend").is_file(),
         "vrm_ready_blend_exists": (pdir / "work" / "character_vrm_ready.blend").is_file(),
-        "preview_exists": preview_exists,
-        "preview_stale": preview_stale,
         "textured_count": textured_count,
-        "assembled_textured_count": len(assembled_textured),
+        **texture_preview_status(pdir, assets, group_rows, latest_texture_mtime),
     }
 
 

@@ -58,6 +58,40 @@ class ReworkTests(unittest.TestCase):
     def accept(self, report, rev=1):
         return self.call("accept", rev, workspace=self.key, token=report["token"])
 
+    def test_texture_detail_survives_custom_text_reopen_and_feedback(self):
+        (self.root / "parts/group_hair.glb").touch()
+        (self.root / "textures/texture_hair_01.glb").touch()
+        for name in ("preview_head.glb", "preview_body.glb", "character_assembly_base.blend"):
+            (self.root / "work" / name).touch()
+        (self.root / "work/proportion_state.json").write_text("{}")
+        assembly = self.root / "work/assembly_params.json"
+        assembly.write_text('{"textured_groups":["hair"]}')
+        paths = [p for p in self.call("list", stage="proportion")["choices"] if p.startswith("work/")]
+        args = dict(stage="proportion", paths=paths, goal="高光淡一点", preserve="保留蓝色")
+        for mode, section in [("hair", "hair-strands"), ("clothing", "clothing-and-ornaments")]:
+            created = self.start(**args, texture_detail=mode)
+            again = self.inspect()
+            updated = self.call("continue", workspace=self.key, token=again["token"], feedback="再柔和一些")
+            for data in (created, again, updated, self.inspect()):
+                self.assertEqual(data["task"]["texture_detail"], mode)
+                message = data["agent_instruction"]
+                for text in (args["goal"], args["preserve"], "uv-texture-and-mtoon-assembly/SKILL.md",
+                             "texture-detail.md#" + section, "仅用宿主内置生图", "不另行上传或付费"):
+                    self.assertIn(text, message)
+            self.assertIn("再柔和一些", updated["agent_instruction"])
+        assembly.write_text('{"textured_groups":["head"]}')
+        with self.assertRaisesRegex(InvalidInput, "过期"):
+            self.start(**args, texture_detail="hair")
+        normal = self.start(**args)
+        self.assertNotIn("texture_detail", normal["task"])
+        self.assertNotIn("texture-detail.md", normal["agent_instruction"])
+
+    def test_texture_detail_rejects_unknown_mode_or_wrong_stage(self):
+        for overrides in (dict(texture_detail="hair"), dict(texture_detail="wrong", stage="proportion",
+                         paths=[impact.CHAR]), dict(texture_detail=[], stage="proportion", paths=[impact.CHAR])):
+            with self.assertRaisesRegex(InvalidInput, "发丝或服饰"):
+                self.start(**overrides)
+
     def test_static_pair_reuses_unchanged_body_and_rejects_drift(self):
         work = self.root / "work"
         for name, data in [("preview_head.glb", b"old"), ("preview_body.glb", b"body"),
