@@ -2754,3 +2754,15 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
   max-width: 92vw; width: max-content; padding: 12px 18px; border-radius: 12px;
   color: var(--on-accent); background: var(--accent); box-shadow: 0 4px 24px #14182e36;
 }
+
+#neckControls { margin-bottom: 14px; border-bottom: 1px solid var(--border); line-height: 1.55; font-size: 13px; }
+#assemblyCheck #neckControls > label { flex-direction: column; margin: 8px 0; gap: 3px; color: var(--muted); }
+#neckControls select { width: 100%; font-size: 12px; padding: 6px; background: var(--panel); color: var(--ink); border: 1px solid var(--border); border-radius: 7px; }
+#neckReadings { padding: 9px; border-radius: 9px; background: var(--accent-panel); font-variant-numeric: tabular-nums; }
+#neckReadings > div:not(:first-child) { margin-top: 4px; }
+.neck-value { font-weight: 650; color: var(--accent); }
+.neck-warn { color: var(--warn); }
+.neck-key { display: flex; gap: 10px; margin-top: 10px; font-size: 12px; }
+.neck-key b::before { content: ""; display: inline-block; margin-right: 4px; width: 9px; height: 9px; border-radius: 50%; background: #ef5537; }
+.neck-key b:nth-child(2)::before { background: #00857b; }
+.neck-key b:nth-child(3)::before { background: #a78bc9; }

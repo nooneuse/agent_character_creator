@@ -295,6 +295,12 @@ class TestHTTPBoundary(unittest.TestCase):
         self.assertEqual(request("restore", snapshot=key, token=diff["token"])[0], 409)
         self.assertEqual(request("list", expected_revision=2)[1]["records"][0]["before"], key)
 
+    def test_assembly_inspection_modules(self):
+        for path in ("assembly_inspection.js", "neck_fit.js", "neck_inspection.js"):
+            status, _, payload = self.request("GET", "/" + path)
+            self.assertEqual(status, 200)
+            self.assertEqual(payload, (StudioHandler.web_root / path).read_bytes())
+
     def test_static_comparison_serves_verified_versions_and_modules(self):
         for path in ("compare.html", "compare.css", "compare.js", "comparison_core.js",
                      "comparison_models.js", "assembly_preview.js"):
