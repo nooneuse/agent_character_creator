@@ -374,7 +374,7 @@ export function createTextureCheck(getRevision) {
   el("Refresh").onclick = () => inspect();
   el("Reset").onclick = () => focus(null);
   el("Polish").onclick = () => {
-    const detail = {path: report.sources.texture.path, group: report.group, part: part().name, revision: report.revision};
+    const detail = {project, path: report.sources.texture.path, group: report.group, part: part().name, revision: report.revision};
     close();
     document.dispatchEvent(new CustomEvent("texture-polish", {detail}));
   };

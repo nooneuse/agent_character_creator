@@ -14,7 +14,7 @@ The `proportion` operation rebuilds `work/character.blend` from `work/character_
 
 Start with **all 12 saved fields** in `params`, change only the intended values and pass them as top-level fields. Missing scales default to one, offsets and pitch to zero. Scale factors multiply by axis. Offsets are in metres, pitch in degrees. Check the actual direction in the viewport. Follow [impact preview and confirmation](../../../../docs/stage-impact.md) with the exact options before saving. Verify the returned parameters and `current_metrics`, then reload and check the saved appearance.
 
-## Keep an approved geometry fix through future saves
+## Keep local geometry and texture fixes through future saves
 
 Use [局部返工](../../../../docs/rework.md) with stage `proportion`. Include the existing base and current scene, `proportion_state.json`, `assembly_params.json` and `preview_head.glb` / `preview_body.glb` from `work/` when regenerating the set. Work only on selected copies and keep QA images in `scratch/`. Stop if required files or permissions are missing.
 

@@ -9,6 +9,12 @@ const stages = { refs: "参考图", candidates: "候选模型", groups: "分件�
   proportion: "贴图与比例", rig: "绑骨物理", expressions: "表情制作" };
 const stageName = task => task.repair || task.assembly ? "部件组装" : stages[task.stage];
 const pair = ["work/character_vrm_ready.blend", "exports/avatar_preview.vrm"];
+const assemblyFiles = ["work/character_assembly_base.blend", "work/character.blend",
+  "work/assembly_params.json", "work/proportion_state.json", "work/preview_head.glb", "work/preview_body.glb"];
+const detailGoals = {
+  hair: "精修发丝，沿发束走向补充有疏密变化的细线与分段高光，保护发饰和原发色。",
+  clothing: "精修服饰，参考现有底色还原纹样、布料明暗与饰件细节，保护标识、皮肤和头发。",
+};
 const ui = id => document.getElementById("rw" + id);
 
 function el(tag, text, className = "") {
@@ -411,9 +417,20 @@ export function setupRework(getProject) {
     await run("list", { stage: ui("Stage").value }, workspace || !hint);
     if (!hint || ui("Form").hidden) return;
     const boxes = [...ui("Files").querySelectorAll("input[type=checkbox]")];
-    for (const box of boxes) box.checked = box.value === hint.path;
-    if (session.revision !== hint.revision || !boxes.some(box => box.checked)) {
-      message("贴图已更新或不在可返工范围，请重新检查。", true);
+    const paths = hint.mode ? assemblyFiles : [hint.path];
+    const valid = hint.project === session.id && hint.revision === session.revision &&
+      (!hint.mode || Object.hasOwn(detailGoals, hint.mode)) && paths.every(path => boxes.some(box => box.value === path));
+    for (const box of boxes) box.checked = valid && paths.includes(box.value);
+    if (!valid) {
+      ui("Create").disabled = true;
+      message("项目版本已变或缺少可返工的文件，请更新进度后重新检查。", true);
+      return;
+    }
+    if (hint.mode) {
+      ui("Goal").value = detailGoals[hint.mode] +
+        "按 .agents/skills/uv-texture-and-mtoon-assembly/SKILL.md 的可选生图精修方法在副本试做，给出同机位对照。";
+      ui("Preserve").value = "保留已有精修、非目标像素、几何、UV、法线、分组、其他材质通道和已保存的比例。只用宿主内置生图，不另行上传或付费。";
+      message("预选了组装基准、工作模型、参数和预览。精修仅更新组装副本，从源贴图重新组装可能覆盖精修。");
       return;
     }
     ui("Goal").value = "精修 " + hint.group + " 中 " + hint.part + " 的底色细节，复查接缝、背面和邻件色差。";
