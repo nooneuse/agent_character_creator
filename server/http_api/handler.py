@@ -63,6 +63,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/contour_view.js": ("contour_view.js", "application/javascript; charset=utf-8"),
     "/expression_details.js": ("expression_details.js", "application/javascript; charset=utf-8"),
     "/lash_course.js": ("lash_course.js", "application/javascript; charset=utf-8"),
+    "/face_guides.js": ("face_guides.js", "application/javascript; charset=utf-8"),
     "/surface_scan.js": ("surface_scan.js", "application/javascript; charset=utf-8"),
     "/motion_material.js": ("motion_material.js", "application/javascript; charset=utf-8"),
     "/motion_uv.js": ("motion_uv.js", "application/javascript; charset=utf-8"),

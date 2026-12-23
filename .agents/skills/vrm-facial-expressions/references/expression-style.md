@@ -15,6 +15,14 @@ Compare the **change from neutral** on your character. Keep its proportions, asy
 - **Blink and winks.** Try a shallow dip in the middle of the closed lash line relative to the corners. Keep the mouth and brows at rest. If an ordinary blink reads as sadness, ease the dip while keeping the lids in contact. Match the single-eye blink to that side of the bilateral blink.
 - **Happy.** Start with a small lift at the corners of the mouth. For a closed-eye smile, lift the middle of the lash line into a gentle arch. If it reads as a big laugh, soften the arch or reduce the jaw opening and compare again. An open-eyed smile can suit a reserved character.
 
+### Closed eye placement
+
+![Hold the corners still to compare blink arcs. Then keep each arc fixed and lower the whole stroke, first for blinks and then for smiles.](images/eye-placement.png)
+
+Try a nearly level blink with a soft dip. If both blink and smile look high, compare each to the open eye and the neutral nose tip in **面部参照**. Try lowering the closed line a little within the open eye, keeping the smile’s arch. Compare at face size with guides off. The eye midpoint helps read the change. It is not a target.
+
+Adjust the moving lid, lashes and attached crease together, keeping the fixed socket line and approved makeup intact. Check contact and coverage again at partial closure and from both sides. Change one variable per comparison so the effect of placement stays visible.
+
 ### Lash weight
 
 ![Each row starts with the original eye. The next three views keep the blink or smile arc fixed and vary the main stroke from thin to similar in weight to much heavier.](images/lash-weight.png)
@@ -35,7 +43,13 @@ In front view, compare the center of the **upper edge of the opening** to a line
 
 Where depth suits the style, try a soft shadow just inside the upper rim and corners. Leave some light on the tongue if visible. Compare a vowel and a smile at face size. Keep the effect inside the mouth and check for stray shading on the surrounding skin when the lips close. Flat colors can be intentional.
 
+### Opening height through speech
+
+A correct resting seam can still open too high or low. In **面部参照**, follow the upper and lower edges and both corners against the resting seam and neutral nose tip through each affected vowel. The dark band may include a shadow or miss a bright tongue. Check the actual lips before changing anything. Compare intermediate weights, the Studio speech peak and full strength. Check both obliques in **五元音**, especially for corners pulled too far back on a narrow U.
+
 ## Anger and sadness
+
+If a partial slider setting looks best, use it as a visual target for full strength. Rebalance the brows, lids and mouth together. Keep the normal slider range and intended VRM overrides. Recheck the transition, blinking and speech.
 
 ![Angry brows lower near the nose. Sad brows lift there. Compare the restrained center-right faces with the steeper brows and downturned mouths at right.](images/angry-sad.png)
 

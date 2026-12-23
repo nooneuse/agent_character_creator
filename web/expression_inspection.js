@@ -4,6 +4,7 @@ import { VRMUtils } from "@pixiv/three-vrm";
 import { createLights, lightingSnapshot, lightingLabel } from "./preview_lighting.js";
 import { readInspectionVrm } from "./skirt_simulation.js";
 import { drawLashSheet, drawDetailSheet } from "./expression_details.js";
+import { drawFaceGuides, faceSteps, sampleFace } from "./face_guides.js";
 import { drawSkinSheet } from "./skin_review.js";
 import { eyeReview } from "./eye_review.js";
 import { contourView } from "./contour_view.js";
@@ -59,10 +60,29 @@ function framing(vrm) {
   if (eyes && mouth) face.lerpVectors(eyes, mouth, .34);
   const size = eyes && mouth ? THREE.MathUtils.clamp(Math.abs(eyes.y - mouth.y) / .055, .7 * scale, 1.6 * scale) : scale;
   return {
+    located: { eyes, mouth },
     eyes: { center: eyes || face.clone().add(new THREE.Vector3(0, .02 * size, 0)), span: .20 * size },
     mouth: { center: mouth || face.clone().sub(new THREE.Vector3(0, .035 * size, 0)), span: .063 * size },
     face: { center: face, span: .30 * size },
   };
+}
+
+// A neutral *candidate* only. Search the central face surface between
+// the two measured regions, never arbitrary accessories in front of it.
+function noseCandidate(manager, { eyes, mouth }) {
+  if (!eyes || !mouth || eyes.y <= mouth.y) return null;
+  const gap = eyes.y - mouth.y, p = new THREE.Vector3();
+  const targets = new Set(["aa", "oh", "blink"].flatMap(name =>
+    (manager?.getExpression(name)?.binds || []).flatMap(b => b.primitives || [])));
+  let tip = null;
+  for (const mesh of targets) {
+    for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
+      mesh.getVertexPosition(i, p).applyMatrix4(mesh.matrixWorld);
+      if (Math.abs(p.x-mouth.x) > gap*.14 || p.y < mouth.y+.24*gap || p.y > eyes.y-.2*gap) continue;
+      if (!tip || p.z > tip.z) tip = p.clone();
+    }
+  }
+  return tip;
 }
 
 function makeCamera(frame, angle, aspect, crop) {
@@ -237,7 +257,32 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
       boost.checked = false;
       guide.checked = false;
       const poseOptions = ["eyes", "moods", "mouth"].flatMap(g => casesFor(g));
-      poseSelect.replaceChildren(new Option("静止原貌", ""), ...poseOptions.map(r => new Option(r.label + (r.name.startsWith("blink") ? "眨眼" : ""), r.name)));
+      const sequence = el("Sequence"), anchor = el("Anchor"), lines = el("Lines");
+      const labelsByName = Object.fromEntries(poseOptions.map(r =>
+        [r.name, r.label + (r.name.startsWith("blink") ? "眨眼" : "")]));
+      sequence.replaceChildren(new Option("原貌 · 眨眼 · 开心", "pair"),
+        ...Object.entries(labelsByName).map(([name, label]) => new Option(label, name)));
+      let nose, sample, edits = {}, point = null;
+      lines.checked = true;
+      anchor.value = "";
+      listen(sequence, "change", () => { point = sample = null; reset(); });
+      listen(lines, "change", draw);
+      listen(anchor, "change", () => {
+        if (anchor.value === "skipNose") {
+          edits = { ...edits, nose: null };
+          anchor.value = "";
+        }
+        draw();
+      });
+      listen(el("ClearHeight"), "click", () => { point = null; draw(); });
+      listen(el("Auto"), "click", () => {
+        edits = {};
+        point = null;
+        lines.checked = true;
+        anchor.value = "";
+        draw();
+      });
+      poseSelect.replaceChildren(new Option("静止原貌", ""), ...poseOptions.map(r => new Option(labelsByName[r.name], r.name)));
       ink.checked = false;
       markers.checked = true;
       const ordered = [...meshes].sort((a, b) => (b.morphTargetInfluences?.length || 0) - (a.morphTargetInfluences?.length || 0));
@@ -344,6 +389,27 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
         const result = { id, revision, sha256, group, info, region: region.value, center: frame.center.toArray(),
           span: frame.span, crop, lighting: lightingSnapshot(), angle: degrees, mode: "studio",
           hidden: [...hidden].map(meshId), frozen: [...frozen.keys()].map(meshId) };
+        if (group === "guides") {
+          const frame = { center: frames.eyes.center.clone().lerp(frames.mouth.center, .5), span: frames.eyes.span };
+          if (nose === undefined) {
+            pose({});
+            nose = noseCandidate(manager, frames.located);
+          }
+          sample ??= sampleFace({ capture, frame, eyesY: frames.located.eyes?.y,
+            mouthY: frames.located.mouth?.y, nose, poses: faceSteps(sequence.value), info });
+          const sheet = drawFaceGuides(ctx, sample, { title, labelsByName, edits, point, guides: lines.checked });
+          layout = sheet.layout;
+          el("ClearHeight").hidden = !point;
+          const { upper, lower } = sheet.refs;
+          const warning = upper != null && lower != null && upper >= lower ? "上下眼缘顺序有误，请重新校正。" :
+            sheet.readings.some(r => r.missing) ? "部分表情缺少绑定。" : "";
+          const hint = anchor.value ? "点击第一格原貌校正高度，其他格沿用同一条线。" :
+            "先核对原貌的估计线，点任一格测高度。" + (sequence.value === "pair" || sequence.value.startsWith("blink") ?
+              "对比眼缝落点，弧度请看「眼线走势」。横杠表示未测得。" :
+              "口部暗区受舌头、阴影影响，嘴角纵深请切到「五元音」看斜侧。");
+          status(warning + hint, !!warning);
+          return { ...result, ...sheet, center: frame.center.toArray(), span: frame.span, kind: sequence.value };
+        }
         if (group === "occlusion") {
           if (!review) {
             pose({});
@@ -380,7 +446,7 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
           const summary = "有效采样 · 画左 " + count("left") + " 列，画右 " + count("right") + " 列。";
           const hint = markers.checked ? "先确认青线落在上眼线。" : "打开「显示采样」可核对位置。";
           const missing = course && (!info.blink.binds || !info.happy.binds) ? "缺少眨眼或开心绑定。" :
-            course && (!sheet.measurement.course.left?.happy || !sheet.measurement.course.right?.happy) ? "部分采样不足，请看原图。" : "";
+            course && Object.values(sheet.measurement.course).some(side => side?.blink?.archMm == null || side?.happy?.archMm == null) ? "部分眼线缺少内、中或外段，未推算弧度。" : "";
           status(summary + (course ? "青线为眨眼，粉线为开心。核对采样位置，必要时关闭标记看原图。" + missing : hint + note), !!(note || missing));
           return { ...result, ...sheet };
         }
@@ -541,7 +607,7 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
         sampling = false;
         probe.setAttribute("aria-pressed", "false");
         crop = { x: 0, y: 0, zoom: 1 };
-        zoom(detail() && group !== "lashes");
+        zoom(detail() && group !== "lashes" && group !== "guides");
         canvas.parentElement.scrollTop = 0;
         draw();
       }
@@ -563,17 +629,21 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
         third.hidden = group !== "compare";
         el("Link").hidden = group !== "compare" && group !== "layers";
         el("Link").textContent = group === "compare" ? "同位分层" : "同位对照";
-        const fixed = group === "profile" || group === "lashes" || scanning || checking;
-        region.hidden = group === "lashes" || checking;
+        const guiding = group === "guides";
+        el("Face").hidden = !guiding;
+        if (guiding) region.value = "face";
+        else sample = null;
+        const fixed = guiding || group === "profile" || group === "lashes" || scanning || checking;
+        region.hidden = guiding || group === "lashes" || checking;
         angle.hidden = fixed;
         mode.hidden = detail();
-        poseSelect.hidden = !detail() || group === "lashes" || scanning || checking;
+        poseSelect.hidden = guiding || !detail() || group === "lashes" || scanning || checking;
         el("Load").hidden = !needsReference();
         el("Guide").hidden = group !== "compare";
         el("Markers").hidden = lashKind.hidden = group !== "lashes";
         el("Skin").hidden = group !== "skin";
         el("Ink").hidden = group !== "profile";
-        el("ResetDetail").hidden = !detail() || group === "lashes";
+        el("ResetDetail").hidden = guiding || !detail() || group === "lashes";
         layer.hidden = cover.hidden = group !== "layers";
         dialog.querySelector("footer").hidden = detail();
         canvas.style.pointerEvents = group === "lashes" ? "none" : "";
@@ -602,6 +672,18 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
         if (!record || group === "lashes") return;
         const cell = pointerCell(e);
         if (!cell) return;
+        if (group === "guides") {
+          const index = cell.row*3+cell.col;
+          const y = (1-cell.y)*layout.h/2;
+          if (anchor.value) {
+            if (index) return status("请在第一格静止原貌上点选参照高度。", true);
+            edits = { ...edits, [anchor.value]: y };
+            anchor.value = "";
+          } else point = { index, x: (cell.x+1)*layout.w/2, y };
+          lines.checked = true;
+          draw();
+          return;
+        }
         if (group === "skin") {
           if (sampling) {
             if (points.length === 2) points = [];
@@ -677,7 +759,7 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
       for (const tab of tabs) listen(tab, "click", () => choose(tab));
       for (const select of [mode, hold, vowel]) listen(select, "change", draw);
       for (const select of [region, angle]) listen(select, "change", reset);
-      listen(dialog, "lightingchange", () => { review?.invalidate(); draw(); });
+      listen(dialog, "lightingchange", () => { sample = null; review?.invalidate(); draw(); });
       el("Load").disabled = false;
       angle.value = "0";
       mode.value = "studio";
