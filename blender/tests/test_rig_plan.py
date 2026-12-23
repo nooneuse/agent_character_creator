@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import bpy
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from blender import rig_plan as plan
@@ -95,6 +95,72 @@ class EditTests(unittest.TestCase):
         ]:
             self.edit("bind", weights=weights)
             self.assertEqual(rig._sleeve_violations(self.a, "left"), counts)
+
+    def cap(self):
+        # A sewn edge, a UV duplicate, a neighbouring row and a detached island.
+        self.arm.matrix_world = Matrix.Scale(2, 4)
+        self.arm.data.bones = {
+            "leftUpperArm": SimpleNamespace(head_local=Vector((0, 0, 0)), tail_local=Vector((.05, 0, 0))),
+            "rightUpperArm": SimpleNamespace(head_local=Vector((-.1, 0, 0)), tail_local=Vector((-.15, 0, 0))),
+        }
+        self.blend = {"leftUpperArm": .6, "upperChest": .4}
+        for i in range(5):
+            plan._write(self.a, i, {"leftUpperArm": 1})
+            plan._write(self.b, i, self.blend)
+        self.b.data.vertices[2].co.x += .01
+        self.edit("seam", source=self.b.name, distance_mm=.01, seed=0)
+        plan._write(self.a, 2, {"leftUpperArm": .9, "upperChest": .1})
+
+    def check_cap(self):
+        return plan.shoulder_transition(self.a, "left", self.arm, [self.b])
+
+    def test_cap_blend_is_reported_but_not_counted_as_a_cuff_error(self):
+        self.cap()
+        accepted, info = self.check_cap()
+        self.assertEqual(accepted, {0, 1, 2, 3})
+        self.assertEqual(info, dict(vertices=4, seam_vertices=2, sources=[self.b.name], bones=["upperChest"]))
+        self.assertEqual(rig._sleeve_violations(self.a, "left", accepted), (0, 0))
+        self.assertEqual(plan.shoulder_transition(self.a, "left", self.arm, []), (set(), None))
+        self.assertEqual(plan.shoulder_transition(self.a, "right", self.arm, [self.b]), (set(), None))
+
+    def test_separate_layer_and_unsupported_bones_still_block(self):
+        self.cap()
+        plan._write(self.a, 4, self.blend)
+        for bone in ("hips", "spine", "rightUpperArm", "leftHand", "leftIndexDistal", "chest"):
+            with self.subTest(bone=bone):
+                plan._write(self.a, 2, {**self.blend, bone: .2})
+                accepted, _ = self.check_cap()
+                self.assertEqual(accepted, {0, 1, 3})
+                examples = []
+                self.assertEqual(rig._sleeve_violations(self.a, "left", accepted, examples),
+                                 (2, int(bone in ("leftHand", "leftIndexDistal"))))
+                self.assertEqual([r["vertex"] for r in examples], [2, 4])
+
+    def test_two_coincident_points_need_an_actual_edge_on_both_parts(self):
+        self.cap()
+        self.b.data.vertices[1].co.x = .05
+        # Point 3 is still at point 1's original location but has no edge to 0.
+        self.assertFalse(self.check_cap()[0])
+
+    def test_coincident_cuff_and_distant_blend_are_not_a_cap(self):
+        self.cap()
+        self.a.data.vertices[2].co.x = .045
+        self.assertNotIn(2, self.check_cap()[0])
+        for obj in (self.a, self.b):
+            obj.matrix_world = Matrix.Translation((.18, 0, 0))
+        self.assertFalse(self.check_cap()[0])
+
+    def test_one_touch_or_later_weight_drift_cannot_authorize_chest_weights(self):
+        self.cap()
+        self.b.data.vertices[0].co.z += .001
+        self.assertFalse(self.check_cap()[0])
+        self.b.data.vertices[0].co.z = 0
+        plan._write(self.b, 0, {"upperChest": 1})
+        self.assertFalse(self.check_cap()[0])
+        for obj in (self.a, self.b):
+            for i in range(5):
+                plan._write(obj, i, {"upperChest": 1})
+        self.assertFalse(self.check_cap()[0])
 
     def test_seam_smooth_and_shift(self):
         self.edit("seam", source=self.b.name, distance_mm=1, seed=0, radius_mm=5)

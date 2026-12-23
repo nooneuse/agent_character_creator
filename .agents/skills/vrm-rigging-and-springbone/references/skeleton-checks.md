@@ -9,6 +9,7 @@ For inspection use the Stage 5 button or the current task bundle's `inspect-rig`
 - Read `work/rig_diagnostics.json` and its `raw` records with `work/rig_skeleton_4view.png` and the front and side panels in `work/rig_left_hand.png` and `work/rig_right_hand.png`. Compare the character's own sides, scale, parent relationships and joint positions against the mesh. A clear flag list only covers checks that ran.
 - Check `hand_vertices`. An unlabelled side can skip the hand distance check. For `rig_group_coverage` compare requested parts against `mesh_by_part`. Investigate `missing` and `ambiguous` against original part identities and assembly warnings. Coverage counts only explicit Stage 3 labels. Inspect `mesh_issues` by mesh and vertex before treating a distant island as an error. Keep intentional detached details.
 - For clustered fingers, unexpected lengths or asymmetry, measure wrist and finger cross sections in multiple views. Separate a misplaced joint from a bad label or scale mismatch. Preserve intentional offsets at the shoulder, hip and knuckle branches.
+- With heels or platforms, inspect both feet in profile against the sole and floor. Check where the forefoot bends and whether the toe chain starts above the shoe or ends underground. Account for the shoe shape before correcting a pivot. Recheck heel lift and toe-off during walking.
 
 ## Apply a confirmed correction
 

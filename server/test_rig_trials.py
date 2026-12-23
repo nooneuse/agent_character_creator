@@ -118,6 +118,24 @@ class RigTrialTests(unittest.TestCase):
         self.adopt(trial_id=trial["id"], trial_digest=trial["digest"])
         self.assertEqual(self.preview.read_bytes(), b"trial")
 
+    def test_shoulder_report_never_overrides_sleeve_errors(self):
+        cap = {"sleeve": dict(vertices=8, seam_vertices=5, sources=["coat"], bones=["upperChest"])}
+        examples = {"sleeve": [dict(vertex=23, bones=["leftHand"])]}
+        for hand in (1, 0):
+            runner = Runner(sleeve_shoulder_transitions=cap, sleeve_hand_or_finger_verts=hand,
+                            sleeve_violation_examples=examples if hand else {})
+            trial = self.call("try", plan=self.plan, runner=runner)["trial"]
+            row = next(r for r in self.call("list")["trials"] if r["id"] == trial["id"])
+            self.assertEqual(row["audit"]["sleeve_shoulder_transitions"], cap)
+            self.assertEqual(row["audit"]["sleeve_violation_examples"], examples if hand else {})
+            opts = dict(trial_id=row["id"], trial_digest=row["digest"])
+            if hand:
+                with self.assertRaisesRegex(InvalidInput, "袖口"):
+                    self.adopt(**opts)
+            else:
+                self.adopt(**opts)
+                self.assertEqual(self.preview.read_bytes(), b"trial")
+
     def test_sleeve_errors_allow_review_but_prevent_adoption(self):
         for non_arm, hand in [(1964, 0), (0, 1964), (1964, 1964)]:
             with self.subTest(non_arm=non_arm, hand=hand):
