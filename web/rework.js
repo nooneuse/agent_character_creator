@@ -9,6 +9,13 @@ const stages = { refs: "参考图", candidates: "候选模型", groups: "分件�
   proportion: "贴图与比例", rig: "绑骨物理", expressions: "表情制作" };
 const stageName = task => task.repair || task.assembly ? "部件组装" : stages[task.stage];
 const pair = ["work/character_vrm_ready.blend", "exports/avatar_preview.vrm"];
+const assemblyFiles = ["work/character_assembly_base.blend", "work/character.blend",
+  "work/assembly_params.json", "work/proportion_state.json", "work/preview_head.glb", "work/preview_body.glb"];
+const detailGoals = {
+  hair: "精修发丝，顺着发束增强层次与光泽，保留整体发色和发饰。",
+  clothing: "精修服饰，参考现有底色还原纹样、布料明暗与饰件细节，保护标识、皮肤和头发。",
+};
+const detailPreserve = "保留已有精修、非目标像素、几何、UV、法线、分组、其他材质通道和已保存的比例。";
 const ui = id => document.getElementById("rw" + id);
 
 function el(tag, text, className = "") {
@@ -239,7 +246,7 @@ function showDiff(data) {
 }
 
 export function setupRework(getProject) {
-  let session, current, tasks;
+  let session, current, tasks, textureDetail;
   const dialog = ui("Dialog");
   function message(text, error = false) {
     ui("Message").classList.toggle("error", error);
@@ -274,6 +281,7 @@ export function setupRework(getProject) {
   }
 
   function form(choices) {
+    textureDetail = undefined;
     current = null;
     ui("Review").hidden = true;
     ui("Form").hidden = false;
@@ -411,9 +419,21 @@ export function setupRework(getProject) {
     await run("list", { stage: ui("Stage").value }, workspace || !hint);
     if (!hint || ui("Form").hidden) return;
     const boxes = [...ui("Files").querySelectorAll("input[type=checkbox]")];
-    for (const box of boxes) box.checked = box.value === hint.path;
-    if (session.revision !== hint.revision || !boxes.some(box => box.checked)) {
-      message("贴图已更新或不在可返工范围，请重新检查。", true);
+    const paths = hint.mode ? assemblyFiles : [hint.path];
+    const valid = hint.project === session.id && hint.revision === session.revision &&
+      (!hint.mode || Object.hasOwn(detailGoals, hint.mode)) && paths.every(path => boxes.some(box => box.value === path));
+    for (const box of boxes) box.checked = valid && paths.includes(box.value);
+    if (!valid) {
+      ui("Create").disabled = true;
+      message("项目版本已变或缺少可返工的文件，请更新进度后重新检查。", true);
+      return;
+    }
+    if (hint.mode) {
+      textureDetail = hint.mode;
+      ui("Goal").value = detailGoals[textureDetail];
+      ui("Preserve").value = detailPreserve;
+      message("任务包会附上" + (textureDetail === "hair" ? "发丝" : "服饰") +
+        "精修方法，仅使用宿主内置生图。重新组装源贴图可能覆盖精修。");
       return;
     }
     ui("Goal").value = "精修 " + hint.group + " 中 " + hint.part + " 的底色细节，复查接缝、背面和邻件色差。";
@@ -426,10 +446,18 @@ export function setupRework(getProject) {
     ui("Goal").value = ui("Preserve").value = "";
     run("list", { stage: ui("Stage").value });
   };
-  ui("Stage").onchange = () => run("list", { stage: ui("Stage").value });
+  ui("Stage").onchange = () => {
+    if (textureDetail) {
+      if (ui("Goal").value === detailGoals[textureDetail]) ui("Goal").value = "";
+      if (ui("Preserve").value === detailPreserve) ui("Preserve").value = "";
+    }
+    textureDetail = undefined;
+    ui("Create").disabled = true;
+    return run("list", { stage: ui("Stage").value });
+  };
   ui("Create").onclick = () => run("create", {
     stage: ui("Stage").value, goal: ui("Goal").value, preserve: ui("Preserve").value,
-    expected: readScope("Expected"),
+    texture_detail: textureDetail, expected: readScope("Expected"),
     paths: [...ui("Files").querySelectorAll(":checked")].map(node => node.value),
   });
   const selected = () => ({ workspace: current.task.workspace, token: current.token });

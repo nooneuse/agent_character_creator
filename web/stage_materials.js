@@ -260,6 +260,7 @@ export function createMaterialsController({
   const guide = document.getElementById("matGuide");
   const el = id => document.getElementById(id);
   const proportions = el("matProportions");
+  const textureDetail = el("matTextureDetail");
   let step;
   let previewReady = false;
   let dirty = false;
@@ -277,6 +278,12 @@ export function createMaterialsController({
   el("matGoRig").onclick = () => navigate("rig");
   el("matContinue").onclick = () => selectStep(textureProgress(stage4Textures).next);
   el("matPreviewClay").onclick = () => selectStep("assemble");
+  for (const button of textureDetail.querySelectorAll("[data-detail]")) {
+    button.onclick = () => {
+      const detail = { project: projectId, revision: getRevision(), mode: button.dataset.detail };
+      document.dispatchEvent(new CustomEvent("texture-polish", { detail }));
+    };
+  }
   el("matOpenProportions").onclick = () => {
     proportions.open = true;
     proportions.querySelector("summary").focus({ preventScroll: true });
@@ -314,6 +321,7 @@ export function createMaterialsController({
     show("matHistory", texture && damagedPlan);
     show("matCheckRefsBtn", !!total && !problem);
     show("matPreviewClay", texture && !ready && canAssemble);
+    show("matTextureDetail", ready && current && previewReady && !dirty);
     show("matProportions", adjust && previewReady);
     show("matOpenProportions", adjust && previewReady && !dirty && !proportions.open);
     show("saveBtn", adjust && previewReady && dirty);
@@ -1070,6 +1078,7 @@ export function createMaterialsController({
         channelSelect.value = "agent_bundle";
         agentUvProviderSelect.value = "";
         el("matMethod").open = false;
+        textureDetail.open = false;
       }
       projectData = data;
       projectId = data.project.id;

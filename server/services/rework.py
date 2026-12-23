@@ -11,6 +11,7 @@ import uuid
 from urllib.parse import urlencode
 from pathlib import Path
 
+from server.services.materials_and_assembly import ASSEMBLY_SKILL, inspect_texture_groups, texture_preview_status
 from server.services.static_compare import comparison
 from server.project_store import _now_iso, _sha256_file
 from server.services import InvalidInput, attachment_repair, expressions, history, impact, rework_diff, rigging, skirt_weights
@@ -20,6 +21,7 @@ STAGES = {
     "proportion": "贴图与比例", "rig": "绑骨物理", "expressions": "表情制作",
 }
 ACTIONS = ("list", "create", "inspect", "diff", "continue", "accept", "discard")
+TEXTURE_DETAIL = {"hair": ("发丝", "hair-strands"), "clothing": ("服饰", "clothing-and-ornaments")}
 PREVIEW = "exports/avatar_preview.vrm"
 PAIR = {impact.READY, PREVIEW}
 # Studio reads the working path and also maintains registered copies. The
@@ -104,6 +106,19 @@ def _create(root, base, project, body):
                 goal=_require_text(body, "goal"), preserve=_require_text(body, "preserve"),
                 created_at=_now_iso(), base_revision=project["revision"], feedback=[],
                 paths=sorted(set(paths)), origin=origin, expected=rework_diff.scope(body.get("expected", {})))
+    if "texture_detail" in body:
+        mode = body["texture_detail"]
+        if stage != "proportion" or not isinstance(mode, str) or mode not in TEXTURE_DETAIL:
+            raise InvalidInput("请在贴图与比例阶段选择发丝或服饰精修。")
+        # The assembly or textures can change on disk while the form is open.
+        assets = project.get("assets") or {}
+        rows, _, latest = inspect_texture_groups(root, assets, project.get("groups") or {})
+        preview = texture_preview_status(root, assets, rows, latest)
+        exported = [row for row in rows.values() if row["group_glb"]["exists"]]
+        if (not preview["preview_exists"] or preview["preview_stale"] or not exported
+                or not all(row["texture_glb"]["exists"] for row in exported)):
+            raise InvalidInput("贴图尚未齐全或组装预览已过期，请核对分组并更新预览后再精修。")
+        task["texture_detail"] = mode
     base.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=base) as tmp:
         pending = Path(tmp) / key
@@ -191,6 +206,13 @@ def _instruction(task, directory, revision):
     if "repair" in task:
         title = "附件物理精修"
         review = attachment_repair.brief(task["repair"], directory)
+    elif "texture_detail" in task:
+        label, section = TEXTURE_DETAIL[task["texture_detail"]]
+        title = f"{label}贴图精修"
+        reference = ASSEMBLY_SKILL.removesuffix("SKILL.md") + "references/texture-detail.md"
+        review = (f"按 {ASSEMBLY_SKILL} 和 {reference}#{section} 在组装副本上精修{label}。"
+                  "仅用宿主内置生图，不另行上传或付费。不可用时说明限制。"
+                  "核对共图保护区、重存比例后的效果，交付同机位对照。\n")
     elif task["stage"] == "rig":
         review = rigging.BODY_REVIEW + "\n"
     elif task["stage"] == "expressions":

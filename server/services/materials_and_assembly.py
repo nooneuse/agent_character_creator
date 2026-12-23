@@ -205,6 +205,45 @@ def inspect_texture_groups(
     return group_rows, textured_count, latest_texture_mtime
 
 
+def texture_preview_status(pdir, assets, group_rows, latest_texture_mtime):
+    preview_head = pdir / "work" / "preview_head.glb"
+    preview_body = pdir / "work" / "preview_body.glb"
+    preview_exists = preview_head.is_file() and preview_body.is_file()
+    preview_mtime = (
+        min(preview_head.stat().st_mtime, preview_body.stat().st_mtime) if preview_exists else 0.0
+    )
+
+    work_meta = (assets.get("work_character_blend") or {}).get("source_meta") or {}
+    assembled_textured = work_meta.get("textured_groups")
+    if not isinstance(assembled_textured, list):
+        asm_path = pdir / "work" / "assembly_params.json"
+        if asm_path.is_file():
+            try:
+                asm_doc = json.loads(asm_path.read_text(encoding="utf-8"))
+                if isinstance(asm_doc, dict) and isinstance(asm_doc.get("textured_groups"), list):
+                    assembled_textured = asm_doc["textured_groups"]
+            except (OSError, ValueError):
+                pass
+    if not isinstance(assembled_textured, list):
+        assembled_textured = []
+
+    # Assembly records concrete task IDs, including each active split batch.
+    current = {key for key, row in group_rows.items() if row["texture_glb"]["exists"]}
+    preview_stale = (
+        not all(isinstance(key, str) for key in assembled_textured)
+        or len(assembled_textured) != len(current)
+        or set(assembled_textured) != current
+        or bool(current and (not preview_exists or latest_texture_mtime > preview_mtime + 0.5))
+    )
+
+    plan = pdir / "textures/texturePlan.json"
+    if plan.is_file() and "texturePlan" in assets and preview_exists:
+        preview_stale |= plan.stat().st_mtime > preview_mtime
+    preview_stale |= any(row.get("problem") for row in group_rows.values())
+    return dict(preview_exists=preview_exists, preview_stale=preview_stale,
+                assembled_textured_count=len(assembled_textured))
+
+
 def write_material_styles(pdir: Path, payload: Dict[str, Any]) -> Dict[str, Any]:
     clean = normalize_material_styles_payload(payload, default_preset="custom")
     clean["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())

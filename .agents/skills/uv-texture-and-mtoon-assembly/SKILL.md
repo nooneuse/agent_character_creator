@@ -1,6 +1,6 @@
 ---
 name: uv-texture-and-mtoon-assembly
-description: Handle Stage 4 Smart UV, group texture references and 4K retexturing, MToon or PBR assembly, proportion changes, and visual review of the face, hair and neck before rigging.
+description: Handle Stage 4 Smart UV, group texture references and 4K retexturing, optional hair strand and clothing texture refinement, MToon or PBR assembly, proportion changes, and visual review of the face, hair and neck before rigging.
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
@@ -24,6 +24,7 @@ For assembly, verify `work/parts_classified.blend`, selected group files and mat
 
 Compare front, side, back and total height with the approved design. After assembly and before accepting proportion changes, use [局部视觉检查](../../../docs/assembly-inspection.md). Check the revision, preview files, unsaved sliders and hidden parts in any supplied sheet. Restore occluders and compare gray and textured views at matching angles.
 
+- Only when the creator requests painted detail on an existing texture, see [hair strands](references/texture-detail.md#hair-strands) or [clothing and ornaments](references/texture-detail.md#clothing-and-ornaments). Skip this during ordinary texturing, assembly and rigging.
 - For bleed, eye edges, mouth shadows or shader changes, see [surface review](references/surface-review.md).
 - For silhouettes, gaps or visible cavities, see [hair and neck](references/hair-and-neck.md).
 - For slider changes or making a repair survive the next save, see [proportions and rework](references/proportions.md).
