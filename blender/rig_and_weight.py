@@ -1083,7 +1083,7 @@ def _waist_chain_deviation(obj):
     return None
 
 
-def _sleeve_violations(obj, side):
+def _sleeve_violations(obj, side, transition=(), examples=None):
     """Count each vertex once per problem, even when both occur together."""
     allowed = {side + name for name in ("Shoulder", "UpperArm", "LowerArm")}
     names = {g.index: g.name for g in obj.vertex_groups}
@@ -1091,8 +1091,13 @@ def _sleeve_violations(obj, side):
     non_arm = hand = 0
     for vertex in obj.data.vertices:
         active = {names[g.group] for g in vertex.groups if g.weight > 1e-4}
-        non_arm += bool(active - allowed - hands)
+        extra = active - allowed - hands
+        if vertex.index in transition:
+            extra -= {"upperChest", "chest"}
+        non_arm += bool(extra)
         hand += bool(active & hands)
+        if examples is not None and len(examples) < 5 and (extra or active & hands):
+            examples.append(dict(vertex=vertex.index, bones=sorted(extra | (active & hands))))
     return non_arm, hand
 
 
@@ -1329,6 +1334,8 @@ def cmd_transfer(args: argparse.Namespace) -> None:
         "waist_chain_meshes": [],
         "waist_chain_deviations": {},
         "thigh_fixed_meshes": [],
+        "sleeve_shoulder_transitions": {},
+        "sleeve_violation_examples": {},
         "sleeve_non_arm_verts": 0,
         "sleeve_hand_or_finger_verts": 0,
         "distal_finger_dominant_counts": {},
@@ -1432,13 +1439,25 @@ def cmd_transfer(args: argparse.Namespace) -> None:
         audit_totals["unweighted"] += res["unweighted"]
         per_group_counts[tex_grp or "unknown"] = per_group_counts.get(tex_grp or "unknown", 0) + 1
 
-        # Audit the final normalized weights after the optional plan.
+    # Seam comparisons require both sides normalized regardless of mesh order.
+    from blender.rig_plan import shoulder_transition
+    torsos = [o for o in char_meshes if upper_roles.get(o.name) == ("torso", "center")
+              and o.get("acc_physics_group", "fixed") == "fixed"
+              and o.name not in audit_totals["waist_chain_meshes"]]
+    for obj in char_meshes:
         if obj.name in audit_totals["waist_chain_meshes"]:
             deviation = _waist_chain_deviation(obj)
             if deviation:
                 audit_totals["waist_chain_deviations"][obj.name] = deviation
         elif obj.name in audit_totals["sleeve_meshes"]:
-            non_arm, hand = _sleeve_violations(obj, upper_roles[obj.name][1])
+            side = upper_roles[obj.name][1]
+            transition, info = shoulder_transition(obj, side, avatar_arm, torsos) if plan else ((), None)
+            if info:
+                audit_totals["sleeve_shoulder_transitions"][obj.name] = info
+            examples = []
+            non_arm, hand = _sleeve_violations(obj, side, transition, examples)
+            if examples:
+                audit_totals["sleeve_violation_examples"][obj.name] = examples
             audit_totals["sleeve_non_arm_verts"] += non_arm
             audit_totals["sleeve_hand_or_finger_verts"] += hand
         elif obj.name in audit_totals["hand_meshes"]:

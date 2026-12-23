@@ -81,8 +81,10 @@ def _read(root, key):
 def _adoption_error(audit):
     if audit["unweighted"] or audit["zero_fixed"]:
         return "请先解决未赋权或兜底赋权的问题。"
-    if audit["sleeve_non_arm_verts"] or audit["sleeve_hand_or_finger_verts"]:
-        return "请先修正袖口权重。袖口只应跟随同侧肩、上臂和前臂。"
+    if audit["sleeve_hand_or_finger_verts"]:
+        return "请移除衣袖上的手或手指权重，用握拳动作复查袖口。"
+    if audit["sleeve_non_arm_verts"]:
+        return "请核对衣袖分组与权重。袖口只能跟随同侧肩臂，袖山跟随胸部时需核对与衣身的接缝。"
     return ""
 
 
@@ -148,7 +150,8 @@ def run(store, pid, body, runner):
         audit = json.loads((staging / OUTPUTS[1]).read_bytes())["audit"]
         summary = {k: audit[k] for k in ("operations", "unweighted", "zero_fixed", "sleeve_non_arm_verts",
                                          "sleeve_hand_or_finger_verts", "distal_finger_dominant_counts")}
-        summary["waist_chain_deviations"] = audit.get("waist_chain_deviations", {})
+        for field in ("waist_chain_deviations", "sleeve_shoulder_transitions", "sleeve_violation_examples"):
+            summary[field] = audit.get(field, {})
         record = dict(id=key, revision=project["revision"], inputs=inputs, input_sha256=fingerprint,
                       files=files, intent=plan["intent"], audit=summary)
         checked_project(store, pid, body)

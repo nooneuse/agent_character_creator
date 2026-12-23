@@ -10,7 +10,7 @@ Use the matching `work/rig_weight_report.json` and `work/rig_pose_qa_4panel.png`
 - For `waist_chain_unresolved` in the coverage report, check the named parts for merges with adjacent panels before binding. Review `audit.waist_chain_deviations` after the plan runs. Confirm any departure from full `hips` weight matches the intended motion.
 - Check `audit.unweighted` and `audit.zero_fixed` separately. Aim for zero in both. Investigate fallback weights even when all vertices now have influences. Verify normalization and at most four influences per vertex after editing.
 - For a complete pair of hands check **each of the ten** `audit.distal_finger_dominant_counts` entries for a positive count. Report uncovered or missing bones by side and finger. A partial skeleton or missing upper body can skip automatic checks. Confirm that the dominant vertices actually belong to the right fingertips.
-- Expect `audit.sleeve_non_arm_verts` and `audit.sleeve_hand_or_finger_verts` to be zero for arm-bound sleeves. Verify the intended pieces appear in `sleeve_meshes`. Empty selections can give reassuring zeros.
+- Expect `audit.sleeve_non_arm_verts` and `audit.sleeve_hand_or_finger_verts` to be zero for arm-bound sleeves. Verify the intended pieces appear in `sleeve_meshes`. Empty selections can give reassuring zeros. Review [sleeve cap transitions](../../../../docs/agent-rigging.md#袖山与袖口) separately. For blocked trials, locate examples on the transfer Blend before export reorders vertices.
 
 ## Body shape in motion
 
@@ -27,9 +27,11 @@ Use the [motion library](../../../../docs/motion-library.md) to replay the faili
 | Symptom | Evidence and possible response |
 | --- | --- |
 | Motion exposes an unexpected color band | Use [材质检查](../../../../docs/motion-library.md#动态材质检查) to compare unlit base color, clay and parts at the same frame. Verify scan hints against the design. Recheck untouched colors on shared atlases after repairs. |
+| A spike appears along one palm despite all ten counts passing | Watch both hands open and close from the palm and edge. Trace the spike to its influences. A little finger tip may legitimately lead its own vertices while pulling the palm. Recheck individual finger motion after a local correction. |
+| A bodice creases or a clasp stretches mid-stride | Follow the fold across adjacent frames. Compare weights a short distance apart on the cloth and check the clasp against its mount. A sharp transition can survive normalization. Check the actual selection on both shoulders after editing the waist of a shared mesh. |
 | Fingertips stretch or fingers move together | Compare joint alignment, hand boundaries, palm transition and neighboring finger influences. For correct bones and a stray weight, localize the blend to the intended chain and recheck thumb opposition. |
 | A cuff twists with the fist or sticks to the torso | Check whether a shared mesh or wrong label assigned wrist, finger, spine or leg influence. Separate fitted fabric from a loose hem. Compare the forearm and cuff through rotation before tuning any spring. |
-| Raising the arm pulls the chest or leaves a shoulder ridge | Inspect both sides of the seam, nearby torso weights and the shoulder-to-arm transition. Compare the rest pose with normalized T-pose. Check custom motion axes before changing otherwise good weights. |
+| Raising the arm pulls the chest or leaves a shoulder ridge | Track paired rest points through lowering, raising and one-sided reach. For a sewn edge, compare both bindings and blend away from the seam. Check the collar, underarm and cuff. A remaining dark line may be the inner sleeve texture. Compare base color and clay before editing again. |
 | A shoe follows the opposite leg or a band follows the skirt | Check both leg chains during opposite strides. Compare `thigh_fixed_meshes` with the design. A belt detail, a thigh strap and a sewn ornament have different mounts. |
 
 In the [Astra review](../../../../docs/astra-retrospective.md), a static skeleton check missed opposite-leg influence and chest movement. After a local repair compare untouched regions, weights, materials and expressions as well as the original failing pose.

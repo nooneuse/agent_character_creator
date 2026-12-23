@@ -27,12 +27,15 @@ def _points(obj):
     return [1000 * (world @ v.co) for v in obj.data.vertices]
 
 
-def _links(obj, pts):
+def _links(obj, pts, bindings=None):
     links = defaultdict(set)
     # Keep UV duplicates in the same surface neighbourhood without welding.
     first = {}
     for i, p in enumerate(pts):
-        j = first.setdefault(tuple(round(t, 3) for t in p), i)
+        key = tuple(round(t, 3) for t in p)
+        if bindings is not None:
+            key = key, tuple(sorted(bindings.get(i, {}).items()))
+        j = first.setdefault(key, i)
         if i != j:
             links[i].add(j)
             links[j].add(i)
@@ -83,6 +86,79 @@ def inventory(meshes):
 
 def _weights(obj, i):
     return {obj.vertex_groups[g.group].name: g.weight for g in obj.data.vertices[i].groups if g.weight > 0}
+
+
+def shoulder_transition(obj, side, arm, torsos):
+    """Find a mixed sleeve cap supported by a sewn edge in the final rest mesh."""
+    upper = arm.data.bones.get(side + "UpperArm")
+    if not upper or not torsos:
+        return set(), None
+    world = arm.matrix_world
+    pivot = 1000 * (world @ upper.head_local)
+    length = (1000 * (world @ upper.tail_local) - pivot).length
+    if not length:
+        return set(), None
+    opposite = arm.data.bones.get("rightUpperArm" if side == "left" else "leftUpperArm")
+    other = 1000 * (world @ opposite.head_local) if opposite else None
+    pts = _points(obj)
+    local = {i for i, pt in enumerate(pts) if (pt - pivot).length <= length * 2 / 3
+             and (other is None or (pt - pivot).length < (pt - other).length)}
+    chest = {"chest", "upperChest"}
+    shoulder = {side + "Shoulder", side + "UpperArm"}
+    mixed = {}
+    for i in local:
+        row = _weights(obj, i)
+        active = {k for k, v in row.items() if v > 1e-4}
+        if active & chest and active & shoulder and active <= chest | shoulder:
+            mixed[i] = row
+    if not mixed:
+        return set(), None
+
+    # A nearby surface or one accidental contact is insufficient. Require an
+    # edge with matching final weights at both ends on the same fixed torso.
+    links = _links(obj, pts, mixed)
+    tree = kdtree.KDTree(len(mixed))
+    for i in mixed:
+        tree.insert(pts[i], i)
+    tree.balance()
+    unmatched = set()
+    edges = defaultdict(set)
+    for torso in torsos:
+        matches = defaultdict(set)
+        for j, pt in enumerate(_points(torso)):
+            for _, i, _ in tree.find_range(pt, .01):  # millimetres
+                row, ref = mixed[i], _weights(torso, j)
+                if all(abs(row.get(k, 0) - ref.get(k, 0)) <= 1e-4 for k in row.keys() | ref.keys()):
+                    matches[j].add(i)
+                else:
+                    unmatched.add(i)
+        if not matches:
+            continue
+        for edge in torso.data.edges:
+            a, b = edge.vertices
+            if a in matches and b in matches:
+                for i in matches[a]:
+                    for j in links[i] & matches[b]:
+                        if (pts[i] - pts[j]).length > .01:
+                            edges[torso.name].add((i, j))
+    sources, seeds = [], set()
+    for name, pairs in edges.items():
+        anchors = {k for i, j in pairs if i not in unmatched and j not in unmatched for k in (i, j)}
+        if anchors:
+            sources.append(name)
+            seeds.update(anchors)
+    if not seeds:
+        return set(), None
+
+    # Follow only a short, continuous blend of the same chest bone. Do not
+    # cross an unmatched seam, an arm-only gap or another layer of cloth.
+    accepted = set(mixed)
+    for bone in chest:
+        zone = {i for i, row in mixed.items() if row.get(bone, 0) > 1e-4}
+        reached = _walk(links, pts, seeds & zone, .3 * length, zone - unmatched)
+        accepted -= zone - reached.keys()
+    return accepted, dict(vertices=len(accepted), seam_vertices=len(seeds), sources=sorted(sources),
+                          bones=sorted(b for b in chest if any(mixed[i].get(b, 0) > 1e-4 for i in accepted)))
 
 
 def _smooth_links(obj, pts):

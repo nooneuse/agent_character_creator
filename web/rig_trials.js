@@ -47,8 +47,14 @@ export function setupRigTrials(project, revision, build) {
     ui("Audit").textContent = [
       t.intent, "rev " + t.revision + " · " + t.sha.slice(0, 12),
       "未赋权 " + audit.unweighted + " · 兜底 " + audit.zero_fixed,
-      "袖口串手 " + audit.sleeve_hand_or_finger_verts + " · 袖口误跟其他骨骼 " + audit.sleeve_non_arm_verts,
+      "衣袖串手 " + audit.sleeve_hand_or_finger_verts + " · 衣袖误跟其他骨骼 " + audit.sleeve_non_arm_verts,
       t.adoption_error,
+      ...Object.entries(audit.sleeve_violation_examples || {}).map(([mesh, rows]) =>
+        `${mesh} · 异常顶点示例 ` + rows.map(r => `#${r.vertex}（${r.bones.join("、")}）`).join("、")),
+      ...Object.entries(audit.sleeve_shoulder_transitions || {}).map(([mesh, info]) =>
+        `袖山 ${mesh} · ${info.vertices} 点混合 ${info.bones.join("、")}` +
+        `，其中 ${info.seam_vertices} 点与 ${info.sources.join("、")} 接缝权重一致`),
+      Object.keys(audit.sleeve_shoulder_transitions || {}).length ? "请用「放下与抬臂」复核双肩。" : "",
       ...Object.entries(audit.waist_chain_deviations || {}).map(([mesh, info]) =>
         `请复核腰饰 ${mesh} · ${info.vertices} 个顶点未完全跟随髋骨` +
         (info.other_bones.length ? " · 涉及 " + info.other_bones.join("、") : "")),
