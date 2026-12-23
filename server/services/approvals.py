@@ -19,6 +19,13 @@ from server.settings_store import PROVIDER_SPECS
 
 STAGES = {"refs": ("image",), "candidates": ("candidate",), "groups": ("segment",),
           "proportion": ("uv", "texture"), "rig": ("rig",)}
+# Provider job names differ from Studio's stage keys.
+JOB_OPERATIONS = {
+    "image_text_to_image": "image", "image_image_to_image": "image",
+    "candidates": "candidate", "generation": "candidate", "segment": "segment",
+    "uv": "uv", "retopology": "uv", "texture": "texture", "format": "texture",
+    "rig_check": "rig", "rig": "rig",
+}
 TRIPO = ("tripo_cn", "tripo_global")
 WEB = ("tripo_web_cn", "tripo_web_global")
 OPERATIONS = {
@@ -73,10 +80,21 @@ def save(root, grants):
 def close_stage(root, stage, reason):
     """Called with exclusive project access on explicit acceptance or restore."""
     grants = read(root)
+    changed = False
     for g in grants:
         if not g.get("closed") and (stage is None or g["stage"] == stage):
             g.update(closed=_now_iso(), reason=reason)
-            save(root, grants)
+            changed = True
+    if changed:
+        save(root, grants)
+
+
+def pending(g):
+    return any(e["status"] == "pending" for e in g["events"])
+
+
+def blocks(g):
+    return not g.get("closed") or pending(g)
 
 
 def inputs(root, project, stage, labels=None):
@@ -154,9 +172,29 @@ def public(g):
     balances = {}
     for key, rule in g["rules"].items():
         used = [e for e in g["events"] if e["route"] == key and e["status"] != "no_order"]
-        balances[key] = dict(remaining=rule["limit"] - sum(e["tasks"] for e in used),
+        locked = not g["allow_switch"] and any(
+            e["route"] != key and g["rules"][e["route"]]["operation"] == rule["operation"]
+            for e in g["events"])
+        balances[key] = dict(locked=locked, remaining=rule["limit"] - sum(e["tasks"] for e in used),
                              spent=sum(e.get("cost", 0) for e in used))
     return dict(result, balances=balances)
+
+
+def status(grants, stage, revision, plan):
+    current, others = [], []
+    for g in grants:
+        if g["stage"] == stage:
+            current.append(public(g))
+        elif blocks(g):
+            # Only a summary is needed to review or end a different stage's grant.
+            routes = []
+            if not g.get("closed"):
+                for key, balance in public(g)["balances"].items():
+                    rule = g["rules"][key]
+                    routes.append(dict(provider=rule["provider"], web=rule["web"], label=rule["label"],
+                                       remaining=balance["remaining"], locked=balance["locked"]))
+            others.append(dict(stage=g["stage"], id=g["id"], pending=pending(g), routes=routes))
+    return dict(revision=revision, plan=plan, grants=current, other_stages=others)
 
 
 class SubmissionSettings:
@@ -180,8 +218,6 @@ class SubmissionSettings:
 def grant(root, project, body, accounts, grants, plan):
     require(body.get("confirmed") is True and body.get("allow_upload") is True, "请在 Studio 确认上传范围和付费次数。")
     require(body.get("plan_token") == plan["token"], "输入或授权状态已变化，请重新打开预授权。")
-    require(not any(not g.get("closed") for g in grants), "请先结束当前授权。")
-    require(not any(e["status"] == "pending" for g in grants for e in g["events"]), "还有待核实的任务，请先核账。")
     targets = body.get("targets")
     require(isinstance(targets, list) and targets and all(isinstance(t, str) and t in plan["inputs"] for t in targets),
             "请选择允许上传的输入。")
@@ -250,8 +286,12 @@ def receipt(g, body, project):
     note = body.get("evidence")
     require(isinstance(note, str) and 0 < len(note.strip()) <= 300, "请填写核对依据。")
     rule = g["rules"][entry["route"]]
-    matches = [] if rule["web"] else [j for j in project["jobs"].values()
-                                     if j["input_revision"] == entry["revision"] and j["provider"] == rule["provider"]]
+    # Another stage may have submitted at the same revision after a timeout.
+    matches = [] if rule["web"] else [
+        j for j in project["jobs"].values()
+        if j["input_revision"] == entry["revision"] and j["provider"] == rule["provider"]
+        and JOB_OPERATIONS.get(j["stage"]) == rule["operation"]
+    ]
     # OpenAI registers a local attempt before sending. Its client ID can be
     # the only available identifier after a connection loss.
     if body.get("no_order") is True:
@@ -289,8 +329,9 @@ def spend(root, project, body, handler, grants, g):
         allowed.update(("cost", "cost_source", "upper_bound"))
     require(set(body) <= allowed, "本次参数超出预授权模板。")
     prior = [e for e in g["events"] if e["route"].split(".")[0] == op]
-    require(g["allow_switch"] or not prior or prior[0]["route"] == key, "当前授权不允许切换通道。")
-    require(not any(e["status"] == "pending" for e in g["events"]), "请先核对待确认任务，避免重复提交。")
+    balance = public(g)["balances"][key]
+    require(not balance["locked"], "当前授权不允许切换通道。")
+    require(not pending(g), "请先核对待确认任务，避免重复提交。")
     settings = handler.settings_store
     live = catalog(g["stage"], settings)[key]
     require(live["available"] and all(rule[k] == v for k, v in live.items()), "通道或参数已变化，请重新授权。")
@@ -316,7 +357,6 @@ def spend(root, project, body, handler, grants, g):
     tasks = count(body.get("tasks", 1), 4 if web and op == "candidate" else 1)
     outputs = count(body.get("outputs", tasks), 4 if web and op == "candidate" else 1)
     require(tasks <= outputs, "每个付费任务至少对应一个产物。")
-    balance = public(g)["balances"][key]
     require(tasks <= balance["remaining"], "本项剩余次数不足。")
     request_id = body.get("request_id")
     require(isinstance(request_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", request_id), "请提供唯一 request_id。")
@@ -384,9 +424,10 @@ def execute(handler, pid, body):
             revision = project["revision"]
             if action in ("status", "grant"):
                 # Missing or modified inputs must never prevent inspection or revocation.
-                if action == "status" and any(not g.get("closed") or any(e["status"] == "pending" for e in g["events"])
-                                              for g in grants):
-                    return dict(revision=revision, plan=None, grants=[public(g) for g in grants])
+                current = [g for g in grants if g["stage"] == stage]
+                if any(blocks(g) for g in current):
+                    require(action == "status", "本阶段有预授权或待核实的任务，请先核对。")
+                    return status(grants, stage, revision, None)
                 settings = handler.settings_store
                 routes = catalog(stage, settings)
                 providers = {r["provider"] for r in routes.values() if not r["web"] and r["available"]}
@@ -396,9 +437,9 @@ def execute(handler, pid, body):
                             preferred=project.get("default_provider", "tripo_cn"))
                 if stage == "rig" and not plan["inputs"]:
                     plan["can_prepare_rig"] = (root / "work/character.blend").is_file()
-                plan["token"] = digest([pid, revision, stage, plan, len(grants), accounts])
+                plan["token"] = digest([pid, revision, stage, plan, len(current), accounts])
                 if action == "status":
-                    return dict(revision=revision, plan=plan, grants=[public(g) for g in grants])
+                    return status(grants, stage, revision, plan)
                 return dict(revision=revision, grant=grant(root, project, body, accounts, grants, plan))
             g = next((g for g in grants if g["id"] == body.get("grant_id") and g["stage"] == stage), None)
             require(g, "授权与当前项目或阶段不匹配。")
@@ -423,22 +464,36 @@ def agent_note(root, stage):
     grants = read(root)
     g = next((x for x in grants if x["stage"] == stage and not x.get("closed")), None)
     if not g:
-        if any(e["status"] == "pending" for x in grants if x["stage"] == stage for e in x["events"]):
+        if any(pending(x) for x in grants if x["stage"] == stage):
             return "上次授权已结束，仍有待核实任务。先按 docs/stage-approval.md 核账，勿重复提交。\n\n"
         return ""
     balances = public(g)["balances"]
     lines = [f"## 用户已确认的阶段预授权 · {stage} · {g['id']} · rev {g['revision']}",
              "仅限目标 " + "、".join(g["inputs"]) + ("。可在所选通道间切换。" if g["allow_switch"] else "。同一操作固定首选通道。")]
     for key, rule in g["rules"].items():
-        lines.append(f"- {key} · {rule['params']} · 剩余 {balances[key]['remaining']} / {rule['limit']} 次")
+        available = "未允许切换" if balances[key]["locked"] else f"剩余 {balances[key]['remaining']} / {rule['limit']} 次"
+        lines.append(f"- {key} · {rule['params']} · {available}")
     if any("cap" in r for r in g["rules"].values()):
         lines.append("已设单项费用上限，先核对各项剩余预算和本批上界。")
-    if any(e["status"] == "pending" for e in g["events"]):
+    if pending(g):
         lines.append("有待核实任务，先核账，暂不再提交。")
-    lines.append("下文普通付费确认流程仅适用于没有预授权的情况。先读 docs/stage-approval.md，向本项目 POST approvals 查 status，以实时范围和余额为准。"
+    lines.append("下文普通付费确认流程仅适用于本阶段没有预授权的情况。先读 docs/stage-approval.md，向本项目 POST approvals 查 status，以实时范围和余额为准。"
                  "范围内已获上传与付费授权，无需再问。用 approvals 的 preview 和 submit，网页操作前先占次，完成后 record。"
                  "避免用普通付费接口重复下单。遇到范围外需求只询问新增决定。")
     return "\n".join(lines) + "\n\n"
+
+
+def check_job(root, job, provider, model, params):
+    operation = JOB_OPERATIONS.get(job)
+    # TokenHub routes by model on a shared endpoint. Keep the project-wide
+    # guard for ambiguous custom overrides and unmapped operations.
+    extra = params.get("extra") if isinstance(params, dict) else None
+    if provider == "tokenhub" and (
+        (operation == "candidate" and model not in ("tripo3d-v3.1-fast", "tripo-3d", "tripo-3d-p2"))
+        or (extra and (not isinstance(extra, dict) or "model" in extra))
+    ):
+        operation = None
+    check_direct(root, next((stage for stage, ops in STAGES.items() if operation in ops), None))
 
 
 def check_direct(root, stage):
@@ -446,5 +501,7 @@ def check_direct(root, stage):
     for g in read(root):
         if stage and stage != g["stage"]:
             continue
-        if not g.get("closed") or any(e["status"] == "pending" for e in g["events"]):
+        if blocks(g):
+            if stage is None:
+                raise InvalidInput("无法确定该任务所属阶段，项目中有预授权或待核实任务。请使用对应阶段的标准入口。")
             raise InvalidInput("本阶段有预授权或待核实任务，请从「阶段预授权」核对。使用普通付费入口前先结束授权并核账。")

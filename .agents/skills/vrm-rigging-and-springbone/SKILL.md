@@ -6,7 +6,7 @@ description: Build or review Stage 5 VRM 1.0 skeletons, skin weights and SpringB
 
 # Stage 5 rigging and motion review
 
-With a [Studio stage approval](../../../docs/stage-approval.md), check live scope and use `approvals` for covered uploads and paid tasks without asking again. The ordinary approval and submission steps below apply when no grant is active.
+With a [Studio stage approval](../../../docs/stage-approval.md), check live scope and use `approvals` for covered uploads and paid tasks without asking again. The ordinary approval and submission steps below apply when this stage has no active grant or unresolved order.
 
 Identify the project, requested result and features to preserve. Use the latest `expected_revision` for writes. Pause writes and reconcile conflicts.
 

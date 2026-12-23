@@ -222,6 +222,8 @@ def submit_job(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> Dic
             "cli_command": cli_cmd,
         }
 
+    from server.services.approvals import check_job
+    check_job(jobs.store.project_dir(project_id), stage, provider, model, params)
     if provider in ("manual_web", "tripo_web_cn", "tripo_web_global"):
         raise InvalidInput(f"{provider} 模式（网页端 / 手动工作流）不通过 API 提交，请在生成后拖入批量导入区。")
     if not prov_info["configured"]:

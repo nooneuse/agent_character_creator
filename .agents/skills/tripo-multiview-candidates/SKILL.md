@@ -6,7 +6,7 @@ description: Generate, import, compare or adopt Stage 2 head and body 3D candida
 
 # Stage 2 candidate selection
 
-With a [Studio stage approval](../../../docs/stage-approval.md), check live scope and use `approvals` for covered uploads and paid tasks without asking again. The ordinary approval and submission steps below apply when no grant is active.
+With a [Studio stage approval](../../../docs/stage-approval.md), check live scope and use `approvals` for covered uploads and paid tasks without asking again. The ordinary approval and submission steps below apply when this stage has no active grant or unresolved order.
 
 Read the current revision, selected slots, assets and job ledger via Local Core. Work on the requested role(s). For a comparison or an import, use the available models directly. For generation, check the approved images for each role in front, left, back, right order. Studio requires the front. Resolve label or orientation mistakes against the approved views before spending credits. Ask only if a missing or disputed view changes the intended input.
 
