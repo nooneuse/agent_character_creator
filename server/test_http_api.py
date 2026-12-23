@@ -156,6 +156,7 @@ class TestHTTPBoundary(unittest.TestCase):
                              ("/expression_inspection.js", b"setupExpressionInspection"),
                              ("/expression_details.js", b"drawLashSheet"),
                              ("/lash_course.js", b"drawCourse"),
+                             ("/face_guides.js", b"drawFaceGuides"),
                              ("/skin_review.js", b"drawSkinSheet"),
                              ("/surface_scan.js", b"scanSurface"),
                              ("/motion_material.js", b"materialReview"),

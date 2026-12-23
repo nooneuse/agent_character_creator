@@ -1061,11 +1061,25 @@
       <div id="exTabs" role="group" aria-label="检查项目">
         <button value="eyes">眨眼</button><button value="moods">情绪</button><button value="mouth">五元音</button>
         <button value="mix">情绪 + 眨眼</button><button value="talk">情绪 + 口型</button>
-        <button value="lashes">眼线测量</button><button value="compare">原件对照</button>
+        <button value="guides">面部参照</button><button value="lashes">眼线测量</button><button value="compare">原件对照</button>
         <button value="layers">分层</button><button value="profile">侧脸轮廓</button>
         <button value="contour">原貌轮廓</button>
         <button value="occlusion">闭眼与眼角</button>
         <button value="skin">肤色连续性</button>
+      </div>
+      <div id="exFace" hidden>
+        <select id="exSequence" aria-label="参照表情"></select>
+        <label><input type="checkbox" id="exLines" checked> 显示参照线</label>
+        <select id="exAnchor" aria-label="点图操作">
+          <option value="">点图测高度</option>
+          <option value="nose">校正鼻尖高度</option>
+          <option value="upper">校正上眼缘</option>
+          <option value="lower">校正下眼缘</option>
+          <option value="seam">校正静止唇缝</option>
+          <option value="skipNose">停用鼻尖参照</option>
+        </select>
+        <button class="ghost-btn" id="exClearHeight" hidden>清除测点</button>
+        <button class="ghost-btn" id="exAuto">恢复自动参照</button>
       </div>
       <select id="exLashKind" aria-label="眼线检查方式" hidden>
         <option value="width">眼线粗细</option><option value="course">眼线走势</option>

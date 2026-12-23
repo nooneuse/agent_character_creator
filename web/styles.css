@@ -2565,6 +2565,7 @@ dialog #lightPanel {
 #exList select { margin-right: 5px; }
 #exSample { max-width: 295px; }
 
+#exFace { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 #exSkin { display: flex; align-items: center; gap: 8px; }
 #exProbe[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
 
