@@ -6,6 +6,7 @@
 
 1. Compare the same framing with textures, gray shading and the original design. Restore hidden meshes. Gray mode omits texture alpha, so verify transparent edges in the textured view.
 2. If a mark follows the silhouette or changes as another surface passes in front, inspect geometry, normals, overlap and depth. If it tracks a color boundary, inspect the image, UV islands and material assignment. Compare an isolated group with the assembly before repainting.
+   - For dark streaks, use [同帧诊断](../../../../docs/assembly-inspection.md#表面法线与异常着色) to compare shaded, unlit and normal-deviation views. If the streak disappears unlit, check lighting and the marked mesh before touching the texture. Keep intentional shading. Verify any local fix on the same views.
 3. Look up at both upper eye rims and inspect oblique views. Trace a bright band to the surface carrying it. Keep intended sclera, highlights and pale lashes. In the [Astra review](../../../../docs/astra-retrospective.md), a local geometry and UV adjustment preserved the catchlights. Check the opposite eye and ordinary viewing distance as well.
 4. For a heavy lip line, compare mouth and nose shadows in close and half-body views. Separate painted shading from surface lighting and the mouth opening. If authorized, test the smallest relevant change and check lip definition, blush and nearby highlights again. Flag expression-dependent cases for Stage 6.
 

@@ -18,7 +18,36 @@ from render_preview import _import_model, _part_color_rgb
 from rig_overlay import _save
 
 
-def read_meshes(path):
+def normal_report(mesh):
+    """Compare imported loop normals to polygon normals in the same local frame."""
+    count = len(mesh.loops)
+    lengths = np.empty(len(mesh.polygons), dtype=np.int32)
+    mesh.polygons.foreach_get("loop_total", lengths)
+    face = np.empty((len(lengths), 3), dtype=np.float32)
+    mesh.polygons.foreach_get("normal", face.ravel())
+    corners = np.zeros((count, 3), dtype=np.float32)
+    if count and len(mesh.corner_normals) == count:
+        mesh.corner_normals.foreach_get("vector", corners.ravel())
+    # Blender may provide a fallback unit normal even on a zero-area polygon.
+    area = np.empty(len(lengths), dtype=np.float32)
+    mesh.polygons.foreach_get("area", area)
+    face[~np.isfinite(area) | (area <= 0)] = 0
+    face = np.repeat(face, lengths, axis=0)
+    norm = np.linalg.norm(face, axis=1) * np.linalg.norm(corners, axis=1)
+    dot = np.sum(face * corners, axis=1)
+    valid = np.isfinite(dot) & np.isfinite(norm) & (norm > 0)
+    reversed_mask = valid & (dot < 0)
+    grazing = valid & (dot >= 0) & (dot < .30 * norm)
+    flags = np.select([reversed_mask, grazing, ~valid], [3, 2, 1], default=0)
+    severity = np.maximum.reduceat(flags, np.cumsum(lengths) - lengths) if count else flags
+    return dict(corners=count, opposed=int(reversed_mask.sum()), grazing=int(grazing.sum()),
+                unknown=int((~valid).sum()), custom=mesh.has_custom_normals,
+                opposed_faces=np.flatnonzero(severity == 3).tolist(),
+                grazing_faces=np.flatnonzero(severity == 2).tolist(),
+                unknown_faces=np.flatnonzero(severity == 1).tolist()), severity.tolist()
+
+
+def read_meshes(path, normals=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     _import_model(str(path))
     bpy.context.view_layer.update()
@@ -27,6 +56,8 @@ def read_meshes(path):
         if obj.type != "MESH":
             continue
         mesh = obj.data
+        if normals is not None:
+            normals.append(normal_report(mesh))
         points = [tuple(obj.matrix_world @ v.co) for v in mesh.vertices]
         # Baking a reflected transform into the coordinates also reverses winding.
         step = -1 if obj.matrix_world.to_3x3().determinant() < 0 else 1
@@ -120,7 +151,7 @@ def surface(name, points, faces):
     return obj
 
 
-def render_views(out, points, faces, groups, markers):
+def render_views(out, points, faces, groups, markers, normal_flags):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     obj = surface("Inspection", points, faces)
     scene = bpy.context.scene
@@ -192,6 +223,19 @@ def render_views(out, points, faces, groups, markers):
     for face, group in zip(obj.data.polygons, groups):
         face.material_index = group % 128
     _save(out / "components.png", row(cardinal, mark=True))
+
+    # Face colours show the strongest corner signal, even on untextured candidates.
+    obj.data.materials.clear()
+    shading.light = "FLAT"
+    shading.show_cavity = False
+    scene.view_settings.view_transform = "Standard"
+    for rgb in ((.26, .32, .45), (.48, .21, .94), (1., .54, .06), (.96, .045, .065)):
+        mat = bpy.data.materials.new("Normal check")
+        mat.diffuse_color = (*rgb, 1.)
+        obj.data.materials.append(mat)
+    for face, flag in zip(obj.data.polygons, normal_flags):
+        face.material_index = flag
+    _save(out / "normals.png", row(cardinal))
 
 
 def oriented(face):
@@ -271,20 +315,25 @@ def make_copy(meshes, mode, out):
 
 
 def inspect(path, out, mode=None):
-    meshes = read_meshes(path)
+    normals = []
+    meshes = read_meshes(path, None if mode else normals)
     if mode:
         return {"copy": make_copy(meshes, mode, out)}
     objects, colors = [], []
     first = 0
-    for mesh in meshes:
+    flags = []
+    for mesh, (normal, levels) in zip(meshes, normals):
         report, ids = topology(*mesh, first)
+        report["normals"] = normal
+        flags.extend(levels)
         objects.append(report)
         colors.extend(ids)
         first += len(report["components"])
     links = [link for obj in objects for link in obj["single_vertex_links"]]
     markers = sorted(links, key=lambda item: -min(item["face_counts"]))[:10]
-    render_views(out, *combine(meshes), colors, markers)
-    return dict(objects=objects, mesh_objects=len(objects), components=first, single_vertex_links=len(links),
+    render_views(out, *combine(meshes), colors, markers, flags)
+    totals = {k: sum(item[k] for item, _ in normals) for k in ("corners", "opposed", "grazing", "unknown")}
+    return dict(normals=totals, objects=objects, mesh_objects=len(objects), components=first, single_vertex_links=len(links),
                 **{key: sum(obj[key] for obj in objects)
                    for key in ("vertices", "polygons", "triangles", "boundary_edges", "loose_vertices")},
                 **{key: sum(len(obj[key]) for obj in objects)

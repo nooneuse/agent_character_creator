@@ -296,7 +296,8 @@ class TestHTTPBoundary(unittest.TestCase):
         self.assertEqual(request("list", expected_revision=2)[1]["records"][0]["before"], key)
 
     def test_assembly_inspection_modules(self):
-        for path in ("assembly_inspection.js", "neck_fit.js", "neck_inspection.js"):
+        for path in ("assembly_inspection.js", "neck_fit.js", "neck_inspection.js",
+                     "visual_inspection.js", "normal_scan.js", "normal_inspection.js"):
             status, _, payload = self.request("GET", "/" + path)
             self.assertEqual(status, 200)
             self.assertEqual(payload, (StudioHandler.web_root / path).read_bytes())

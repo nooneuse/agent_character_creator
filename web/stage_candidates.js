@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createFlow, candidateProgress, roleName, unfinishedJob } from "./flow_guide.js";
+import { setupVisualInspection } from "/visual_inspection.js";
 import { connectLights } from "/preview_lighting.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -80,6 +81,8 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
   const modeQuadBtn = document.getElementById("candModeQuadBtn");
   const wireBtns = Array.from(document.querySelectorAll(".cand-wire-btn"));
   const yawSelect = document.getElementById("candYawSelect");
+  const visual = document.getElementById("candVisual");
+  let inspecting = () => false;
   const resetCamBtn = document.getElementById("candResetCamBtn");
   const togglePreviewBtn = document.getElementById("candTogglePreviewBtn");
   const previewDrawer = document.getElementById("candPreviewDrawer");
@@ -243,6 +246,10 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
 
     camera = new THREE.PerspectiveCamera(34, 1, 0.05, 40);
     camera.position.set(0, 1.05, 2.9);
+    inspecting = setupVisualInspection(visual, renderer, singleScene, () => ({
+      camera, roots: [singleScene.userData.root], profile: "candidates",
+      id: projectId, revision: getRevision(), label: currentSlot,
+    }));
 
     controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -264,6 +271,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
   function animate() {
     if (!active) return;
     rafId = requestAnimationFrame(animate);
+    if (inspecting()) return;
     controls?.update();
     if (!renderer || !camera) return;
 
@@ -359,6 +367,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
 
   function setWireframeMode(nextMode) {
     wireframeMode = nextMode === "solid" || nextMode === "xray" ? nextMode : "off";
+    visual.hidden = viewMode === "quad" || wireframeMode !== "off";
     wireBtns.forEach((btn) => btn.classList.toggle("active", btn.dataset.wire === wireframeMode));
     applyWireframe();
   }
@@ -502,6 +511,8 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
   }
 
   async function loadSingleMesh(cand) {
+    const mySeq = ++loadSeq;
+    visual.disabled = true;
     currentSlot = cand?.slot || null;
     renderFilmstrip();
     updateAdoptBtn();
@@ -527,12 +538,12 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
     clearGroup(singleScene.userData.root);
     loadingBanner.textContent = `正在加载 ${cand.filename} (${(cand.bytes / (1024 * 1024)).toFixed(2)} MB)…`;
     loadingBanner.classList.remove("hidden");
-    const mySeq = ++loadSeq;
 
     try {
       const obj = await fetchNormalizedObject(cand);
       if (mySeq !== loadSeq) return;
       singleScene.userData.root.add(obj);
+      visual.disabled = false;
       applyYawRotation();
       applyWireframe();
       loadingBanner.classList.add("hidden");
@@ -593,6 +604,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
 
   function setViewMode(nextMode, focusCand = null) {
     viewMode = nextMode === "quad" ? "quad" : "single";
+    visual.hidden = viewMode === "quad" || wireframeMode !== "off";
     modeSingleBtn?.classList.toggle("active", viewMode === "single");
     modeQuadBtn?.classList.toggle("active", viewMode === "quad");
     if (focusCand) currentSlot = focusCand.slot;
@@ -626,6 +638,9 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
     dialog.dataset.base = `/api/projects/${encodeURIComponent(projectId)}/files/${out.directory}/`;
     document.getElementById("candCheckTitle").textContent = `${out.slot} · ${out.source_sha256.slice(0, 10)}`;
     document.getElementById("candCheckReport").href = dialog.dataset.base + "report.json";
+    const { corners, opposed, grazing, unknown } = out.normals;
+    sheetHint.normals = `共 ${corners.toLocaleString()} 个多边形面角。红色反向 ${opposed.toLocaleString()}，橙色近切向 ${grazing.toLocaleString()}，紫色未测 ${unknown.toLocaleString()}。` +
+      "用实体预览的「同帧诊断」对照底色与实际着色。浏览器按三角面计数，数值可能不同。风格化法线也可能被标出。";
     const stats = document.getElementById("candCheckStats");
     stats.replaceChildren();
     for (const [label, count] of [
@@ -1241,6 +1256,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
       roleFilter = "all";
       filterBtns.forEach(b => b.classList.toggle("active", b.dataset.role === roleFilter));
       viewMode = "single";
+      visual.hidden = wireframeMode !== "off";
       modeSingleBtn.classList.add("active");
       modeQuadBtn.classList.remove("active");
       const vpYaw = Number(data.view_prefs?.model_yaw_deg ?? -90);

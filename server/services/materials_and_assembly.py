@@ -565,7 +565,7 @@ def texture_agent_bundle(
         + instructions
         + "需要组装时按 `docs/stage-impact.md` 预览影响。范围已获准时直接带 `impact_token` 调用 "
         f"`POST /api/projects/{project_id}/assemble`。检查 `assembly_params.part_recovery` 的分件数、三角面匹配、UV、底色图及物理标注，按 `docs/texture-recovery.md` 复核异常。报告缺组、`clay_fallback_groups` 和 `assembly_params.warnings`。"
-        "在第 4 页刷新并做局部视觉检查。"
+        "在第 4 页刷新并做局部视觉检查。遇到黑边或突变，用「同帧诊断」对照正常材质、无光照底色与法线偏离，保留有意的风格化着色。"
     )
     return {
         "agent_workflow": True,
@@ -924,7 +924,7 @@ def inspection_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]
     settings = body.get("settings")
     prompts = {
         "face": "检查仰视眼缘、斜侧嘴鼻阴影和半身观感。",
-        "hair": "对照参考图检查发根、弧线、发尖和侧面遮挡。",
+        "hair": "对照参考图检查发根、弧线、发尖和侧面遮挡。黑边可用「同帧诊断」对照底色与法线偏离，先核实是否影响实际观感。",
         "neck": "对照耳下、后颈和领口，区分真实开缝和临时隐藏导致的露底。"
                 "如有 settings.neck，核对所选边界与下颌表面、命中覆盖和比例变化。竖直距离以毫米计，正为间隔，负为重叠。"
                 "截面估测和未命中处请结合完整造型仰视复核。",
