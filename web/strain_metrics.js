@@ -82,3 +82,87 @@ export function strainFrame(parts, maxima = false) {
   }
   return { count, above, worst };
 }
+
+// Track each primitive separately. A short webbing edge must not bury a
+// different part's distortion. Revisit the winning pair for its neighbours.
+export function motionPeaks(parts, pairs) {
+  const peaks = new Map();
+  function sample(frame) {
+    if (pairs?.length) peaks.set("seam", seamPeak(pairs, frame, peaks.get("seam")));
+    for (const part of parts) {
+      const { worst } = strainFrame([part]);
+      if (!worst || worst.ratio <= (peaks.get(part)?.ratio ?? 0)) continue;
+      peaks.set(part, { frame, ratio: worst.ratio, restMm: worst.restMm,
+        a: { id: part.id, vertex: worst.a }, b: { id: part.id, vertex: worst.b } });
+    }
+  }
+  function finish(end, restore) {
+    const byId = new Map(parts.map(p => [p.id, p]));
+    const results = [];
+    for (const peak of peaks.values()) {
+      if (!peak) continue;
+      const describe = ({ id, vertex }) => {
+        const part = byId.get(id);
+        return { id, name: part.name, vertex, bindPositionM: part.bind[vertex].toArray() };
+      };
+      const samples = [];
+      for (let f = Math.max(0, peak.frame - 1); f <= Math.min(end, peak.frame + 1); f++) {
+        restore(f, peak.a, peak.b);
+        const point = p => byId.get(p.id).positions[p.vertex];
+        const distanceMm = point(peak.a).distanceTo(point(peak.b)) * 1000;
+        samples.push({ frame: f, distanceMm });
+      }
+      results.push({ ...peak, a: describe(peak.a), b: describe(peak.b), samples });
+    }
+    return results;
+  }
+  return { sample, finish };
+}
+
+export const screenMinMm = 1.2;
+export async function screenMotion(sim, signal, progress) {
+  signal.throwIfAborted();
+  const { zones, missing } = sim.screening();
+  const coverage = [], results = [];
+  const next = async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    signal.throwIfAborted();
+  };
+  for (const action of ["raise", "grasp", "stride", "run"]) {
+    const active = zones.filter(z => z.actions.includes(action));
+    if (!active.length) continue;
+    if (!sim.hasLibrary && ["stride", "run"].includes(action)) {
+      missing.push((action === "stride" ? "自然行走" : "大步跑") + "未载入");
+      continue;
+    }
+    progress(action);
+    await next();
+    const poses = sim.simulate(action, false, true).frames[0];
+    const sample = (parts, f) => {
+      sim.restore(poses[f]);
+      for (const { mesh, ids, positions } of parts) {
+        for (const i of ids) mesh.getVertexPosition(i, positions[i]).applyMatrix4(mesh.matrixWorld);
+      }
+    };
+    for (const { label, region, angle, parts, pairs, edges } of active) {
+      const peaks = motionPeaks(parts, pairs);
+      for (let f = 0; f < poses.length; f++) {
+        if (f % 12 === 0) await next();
+        sample(parts, f);
+        peaks.sample(f);
+      }
+      const hits = peaks.finish(poses.length-1, (f, ...endpoints) => {
+        sim.restore(poses[f]);
+        for (const { id, vertex } of endpoints) {
+          const { mesh, positions } = parts.find(p => p.id === id);
+          mesh.getVertexPosition(vertex, positions[vertex]).applyMatrix4(mesh.matrixWorld);
+        }
+      });
+      coverage.push({ action, label, frames: poses.length, edges, pairs: pairs?.length ?? null });
+      if (!hits.length) missing.push(label+"无有效测量");
+      for (const hit of hits) results.push({ action, label, region, angle, ...hit });
+    }
+  }
+  return { sha256: sim.sha256, physics: false, baseline: "bind", minEdgeMm: screenMinMm, seamRadiusMm: seamRadius*1000,
+    coverage, missing, results, exclusions: "未测其他部位与动作、同分件裂缝、物理碰撞及遮挡可见性" };
+}

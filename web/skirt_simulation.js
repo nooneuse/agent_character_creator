@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 import { createTracker, attachmentCenter, drawAnchors, renderSelection } from "./attachment_tracking.js";
-import { inspectDeformation } from "./deformation.js";
+import { inspectDeformation, screeningZones } from "./deformation.js";
 import { gazeSupport } from "./gaze.js";
 import { library, bindMotions, loadMotions } from "./motion_library.js";
 import { FPS, WARMUP, handPose, scenarios, poseAt, observeContacts, contactStats, record } from "./skirt_motion.js";
@@ -137,7 +137,7 @@ export async function loadSimulation(url, lighting, signal) {
       return { camera, warning };
     }
 
-    function simulate(action, attachments = false) {
+    function simulate(action, attachments = false, physicsOffOnly = false) {
       resetPose();
       const clip = library[action];
       if (clip && !playMotion) throw Error("内置动作数据未载入，请刷新。");
@@ -181,7 +181,7 @@ export async function loadSimulation(url, lighting, signal) {
       };
 
       // Never integrate backwards or advance the solver while seeking or rendering.
-      for (const physics of [0, 1]) {
+      for (const physics of physicsOffOnly ? [0] : [0, 1]) {
         restore(rest);
         manager?.reset();
         const step = f => {
@@ -317,7 +317,8 @@ export async function loadSimulation(url, lighting, signal) {
       return camera;
     }
     const strain = (take, options) => inspectDeformation(vrm, tracker, restore, take, options, rest);
-    return { sha256, restore, allChains, hasLibrary: !!banks, simulate, still, draw, frameCamera, tracker, pick, strain, dispose: () => VRMUtils.deepDispose(vrm.scene) };
+    const screening = () => { restore(rest); return screeningZones(vrm, tracker); };
+    return { sha256, screening, restore, allChains, hasLibrary: !!banks, simulate, still, draw, frameCamera, tracker, pick, strain, dispose: () => VRMUtils.deepDispose(vrm.scene) };
   } catch (error) {
     VRMUtils.deepDispose(gltf.scene);
     throw error;

@@ -1194,6 +1194,7 @@
         <select id="rgView" aria-label="显示版本"></select>
         <button type="button" class="ghost-btn" id="rgAccessory" aria-pressed="false">附件动态</button>
         <button type="button" class="ghost-btn" id="rgInk" aria-pressed="false">剪影</button>
+        <button type="button" class="ghost-btn" id="rgScreen" aria-pressed="false" hidden>形变筛查</button>
         <button type="button" class="ghost-btn" id="rgSurface" aria-pressed="false">材质检查</button>
         <select id="rgZoom" aria-label="轮廓放大倍率">
           <option value="1">1× 原景</option><option value="2">2×</option>
@@ -1219,6 +1220,17 @@
       <div id="rgInfo"><span id="rgMessage"></span><span id="rgHint" role="status"></span></div>
       <div id="rgWorkbench">
         <canvas id="rgSheet"></canvas>
+        <aside id="rgScreening" hidden>
+          <div class="ms-row"><strong>动态形变筛查</strong><button class="ghost-btn" id="rgMeasure">开始筛查</button></div>
+          <div id="rgScreenProgress" role="status"></div>
+          <details id="rgCoverage"><summary>覆盖范围与未验证项</summary><div></div></details>
+          <div class="ms-row" id="rgFilters" hidden>
+            <select id="rgZone" aria-label="筛选部位"></select>
+            <label><input id="rgMarker" type="checkbox" checked> 标记落点</label>
+          </div>
+          <div id="rgPeaks" aria-label="可复查的形变峰值"></div>
+          <div id="rgNearby"></div>
+        </aside>
         <aside id="rgReview" hidden>
           <div id="rgUVPanel" hidden>
             <select id="rgUVSide" aria-label="贴图所属版本"></select>
@@ -1659,7 +1671,7 @@
         <button type="button" id="vrmLight" data-lighting="vrm"></button>
         <button id="skInspect" class="secondary-btn small-btn" disabled>裙摆权重检查</button>
         <button id="sdOpen" class="secondary-btn small-btn" disabled>动态验收 · 手部 / 裙摆 / 跟随</button>
-        <button id="vrmContour" class="secondary-btn small-btn" disabled>动态轮廓 · 材质</button>
+        <button id="vrmContour" class="secondary-btn small-btn" disabled>动态轮廓 · 形变 · 材质</button>
         <button id="vrmVisual" class="secondary-btn small-btn" disabled>同帧诊断</button>
         <div id="vrmFaceCamGroup" class="btn-group hidden" role="group" aria-label="面部检视相机">
           <button class="vrm-cam-btn active" data-focus="head">正面特写</button>
