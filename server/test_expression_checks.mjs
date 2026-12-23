@@ -12,17 +12,40 @@ test("all 13 presets are sampled independently, including both winks", () => {
   for (const row of rows) assert.deepEqual(row.weights, [0, .5, 1].map(w => ({ [row.name]: w })));
 });
 
-test("Studio has a manual slider and readout for every inspected vowel", () => {
+test("Studio groups all inspected expressions and gives each slider a label and readout", () => {
   const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
-  const inputs = html.match(/<input\b[^>]*>/g);
-  const readouts = Array.from(html.matchAll(/data-expr-val="([^"]+)"/g), match => match[1]);
-  for (const { name } of casesFor("mouth")) {
-    const sliders = inputs.filter(tag => tag.includes(`data-expr="${name}"`));
-    assert.equal(sliders.length, 1, name);
-    assert.match(sliders[0], /type="range"/);
-    assert.match(sliders[0], /\bexpr-slider\b/);
-    assert.equal(readouts.filter(key => key === name).length, 1, name);
+  const groups = html.match(/<section class="expr-group"[^>]*>[\s\S]*?<\/section>/g);
+  assert.equal(groups.length, 2);
+  const [general, vowels] = groups;
+  assert.match(general, /id="vrmAutoBlinkToggle"/);
+  assert.match(vowels, /id="vrmAutoTalkToggle"/);
+  const keys = group => Array.from(group.matchAll(/<input\b[^>]*data-expr="([^"]+)"/g), m => m[1]);
+  const mouth = casesFor("mouth");
+  assert.deepEqual(keys(general).sort(), [...casesFor("moods"), ...casesFor("eyes")].map(r => r.name).sort());
+  assert.deepEqual(keys(vowels), mouth.map(r => r.name));
+  const readouts = Array.from(html.matchAll(/data-expr-val="([^"]+)"/g), m => m[1]);
+  assert.deepEqual(readouts, keys(html));
+
+  const rows = html.match(/<div class="expr-row">[\s\S]*?<\/div>/g);
+  assert.equal(rows.length, 13);
+  const ids = new Set();
+  for (const row of rows) {
+    const [name] = keys(row);
+    const input = row.match(/<input\b[^>]*>/)[0];
+    const id = input.match(/\bid="([^"]+)"/)[1];
+    ids.add(id);
+    assert.match(input, /type="range"/);
+    assert.match(input, /class="expr-slider"/);
+    const label = row.match(/<label for="([^"]+)">([^<]+)/);
+    assert.equal(label?.[1], id, name);
+    assert.ok(row.includes(`data-expr-val="${name}"`), name);
+    const vowel = mouth.find(r => r.name === name);
+    if (vowel) {
+      assert.equal(label[2].trim(), vowel.label);
+      assert.match(input, /step="0\.01"/);
+    }
   }
+  assert.equal(ids.size, rows.length);
 });
 
 test("the baseline keeps the fixed emotion, only manual blink or speech changes", () => {

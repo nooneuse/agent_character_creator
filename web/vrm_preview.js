@@ -837,6 +837,7 @@ export function createVrmPreviewController(els) {
       const valSpan = document.querySelector(`[data-expr-val="${name}"]`);
       if (valSpan) {
         valSpan.textContent = v.toFixed(2);
+        valSpan.classList.toggle("active", v > 0);
       }
     });
   }

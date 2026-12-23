@@ -676,17 +676,24 @@ dialog #lightPanel {
 #gazePanel button:enabled:hover { border-color: var(--accent); }
 #gazePanel button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-hover); border-color: var(--accent); }
 
-.expr-toggles {
+.expr-title, .expr-group-head {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 8px;
+}
+
+.expr-title small, .expr-row small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
 }
 
 .expr-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  gap: 5px;
 }
 
 .expr-btn {
@@ -711,12 +718,31 @@ dialog #lightPanel {
   color: var(--on-accent);
 }
 
-.expr-slider-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
+.expr-group {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
 }
+
+.expr-group-head { margin-bottom: 6px; }
+.expr-group-head strong { font-size: 13px; }
+.expr-group-head label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+.expr-group input { margin: 0; accent-color: var(--accent); cursor: pointer; }
+
+.expr-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 36px;
+  align-items: center;
+  gap: 6px;
+  min-height: 29px;
+}
+
+.expr-row label { font-weight: 600; }
+.expr-row small { margin-left: 4px; }
+.expr-row .expr-slider { width: 100%; min-width: 0; }
+.expr-row [data-expr-val] { text-align: right; font-variant-numeric: tabular-nums; }
+.expr-row .active { color: var(--accent-hover); font-weight: 700; }
 
 .expr-slider-item {
   display: flex;

@@ -1870,20 +1870,10 @@
         </div>
 
         <div class="card">
-          <div class="card-title">表情与口型试演
+          <div class="card-title expr-title">表情与口型试演
+            <small title="自动眨眼、循环朗读和模型的表情覆盖设置会影响实际效果">滑块显示手动值</small>
             <button id="exprInspect" type="button" class="secondary-btn small-btn" disabled>表情结构检查</button>
           </div>
-          <div class="expr-toggles">
-            <label class="toggle-chip" style="width: 100%; justify-content: space-between;">
-              <span>自动自然眨眼</span>
-              <input type="checkbox" id="vrmAutoBlinkToggle" checked />
-            </label>
-            <label class="toggle-chip" style="width: 100%; justify-content: space-between;">
-              <span>循环口型朗读 (A/I/U/E/O)</span>
-              <input type="checkbox" id="vrmAutoTalkToggle" />
-            </label>
-          </div>
-
           <div class="expr-grid">
             <button class="expr-btn active" data-expr="neutral">默认 neutral</button>
             <button class="expr-btn" data-expr="happy">开心 happy</button>
@@ -1895,48 +1885,84 @@
             <button class="expr-btn" data-expr="blinkRight">右眨眼 winkR</button>
           </div>
 
-          <div class="expr-slider-list">
-            <div class="expr-slider-item">
-              <div class="expr-slider-head"><span>开心 happy</span><span data-expr-val="happy">0.00</span></div>
-              <input type="range" class="expr-slider" data-expr="happy" min="0" max="1" step="0.02" value="0" />
+          <section class="expr-group" aria-labelledby="exprGeneralTitle">
+            <div class="expr-group-head">
+              <strong id="exprGeneralTitle">常规表情</strong>
+              <label><input type="checkbox" id="vrmAutoBlinkToggle" checked />自动眨眼</label>
             </div>
-            <div class="expr-slider-item">
-              <div class="expr-slider-head"><span>眨眼 blink</span><span data-expr-val="blink">0.00</span></div>
-              <input type="range" class="expr-slider" data-expr="blink" min="0" max="1" step="0.02" value="0" />
+            <div class="expr-row">
+              <label for="exprHappy">开心</label>
+              <input id="exprHappy" type="range" class="expr-slider" data-expr="happy" min="0" max="1" step="0.02" value="0" />
+              <span data-expr-val="happy">0.00</span>
             </div>
-            <div class="expr-slider-item">
-              <div class="expr-slider-head"><label for="vowelA">口型 A (aa)</label><span data-expr-val="aa">0.00</span></div>
+            <div class="expr-row">
+              <label for="exprSurprised">惊讶</label>
+              <input id="exprSurprised" type="range" class="expr-slider" data-expr="surprised" min="0" max="1" step="0.02" value="0" />
+              <span data-expr-val="surprised">0.00</span>
+            </div>
+            <div class="expr-row">
+              <label for="exprAngry">生气</label>
+              <input id="exprAngry" type="range" class="expr-slider" data-expr="angry" min="0" max="1" step="0.02" value="0" />
+              <span data-expr-val="angry">0.00</span>
+            </div>
+            <div class="expr-row">
+              <label for="exprSad">难过</label>
+              <input id="exprSad" type="range" class="expr-slider" data-expr="sad" min="0" max="1" step="0.02" value="0" />
+              <span data-expr-val="sad">0.00</span>
+            </div>
+            <div class="expr-row">
+              <label for="exprRelaxed">放松</label>
+              <input id="exprRelaxed" type="range" class="expr-slider" data-expr="relaxed" min="0" max="1" step="0.02" value="0" />
+              <span data-expr-val="relaxed">0.00</span>
+            </div>
+            <div class="expr-row">
+              <label for="exprBlink">眨眼</label>
+              <input id="exprBlink" type="range" class="expr-slider" data-expr="blink" min="0" max="1" step="0.02" value="0" />
+              <span data-expr-val="blink">0.00</span>
+            </div>
+            <div class="expr-row">
+              <label for="exprBlinkLeft">左眨眼</label>
+              <input id="exprBlinkLeft" type="range" class="expr-slider" data-expr="blinkLeft" min="0" max="1" step="0.02" value="0" />
+              <span data-expr-val="blinkLeft">0.00</span>
+            </div>
+            <div class="expr-row">
+              <label for="exprBlinkRight">右眨眼</label>
+              <input id="exprBlinkRight" type="range" class="expr-slider" data-expr="blinkRight" min="0" max="1" step="0.02" value="0" />
+              <span data-expr-val="blinkRight">0.00</span>
+            </div>
+          </section>
+
+          <section class="expr-group" aria-labelledby="exprVowelsTitle">
+            <div class="expr-group-head">
+              <strong id="exprVowelsTitle">发音口型</strong>
+              <label><input type="checkbox" id="vrmAutoTalkToggle" />循环朗读</label>
+            </div>
+            <div class="expr-row">
+              <label for="vowelA">A <small>aa</small></label>
               <input id="vowelA" type="range" class="expr-slider" data-expr="aa" min="0" max="1" step="0.01" value="0" />
+              <span data-expr-val="aa">0.00</span>
             </div>
-            <div class="expr-slider-item">
-              <div class="expr-slider-head"><label for="vowelI">口型 I (ih)</label><span data-expr-val="ih">0.00</span></div>
+            <div class="expr-row">
+              <label for="vowelI">I <small>ih</small></label>
               <input id="vowelI" type="range" class="expr-slider" data-expr="ih" min="0" max="1" step="0.01" value="0" />
+              <span data-expr-val="ih">0.00</span>
             </div>
-            <div class="expr-slider-item">
-              <div class="expr-slider-head"><label for="vowelU">口型 U (ou)</label><span data-expr-val="ou">0.00</span></div>
+            <div class="expr-row">
+              <label for="vowelU">U <small>ou</small></label>
               <input id="vowelU" type="range" class="expr-slider" data-expr="ou" min="0" max="1" step="0.01" value="0" />
+              <span data-expr-val="ou">0.00</span>
             </div>
-            <div class="expr-slider-item">
-              <div class="expr-slider-head"><label for="vowelE">口型 E (ee)</label><span data-expr-val="ee">0.00</span></div>
+            <div class="expr-row">
+              <label for="vowelE">E <small>ee</small></label>
               <input id="vowelE" type="range" class="expr-slider" data-expr="ee" min="0" max="1" step="0.01" value="0" />
+              <span data-expr-val="ee">0.00</span>
             </div>
-            <div class="expr-slider-item">
-              <div class="expr-slider-head"><label for="vowelO">口型 O (oh)</label><span data-expr-val="oh">0.00</span></div>
+            <div class="expr-row">
+              <label for="vowelO">O <small>oh</small></label>
               <input id="vowelO" type="range" class="expr-slider" data-expr="oh" min="0" max="1" step="0.01" value="0" />
+              <span data-expr-val="oh">0.00</span>
             </div>
-            <div class="expr-slider-item">
-              <div class="expr-slider-head"><span>生气 angry</span><span data-expr-val="angry">0.00</span></div>
-              <input type="range" class="expr-slider" data-expr="angry" min="0" max="1" step="0.02" value="0" />
-            </div>
-            <div class="expr-slider-item">
-              <div class="expr-slider-head"><span>难过 sad</span><span data-expr-val="sad">0.00</span></div>
-              <input type="range" class="expr-slider" data-expr="sad" min="0" max="1" step="0.02" value="0" />
-            </div>
-            <div class="expr-slider-item">
-              <div class="expr-slider-head"><span>惊讶 surprised</span><span data-expr-val="surprised">0.00</span></div>
-              <input type="range" class="expr-slider" data-expr="surprised" min="0" max="1" step="0.02" value="0" />
-            </div>
-          </div>
+          </section>
 
           <button id="vrmResetExprBtn" class="ghost-btn" style="width: 100%; margin-top: 8px;">重置全部表情</button>
         </div>
