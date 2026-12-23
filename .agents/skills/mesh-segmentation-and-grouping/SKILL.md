@@ -6,7 +6,7 @@ description: Verify Stage 3 segmentation inputs, inspect segmented head or body 
 
 # Stage 3 segmentation and grouping
 
-With a [Studio stage approval](../../../docs/stage-approval.md), check live scope and use `approvals` for covered uploads and paid tasks without asking again. The ordinary approval and submission steps below apply when no grant is active.
+With a [Studio stage approval](../../../docs/stage-approval.md), check live scope and use `approvals` for covered uploads and paid tasks without asking again. The ordinary approval and submission steps below apply when this stage has no active grant or unresolved order.
 
 Read the project revision and `selected` slot for each requested role. Match the `source_meta` repair, texture and rig notes to the actual inputs. Preserve intended movement boundaries and leave painted details for texturing. Reuse valid segmented inputs for a grouping-only task. Protect approved outputs before replacement. Use the current `expected_revision` for writes. Pause writes and reconcile conflicts.
 

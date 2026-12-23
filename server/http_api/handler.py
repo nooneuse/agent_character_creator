@@ -158,7 +158,8 @@ def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
                     raise InvalidInput("请通过 approvals 接口使用预授权。")
                 if name in PAID_STEPS and body.get("confirmed") is True:
                     web = body.get("provider") in (*approvals.WEB, "manual_web")
-                    if not web or name in ("_handle_submit_job", "_handle_run_texture_api", "_handle_rig_run_api"):
+                    # Generic jobs resolve the operation inside submit_job.
+                    if PAID_STEPS[name] and (not web or name in ("_handle_run_texture_api", "_handle_rig_run_api")):
                         approvals.check_direct(self.store.project_dir(project_id), PAID_STEPS[name])
                 route = BUILD_ROUTES.get(operation.__name__)
                 if route in impact.OPERATIONS:

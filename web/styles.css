@@ -2471,7 +2471,9 @@ dialog #lightPanel {
 #apRigSetup strong { font-size: 15px; }
 #approvalDialog:has(#apRigSetup:not([hidden])) footer { display: none; }
 #apHistory { overflow-wrap: anywhere; }
-#apRevoke { color: var(--err); }
+#apOthers { border-top: 1px solid var(--border); padding-top: 12px; }
+#apOthers > summary { font-size: 13px; font-weight: 600; }
+#apRevoke, #apOthers button { color: var(--err); }
 #approvalDialog .ap-pending { border-color: var(--warn-line); background: var(--warn-soft); }
 #approvalDialog .ap-balance { color: var(--accent-hover); font-size: 14px; }
 @media (max-width: 540px) {

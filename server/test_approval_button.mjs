@@ -80,3 +80,47 @@ test("first rig approval prepares locally, then reads the new input without gran
   assert.match(controls.apTotal.textContent, /最多 1 次/);
   assert.equal(actions.includes("grant"), false);
 });
+
+test("segmentation form survives revoking a different stage without sharing its pending order", async () => {
+  const controls = {}, requests = [];
+  const element = () => ({
+    children: [], replaceChildren(...items) { this.children = items; }, append(...items) { this.children.push(...items); },
+    showModal() {}, setAttribute() {}, classList: { toggle() {} },
+    querySelectorAll: () => [{ value: "head" }], checkValidity: () => true,
+    get valueAsNumber() { return Number(this.value); },
+  });
+  globalThis.Option = class {};
+  globalThis.document = { getElementById: id => controls[id] ??= element(), createElement: element };
+  const project = { id: "demo", revision: 3, tab: "groups" };
+  const plan = { inputs: { head: {} }, preferred: "tripo_cn", token: "unchanged",
+    routes: { "segment.tripo_cn": { operation: "segment", provider: "tripo_cn", label: "拆件", available: true } } };
+  const other = { id: "first", stage: "candidates", pending: true,
+    routes: [{ label: "生成候选", provider: "tripo_web_cn", web: true, remaining: 2 }] };
+  globalThis.fetch = async (_, init) => {
+    const body = JSON.parse(init.body);
+    requests.push(body);
+    if (body.action === "revoke") other.routes = [];
+    return { ok: true, json: async () => ({ revision: 3, plan, grants: [], other_stages: [other] }) };
+  };
+  setupApprovals(() => project);
+  await controls.apOpen.onclick();
+  assert.equal(controls.apNew.hidden, false);
+  assert.equal(controls.apOthers.open, false);
+  assert.equal(controls.apMessage.textContent, "");
+  const step = controls.apRoutes.children[0].children[2];
+  step.children[2].onclick();
+  const end = controls.apOthersList.children[0].children[1];
+  assert.equal(end.textContent, "结束选模授权");
+  globalThis.confirm = () => false;
+  await end.onclick();
+  assert.equal(requests.length, 1);
+  globalThis.confirm = () => true;
+  await end.onclick();
+  assert.deepEqual(requests[1], { action: "revoke", expected_revision: 3, stage: "candidates", grant_id: "first" });
+  assert.equal(requests[2].stage, "groups");
+  assert.equal(controls.apOthersList.children[0].children.length, 1);
+  assert.equal(controls.apGrant.disabled, false);
+  await controls.apGrant.onclick();
+  assert.equal(requests[3].stage, "groups");
+  assert.deepEqual(requests[3].rules, { "segment.tripo_cn": { limit: 1 } });
+});

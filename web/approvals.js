@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-const stages = { refs: "1 · 参考图", candidates: "2 · 选模", groups: "3 · 拆件", proportion: "4 · 贴图与比例", rig: "5 · 绑骨" };
+const stageNames = { refs: "参考图", candidates: "选模", groups: "拆件", proportion: "贴图与比例", rig: "绑骨" };
+const stages = Object.fromEntries(Object.keys(stageNames).map((key, i) => [key, (i + 1) + " · " + stageNames[key]]));
+const endLabel = stage => "结束" + stageNames[stage] + "授权";
 const names = { head: "头部", body: "身体", hair: "头发", upper_body: "上身", lower_body: "下身", accessories: "配饰", rig: "无发绑骨体", concept_three_view: "原画" };
 const siteNames = { cn: "Tripo 国内站", global: "Tripo 国际站", gemini: "Gemini", openai: "OpenAI" };
 const notes = {
@@ -101,7 +103,7 @@ export function setupApprovals(getProject, prepareRigInput) {
         limits[op] = s.allow_switch ? previous + limit : Math.max(previous, limit);
       }
       const total = Object.values(limits).reduce((a, b) => a + b, 0);
-      ui("Total").textContent = s.targets.length + " 个输入 · 共授权最多 " + total + " 次";
+      ui("Total").textContent = s.targets.length + " 个输入 · 本阶段最多 " + total + " 次";
       ui("Grant").disabled = false;
     } catch (e) { ui("Total").textContent = e.message; }
     ui("Notice").textContent = (canSwitch && !ui("Switch").checked ? "同一操作只使用首次选定的通道。" : "") + (ui("Cap").checked ? "按各项上限控制。" : "只限次数，实际费用以供应商账单为准。") + "定稿或撤销后失效。";
@@ -174,13 +176,13 @@ export function setupApprovals(getProject, prepareRigInput) {
 
   function renderActive(g) {
     const section = ui("Active");
+    ui("Revoke").textContent = endLabel(g.stage);
     section.replaceChildren(node("h3", "授权中 · " + stages[g.stage]), node("p",
       "rev " + g.revision + " · " + targets(g) + (g.allow_switch ? " · 可在已选通道之间切换" : " · 每项操作固定首个通道")));
     const limits = {};
     for (const [key, rule] of Object.entries(g.rules)) {
       const balance = g.balances[key];
-      const first = g.events.find(e => g.rules[e.route].operation === rule.operation);
-      const locked = !g.allow_switch && first && first.route !== key;
+      const { locked } = balance;
       const previous = limits[rule.operation] || 0;
       if (!locked) limits[rule.operation] = g.allow_switch ? previous + balance.remaining : Math.max(previous, balance.remaining);
       const row = node("div", "", "ap-row"), name = node("div", providerName(rule) + " · " + rule.label);
@@ -199,14 +201,43 @@ export function setupApprovals(getProject, prepareRigInput) {
     };
     section.append(copy);
     const remaining = Object.values(limits).reduce((a, b) => a + b, 0);
-    ui("Total").textContent = remaining ? "剩余额度共 " + remaining + " 次" : "本次可用额度已用完";
+    ui("Total").textContent = remaining ? "本阶段剩余 " + remaining + " 次" : "本次可用额度已用完";
     ui("Notice").textContent = "按通道分别计次。结束授权只取消未用额度，已提交的任务继续运行。";
+  }
+
+  function renderOthers(others) {
+    ui("Others").hidden = !others.length;
+    ui("OthersTitle").textContent = "其他阶段的预授权（" + others.length + "）";
+    const list = ui("OthersList");
+    list.replaceChildren();
+    for (const g of others) {
+      const row = node("div", "", "ap-row");
+      const info = node("div");
+      info.append(node("strong", stages[g.stage]));
+      for (const route of g.routes) {
+        const balance = route.locked ? "未允许切换" : "剩余 " + route.remaining + " 次";
+        info.append(node("small", providerName(route) + " · " + route.label + " · " + balance));
+      }
+      if (g.pending) info.append(node("small", (g.routes.length ? "" : "授权已结束 · ") + "请回到该阶段核对待确认任务"));
+      row.append(info);
+      if (g.routes.length) {
+        const end = node("button", endLabel(g.stage), "ghost-btn small-btn");
+        end.onclick = () => {
+          if (confirm("结束「" + stages[g.stage] + "」的预授权吗？该阶段未用次数将失效，已提交的任务会继续运行。")) {
+            return change("revoke", { stage: g.stage, grant_id: g.id });
+          }
+        };
+        row.append(end);
+      }
+      list.append(row);
+    }
   }
 
   function history(grants) {
     const section = ui("History");
     section.replaceChildren();
     for (const g of [...grants].reverse()) {
+      if (!g.closed && !g.events.length) continue;
       const d = node("details");
       d.open = !g.closed || g.events.some(e => e.status === "pending");
       d.append(node("summary", stages[g.stage] + " · " + (g.reason || "使用记录") + " · " + g.events.length + " 条 · " + g.created));
@@ -254,6 +285,10 @@ export function setupApprovals(getProject, prepareRigInput) {
       if (token !== sequence) return;
       session.revision = data.revision;
       ui("Identity").textContent = session.id + " · " + stages[session.tab] + " · rev " + data.revision;
+      renderOthers(data.other_stages || []);
+      // Ending another stage must not erase a partially filled approval form.
+      const keepForm = action === "revoke" && options.stage !== session.tab &&
+        !ui("New").hidden && plan?.token && data.plan?.token === plan.token;
       plan = data.plan;
       active = data.grants.find(g => !g.closed);
       const unresolved = data.grants.some(g => g.events.some(e => e.status === "pending"));
@@ -263,6 +298,7 @@ export function setupApprovals(getProject, prepareRigInput) {
       ui("Active").hidden = ui("Revoke").hidden = !active;
       if (active) renderActive(active);
       else if (missingRig) renderRigSetup();
+      else if (keepForm) update();
       else if (!unresolved) renderPlan();
       else { ui("Total").textContent = "有待核实的操作"; ui("Notice").textContent = "核对后可重新授权。"; }
       history(data.grants);
@@ -284,6 +320,9 @@ export function setupApprovals(getProject, prepareRigInput) {
     for (const key of ["RigSetup", "New", "Active", "Grant", "Revoke"]) ui(key).hidden = true;
     ui("Total").textContent = ui("Notice").textContent = "";
     ui("History").replaceChildren();
+    ui("Others").open = false;
+    ui("Others").hidden = true;
+    ui("Scroll").scrollTop = 0;
     dialog.showModal();
     return change();
   };

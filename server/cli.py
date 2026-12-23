@@ -19,7 +19,7 @@ from server.blender_runner import BlenderRunner
 from server.release_service import find_blender_bin, run_release_export
 from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, history, impact, parts, rework, rigging, skirt_weights, texture_check
 from server.services.pricing import lookup_enabled
-from server.services.approvals import check_direct
+from server.services.approvals import check_direct, check_job
 from server.settings_store import SettingsStore
 from server.services.jobs import ProviderJobs, download_to_slot
 
@@ -83,7 +83,7 @@ def cmd_job_submit(store: ProjectStore, args: argparse.Namespace) -> None:
         return
 
     try:
-        check_direct(store.project_dir(args.id), None)
+        check_job(store.project_dir(args.id), args.stage, args.provider, args.model, params)
     except InvalidInput as exc:
         raise SystemExit(str(exc)) from exc
     request_params = params

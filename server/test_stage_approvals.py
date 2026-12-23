@@ -227,6 +227,9 @@ class AllowanceTests(unittest.TestCase):
         ref.write_bytes(b"changed")
         with self.assertRaises(InvalidInput):
             self.preview(api, rid="second")
+        summary = self.run_action("status", stage="refs")["other_stages"][0]
+        self.assertFalse(next(r for r in summary["routes"] if not r["web"])["locked"])
+        self.assertNotIn("未允许切换", approvals.agent_note(self.root, self.stage))
         ref.write_bytes(b"reference")
         result = self.submit(api, rid="second")
         self.assertEqual(result["grant"]["balances"][api]["remaining"], 0)
@@ -246,25 +249,88 @@ class AllowanceTests(unittest.TestCase):
             self.preview(web, rid="second", **quote)
         with self.assertRaises(InvalidInput):
             self.preview(api, rid="second")
+        summary = self.run_action("status", stage="refs")["other_stages"][0]
+        self.assertTrue(next(r for r in summary["routes"] if not r["web"])["locked"])
+        self.assertIn("未允许切换", approvals.agent_note(self.root, self.stage))
 
     def test_explicit_acceptance_closes_grant(self):
         (self.root / "work/character.blend").touch()
         self.grant()
-        history.execute(self.store, "demo", dict(action="save", stage=self.stage, expected_revision=1))
+        self.stage = "refs"
+        other = self.grant("image.tripo_cn", "head_front")
+        history.execute(self.store, "demo", dict(action="save", stage="proportion", expected_revision=1))
+        self.assertEqual(self.run_action("status")["grants"], [other])
+        self.stage = "proportion"
+        self.gid = self.run_action("status")["grants"][0]["id"]
         with self.assertRaises(InvalidInput):
             self.preview()
         self.assertEqual(self.run_action("status")["grants"][0]["reason"], "阶段已定稿")
 
-    def test_other_stage_api_inputs(self):
+    def test_candidate_and_segment_allowances_are_independent(self):
+        (self.root / "images/head_front.png").touch()
+        model = self.root / "candidates/candidate_head_01.fbx"
+        model.write_bytes(b"candidate")
+        self.store.register_asset("demo", model.stem, model, expected_revision=self.rev)
+        self.rev = self.store.select_candidates("demo", {"head": model.stem}, expected_revision=self.rev+1)["revision"]
+        self.stage = "groups"
+        token = self.run_action("status")["plan"]["token"]
+        self.stage = "candidates"
+        first = self.grant("candidate.tripo_web_cn", "head", limit=2)
+        self.stage = "groups"
+        status = self.run_action("status")
+        self.assertIsNotNone(status["plan"])
+        self.assertEqual(status["plan"]["token"], token)
+        self.assertEqual(status["grants"], [])
+        self.assertEqual(status["other_stages"][0]["id"], first["id"])
+        self.assertEqual(approvals.agent_note(self.root, "groups"), "")
+        with self.assertRaises(InvalidInput):
+            self.run_action("revoke", grant_id=first["id"])
+        second = self.grant("segment.tripo_cn", "head")
+        note = approvals.agent_note(self.root, "groups")
+        self.assertIn(second["id"], note)
+        self.assertNotIn(first["id"], note)
+        with self.assertRaises(InvalidInput):
+            self.run_action("preview", grant_id=first["id"], route="candidate.tripo_web_cn", target="head")
+        with self.assertRaises(InvalidInput):
+            self.run_action("grant", plan_token=token, confirmed=True, allow_upload=True,
+                            targets=["head"], rules={"segment.tripo_cn": {"limit": 2}})
+        result = self.submit("segment.tripo_cn", "head")
+        self.assertEqual(result["grant"]["balances"]["segment.tripo_cn"]["remaining"], 0)
+        self.run_action("revoke")
+        self.assertIsNotNone(self.run_action("status")["plan"])
+        self.stage, self.gid = "candidates", first["id"]
+        self.assertEqual(self.run_action("status")["grants"], [first])
+        self.preview("candidate.tripo_web_cn", "head")
+        self.client.submit_segment.assert_called_once()
+
+    def test_unresolved_order_only_blocks_its_stage_and_does_not_claim_other_job(self):
+        self.stage = "candidates"
+        (self.root / "images/head_front.png").touch()
+        first = self.grant("candidate.tripo_cn", "head")
+        self.client.submit_multiview.side_effect = TimeoutError("offline")
+        with self.assertRaises(InvalidInput):
+            self.submit("candidate.tripo_cn", "head")
+        self.run_action("revoke")
+        self.stage = "proportion"
+        self.assertIsNotNone(self.run_action("status")["plan"])
+        self.assertTrue(self.run_action("status")["other_stages"][0]["pending"])
+        self.grant()
+        self.submit()
+        self.stage, self.gid = "candidates", first["id"]
+        self.assertIsNone(self.run_action("status")["plan"])
+        with self.assertRaises(InvalidInput):
+            approvals.check_direct(self.root, "candidates")
+        self.run_action("record", request_id="req1", no_order=True, no_charge=True, evidence="no order")
+        self.assertIsNotNone(self.run_action("status")["plan"])
+
+    def test_all_five_stages_can_hold_and_use_grants(self):
         self.stage = "refs"
         self.grant("image.tripo_cn", "head_front")
         self.submit("image.tripo_cn", "head_front", prompt="front view")
-        self.run_action("revoke")
         (self.root / "images/head_front.png").touch()
         self.stage = "candidates"
         self.grant("candidate.tripo_cn", "head")
         self.submit("candidate.tripo_cn", "head")
-        self.run_action("revoke")
         model = self.root / "candidates/candidate_head_01.fbx"
         model.write_bytes(b"candidate")
         self.store.register_asset("demo", model.stem, model, expected_revision=self.rev)
@@ -272,13 +338,44 @@ class AllowanceTests(unittest.TestCase):
         self.stage = "groups"
         self.grant("segment.tripo_cn", "head")
         self.submit("segment.tripo_cn", "head")
-        self.run_action("revoke")
         (self.root / "work/rig_input_hairless.glb").touch()
+        self.stage = "proportion"
+        self.grant()
+        self.submit()
         self.stage = "rig"
         self.grant("rig.tripo_cn", "rig")
         self.submit("rig.tripo_cn", "rig")
-        for method in ("submit_text_to_image", "submit_multiview", "submit_segment", "submit_rig"):
+        status = self.run_action("status")
+        self.assertEqual(len(status["grants"]), 1)
+        self.assertEqual({g["stage"] for g in status["other_stages"]}, set(approvals.STAGES) - {"rig"})
+        for method in ("submit_uv", "submit_text_to_image", "submit_multiview", "submit_segment", "submit_rig"):
             getattr(self.client, method).assert_called_once()
+
+    def test_generic_jobs_use_the_operation_stage(self):
+        from server import cli
+        from server.services import jobs
+        self.cfg.inspect_providers.return_value["tripo_cn"]["capabilities"] = ["3d"]
+        self.grant()
+        service = self.handler.provider_jobs
+        with self.assertRaises(InvalidInput):
+            jobs.submit_job(service, "demo", dict(stage=" texture ", provider="tripo_cn", confirmed=True))
+        for job in ("retopology", "format", "unknown"):
+            with self.assertRaises(InvalidInput):
+                approvals.check_job(self.root, job, "tokenhub", "", {})
+        with self.assertRaises(InvalidInput):
+            approvals.check_job(self.root, "rig", "tokenhub", "", {"extra": {"model": "tripo-3d-texture"}})
+        args = SimpleNamespace(id="demo", stage="uv", provider="tripo_cn", model="", confirmed=True,
+                               params="{}", expected_revision=self.rev)
+        with patch.object(cli, "_provider_jobs", return_value=service), patch.object(cli, "_print_json"):
+            with self.assertRaises(SystemExit):
+                cli.cmd_job_submit(self.store, args)
+            args.stage = "segment"
+            cli.cmd_job_submit(self.store, args)
+        self.client.submit_segment.assert_called_once()
+        self.client.submit_uv.assert_not_called()
+        self.client.submit_texture.assert_not_called()
+        jobs.submit_job(service, "demo", dict(stage="generation", provider="tripo_cn", confirmed=True))
+        self.client.submit_multiview.assert_called_once()
 
     def test_http_bundle_and_guarded_manual_submission(self):
         server = ReusableThreadingServer(("127.0.0.1", 0), StudioHandler, self.store, "/unused", self.cfg)
@@ -297,10 +394,14 @@ class AllowanceTests(unittest.TestCase):
 
         action = dict(action="grant", expected_revision=1, stage=self.stage, confirmed=True)
         self.assertEqual(post("approvals", action)[0], 400)
+        self.stage = "refs"
+        other = self.grant("image.tripo_cn", "head_front")
+        self.stage = "proportion"
         self.grant()
         status, bundle = post("textures/agent-bundle", {})
         self.assertEqual(status, 200)
         self.assertIn(self.gid, bundle["agent_instruction"])
+        self.assertNotIn(other["id"], bundle["agent_instruction"])
         self.assertIn("docs/stage-approval.md", bundle["agent_instruction"])
         status, blocked = post("textures/run-api", dict(group="hair", confirmed=True))
         self.assertEqual(status, 400)
@@ -352,11 +453,16 @@ class AllowanceTests(unittest.TestCase):
         self.grant("uv.tripo_web_cn", limit=2)
         self.submit("uv.tripo_web_cn")
         self.run_action("record", request_id="req1", task_ids=["one"], evidence="confirmed")
+        self.stage = "refs"
+        self.grant("image.tripo_cn", "head_front")
         args["snapshot"] = snap["id"]
         token = history.execute(self.store, "demo", dict(args, action="compare"))["token"]
         self.rev = history.execute(self.store, "demo", dict(args, action="restore", token=token))["revision"]
         self.assertEqual(scene.read_bytes(), b"before")
+        self.assertTrue(self.run_action("status")["grants"][0]["closed"])
+        self.stage = "proportion"
         old = self.run_action("status")["grants"][0]
+        self.gid = old["id"]
         self.assertEqual(old["reason"], "已恢复历史版本")
         self.assertEqual(len(old["events"]), 1)
         with self.assertRaises(InvalidInput):
