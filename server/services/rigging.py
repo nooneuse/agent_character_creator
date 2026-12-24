@@ -147,6 +147,8 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any], *,
     lines.extend([
         "对照 `work/rig_diagnostics.json`、全身四视图与双手正侧图。检查 `rig_group_coverage`、`mesh_issues` 和手部标注，"
         "区分骨架错位、分件歧义与远处碎片。无异常时保留现状。",
+        "看 `work/rig_left_foot.png`、`rig_right_foot.png` 和诊断 `feet`。对照原造型独立判断前掌转轴和趾端。"
+        "高跟、厚底、饰件或高跷可能让采样误判，不能只凭数字移骨或放行。",
         "只检查时报告证据和未验证项。制作或受托校正时，按 `skeleton-checks.md` 修正确认错位的关节，"
         "`--corrections` 会替换完整校正集并更新版本。对照原始与校正结果。",
     ])
@@ -161,7 +163,7 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any], *,
             "十根指尖骨的主导顶点、袖口隔离与左右肢体。有袖山过渡时复核与衣身相接的两侧权重。对照 `work/springs.json` 与 `work/vrm_preview_check.json` 的碰撞体引用。",
             "\n## 动作验收",
             BODY_REVIEW,
-            "在第 5 页核对文件与 SHA-256，检查 T-Pose、双手握拳、行走、物理开关与重置。"
+            "在第 5 页核对文件与 SHA-256，检查 T-Pose、双手握拳、行走时抬跟与蹬地、物理开关与重置。"
             "有裙摆时核对 `center = hips` 和裙摆权重，对照收脚、静止左右横拖、急停的同帧网格。"
             "饰品按设计核对挂点与参考面，可同时追踪自由端，记录机位、帧号、峰值附近变化和未验证项。遇到亮线时可用「同帧诊断」对照底色、材质和线框。",
             "制作时发现局部拉扯或穿模，自行在副本上试修并复测同一动作。交接同版工作场景与预览。制作表情前核对已有的表情前备份是否仍匹配当前骨架。",
@@ -245,6 +247,7 @@ def inspection_summary(work, fbx):
         counts = {key: sum(bool(bone["flags"]) for bone in data[key].values())
                   for key in ("raw", "corrected") if key in data}
         return {**state, "stale": False, "stamp": str(report.stat().st_mtime_ns), "counts": counts,
+                "feet": data.get("feet"),
                 "mesh_issues": data["mesh_issues"], "hand_vertices": data["hand_vertices"],
                 "rig_group_coverage": data.get("rig_group_coverage"), "correction": data["correction"]}
     except (ValueError, OSError, AttributeError, KeyError, TypeError):
@@ -289,12 +292,15 @@ def inspect_rig(store: ProjectStore, project_id: str, body: Dict[str, Any], runn
             data = json.loads(report.read_text(encoding="utf-8"))
             images = [stage / f"rig_{name}{suffix}.png"
                       for suffix in (["", "_corrected"] if "corrected" in data else [""])
-                      for name in ("skeleton_4view", "left_hand", "right_hand")]
+                      for name in ("skeleton_4view", "left_hand", "right_hand", "left_foot", "right_foot")]
+            for version in ("raw", "corrected"):
+                if version in data and not all(data["feet"][version].get(side) for side in ("left", "right")):
+                    raise ValueError("Missing foot inspection")
             if patch is not None and patch.get("enabled", True) and not data.get("corrected"):
                 raise ValueError("Missing corrected skeleton")
             if not data.get("raw") or any(not p.is_file() or not p.stat().st_size for p in images):
                 raise ValueError("Missing inspection output")
-        except (OSError, ValueError, AttributeError, TypeError) as exc:
+        except (OSError, ValueError, AttributeError, KeyError, TypeError) as exc:
             raise BlenderStepError("骨架检查产物不完整", str(exc)) from exc
         checked_project(store, project_id, body)
         if inputs != _inspection_inputs(work, fbx):

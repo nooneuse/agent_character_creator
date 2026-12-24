@@ -28,7 +28,7 @@ For hip, leg or skirt work inspect [body shape in motion](references/deformation
 
 Reuse matching FBX and alignment metadata. For missing inputs or job recovery see [rig delivery](references/rig-delivery.md). Route external APIs and keys through Local Core. Preflight with `confirmed=false`. Show provider, endpoint, input version, parameters and task count. Submit only with user approval and `confirmed=true`. Verify the recorded `provider_task_id` and sync before retrying.
 
-Use only bone positions from the external rig. Preserve local geometry, UVs, materials and groups. Run [skeleton checks](references/skeleton-checks.md) against the body and both hands **before** transfer. Resolve missing or ambiguous matches and investigate mesh issues. For a build, correct verified alignment problems on copies, recheck and proceed to transfer. Use the CC0 donor and standard VRM humanoid mapping.
+Use only bone positions from the external rig. Preserve local geometry, UVs, materials and groups. Run [skeleton checks](references/skeleton-checks.md) against the body, hands and feet **before** transfer. Resolve missing or ambiguous matches and investigate mesh issues. For a build, correct verified alignment problems on copies, recheck and proceed to transfer. Use the CC0 donor and standard VRM humanoid mapping.
 
 Check [weight and pose evidence](references/deformation.md) for zero unweighted or fallback vertices, dominant weights on all ten fingertip bones and sleeve isolation. For upper-body work, check both [shoulder seams and palm edges](../../../docs/deformation.md) through arm raises and fist closure. Check [SpringBone and attachment evidence](references/springs-and-attachments.md) for actual collider links, chain centers and intended motion.
 

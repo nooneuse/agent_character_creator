@@ -131,8 +131,8 @@ export function createVrmGuide(navigate, syncJob, clearBundles) {
       describe("rig", inspected ? "已有骨架对照图" : "已收到骨架",
         invalid ? "先处理无效的骨架校正" : "检查关节是否对齐",
         invalid ? "请重新校正或停用无效校正，再进行绑定。"
-          : !inspected ? "对照全身和双手，看看肩、肘、髋、膝和手指的位置。生成对照图不会改变模型。"
-          : "先看下方对照图，确认骨架贴合身体。" + (preview ? "重新绑定可能覆盖表情与物理，请优先试做。" : "绑定后可以用动作检验关节和衣物。"));
+          : !inspected ? "对照全身、双手和双脚，看看关节是否贴合造型。生成对照图不会改变模型。"
+          : "切换下方视角，核对全身、手指和脚趾转轴。" + (preview ? "重新绑定可能覆盖表情与物理，请优先试做。" : "绑定后可以用动作检验关节和衣物。"));
     } else if (!data.character_blend_exists) {
       describe("rig", "等待工作模型", "先把角色组装好", "回到贴图与比例，组装模型并检查头身比例。");
     } else if (pending) {

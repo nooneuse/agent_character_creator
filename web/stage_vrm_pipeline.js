@@ -3,6 +3,43 @@
 import { createVrmGuide } from "./vrm_guide.js";
 import { setupRigTrials } from "./rig_trials.js";
 
+const footNotes = {
+  tip_below_ground: "趾端低于地面",
+  pivot_above_upper: "转轴高于采样上沿",
+  pivot_below_sole: "转轴低于采样下沿",
+  tall_section: "上下沿跨度大，核对脚底实际位置",
+  near_ankle: "采样靠近脚踝",
+  insufficient_surface: "上下沿采样不足",
+  multiple_layers: "采样穿过多层表面",
+  uneven_surface: "附近轮廓高差较大",
+  missing_chain: "足部骨链不完整",
+};
+
+function footReadout(sample) {
+  const box = document.createElement("div");
+  box.className = "rig-foot-readout";
+  const mm = v => Number.isFinite(v) ? (v * 1000).toFixed(1).replace(/^-0\.0$/, "0.0") : "—";
+  for (const [label, value] of [
+    ["转轴高度", mm(sample.pivot_m)],
+    ["下沿 ～ 上沿", [sample.lower_m, sample.upper_m].map(mm).join(" ～ ")],
+    ["趾端高度", mm(sample.tip_m)],
+  ]) {
+    const cell = document.createElement("div");
+    const number = document.createElement("strong");
+    number.textContent = value;
+    cell.append(label, number);
+    box.append(cell);
+  }
+  for (const codes of [sample.flags, sample.limitations]) {
+    if (!codes?.length) continue;
+    const note = document.createElement("span");
+    if (codes === sample.flags) note.className = "foot-warning";
+    note.textContent = codes.map(code => footNotes[code] || code).join(" · ");
+    box.append(note);
+  }
+  return box;
+}
+
 function readFileAsBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -129,6 +166,21 @@ export function createVrmPipelineController({
     }
     if (info.mesh_issues.length) messages.push(`有 ${info.mesh_issues.length} 处远离主体的碎片，需单独检查`);
     if (!info.hand_vertices.left || !info.hand_vertices.right) messages.push("手部缺少可用标注时跳过该侧网格距离检查");
+    const active = info.feet?.corrected || info.feet?.raw;
+    for (const option of rigView.querySelectorAll('option[value$="_foot"]')) {
+      const foot = option.value.split("_")[0];
+      const sample = active?.[foot];
+      option.hidden = !sample;
+      const label = foot === "left" ? "左脚" : "右脚";
+      if (sample?.flags?.length) messages.push(label + "需复核");
+      else if (sample && !Number.isFinite(sample.upper_m)) messages.push(label + "采样不足");
+    }
+    if (!active) {
+      if (rigView.value.endsWith("_foot")) rigView.value = "skeleton_4view";
+      messages.push("重新生成对照图可查看足部");
+    }
+    const side = rigView.value.endsWith("_foot") ? rigView.value.split("_")[0] : null;
+    document.getElementById("rigFootHint").hidden = !side;
     summary.textContent = messages.join(" · ");
     const base = `/api/projects/${encodeURIComponent(projectId)}/files/work/rig_`;
     document.getElementById("rigReport").href = base + "diagnostics.json?v=" + info.stamp;
@@ -139,11 +191,14 @@ export function createVrmPipelineController({
       link.target = "_blank";
       link.rel = "noopener";
       link.textContent = `${raw ? "原始骨架" : "校正后"} · ${count} 根骨骼需复核`;
+      const sample = info.feet?.[key]?.[side];
+      if (sample) link.textContent = (raw ? "原始骨架" : "校正后") + " · 高度（mm）";
       const image = document.createElement("img");
       image.src = link.href;
       image.alt = link.textContent + rigView.selectedOptions[0].textContent;
       link.append(image);
       sheets.append(link);
+      if (sample) sheets.append(footReadout(sample));
     }
   }
 

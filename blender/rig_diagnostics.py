@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 from mathutils import Vector, kdtree
 
+from blender.foot_inspection import inspect_feet
 from blender.rig_overlay import render_overlays
 
 
@@ -166,5 +167,6 @@ def inspect_rig(args, meshes, groups, issues, raw, parents, fingertips, bounds, 
     }
     if current is not raw:
         report["corrected"] = diagnose(current, parents, fingertips, hands, height)
+    report["feet"] = inspect_feet(meshes, report)
     render_overlays(out, report, meshes, groups, hands, bounds)
     (out / "rig_diagnostics.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
