@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createFlow, groupProgress, roleName, unfinishedJob } from "./flow_guide.js";
+import { setupSegmentComparison } from "./segment_comparison.js";
 import { connectLights } from "/preview_lighting.js";
 import { guardedFetch } from "./impact.js";
 import * as THREE from "three";
@@ -298,6 +299,7 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
   let lastSliderScreen = [0, 0, 0];
   const Y_AXIS = new THREE.Vector3(0, 1, 0);
 
+  const comparison = setupSegmentComparison(getRevision, () => modelYawDeg);
   let step, dirty = false, changedSinceExport = false;
   const draw = createFlow(document.getElementById("groupsFlow"), "拆件与分组步骤",
     { split: "获取分件", group: "检查分组", export: "保存导出" }, visit);
@@ -1095,6 +1097,7 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
   function renderSourceStatus() {
     if (!sourceStatus) return;
     const sel = projectData?.project?.selected || {};
+    comparison.update(projectId, sel, projectFiles);
     const hasHeadSeg = Boolean(projectFiles.parts_head_glb);
     const hasBodySeg = Boolean(projectFiles.parts_body_glb);
     const badgeH = hasHeadSeg ? "<span class='status-pill approved'>已拆件</span>" : "<span class='status-pill'>未拆件</span>";
@@ -1911,6 +1914,7 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
 
   return {
     loadProjectData(data) {
+      comparison.close();
       stopPolling();
       projectData = data;
       projectId = data.project.id;
@@ -1994,6 +1998,7 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
     },
     setActive(nextActive) {
       active = Boolean(nextActive);
+      if (!active) comparison.close();
       if (active) {
         initThree();
         resizeRenderer();

@@ -2834,3 +2834,44 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 #rgScreening.paired #rgNearby button { padding: 5px 2px; font-size: 12px; }
 #rgScreening.paired #rgFilters select { min-width: 0; padding: 4px; }
 #rgScreening.paired #rgCoverage div { overflow-wrap: anywhere; }
+
+/* Stage 3 · linked source and segmented views */
+#scDialog {
+  width: min(1340px, 97vw); max-width: 97vw; max-height: 95vh; padding: 18px;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--border);
+  border-radius: 16px; font-size: 14px;
+}
+#scDialog::backdrop { background: #10152988; }
+#scTitle { font-size: 18px; }
+.sc-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+#scSource, #scModes { margin-right: auto; }
+#scDialog small { font-size: 12px; color: var(--muted); line-height: 1.55; overflow-wrap: anywhere; }
+#scDialog :is(button,select) { font-size: 13px; margin-block: 0; width: auto; }
+#scDialog select { border-radius: 8px; border: 1px solid var(--border); color: var(--ink); background: var(--panel); padding: 6px; }
+#scStatus:not(:empty) { margin-top: 20px; padding: 32px; text-align: center; background: var(--subtle); }
+#scBody:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 16px; margin-top: 16px; }
+.sc-main, .sc-aside { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+#scStage { position: relative; height: clamp(330px, 61vh, 720px); border-radius: 10px; overflow: hidden; }
+#scStage canvas { width: 100%; height: 100%; display: block; }
+#scStage::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: #fff9; pointer-events: none; }
+#scStage span { position: absolute; top: 10px; left: 10px; color: white; font-weight: 600; background: #181d37ba; border-radius: 7px; padding: 5px 9px; pointer-events: none; }
+#scStage span + span { left: calc(50% + 10px); }
+#scLegend b { margin-right: 14px; white-space: nowrap; }
+.sc-aside { background: var(--subtle); border: 1px solid var(--border); padding: 14px; border-radius: 10px; overflow: auto; max-height: calc(61vh + 116px); }
+.sc-aside strong:not(:first-child) { border-top: 1px solid var(--border); padding-top: 14px; }
+#scStats { display: grid; gap: 5px; font-size: 13px; font-variant-numeric: tabular-nums; }
+#scStats div, #scTargets button { display: flex; justify-content: space-between; gap: 8px; }
+#scTargets button { width: 100%; padding: 6px 0; text-align: left; color: var(--accent); }
+#scTargets span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#scCaution.warn { color: var(--warn); }
+@media (max-width: 870px) {
+  #scBody:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
+  .sc-aside { max-height: none; }
+  #scStage { height: 45vh; }
+}
+#scModes button { background: transparent; color: var(--secondary); border: 0; padding: 8px 10px; cursor: pointer; }
+#scModes button.active { background: var(--accent-soft); color: var(--accent); font-weight: bold; }
+#scTargets button { background: none; border: 0; cursor: pointer; }
+#scTargets button:hover { text-decoration: underline; }
+#scDialog #scPart { width: 100%; }
+#scLegend b::before { content: "● "; color: var(--dot); }

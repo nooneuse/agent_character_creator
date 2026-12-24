@@ -109,6 +109,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/vrm_preview.js": ("vrm_preview.js", "application/javascript; charset=utf-8"),
     "/stage_refs.js": ("stage_refs.js", "application/javascript; charset=utf-8"),
     "/stage_candidates.js": ("stage_candidates.js", "application/javascript; charset=utf-8"),
+    "/segment_comparison.js": ("segment_comparison.js", "application/javascript; charset=utf-8"),
     "/stage_groups.js": ("stage_groups.js", "application/javascript; charset=utf-8"),
     "/normal_scan.js": ("normal_scan.js", "application/javascript; charset=utf-8"),
     "/normal_inspection.js": ("normal_inspection.js", "application/javascript; charset=utf-8"),
@@ -685,6 +686,10 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     def _handle_upload_segmented_part(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         result = parts.upload_segmented_part(self.store, project_id, body)
         return self._with_project_views(project_id, result, "files")
+
+    @local_endpoint()
+    def _handle_compare_parts(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return parts.compare_parts(self.store, project_id, body, self.blender_runner, views=True)
 
     @local_endpoint()
     def _handle_parts_group_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
