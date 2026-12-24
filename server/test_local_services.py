@@ -415,6 +415,24 @@ class TestLocalServices(unittest.TestCase):
                          "--out-vrm-check-json", self.work / "vrm_preview_check.json"),
         ])
 
+    def test_group_brief_uses_available_parts_without_requesting_a_new_split(self):
+        before = self.store.get_project("demo")
+        for roles in (("body",), ("head",), ("head", "body")):
+            with self.subTest(roles=roles):
+                for role in roles:
+                    glb = self.pdir / f"parts/parts_{role}_segmented.glb"
+                    glb.touch()
+                prompt = parts.parts_group_bundle(self.store, "demo", {}, self.executable)["agent_instruction"]
+                self.assertEqual("立体睫毛" in prompt, "head" in roles)
+                self.assertEqual("宽袖" in prompt, "body" in roles)
+                self.assertEqual(prompt.count("references/editable-parts.md"), 1)
+                self.assertIn("同组内", prompt)
+                self.assertIn("沿用现有拆件", prompt)
+                self.assertNotIn("asset-register", prompt)
+                for role in roles:
+                    (self.pdir / f"parts/parts_{role}_segmented.glb").unlink()
+        self.assertEqual(self.store.get_project("demo"), before)
+
     def test_agent_bundle_paths_view_order_and_texture_guides(self):
         slots = ["concept_three_view", "head_front", "head_left", "head_back", "head_right",
                  "body_front", "body_left", "body_back", "body_right"]
@@ -495,6 +513,8 @@ class TestLocalServices(unittest.TestCase):
             for private in ("旧版挂点", "private-link", "internal-log"):
                 self.assertNotIn(private, prompt)
         for prompt in (segment, group):
+            self.assertIn("宽袖", prompt)
+            self.assertNotIn("立体睫毛", prompt)
             for note in ("移除实体图案", "重绘腰部印花", "尾根随髋部"):
                 self.assertIn(note, prompt)
             self.assertNotIn("保留眼下印记", prompt)

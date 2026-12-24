@@ -8,18 +8,20 @@ description: Verify Stage 3 segmentation inputs, inspect segmented head or body 
 
 With a [Studio stage approval](../../../docs/stage-approval.md), check live scope and use `approvals` for covered uploads and paid tasks without asking again. The ordinary approval and submission steps below apply when this stage has no active grant or unresolved order.
 
-Read the project revision and `selected` slot for each requested role. Match the `source_meta` repair, texture and rig notes to the actual inputs. Preserve intended movement boundaries and leave painted details for texturing. Reuse valid segmented inputs for a grouping-only task. Protect approved outputs before replacement. Use the current `expected_revision` for writes. Pause writes and reconcile conflicts.
+Read the project revision and `selected` slot for each requested role. Match the `source_meta` repair, texture and rig notes to the actual inputs. For grouping only, reuse valid splits and flag any editing limits in the handoff. Protect approved outputs before replacement. Use the current `expected_revision` for writes. Pause writes and reconcile conflicts.
 
 ## Obtain the correct split
 
-Aim for an editable split of the selected version. Match the local file and its hash. Keep the original. A cloud generation ID alone cannot identify a local repair.
+Match the selected version to the local file and its hash. Keep the original. A cloud generation ID alone cannot identify a local repair.
+
+Keep movement boundaries. Even within one group, consider [independent edits](references/editable-parts.md) for texturing, rigging, expressions or replacement. Leave painted details to texturing.
 
 If the same error recurs or local work looks costly, compare feasible routes before investing more time. A small test cut and a local API preview can inform the choice. Respect the user's constraints. See [web recovery and alternatives](references/web-segmentation.md) for evidence and trade-offs.
 
 - **Tripo website**. Check history first. Get one clear approval covering the site, selected version, uploads (including any equivalent copies), settings, one split and its price. After explicit format rejection with no split job and no charge, an authorized, verified equivalent can be used without asking again. If submission or billing is uncertain, reconcile before sending anything else.
 - **API**. Keep calls and keys in Local Core. Follow [input preflight](../../../docs/candidate-preflight.md) with `confirmed=false`. Get separate API upload and payment approval. Show the suggested action and known cost (or state that it is unknown) first, with billing terms, provider, endpoint, parameters, exact input version and task count below. Submit only the approved preflight with `confirmed=true`. A different file needs a fresh preflight and approval. Verify `provider_task_id`, sync interrupted jobs and use `job-wait-download` with the local job ID and `parts_<role>_segmented` slot.
 
-Inspect the returned GLB for silhouette, separation and motion boundaries before handoff as `parts/parts_<role>_segmented.glb`.
+Check silhouette, shading, motion boundaries and access to the intended parts in the resulting GLB before handoff as `parts/parts_<role>_segmented.glb`.
 
 ## Decide and verify assignments
 
