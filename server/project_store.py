@@ -275,6 +275,8 @@ class ProjectStore:
         project_id: str,
         provider: str,
         expected_revision: Optional[int] = None,
+        *,
+        candidate_mode: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Update the project's default 3D generation provider with optimistic revision locking."""
         allowed = ("tokenhub", "tripo_cn", "tripo_global", "tripo_web_cn", "tripo_web_global", "manual_web")
@@ -282,6 +284,12 @@ class ProjectStore:
             raise ValueError(f"Unsupported provider {provider!r}; expected one of {allowed}")
         data = self.get_project(project_id)
         self._assert_revision(data, expected_revision)
+        web = provider in ("tripo_web_cn", "tripo_web_global", "manual_web")
+        if candidate_mode is None:
+            candidate_mode = "agent" if web else "studio"
+        if candidate_mode not in ("agent", "studio") or (web and candidate_mode == "studio"):
+            raise ValueError("Studio 直接生成只支持 API 通道。")
+        data["candidate_mode"] = candidate_mode
         data["default_provider"] = provider
         data["revision"] += 1
         data["updated_at"] = _now_iso()

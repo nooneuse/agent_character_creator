@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from server.project_store import ProjectStore
-from server.services import InvalidInput, StaleRevision, approvals, history
+from server.services import InvalidInput, StaleRevision, approvals, candidates, history
 from server.services.jobs import ProviderJobs
 from server.settings_store import SettingsStore
 from server.web_server import ReusableThreadingServer, StudioHandler
@@ -265,6 +265,24 @@ class AllowanceTests(unittest.TestCase):
         with self.assertRaises(InvalidInput):
             self.preview()
         self.assertEqual(self.run_action("status")["grants"][0]["reason"], "阶段已定稿")
+
+    def test_api_candidate_brief_does_not_spend_or_change_the_approved_preset(self):
+        self.stage = "candidates"
+        (self.root / "images/head_front.png").touch()
+        grant = self.grant("candidate.tripo_cn", "head")
+        body = dict(provider="tripo_cn", role="head", expected_revision=self.rev)
+        brief = candidates.agent_bundle(self.handler.provider_jobs, "demo", body)
+        custom = candidates.agent_bundle(self.handler.provider_jobs, "demo", dict(body, model_seed=0))
+        self.assertIn("不适用阶段预授权", custom["agent_instruction"])
+        self.assertEqual(self.run_action("status")["grants"], [grant])
+        self.assertFalse(self.client.mock_calls)
+        result = self.submit("candidate.tripo_cn", "head")
+        self.assertEqual(result["grant"]["balances"]["candidate.tripo_cn"]["remaining"], 0)
+        self.client.submit_multiview.assert_called_once()
+        sent = self.client.submit_multiview.call_args.kwargs
+        self.assertEqual(sent["model"], brief["model"])
+        for key in ("quad", "face_limit", "texture", "pbr"):
+            self.assertEqual(sent[key], brief["params"][key])
 
     def test_candidate_and_segment_allowances_are_independent(self):
         (self.root / "images/head_front.png").touch()

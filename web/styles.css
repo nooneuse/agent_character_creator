@@ -2724,7 +2724,43 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 .flow .release-two-col > *, .flow .actions-row-tight > * { min-width: 0; }
 .flow .release-two-col select { text-overflow: ellipsis; }
 .flow .step-drawer .hint-text { line-height: 1.6; }
-.flow :is(#candWebPanel, #candApiPanel) { background: var(--subtle); }
+#candAcquire { display: grid; gap: 10px; }
+#candAcquire .stage-prov-strip { margin: 0; gap: 8px; }
+#candSaveProviderBtn { margin-left: auto; }
+#candAcquire .hint-text { line-height: 1.55; margin: 0; }
+#candWebPanel .preset-chips-row { margin: 8px 0 0; }
+#candWebPanel a { text-decoration: none; }
+#candAcquire .flow-fields { grid-template-columns: minmax(0, 1fr); }
+.cand-method {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--raised);
+}
+.cand-method button {
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--secondary);
+  padding: 7px 0;
+  font-size: 13px;
+  cursor: pointer;
+}
+.cand-method button[aria-pressed=true] {
+  color: var(--accent);
+  background: var(--panel);
+  border-color: var(--accent-line);
+  font-weight: 600;
+}
+.cand-checks, .cand-checks label { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+.cand-checks { gap: 15px; }
+#candCopyAgentBtn, #candGenerateBtn { width: 100%; }
+#candDryRunOutput { font-size: 12px; line-height: 1.65; white-space: pre-line; margin-bottom: 6px; }
+#candDropzone { display: grid; justify-items: center; gap: 5px; }
+#candDropzone strong { color: var(--ink); }
+#candAcquire .code-preview { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; max-height: 110px; }
+#candAcquire :is(#candDirectPanel, #candAgentPanel):not(:has(> :not(.hidden, [hidden]))) { display: none; }
 .flow .flow-fields { display: grid; gap: 8px; }
 .flow .flow-fields select { width: 100%; }
 .flow #refSaveReviewBtn.secondary-btn { width: 100%; margin-top: 10px; }

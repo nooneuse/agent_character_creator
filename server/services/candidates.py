@@ -226,6 +226,62 @@ def delete_candidate(store: ProjectStore, project_id: str, body: Dict[str, Any])
     })
 
 
+# Shared by the fixed approval route and the handoff. A seed is an override.
+APPROVAL_PRESET = dict(model="P2-20260801", quad=True, face_limit=25000, texture=True, pbr=True)
+
+
+def agent_bundle(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    """Prepare a handoff only. Never forward a confirmation or signed URL."""
+    if body.get("confirmed", False) is not False:
+        raise InvalidInput("生成任务包不能提交付费任务。")
+    if not body.get("provider") or body.get("expected_revision") is None:
+        raise InvalidInput("请提供候选生成通道和当前版本。")
+    preview = generate_candidate(jobs, project_id, {**body, "confirmed": False, "public_urls": []})
+    if preview.get("agent_workflow"):
+        return preview
+
+    provider, role = preview["provider"], preview["role"]
+    tokenhub = provider == "tokenhub"
+    endpoint = "/v1/api/3d/submit" if tokenhub else "/generation/multiview-to-model"
+    params = preview["params"]
+    request = {k: preview[k] for k in ("role", "provider", "model")}
+    request.update({k: params[k] for k in ("quad", "face_limit", "texture", "pbr", "model_seed") if k in params})
+    request.update(expected_revision=preview["revision"], confirmed=False)
+    profile = references.load_character_profile(jobs.store.project_dir(project_id))
+    profile_note = references.format_profile_for_prompt(profile, focus_role=role, heading="## 候选验收核对要点")
+    standard = (not tokenhub and "model_seed" not in request
+                and all(request[k] == v for k, v in APPROVAL_PRESET.items()))
+    approval = (
+        f"若实时授权覆盖当前输入、参数和通道，用 approvals 的 preview 和 submit，route=candidate.{provider}，"
+        f"target={role}，tasks=1，outputs=1。"
+        if standard else "所选通道或参数不适用阶段预授权的固定模板。保留用户选择，在本阶段无预授权时逐次确认。"
+    )
+    inputs = (
+        "TokenHub 需要与这些视图一一对应、已获准使用的公开或预签名图片 URL。预检前按上述顺序补入 public_urls 数组。"
+        "缺少链接先询问，不自行公开图片，不把临时链接写进报告。"
+        if tokenhub else "由 Local Core 在获准提交时上传本地视图。"
+    )
+    instruction = (
+        f"# API 候选任务包（{project_id} · rev {preview['revision']} · {'头部' if role == 'head' else '身体'}）\n"
+        "按 .agents/skills/tripo-multiview-candidates/SKILL.md 生成 1 个候选，给用户看同角度对照和建议，由用户定稿。\n"
+        f"- {provider} · {endpoint} · 1 个任务 · 预计写入 {preview['target_slot']}\n"
+        f"- 输入顺序 {'、'.join(preview['source_slots'])}。{inputs}\n"
+        f"{profile_note}\n"
+        "先核对项目版本、视图与任务记录，中断先同步已有任务。按 docs/stage-approval.md 查 candidates 阶段实时授权。"
+        f"{approval}有待核实任务先核账。已有授权但不匹配时说明差异，不换通道或降级参数下单。\n"
+        f"本地 POST /api/projects/{project_id}/candidates/generate 参数预检（不上传、不扣费）\n"
+        f"{json.dumps(request, ensure_ascii=False)}\n"
+        "核对预检返回的输入、目标槽位、凭据和参数。版本或输入变化后重新预检。"
+        "仅在本阶段无预授权和待核实任务时，向用户说明供应商、接口、输入版本、参数、任务数与总费用，取得上传和付费许可后，"
+        "在上述本地接口将同一请求的 confirmed 改为 true 提交一次。任务包本身不代表授权。\n"
+        f"{price_guidance(preview['agent_price_lookup'])}\n"
+        "确认已记录 provider_task_id，使用本地 job_id 同步并下载，核对实际登记槽位。保留已有候选和定稿。"
+    )
+    # The generic CLI preview cannot resolve candidate images for submission.
+    preview.pop("cli_command")
+    return {**preview, "agent_workflow": True, "agent_instruction": instruction}
+
+
 def generate_candidate(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
     proj = checked_project(jobs.store, project_id, body)
 

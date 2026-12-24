@@ -30,7 +30,7 @@ TRIPO = ("tripo_cn", "tripo_global")
 WEB = ("tripo_web_cn", "tripo_web_global")
 OPERATIONS = {
     "image": ("生成参考图", "/generation/text-to-image 或 /generation/image-to-image", "seedream_v5"),
-    "candidate": ("生成候选", "/generation/multiview-to-model", "P2-20260801"),
+    "candidate": ("生成候选", "/generation/multiview-to-model", candidates.APPROVAL_PRESET["model"]),
     "segment": ("拆件", "/mesh/segment", "v2.0-20260430"),
     "uv": ("展开 UV", "/mesh/uv", "Smart UV · bake"),
     "texture": ("生成贴图", "/models/texture", "v3.5-20260815 · detailed / PBR / original_image"),
@@ -260,7 +260,7 @@ def api_request(service, project, operation, provider, target, body, handler):
             return references.generate_image(j, pid, data, handler.server.openai_image_submit_lock,
                                              **handler.image_client_factories)
     elif operation == "candidate":
-        payload.update(role=target, quad=True, face_limit=25000, texture=True, pbr=True)
+        payload.update(role=target, **candidates.APPROVAL_PRESET)
         run = candidates.generate_candidate
     elif operation == "segment":
         payload.update(role=target, input_mode="upload_file", segmentation_granularity="balanced",

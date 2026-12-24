@@ -108,6 +108,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/skirt_weights.js": ("skirt_weights.js", "application/javascript; charset=utf-8"),
     "/vrm_preview.js": ("vrm_preview.js", "application/javascript; charset=utf-8"),
     "/stage_refs.js": ("stage_refs.js", "application/javascript; charset=utf-8"),
+    "/candidate_channels.js": ("candidate_channels.js", "application/javascript; charset=utf-8"),
     "/candidate_comparison.js": ("candidate_comparison.js", "application/javascript; charset=utf-8"),
     "/stage_candidates.js": ("stage_candidates.js", "application/javascript; charset=utf-8"),
     "/segment_comparison.js": ("segment_comparison.js", "application/javascript; charset=utf-8"),
@@ -149,10 +150,14 @@ PAID_STEPS = {
     "_handle_segment_parts": "groups", "_handle_run_texture_api": "proportion",
     "_handle_rig_run_api": "rig", "_handle_submit_job": None,
 }
-APPROVAL_BRIEFS = {**PAID_STEPS, "_handle_texture_agent_bundle": "proportion", "_handle_rig_agent_bundle": "rig"}
+APPROVAL_BRIEFS = {
+    **PAID_STEPS, "_handle_candidate_agent_bundle": "candidates",
+    "_handle_texture_agent_bundle": "proportion", "_handle_rig_agent_bundle": "rig",
+}
 
 
 NOTE_STAGES = {
+    "_handle_candidate_agent_bundle": "candidates",
     "_handle_generate_image": "refs", "_handle_profile_extract_bundle": "refs",
     "_handle_generate_candidate": "candidates", "_handle_segment_parts": "groups",
     "_handle_parts_group_bundle": "groups", "_handle_texture_advice": "proportion",
@@ -615,7 +620,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         provider = str(body.get("provider") or "").strip()
         try:
             updated = self.store.set_default_provider(
-                project_id, provider, expected_revision=project["revision"]
+                project_id, provider, expected_revision=project["revision"], candidate_mode=body.get("candidate_mode")
             )
         except Exception as exc:
             self._send_conflict_or_bad_request(project_id, exc)
@@ -626,6 +631,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
                 "ok": True,
                 "revision": updated["revision"],
                 "default_provider": updated["default_provider"],
+                "candidate_mode": updated["candidate_mode"],
             },
         )
 
@@ -658,8 +664,18 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         return self._with_project_views(project_id, result, "candidates")
 
     @local_endpoint()
+    def _handle_candidate_agent_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return candidates.agent_bundle(self.provider_jobs, project_id, body)
+
+    @local_endpoint()
     def _handle_generate_candidate(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
-        return candidates.generate_candidate(self.provider_jobs, project_id, body)
+        result = candidates.generate_candidate(self.provider_jobs, project_id, body)
+        if result.get("dry_run"):
+            try:
+                approvals.check_direct(self.store.project_dir(project_id), "candidates")
+            except InvalidInput as exc:
+                result["direct_blocked"] = str(exc)
+        return result
 
     @local_endpoint()
     def _handle_batch_upload_candidates(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

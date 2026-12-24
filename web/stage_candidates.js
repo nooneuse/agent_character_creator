@@ -7,8 +7,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
-
-const API_PROVIDERS = new Set(["tripo_cn", "tripo_global", "tokenhub"]);
+import { candidateChannels, candidateRoute, candidateRequest, isCandidateApi } from "./candidate_channels.js";
 
 const MODELS_BY_3D_PROVIDER = {
   tripo_cn: [
@@ -97,7 +96,14 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
   const activeProviderInfo = document.getElementById("candActiveProviderInfo");
   const openSettingsBtn = document.getElementById("candOpenSettingsBtn");
 
-  // Conditional Panel A: Web 4-for-1 + Agent + Dropzone
+  const methodBtns = document.querySelectorAll(".cand-method button");
+  const agentPanel = document.getElementById("candAgentPanel");
+  const directPanel = document.getElementById("candDirectPanel");
+  const apiHint = document.getElementById("candApiHint");
+  const importTitle = document.getElementById("candImportTitle");
+  let generationMode, lastProvider, previewed;
+  let submitting = false;
+
   const webPanel = document.getElementById("candWebPanel");
   const exportViewsBtn = document.getElementById("candExportViewsBtn");
   const tripoWebLink = document.getElementById("candTripoWebLink");
@@ -107,9 +113,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
   const dropzone = document.getElementById("candDropzone");
   const batchInput = document.getElementById("candBatchInput");
 
-  // Conditional Panel B: API 3D candidate generation + ledger
   const apiPanel = document.getElementById("candApiPanel");
-  const apiLocalInput = document.getElementById("candApiLocalInput");
   const apiModelSelect = document.getElementById("candApiModelSelect");
   const faceLimitInput = document.getElementById("candFaceLimitInput");
   const seedInput = document.getElementById("candSeedInput");
@@ -173,13 +177,28 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
     showGuide();
   }
 
-  function changeRole(role) {
-    roleSelect.value = role;
+  function recordRevision(revision) {
+    onMutated(revision, false);
+    invalidateGeneration();
+  }
+
+  function invalidateGeneration() {
     request++;
+    previewed = null;
+    generateBtn.hidden = true;
+    agentBundleBtn.disabled = dryRunBtn.disabled = submitting;
+    agentOutput.textContent = dryRunOutput.textContent = "";
     agentOutput.classList.add("hidden");
     copyAgentBtn.classList.add("hidden");
+    copyAgentBtn.textContent = "复制任务包";
     dryRunOutput.classList.add("hidden");
     showGuide();
+  }
+
+  function changeRole(role) {
+    tokenhubUrlsInput.value = "";
+    roleSelect.value = role;
+    invalidateGeneration();
   }
   roleSelect.addEventListener("change", () => changeRole(roleSelect.value));
 
@@ -207,14 +226,17 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
     if (step === "make") {
       const part = roleName(roleSelect.value);
       const job = unfinishedJob(projectData.project.jobs, ["candidates", "generation"], roleSelect.value);
-      const api = API_PROVIDERS.has(providerSelect.value);
-      generateBtn.hidden = !!job;
-      draw(step, { done, progress: status, title: job ? `先同步${part}候选` : `准备${part}候选`,
+      const agent = generationMode === "agent";
+      const channel = candidateChannels[providerSelect.value];
+      importTitle.textContent = "已有" + part + "模型？直接导入";
+      generateBtn.hidden = !!job || agent || !previewed;
+      agentBundleBtn.hidden = dryRunBtn.hidden = !!job;
+      draw(step, { done, progress: status, title: job ? "先同步" + part + "候选" : "准备" + part + "候选",
         hint: job ? "已记录云端任务，先查看结果，避免重复付费。"
-          : api ? "先检查参数。下方付费按钮会提交一次生成任务。已有模型也可直接导入。"
-          : "任务包交给 Agent 在网页制作，生成任务包本身不扣费。已有模型可以直接拖入下方。",
+          : agent ? "Agent 将使用 " + channel + "。生成任务包不上传、不扣费。"
+          : "使用 " + channel + "。预检后核对输入和设置，再决定是否付费生成。",
         action: job ? ["同步已有任务", () => pollCandidateJob(job.job_id)]
-          : api ? "candDryRunBtn" : "candAgentBundleBtn",
+          : agent ? "candAgentBundleBtn" : "candDryRunBtn",
         more: [["返回参考图", () => navigate("refs")], candidates.length && ["对照已有候选", () => visit("compare")]] });
     } else if (step === "compare") {
       const quad = viewMode === "quad";
@@ -449,7 +471,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
       updateAdoptBtn();
       selectStatus.textContent = `已将${candidateLabel(slot)}设为定稿`;
       selectStatus.className = "save-status ok";
-      onMutated(out.revision, false);
+      recordRevision(out.revision);
     } catch (err) {
       if (context !== projectData) return;
       selectStatus.textContent = `选定失败：${err.message || err}`;
@@ -491,7 +513,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
       await refreshActiveViewport();
       selectStatus.textContent = `已移除 ${slot} (rev ${out.revision})`;
       selectStatus.className = "save-status ok";
-      onMutated(out.revision, false);
+      recordRevision(out.revision);
     } catch (err) {
       if (context !== projectData) return;
       selectStatus.textContent = `删除失败：${err.message || err}`;
@@ -868,70 +890,69 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
   }
 
   function renderActiveProviderBanner() {
-    if (!activeProviderInfo) return;
-    const pstatus = projectData?.provider_status || {};
-    const selectedKey = providerSelect.value;
-    const info = pstatus[selectedKey];
-    if (!info) {
-      activeProviderInfo.textContent = "请在设置中心配置对应通道的密钥文件。";
-      return;
-    }
-    if (info.builtin) {
-      activeProviderInfo.innerHTML = `<span class="status-pill approved">免密钥</span> 无需 API Key`;
-      return;
-    }
-    if (info.configured) {
-      const src = info.resolved_path ? `${info.source_detail}` : `ENV ${info.source_detail}`;
-      activeProviderInfo.innerHTML = `<span class="status-pill approved">已就绪</span> <code>${src}</code>`;
-      return;
-    }
-    activeProviderInfo.innerHTML = `<span class="status-pill ${info.file_exists === false ? "needs_fix" : "pending"}">未就绪</span> 请先设置密钥`;
+    const provider = providerSelect.value;
+    const api = isCandidateApi(provider);
+    const configured = projectData?.provider_status?.[provider]?.configured;
+    activeProviderInfo.textContent = !api ? "网页账号登录" : configured ? "密钥已配置" : "尚未配置密钥";
+    openSettingsBtn.hidden = !api;
   }
 
-  function populateApiModels(provider) {
-    if (!apiModelSelect) return;
-    const items = MODELS_BY_3D_PROVIDER[provider] || MODELS_BY_3D_PROVIDER.tripo_cn;
-    apiModelSelect.innerHTML = "";
-    items.forEach(([val, label]) => {
-      const opt = document.createElement("option");
-      opt.value = val;
-      opt.textContent = label;
-      apiModelSelect.appendChild(opt);
-    });
-  }
-
-  function syncProviderModeUi() {
-    const prov = providerSelect.value;
-    const isApi = API_PROVIDERS.has(prov);
-    webPanel?.classList.toggle("hidden", isApi);
-    apiPanel?.classList.toggle("hidden", !isApi);
-    tokenhubUrlsField?.classList.toggle("hidden", prov !== "tokenhub");
-
-    if (tripoWebLink) {
-      const isGlobal = prov === "tripo_web_global";
-      tripoWebLink.href = isGlobal ? "https://studio.tripo3d.ai" : "https://studio.tripo3d.com";
-      tripoWebLink.textContent = isGlobal ? "打开 Tripo 国际站 ↗" : "打开 Tripo 国内站 ↗";
+  function setRoute(provider, mode) {
+    const route = candidateRoute(provider, mode);
+    generationMode = route.mode;
+    const agent = generationMode === "agent";
+    const api = isCandidateApi(route.provider);
+    for (const button of methodBtns) button.setAttribute("aria-pressed", button.dataset.mode === generationMode);
+    providerSelect.replaceChildren();
+    for (const [key, label] of Object.entries(candidateChannels)) {
+      if (agent || isCandidateApi(key)) providerSelect.add(new Option(label, key));
     }
-    if (isApi) {
-      populateApiModels(prov);
+    providerSelect.value = route.provider;
+    lastProvider[generationMode] = route.provider;
+    webPanel.hidden = api;
+    apiPanel.hidden = !api;
+    agentPanel.hidden = !agent;
+    directPanel.hidden = agent;
+    const tokenhub = route.provider === "tokenhub";
+    tokenhubUrlsField.hidden = agent || !tokenhub;
+    if (tokenhubUrlsField.hidden) tokenhubUrlsInput.value = "";
+    generateBtn.textContent = tokenhub ? "确认使用链接并付费生成 1 个候选" : "确认上传并付费生成 1 个候选";
+    if (api) {
+      const previous = apiModelSelect.value;
+      const models = MODELS_BY_3D_PROVIDER[route.provider];
+      apiModelSelect.replaceChildren(...models.map(([value, title]) => new Option(title, value)));
+      if (models.some(([value]) => value === previous)) apiModelSelect.value = previous;
+      apiHint.textContent = tokenhub
+        ? agent ? "执行时由 Agent 核对公开或预签名图片链接。任务包不包含链接，TokenHub 需逐次确认。"
+          : "请按视图顺序提供对应链接。TokenHub 使用这些链接生成，不上传本地图片。"
+        : agent ? "每个任务生成 1 个候选。阶段预授权适用于 P2、四边面、25,000 面、贴图与 PBR、随机种子留空。"
+          : "每次生成 1 个候选。确认后上传当前部位的参考图。";
+    } else {
+      const global = route.provider === "tripo_web_global";
+      tripoWebLink.href = global ? "https://studio.tripo3d.ai" : "https://studio.tripo3d.com";
+      tripoWebLink.textContent = global ? "打开 Tripo 国际站 ↗" : "打开 Tripo 国内站 ↗";
     }
     renderActiveProviderBanner();
+    invalidateGeneration();
   }
 
   function renderProviders() {
-    const defProv =
-      projectData?.project?.default_provider || projectData?.settings_defaults?.model_provider || "tripo_web_cn";
-    if (Array.from(providerSelect.options).some((o) => o.value === defProv)) {
-      providerSelect.value = defProv;
-    }
-    syncProviderModeUi();
+    const project = projectData.project;
+    lastProvider = {};
+    tokenhubUrlsInput.value = "";
+    apiModelSelect.replaceChildren();
+    setRoute(project.default_provider || projectData.settings_defaults?.model_provider, project.candidate_mode);
   }
 
-  providerSelect.addEventListener("change", () => {
-    syncProviderModeUi();
-    changeRole(roleSelect.value);
-  });
-  openSettingsBtn?.addEventListener("click", () => openSettings?.());
+  for (const button of methodBtns) {
+    button.onclick = () => {
+      const mode = button.dataset.mode;
+      if (mode !== generationMode) setRoute(lastProvider[mode] || providerSelect.value, mode);
+    };
+  }
+  providerSelect.onchange = () => setRoute(providerSelect.value, generationMode);
+  apiPanel.addEventListener("input", invalidateGeneration);
+  openSettingsBtn.onclick = () => openSettings?.();
 
   function renderJobs() {
     showGuide();
@@ -1041,27 +1062,77 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
     link.remove();
   });
 
-  function buildGeneratePayload(confirmed) {
-    const prov = providerSelect.value;
-    const urlsRaw = (tokenhubUrlsInput?.value || "")
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const seedRaw = seedInput?.value?.trim();
-    return {
-      expected_revision: getRevision(),
-      provider: prov,
-      role: roleSelect?.value || "head",
-      model: apiModelSelect?.value || undefined,
-      quad: Boolean(quadCheck?.checked ?? true),
-      face_limit: Number(faceLimitInput?.value || 25000),
-      texture: Boolean(textureCheck?.checked ?? true),
-      pbr: Boolean(textureCheck?.checked ?? true),
-      model_seed: seedRaw ? Number(seedRaw) : null,
-      public_urls: prov === "tokenhub" ? urlsRaw : [],
-      confirmed,
-    };
+  function generationPayload() {
+    return candidateRequest(generationMode, providerSelect.value, roleSelect.value, getRevision(), {
+      model: apiModelSelect.value, quad: quadCheck.checked, texture: textureCheck.checked,
+      faceLimit: faceLimitInput.value, seed: seedInput.value.trim(), urls: tokenhubUrlsInput.value,
+    });
   }
+
+  async function prepareGeneration() {
+    if (!projectId || submitting) return;
+    if (isCandidateApi(providerSelect.value) &&
+        (!faceLimitInput.reportValidity() || !seedInput.reportValidity())) return;
+    invalidateGeneration();
+    const serial = request;
+    const agent = generationMode === "agent";
+    const button = agent ? agentBundleBtn : dryRunBtn;
+    const output = agent ? agentOutput : dryRunOutput;
+    const payload = generationPayload();
+    button.disabled = true;
+    output.classList.remove("hidden");
+    output.textContent = agent ? "正在准备任务包…" : "正在预检参数…";
+    try {
+      const endpoint = agent ? "agent-bundle" : "generate";
+      const res = await fetch("/api/projects/" + encodeURIComponent(projectId) + "/candidates/" + endpoint, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const out = await res.json();
+      if (serial !== request) return;
+      if (!res.ok) throw new Error(out.error || "HTTP " + res.status);
+      if (out.revision !== getRevision()) throw new Error("项目版本有变化，请重新准备。");
+      if (agent) {
+        output.textContent = out.agent_instruction;
+        copyAgentBtn.classList.remove("hidden");
+        return;
+      }
+      const urls = payload.public_urls;
+      const problem = out.direct_blocked || (!out.provider_configured ? "请先配置密钥，再预检。"
+        : urls && (urls.length !== out.source_slots.length || urls.some(url => !/^https?:\/\/\S+$/i.test(url)))
+          ? "请按输入视图的顺序逐张填写对应图片链接，再预检。" : "");
+      output.textContent = [
+        candidateChannels[out.provider] + " · " + out.model + " · 1 个任务",
+        out.provider === "tokenhub" ? "/v1/api/3d/submit" : "/generation/multiview-to-model",
+        "rev " + out.revision + " · " + roleName(out.role) + " · " + out.source_slots.map(slot =>
+          ({ front: "正", left: "左", back: "背", right: "右" })[slot.split("_").at(-1)]).join("、"),
+        "预计写入 " + out.target_slot,
+        [out.params.quad ? "四边面" : "三角面", out.params.face_limit + " 面",
+          out.params.texture ? "贴图与 PBR" : "无贴图", "种子 " + (out.params.model_seed ?? "随机")].join(" · "),
+        problem || "预检通过，尚未提交。费用未知，以供应商账单为准。",
+      ].join("\n");
+      if (!problem && !unfinishedJob(projectData.project.jobs, ["candidates", "generation"], payload.role)) {
+        previewed = payload;
+        generateBtn.hidden = false;
+      }
+    } catch (err) {
+      if (serial === request) output.textContent = (agent ? "生成任务包失败：" : "预检失败：") + err.message;
+    } finally {
+      if (serial === request) button.disabled = false;
+    }
+  }
+
+  agentBundleBtn.onclick = prepareGeneration;
+  dryRunBtn.onclick = prepareGeneration;
+  copyAgentBtn.onclick = async () => {
+    const serial = request;
+    try {
+      await navigator.clipboard.writeText(agentOutput.textContent);
+      if (serial === request) copyAgentBtn.textContent = "已复制，可交给 Agent";
+    } catch {
+      if (serial === request) copyAgentBtn.textContent = "请手动复制下方任务包";
+    }
+  };
 
   async function pollCandidateJob(jobId) {
     if (!projectId || !jobId) return;
@@ -1091,7 +1162,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
         selectStatus.textContent = `3D 候选生成并自动入库：${dlKeys.join(", ") || "已同步"} (rev ${out.revision})`;
         selectStatus.className = "save-status ok";
         if (generateBtn) generateBtn.disabled = false;
-        onMutated(out.revision, false);
+        recordRevision(out.revision);
         return;
       }
       if (["failed", "error", "cancelled", "canceled", "unknown"].includes(st)) {
@@ -1112,95 +1183,48 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
     }
   }
 
-  agentBundleBtn?.addEventListener("click", async () => {
-    if (!projectId) return;
-    if (API_PROVIDERS.has(providerSelect.value)) return;
-    const serial = ++request;
-    agentBundleBtn.disabled = true;
-    agentOutput.classList.remove("hidden");
-    agentOutput.textContent = "正在组装 Agent / Tripo 网页端多候选任务包…";
-    try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/candidates/generate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildGeneratePayload(true)),
-      });
-      const out = await res.json();
-      if (serial !== request) return;
-      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
-      agentOutput.textContent = out.agent_instruction || "";
-      copyAgentBtn?.classList.remove("hidden");
-      selectStatus.textContent = "已生成网页端多候选任务包，可点击「一键复制指令」交给 Agent 或对照操作。";
-      selectStatus.className = "save-status ok";
-    } catch (err) {
-      if (serial !== request) return;
-      agentOutput.textContent = `生成任务包失败：${err.message || err}`;
-      copyAgentBtn?.classList.add("hidden");
-    } finally {
-      agentBundleBtn.disabled = false;
+  generateBtn.addEventListener("click", async () => {
+    if (!projectId || submitting || generationMode !== "studio" || generateBtn.hidden || !previewed) return;
+    if (JSON.stringify(previewed) !== JSON.stringify(generationPayload())) {
+      invalidateGeneration();
+      selectStatus.textContent = "版本或参数已变化，请重新预检。";
+      return;
     }
-  });
-
-  copyAgentBtn?.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(agentOutput?.textContent || "");
-      selectStatus.textContent = "已复制 Agent 浏览器任务包到剪贴板！";
-      selectStatus.className = "save-status ok";
-    } catch {
-      selectStatus.textContent = "请直接选中文本框内容手动复制。";
-    }
-  });
-
-  dryRunBtn?.addEventListener("click", async () => {
-    if (!projectId) return;
-    const serial = ++request;
-    dryRunBtn.disabled = true;
-    dryRunOutput.classList.remove("hidden");
-    dryRunOutput.textContent = "正在校验 3D 候选生成参数 (Safe Dry-Run)…";
-    try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/candidates/generate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildGeneratePayload(false)),
-      });
-      const out = await res.json();
-      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
-      if (serial !== request) return;
-      dryRunOutput.textContent = `# 预检通过（未发起计费请求）\n# 目标槽位: ${out.target_slot} | 凭据就绪: ${out.provider_configured ? "YES" : "NO"}\n# 输入视图: ${(out.source_slots || []).join(", ")}\n# ${out.provider} · ${out.model} · rev ${out.revision} · ${out.estimated_tasks} 个任务\n\n${JSON.stringify(out.params, null, 2)}`;
-    } catch (err) {
-      if (serial !== request) return;
-      dryRunOutput.textContent = `参数预检出错：${err.message || err}`;
-    } finally {
-      dryRunBtn.disabled = false;
-    }
-  });
-
-  generateBtn?.addEventListener("click", async () => {
-    if (!projectId || !API_PROVIDERS.has(providerSelect.value)) return;
+    const context = projectData;
+    const payload = { ...previewed, confirmed: true };
+    submitting = true;
+    invalidateGeneration();
     stopPolling();
     generateBtn.disabled = true;
-    selectStatus.textContent = "正在上传四视图并提交云端 3D 候选生成任务…";
+    selectStatus.textContent = "正在提交云端 3D 候选生成任务…";
     selectStatus.className = "save-status";
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/candidates/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildGeneratePayload(true)),
+        body: JSON.stringify(payload),
       });
       const out = await res.json();
+      if (context !== projectData) return;
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       if (out.job && projectData?.project?.jobs) {
         projectData.project.jobs[out.job.job_id] = out.job;
         renderJobs();
       }
-      onMutated(out.revision, false);
+      recordRevision(out.revision);
       const jobId = out.job?.job_id;
       selectStatus.textContent = `任务已提交 (${out.target_slot} · ${jobId})，正在等待出模并自动下载…`;
       pollTimer = setTimeout(() => pollCandidateJob(jobId), 3000);
     } catch (err) {
+      if (context !== projectData) return;
       selectStatus.textContent = `提交失败：${err.message || err}`;
       selectStatus.className = "save-status err";
       generateBtn.disabled = false;
+    } finally {
+      if (context === projectData) {
+        submitting = false;
+        agentBundleBtn.disabled = dryRunBtn.disabled = false;
+      }
     }
   });
 
@@ -1262,7 +1286,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
         if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
         candidates = out.candidates || candidates;
         if (out.imported?.[0]?.slot) importedSlots.push(out.imported[0].slot);
-        onMutated(out.revision, false);
+        recordRevision(out.revision);
       } catch (err) {
         if (projectData !== context) return;
         if (importedSlots.length) showIncoming(importedSlots);
@@ -1283,11 +1307,6 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
     batchInput.value = "";
   });
 
-  apiLocalInput?.addEventListener("change", async () => {
-    await handleBatchFiles(apiLocalInput.files);
-    apiLocalInput.value = "";
-  });
-
   if (dropzone) {
     dropzone.addEventListener("dragover", (ev) => {
       ev.preventDefault();
@@ -1306,7 +1325,8 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
   saveProviderBtn.addEventListener("click", async () => {
     if (!projectId) return;
     saveProviderBtn.disabled = true;
-    selectStatus.textContent = "正在更新默认 3D 通道…";
+    const context = projectData;
+    selectStatus.textContent = "正在保存生成方式和通道…";
     selectStatus.className = "save-status";
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/provider`, {
@@ -1314,16 +1334,20 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           expected_revision: getRevision(),
-          provider: providerSelect.value,
+          provider: providerSelect.value, candidate_mode: generationMode,
         }),
       });
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      if (context !== projectData) return;
       projectData.project.default_provider = out.default_provider;
-      selectStatus.textContent = `默认生成通道已保存为 ${out.default_provider} (rev ${out.revision})`;
+      projectData.project.candidate_mode = out.candidate_mode;
+      selectStatus.textContent = "项目默认已保存 · " + (out.candidate_mode === "agent" ? "Agent" : "Studio") +
+        " · " + candidateChannels[out.default_provider];
       selectStatus.className = "save-status ok";
-      onMutated(out.revision, false);
+      recordRevision(out.revision);
     } catch (err) {
+      if (context !== projectData) return;
       selectStatus.textContent = `保存失败：${err.message || err}`;
       selectStatus.className = "save-status err";
     } finally {
@@ -1335,11 +1359,15 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
     loadProjectData(data) {
       stopPolling();
       loadSeq++;
+      submitting = false;
       const sameProject = projectId === data.project.id;
       if (!sameProject) {
         comparisons.clear();
         lastImport = [];
         picture = "";
+        faceLimitInput.value = faceLimitInput.defaultValue;
+        seedInput.value = "";
+        quadCheck.checked = textureCheck.checked = true;
         viewMode = "single";
       }
       display.open = false;
@@ -1351,16 +1379,12 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
       for (const board of comparisons.values()) board.slots = board.slots.filter(slot => available.has(slot));
       step = progress().step;
       roleSelect.value = progress().role;
-      request++;
       const vpYaw = Number(data.view_prefs?.model_yaw_deg ?? -90);
       modelYawDeg = [-90, 0, 90, 180].includes(vpYaw) ? vpYaw : -90;
       if (yawSelect) yawSelect.value = String(modelYawDeg);
       applyYawRotation();
       meshCache.clear();
       selectStatus.textContent = "";
-      dryRunOutput?.classList.add("hidden");
-      agentOutput?.classList.add("hidden");
-      copyAgentBtn?.classList.add("hidden");
       if (generateBtn) generateBtn.disabled = false;
       renderSelectedSummary();
       renderProviders();
@@ -1388,6 +1412,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
       if (providers) projectData.provider_status = providers;
       if (defaults) projectData.settings_defaults = defaults;
       renderActiveProviderBanner();
+      invalidateGeneration();
     },
     applyViewPrefs(prefs) {
       const val = Number(prefs?.model_yaw_deg);
