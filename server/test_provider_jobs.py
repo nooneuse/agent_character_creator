@@ -374,6 +374,48 @@ class ProviderJobTests(unittest.TestCase):
                 code = 0
         return code, json.loads(output.getvalue()) if output.getvalue() else None
 
+    def test_candidate_agent_api_matches_dry_run_without_upload_or_submit(self):
+        self.prepare_stage_inputs()
+        for provider in ("tripo_cn", "tripo_global", "tokenhub"):
+            payload = dict(expected_revision=3, provider=provider, role="head", face_limit=18000,
+                           texture=False, pbr=False, quad=False, model_seed=0, public_urls=["https://invalid/private"])
+            bundle = candidates.agent_bundle(self.jobs, "demo", payload)
+            text = bundle["agent_instruction"]
+            request = json.loads(next(line for line in text.splitlines() if line.startswith("{")))
+            self.assertFalse(request["confirmed"])
+            self.assertEqual(request["model_seed"], 0)
+            self.assertEqual(request["provider"], provider)
+            self.assertEqual(request["face_limit"], 18000)
+            self.assertNotIn("private", json.dumps(bundle))
+            self.assertIn("不适用阶段预授权", text)
+            self.assertEqual("public_urls" in text, provider == "tokenhub")
+            self.assertEqual(candidates.generate_candidate(self.jobs, "demo", request)["params"], bundle["params"])
+            self.assertNotIn("整批总积分", text)
+            self.assertEqual(bundle["target_slot"], "candidate_head_02")
+            with self.assertRaises(InvalidInput):
+                candidates.agent_bundle(self.jobs, "demo", dict(payload, confirmed=True))
+        self.assertEqual(self.project()["revision"], 3)
+        self.assertEqual(self.project()["jobs"], {})
+        self.tripo.assert_not_called()
+        self.tokenhub.assert_not_called()
+
+    def test_agent_handoff_uses_current_route_and_only_supported_approval_template(self):
+        self.prepare_stage_inputs()
+        req = dict(provider="tripo_global", expected_revision=3)
+        def prompt(**opts):
+            return candidates.agent_bundle(self.jobs, "demo", {**req, **opts})["agent_instruction"]
+        self.assertIn("route=candidate.tripo_global", prompt())
+        for opts in (dict(model_seed=0), dict(texture=False), dict(pbr=False), dict(quad=False),
+                     dict(face_limit=18000), dict(model="v3.1-20260211"), dict(provider="tokenhub")):
+            self.assertIn("不适用阶段预授权", prompt(**opts))
+        self.assertIn("同价即选最大批次", prompt(provider="tripo_web_global"))
+        self.assertIn("studio.tripo3d.com", prompt(provider="manual_web"))
+        with self.assertRaises(RevisionConflictError):
+            prompt(expected_revision=2)
+        with self.assertRaises(InvalidInput):
+            prompt(expected_revision=None)
+        self.tripo.assert_not_called()
+
     def test_candidate_cli_preview_replays_parameters_without_submitting(self):
         self.prepare_stage_inputs()
         preview = candidates.generate_candidate(self.jobs, "demo", dict(

@@ -61,7 +61,8 @@ export function createSettingsController({ onUpdated }) {
     updateTopbarDot(providers);
 
     defaultImgSelect.value = settings.defaults?.image_provider || "tripo_cn";
-    defaultModelSelect.value = settings.defaults?.model_provider || "tokenhub";
+    const modelProvider = settings.defaults?.model_provider || "tokenhub";
+    defaultModelSelect.value = modelProvider === "manual_web" ? "tripo_web_cn" : modelProvider;
     priceLookup.checked = settings.defaults?.agent_price_lookup === true;
     blenderBinInput.value = settings.blender_bin || "";
     blenderStatus.textContent = blender.exists

@@ -62,6 +62,7 @@ PROJECT_POST_ROUTES = {
     "images/generate": PostRoute("_handle_generate_image"),
     "candidates/inspect": PostRoute("_handle_inspect_candidate"),
     "candidates/select": PostRoute("_handle_select_candidates"),
+    "candidates/agent-bundle": PostRoute("_handle_candidate_agent_bundle"),
     "candidates/generate": PostRoute("_handle_generate_candidate"),
     "candidates/batch-upload": PostRoute("_handle_batch_upload_candidates", UPLOAD_BODY_LIMIT),
     "candidates/delete": PostRoute("_handle_delete_candidate"),

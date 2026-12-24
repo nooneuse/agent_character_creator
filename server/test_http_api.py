@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 from server.http_api import routes
 from server.project_store import ProjectStore
+from server.services import InvalidInput
 from server.settings_store import SettingsStore
 from server.web_server import ReusableThreadingServer, StudioHandler
 
@@ -27,7 +28,7 @@ class TestRouteTable(unittest.TestCase):
             "approvals", "history", "notebook", "impact", "rework", "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
             "release-meta", "ref-review", "ref-prompts", "profile/extract-bundle", "profile",
             "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
-            "candidates/inspect", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
+            "candidates/inspect", "candidates/agent-bundle", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
             "parts/prepare", "parts/compare", "parts/segment", "parts/upload", "parts/group-bundle", "parts/export-groups",
             "textures/advice", "textures/batches", "textures/inspect", "textures/guides", "textures/agent-bundle", "textures/run-api", "textures/upload",
             "material-styles", "materials/reapply", "assemble", "rig/export-input", "rig/agent-bundle",
@@ -91,6 +92,41 @@ class TestHTTPBoundary(unittest.TestCase):
             return response.status, response.headers, response.read()
         finally:
             conn.close()
+
+    def test_candidate_handoff_is_separate_from_submission_and_uses_stage_notes(self):
+        (self.project_dir / "images/head_front.png").touch()
+        def post(route, **fields):
+            payload = dict(provider="tripo_cn", role="head", expected_revision=1, **fields)
+            status, _, raw = self.request("POST", "/api/projects/demo/" + route, json.dumps(payload).encode())
+            return status, json.loads(raw)
+
+        with patch("server.services.approvals.agent_note", return_value="STAGE GRANT") as note, \
+             patch("server.services.notebook.brief", return_value="PROJECT NOTE"), \
+             patch("server.services.jobs.ProviderJobs.client") as client:
+            status, reply = post("candidates/agent-bundle")
+            self.assertEqual(status, 200)
+            self.assertTrue(reply["agent_instruction"].startswith("STAGE GRANT"))
+            self.assertIn("PROJECT NOTE", reply["agent_instruction"])
+            self.assertEqual(note.call_args.args[1], "candidates")
+            self.assertEqual(post("candidates/agent-bundle", confirmed=True)[0], 400)
+            with patch("server.services.approvals.check_direct", side_effect=InvalidInput("active")):
+                self.assertEqual(post("candidates/generate")[1]["direct_blocked"], "active")
+                self.assertEqual(post("candidates/generate", confirmed=True)[0], 400)
+            client.assert_not_called()
+
+    def test_candidate_default_saves_operator_and_channel_together(self):
+        def save(provider, **extra):
+            payload = dict(provider=provider, expected_revision=1, **extra)
+            status, _, raw = self.request("POST", "/api/projects/demo/provider", json.dumps(payload).encode())
+            return status, json.loads(raw)
+        self.assertEqual(save("tripo_web_global", candidate_mode="studio")[0], 400)
+        self.assertEqual(save("tripo_cn", candidate_mode="invalid")[0], 400)
+        status, saved = save("tripo_global", candidate_mode="agent")
+        self.assertEqual(status, 200)
+        self.assertEqual(saved["candidate_mode"], "agent")
+        self.assertEqual(save("tripo_cn")[0], 409)
+        project = json.loads(self.request("GET", "/api/projects/demo")[2])["project"]
+        self.assertEqual((project["default_provider"], project["candidate_mode"]), ("tripo_global", "agent"))
 
     def test_unknown_routes_and_missing_project(self):
         for method, path in (
