@@ -189,9 +189,10 @@ def cmd_groups_set(store: ProjectStore, args: argparse.Namespace) -> None:
     _print_json({"id": res["id"], "revision": res["revision"], "groups": res["groups"]})
 
 
-def cmd_inspect_candidate(store: ProjectStore, args: argparse.Namespace) -> None:
+def cmd_inspect_mesh(store: ProjectStore, args: argparse.Namespace) -> None:
     try:
-        result = candidate_checks.inspect_candidate(
+        inspect = parts.compare_parts if args.command == "compare-parts" else candidate_checks.inspect_candidate
+        result = inspect(
             store, args.id, vars(args), BlenderRunner(lambda: find_blender_bin(args.blender)),
         )
     except BlenderStepError as exc:
@@ -437,7 +438,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("--slot", required=True)
     p_check.add_argument("--blender")
     p_check.add_argument("--copy", choices=("triangulated", "joined", "single"))
-    p_check.set_defaults(func=cmd_inspect_candidate)
+    p_check.set_defaults(func=cmd_inspect_mesh)
+
+    p_compare = sub.add_parser("compare-parts", help="Compare selected geometry with the current split")
+    p_compare.add_argument("--id", required=True)
+    p_compare.add_argument("--expected-revision", type=int, required=True)
+    p_compare.add_argument("--role", choices=("head", "body"), required=True)
+    p_compare.add_argument("--blender")
+    p_compare.set_defaults(func=cmd_inspect_mesh)
 
     p_segment = sub.add_parser("segment-candidate")
     p_segment.add_argument("--id", required=True)

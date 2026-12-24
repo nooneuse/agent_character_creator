@@ -13,7 +13,7 @@ from server.project_store import ProjectStore
 from server.services import BlenderStepError, InvalidInput, StaleRevision
 from server.services.candidate_checks import inspect_candidate
 from server.services.jobs import ProviderJobs, download_to_slot
-from server.services.parts import segment_parts
+from server.services.parts import compare_parts, parts_group_bundle, segment_parts
 
 
 class InputTests(unittest.TestCase):
@@ -41,6 +41,52 @@ class InputTests(unittest.TestCase):
 
     def inspect(self, runner, **kwargs):
         return inspect_candidate(self.store, "test", {**self.payload, "slot": self.slot, **kwargs}, runner)
+
+    def test_compare_parts_is_read_only_and_rechecks_input(self):
+        split = self.project / "parts/parts_head_segmented.glb"
+        split.write_bytes(b"split")
+        before = self.store.get_project("test")
+        runner = Mock()
+
+        def compare(script, args, **kwargs):
+            self.assertEqual(script.name, "segment_comparison.py")
+            self.assertEqual(list(map(Path, args[:2])), [self.path, split])
+            work = Path(args[2])
+            (work / "report.json").write_text(json.dumps({"source": {"count": 1}, "split": {"count": 1}}))
+            (work / "views.bin").write_bytes(bytes(216))
+            return SimpleNamespace(returncode=0)
+
+        runner.run.side_effect = compare
+        report = compare_parts(self.store, "test", self.payload, runner)
+        self.assertNotIn("views", report)
+        self.assertEqual(report["slot"], self.slot)
+        self.assertEqual(report["modified"], [])
+        prompt = parts_group_bundle(self.store, "test", {}, "blender")["agent_instruction"]
+        self.assertIn("compare-parts --id test --role head --expected-revision 3", prompt)
+        self.assertNotIn("compare-parts --id test --role body", prompt)
+        self.assertEqual(report["split_sha256"], sha256(b"split").hexdigest())
+        out = compare_parts(self.store, "test", self.payload, runner, views=True)
+        self.assertEqual(len(out["views"]), 288)
+        self.assertEqual(self.store.get_project("test"), before)
+        self.assertFalse(Path(runner.run.call_args.args[1][-1]).exists())
+
+        def changed(*args, **kwargs):
+            result = compare(*args, **kwargs)
+            split.write_bytes(b"other")
+            return result
+
+        runner.run.side_effect = changed
+        with self.assertRaisesRegex(InvalidInput, "模型已变化"):
+            compare_parts(self.store, "test", self.payload, runner)
+
+    def test_compare_parts_requires_current_pair(self):
+        runner = Mock()
+        for kwargs in ({"role": "other"}, {"role": "body"}, {"expected_revision": None}, {}):
+            with self.assertRaises(InvalidInput):
+                compare_parts(self.store, "test", {**self.payload, **kwargs}, runner)
+        with self.assertRaises(StaleRevision):
+            compare_parts(self.store, "test", {**self.payload, "expected_revision": 1}, runner)
+        runner.run.assert_not_called()
 
     def test_web_brief_keeps_the_quote_separate_from_technical_checks(self):
         before = self.store.get_project("test")

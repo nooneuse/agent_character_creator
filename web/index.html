@@ -370,6 +370,7 @@
           <option value="90">朝向：+90°</option>
           <option value="180">朝向：180° (背面)</option>
         </select>
+        <button type="button" id="grpCompare" class="secondary-btn small-btn" hidden>拆件前后对照</button>
         <button type="button" id="grpLight" data-lighting="groups"></button>
         <button id="grpResetCamBtn" type="button" class="ghost-btn">重置相机</button>
       </div>
@@ -2556,6 +2557,48 @@
       <footer><div><strong id="tbCost"></strong><p id="tbReuse">同一分配可复用已有结果。新任务需单独准备参考图并核对授权。</p>
         <span id="tbStatus" role="status"></span></div><button class="primary-btn" id="tbSave">保存</button></footer>
     </fieldset>
+  </dialog>
+  <dialog id="scDialog" aria-labelledby="scTitle">
+    <div class="sc-bar">
+      <strong id="scTitle">拆件前后对照</strong>
+      <select id="scRole" aria-label="对照部位"></select>
+      <small id="scSource"></small>
+      <button id="scJson" class="ghost-btn small-btn">诊断 JSON</button>
+      <button id="scSave" class="secondary-btn small-btn">导出对照图</button>
+      <button id="scClose" class="ghost-btn small-btn">关闭</button>
+    </div>
+    <div id="scStatus" role="status"></div>
+    <div id="scBody" hidden>
+      <div class="sc-main">
+        <div class="sc-bar">
+          <div id="scModes" class="btn-group" role="group" aria-label="对照方式">
+            <button data-mode="shade">灰模着色</button><button data-mode="diff">差异定位</button>
+            <button data-mode="outline">剪影</button><button data-mode="parts">分件</button>
+          </div>
+          <select id="scLight" aria-label="对照光照"><option value="">当前光照</option><option value="soft">柔光</option><option value="contour">轮廓光</option></select>
+          <button class="ghost-btn small-btn" id="scReset">重置镜头</button>
+        </div>
+        <div id="scStage">
+          <span>定稿原件</span><span>拆件结果</span>
+        </div>
+        <small id="scLegend"></small>
+        <small id="scHit">拖动旋转 · 滚轮缩放 · 点击模型选件 · 双击定位细节</small>
+      </div>
+      <div class="sc-aside">
+        <strong>三角面对应</strong>
+        <div id="scStats"></div>
+        <small id="scCaution"></small>
+        <strong>局部复核</strong>
+        <select id="scPart" aria-label="定位拆件"></select>
+        <div class="sc-bar">
+          <button class="secondary-btn small-btn" id="scFocus">聚焦</button>
+          <button class="ghost-btn small-btn" id="scIsolate">仅看此件</button>
+        </div>
+        <small id="scDetail"></small>
+        <div id="scTargets"></div>
+        <small>仅比较静态网格，使用统一灰模材质，不含分组微调。未对应也可能由重拓扑或三角化方式引起。请结合设计与实际着色判断。</small>
+      </div>
+    </div>
   </dialog>
 </body>
 </html>

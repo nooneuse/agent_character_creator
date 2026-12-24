@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import shlex
 import shutil
@@ -18,7 +19,7 @@ from server.services import (
     BlenderStepError, InvalidInput, ProjectResult, StaleRevision, checked_project, decode_base64_bytes,
     UV_POLYGON_WARNING, project_write, read_project, register_upload,
 )
-from server.services.candidate_checks import COPY_MODES, segment_input
+from server.services.candidate_checks import COPY_MODES, candidate_file, segment_input
 from server.services.candidates import format_handoff
 from server.services.pricing import lookup_enabled, price_guidance
 from server.services.references import find_image_rel, format_profile_for_prompt, load_character_profile
@@ -104,6 +105,52 @@ def upload_segmented_part(store: ProjectStore, project_id: str, body: Dict[str, 
     })
 
 
+def compare_parts(store: ProjectStore, project_id: str, body: Dict[str, Any], runner: BlenderRunner,
+                  *, views: bool = False) -> dict:
+    """Inspect current files without applying draft offsets or publishing assets."""
+    role = body.get("role")
+    if role not in ("head", "body") or body.get("expected_revision") is None:
+        raise InvalidInput("请指定头部或身体，并提供当前版本。")
+    project = checked_project(store, project_id, body)
+    slot = project["selected"].get(role)
+    if not slot:
+        raise InvalidInput("请先为该部位选定候选。")
+    pdir = store.project_dir(project_id)
+    source = candidate_file(pdir, slot, project["assets"].get(slot, {}))
+    split = pdir / "parts" / f"parts_{role}_segmented.glb"
+    if not split.is_file() or split.resolve() != split.absolute():
+        raise InvalidInput("请先生成或导入对应的拆件 GLB。")
+    hashes = [_sha256_file(f) for f in (source, split)]
+    registered = [project["assets"].get(key, {}).get("sha256") for key in
+                  (slot, f"parts_{role}_segmented")]
+    modified = [key for key, old, actual in zip(("source", "split"), registered, hashes)
+                if old and old != actual]
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            proc = runner.run(BLENDER_SCRIPTS / "segment_comparison.py",
+                              [str(source), str(split), tmp], factory_startup=True)
+            if proc.returncode:
+                raise BlenderStepError("无法对照，请检查两份模型能否在 Blender 打开。",
+                                       ((proc.stderr or "") + (proc.stdout or ""))[-1200:])
+            report = json.loads((Path(tmp) / "report.json").read_text(encoding="utf-8"))
+            binary = Path(tmp) / "views.bin"
+            count = sum(report[k]["count"] for k in ("source", "split"))
+            if not count or binary.stat().st_size != count * 3 * 9 * 4:
+                raise ValueError("视图数据不完整")
+            checked_project(store, project_id, body)
+            if hashes != [_sha256_file(f) for f in (source, split)]:
+                raise InvalidInput("对照期间模型已变化，请重新检查。")
+            report.update(role=role, slot=slot, revision=project["revision"], modified=modified,
+                          source_sha256=hashes[0], split_sha256=hashes[1])
+            if views:
+                report["views"] = base64.b64encode(binary.read_bytes()).decode("ascii")
+            return report
+        except (InvalidInput, StaleRevision):
+            raise
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            raise BlenderStepError(f"无法读取拆件对照：{exc}") from exc
+
+
 def _editability_hint(roles: Sequence[str]) -> str:
     examples = []
     if "head" in roles:
@@ -134,6 +181,7 @@ def parts_group_bundle(
 
     file_lines = []
     inspect_cmds = []
+    compare_cmds = []
     roles = []
     for role, label, model, count in (
         ("head", "头部", head_glb, head_count), ("body", "身体", body_glb, body_count)
@@ -141,6 +189,10 @@ def parts_group_bundle(
         if not model.is_file():
             continue
         roles.append(role)
+        if proj["selected"].get(role):
+            compare_cmds.append(shlex.join(["python3", "-m", "server.cli", "compare-parts",
+                                             "--id", project_id, "--role", role,
+                                             "--expected-revision", str(proj["revision"])]))
         path = f"projects/{project_id}/parts/{model.name}"
         qa = f"projects/{project_id}/work/qa_parts/parts_{role}"
         file_lines.append(f"- {label}拆件 GLB `{path}` ({count} 个 mesh，前缀 `{role}__`)")
@@ -176,6 +228,8 @@ def parts_group_bundle(
         + "\n## 核对零件\n"
         + "\n".join(inspect_cmds)
         + "\n\n对照彩色 ID、原贴图四视图和清单，给 parts[].name 加对应来源前缀。\n"
+        + ("如需核对原件和拆件，可用「拆件前后对照」或读取报告（未对应不一定缺面）。\n"
+           + "\n".join(compare_cmds) + "\n" if compare_cmds else "")
         + _editability_hint(roles)
         + "仅做分组时沿用现有拆件，把影响后续编辑的限制留在交接里。\n"
         "结合设计判断接缝、附着与运动边界。小件看不清就单独取景，明显悬空可试调 part_nudges 并复查。"
@@ -393,7 +447,8 @@ def _web_segment_bundle(proj, pdir, role, source, *, granularity, split_by_conne
         f"{preparation}{task_note}{handoff}{profile}\n"
         f"回读拆件 GLB，检查轮廓、着色与运动边界，{split_goal}。试选需要单独编辑的部位，必要时说明留给哪一步处理。核对版本后在第 3 页导入或运行\n"
         f'python3 -m server.cli asset-register --id {shlex.quote(project_id)} --slot {target} '
-        f'--file "<导出GLB路径>" --expected-revision {revision}'
+        f'--file "<导出GLB路径>" --expected-revision {revision}\n'
+        "登记后可用「拆件前后对照」复核疑点，未对应不一定缺面。"
     )
     return {
         "dry_run": False,

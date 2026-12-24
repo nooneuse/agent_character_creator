@@ -28,7 +28,7 @@ class TestRouteTable(unittest.TestCase):
             "release-meta", "ref-review", "ref-prompts", "profile/extract-bundle", "profile",
             "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
             "candidates/inspect", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
-            "parts/prepare", "parts/segment", "parts/upload", "parts/group-bundle", "parts/export-groups",
+            "parts/prepare", "parts/compare", "parts/segment", "parts/upload", "parts/group-bundle", "parts/export-groups",
             "textures/advice", "textures/batches", "textures/inspect", "textures/guides", "textures/agent-bundle", "textures/run-api", "textures/upload",
             "material-styles", "materials/reapply", "assemble", "rig/export-input", "rig/agent-bundle",
             "rig/run-api", "rig/upload-fbx", "rig/plan", "rig/inspect", "rig/skirt-weights", "rig/skirt-dynamics", "rig/build-vrm", "expressions/agent-bundle",
@@ -299,7 +299,7 @@ class TestHTTPBoundary(unittest.TestCase):
 
     def test_assembly_inspection_modules(self):
         for path in ("assembly_inspection.js", "neck_fit.js", "neck_inspection.js",
-                     "visual_inspection.js", "normal_scan.js", "normal_inspection.js"):
+                     "visual_inspection.js", "normal_scan.js", "normal_inspection.js", "segment_comparison.js"):
             status, _, payload = self.request("GET", "/" + path)
             self.assertEqual(status, 200)
             self.assertEqual(payload, (StudioHandler.web_root / path).read_bytes())
