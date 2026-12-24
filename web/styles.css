@@ -2774,3 +2774,25 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 #vcNormals > div { flex-basis: 100%; color: var(--muted); }
 #visualCheck #vcReport { margin-left: auto; padding: 6px 10px; }
 #visualCheck #vcGroup { max-width: min(220px, 100%); }
+
+#rgWorkbench:has(#rgScreening:not([hidden])) {
+  display: grid; grid-template-columns: minmax(0,1fr) min(40%,380px); align-items: start; gap: 16px;
+}
+#rgScreening { font-size: 13px; line-height: 1.5; display: grid; gap: 8px; min-width: 0; }
+#rgScreening .ms-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; }
+#rgScreening label { display: flex; align-items: center; gap: 4px; }
+#rgScreening :is(button, select) { font-size: 13px; padding: 5px 9px; }
+#rgScreening strong { font-size: 16px; }
+#rgScreening button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+#rgCoverage { color: var(--secondary); }
+#rgCoverage summary { cursor: pointer; color: var(--accent); }
+#rgCoverage div { white-space: pre-line; max-height: 20vh; overflow: auto; }
+#rgPeaks { display: grid; gap: 5px; max-height: 29vh; overflow: auto; }
+#rgPeaks button { text-align: left; min-width: 0; white-space: pre-wrap; font-weight: 600; }
+#rgPeaks small { display: block; color: var(--secondary); font-size: 12px; overflow-wrap: anywhere; font-weight: 400; }
+#rgNearby { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#rgNearby .ms-row { margin-top: 6px; }
+#rgNearby button { flex: 1; white-space: pre-line; }
+@media (max-width: 780px) {
+  #rgWorkbench:has(#rgScreening:not([hidden])) { grid-template-columns: minmax(0,1fr); }
+}

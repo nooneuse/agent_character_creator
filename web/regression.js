@@ -8,6 +8,7 @@ import { dynamicsActions, deformationActions, scenarios, pairedChains, FPS } fro
 import { library, addMotionOptions } from "./motion_library.js";
 import { comparisonName, createVisibility, panelPoint, cropAt, focusAt } from "./regression_view.js";
 import { motionUV } from "./motion_uv.js";
+import { motionScreen } from "./motion_screen.js";
 import { materialReview } from "./motion_material.js";
 
 const ui = suffix => document.getElementById("rg" + suffix);
@@ -77,11 +78,12 @@ export async function showRegression(renderer, lighting, links, initial, project
   const indices = links.map((_, i) => i);
   const sides = () => !single && !items && version.value === "copy" ? [1] : indices;
   let crop = cropAt(1), animation = null;
+  ui("Screen").hidden = ui("Screening").hidden = true;
   version.hidden = single;
   play.hidden = true;
   ink.setAttribute("aria-pressed", "false");
   zoom.value = "1";
-  ui("Heading").textContent = single ? "动态轮廓 · 材质" : "同帧对照";
+  ui("Heading").textContent = single ? "动态轮廓 · 形变 · 材质" : "同帧对照";
   const slider = ui("Seek"), canvas = ui("Sheet"), message = ui("Message");
   const abort = new AbortController(), sims = [];
   const size = 680, header = 60;
@@ -89,7 +91,7 @@ export async function showRegression(renderer, lighting, links, initial, project
   canvas.height = size + header;
   canvas.hidden = true;
   const ctx = canvas.getContext("2d");
-  let takes = [], record, items, visibility, sharedCamera;
+  let screening, takes = [], record, items, visibility, sharedCamera;
   const physics = ui("Physics"), hide = ui("Hide"), hint = ui("Hint");
   ui("MotionTools").hidden = true;
   physics.checked = true;
@@ -192,6 +194,7 @@ export async function showRegression(renderer, lighting, links, initial, project
     canvas.style.cursor = enabled || uv.active() ? "crosshair" : "";
     hint.textContent = items ? "" : enabled ?
       (single ? "只点外层遮挡件。" : "仅同名且唯一的组件会同步隐藏。") :
+      screening?.active() ? "标记可透视遮挡。换机位或关闭标记，复查实际轮廓。" :
       "点画面放大居中，拖动平移。剪影只看外轮廓。";
   }
   function restoreParts() {
@@ -294,6 +297,7 @@ export async function showRegression(renderer, lighting, links, initial, project
         if (uv.active()) record.material.uv = uv.decorate(ctx, camera, panels, view.surface);
       }
       if (!shot) record.attachment = review.decorate(ctx, camera, f, size, header);
+      if (screening) record.screenMarker = screening.decorate(ctx, camera, size, header, id, f, simulated);
       message.textContent = warnings.join("　") || (shot ? "同机位 · 静置姿态 · " + label :
         state + " · 60 帧/秒 · " + label + " / " + slider.max);
       canvas.hidden = false;
@@ -335,7 +339,7 @@ export async function showRegression(renderer, lighting, links, initial, project
       restoreParts();
     } else picking(false);
     region.hidden = !!items;
-    if (attachmentActions[id]) enabled = true;
+    if (attachmentActions[id]) { screening?.toggle(false); enabled = true; picking(false); }
     takes = items ? [] : sims.map(sim => sim.simulate(id, enabled));
     const choices = items ? items.map(s => s.label) : scenarios[id][2];
     frame.replaceChildren();
@@ -369,7 +373,47 @@ export async function showRegression(renderer, lighting, links, initial, project
     };
     picking(false);
     const options = { signal: abort.signal };
+    if (single) {
+      screening = motionScreen({ ui, sim: sims[0], signal: abort.signal, pause, draw,
+        jump(hit, f) {
+          pause();
+          restoreParts();
+          physics.checked = false;
+          ink.setAttribute("aria-pressed", "false");
+          ui("Tilt").value = 0;
+          if (mode.value !== hit.action) {
+            mode.value = hit.action;
+            update();
+          } else updateContacts();
+          region.value = hit.region;
+          angle.value = hit.angle;
+          resetCrop();
+          if (hit.region === "shoulders") {
+            const view = { region: hit.region, angle: hit.angle };
+            const { camera } = sims[0].frameCamera(takes[0], f, 0, view);
+            const { mesh } = sims[0].tracker.parts.find(p => p.id === hit.a.id);
+            const p = mesh.getVertexPosition(hit.a.vertex, new THREE.Vector3()).applyMatrix4(mesh.matrixWorld).project(camera);
+            crop = cropAt(4, p.x, p.y);
+            zoom.value = "4";
+          }
+          seek(f);
+        }
+      });
+      ui("Screen").addEventListener("click", () => {
+        pause();
+        if (!screening.active()) {
+          enabled = false;
+          material.toggle(false);
+        }
+        screening.toggle(!screening.active());
+        picking(false);
+        updateContacts();
+        draw();
+      }, options);
+    }
     accessory.addEventListener("click", () => {
+      screening?.toggle(false);
+      picking(false);
       pause();
       if (material.active()) {
         material.toggle(false);
@@ -394,6 +438,7 @@ export async function showRegression(renderer, lighting, links, initial, project
     }, options);
     ui("Restore").addEventListener("click", () => { restoreParts(); draw(); }, options);
     ui("Surface").onclick = () => {
+      screening?.toggle(false);
       pause();
       material.toggle(!material.active());
       updateContacts();
@@ -458,6 +503,8 @@ export async function showRegression(renderer, lighting, links, initial, project
       pause();
       if (hide.getAttribute("aria-pressed") === "true") {
         material.clear();
+        // Background screening yields between poses. Pick against the displayed frame.
+        if (screening?.active()) sims[0].restore(takes[0].frames[Number(physics.checked)][Number(slider.value)]);
         hint.textContent = visibility.hide(hit.side, sharedCamera, hit.pointer);
       } else if (uv.active()) {
         uv.locate(hit, sharedCamera, ui("Layer").value);
@@ -488,7 +535,7 @@ export async function showRegression(renderer, lighting, links, initial, project
     const fallback = single ? "walk" : "head";
     mode.value = Array.from(mode.options).some(o => o.value === initial) ? initial : fallback;
     angle.replaceChildren();
-    for (const n of [0, 45, 55, 75, 90, 135, 180, -135, -90, -75, -55, -45]) angle.add(new Option("机位 " + n + "°", n));
+    for (const n of [0, 45, 55, 75, 90, 116, 135, 180, -135, -116, -90, -75, -55, -45]) angle.add(new Option("机位 " + n + "°", n));
     mode.onchange = update;
     frame.onchange = () => { pause(); seek(frame.value === "-1" ? Number(slider.value) : Number(frame.value)); };
     slider.oninput = () => { pause(); seek(Number(slider.value)); };
@@ -497,7 +544,7 @@ export async function showRegression(renderer, lighting, links, initial, project
     ui("Save").onclick = () => { pause(); download(canvas.toDataURL(), comparisonName(record) + ".png"); };
     ui("Json").onclick = () => {
       pause();
-      download(URL.createObjectURL(new Blob([JSON.stringify(record, null, 2)],
+      download(URL.createObjectURL(new Blob([JSON.stringify({ ...record, screening: screening?.report() }, null, 2)],
         { type: "application/json" })), comparisonName(record) + ".json");
     };
     update();
