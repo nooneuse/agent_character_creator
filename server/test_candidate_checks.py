@@ -55,6 +55,10 @@ class InputTests(unittest.TestCase):
                 self.assertIn("兼容副本", scope)
                 self.assertIn("费用条件和技术详情", prompt)
                 self.assertIn("本地试切", prompt)
+                self.assertIn("贴图眼线和立体睫毛", prompt)
+                self.assertIn("后续重建", prompt)
+                self.assertNotIn("宽袖", prompt)
+                self.assertLess(prompt.index("editable-parts.md"), prompt.index(question))
                 self.assertIn("网页授权不含 API", prompt)
                 for item in ("rev", "SHA", "FBX", "http", "任务号", "40 积分"):
                     self.assertNotIn(item, question)

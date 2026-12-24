@@ -10,7 +10,7 @@ import struct
 import tempfile
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List
+from typing import TYPE_CHECKING, Any, Dict, List, Sequence
 
 from server.blender_runner import BLENDER_SCRIPTS, BlenderRunner
 from server.project_store import ProjectStore, _sha256_file
@@ -104,6 +104,18 @@ def upload_segmented_part(store: ProjectStore, project_id: str, body: Dict[str, 
     })
 
 
+def _editability_hint(roles: Sequence[str]) -> str:
+    examples = []
+    if "head" in roles:
+        examples.append("眼部先区分贴图眼线和立体睫毛，考虑眨眼时如何保留眼妆")
+    if "body" in roles:
+        examples.append("如有宽袖，看看能否与衣身分别调权重")
+    return (
+        "按贴图、绑骨、表情和局部替换需求，判断同组内哪些部位值得单独编辑。"
+        + "。".join(examples) + "。按需参考 Skill 的 `references/editable-parts.md`。"
+    )
+
+
 def parts_group_bundle(
     store: ProjectStore, project_id: str, body: Dict[str, Any], blender_bin: str,
 ) -> Dict[str, Any]:
@@ -163,7 +175,9 @@ def parts_group_bundle(
         + format_handoff(proj, stage=3, roles=roles)
         + "\n## 核对零件\n"
         + "\n".join(inspect_cmds)
-        + "\n\n对照彩色 ID、原贴图四视图和清单，给 parts[].name 加对应来源前缀。"
+        + "\n\n对照彩色 ID、原贴图四视图和清单，给 parts[].name 加对应来源前缀。\n"
+        + _editability_hint(roles)
+        + "仅做分组时沿用现有拆件，把影响后续编辑的限制留在交接里。\n"
         "结合设计判断接缝、附着与运动边界。小件看不清就单独取景，明显悬空可试调 part_nudges 并复查。"
         "只在影响外观或运动的取舍仍不明确时附图询问。\n\n"
         "## 分组与交接\n"
@@ -368,6 +382,7 @@ def _web_segment_bundle(proj, pdir, role, source, *, granularity, split_by_conne
         f"# {label} · 拆件 · {project_id} · rev {revision}\n"
         f"为当前定稿制作可用于分组的 GLB，首选 {site}。按 `.agents/skills/mesh-segmentation-and-grouping/SKILL.md` 完成拆件、复验和登记。"
         f"先核实定稿、本轮授权和网页历史，已有匹配任务直接找回。{protect}\n"
+        f"{_editability_hint((role,))}有需要再试切，边界不清可留待后续重建。\n"
         f"{price_guidance(price_lookup)}\n{approval}"
         "网页总价不明不提交。提交前核对实价，输入版本、站点、参数或报价改变需重新确认。记录任务号，状态或扣费不明时先查清，勿重复提交。\n"
         "网页明确拒绝格式、未创建拆件任务且未扣费时，可根据报错换用已授权、回读通过的等价副本。"
@@ -376,7 +391,7 @@ def _web_segment_bundle(proj, pdir, role, source, *, granularity, split_by_conne
         f"## 本地核对（无需转述）\n{url} · `{slot}` · 建议粒度 `{granularity}`，以网页实际选项为准。\n"
         f"{file_label} `projects/{project_id}/{source['input']}` · SHA-256 `{source['input_sha256']}`。\n"
         f"{preparation}{task_note}{handoff}{profile}\n"
-        f"回读拆件 GLB，检查轮廓与运动边界，{split_goal}。核对版本后在第 3 页导入或运行\n"
+        f"回读拆件 GLB，检查轮廓、着色与运动边界，{split_goal}。试选需要单独编辑的部位，必要时说明留给哪一步处理。核对版本后在第 3 页导入或运行\n"
         f'python3 -m server.cli asset-register --id {shlex.quote(project_id)} --slot {target} '
         f'--file "<导出GLB路径>" --expected-revision {revision}'
     )
