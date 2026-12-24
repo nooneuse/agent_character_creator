@@ -34,11 +34,13 @@ When a repair is in scope, keep the original and try the fix on a copy. Check th
 
 ## Register the repair for later stages
 
-Use a fresh slot, the actual source slot and the current revision. Example for a local repair:
+Reopen the exported copy. Repeat the views that exposed the defect and check the full silhouette. For a local mesh patch compare retained surfaces, nearby normals and connections. A repair can close one hole and join two moving parts.
+
+Use a slot unused both on disk and in the registry. Replace the example values below. For `source_sha256`, use the hash of the exact parent file before editing, after checking it against the registered source asset. Reconcile mismatches before registering. Leave the cloud task ID and download hash on the original. Stage 3 can trace that task while using the repaired file as its [segmentation input](../../../../docs/candidate-preflight.md#拆件前核对版本).
 
 ```sh
 python3 -m server.cli asset-register --id demo --slot candidate_body_03 --file "body-repair.fbx" \
-  --meta '{"source_slot":"candidate_body_02","repair":"Removed raised print geometry. Kept the clasp.","texture_handoff":"Paint the motif on the belt.","rig_handoff":"Keep the charm separate from the belt for motion."}' \
+  --meta '{"source_slot":"candidate_body_02","source_sha256":"<verified parent SHA-256>","repair":"Removed raised print geometry. Kept the clasp.","texture_handoff":"Paint the motif on the belt.","rig_handoff":"Keep the charm separate from the belt for motion."}' \
   --expected-revision 12
 ```
 

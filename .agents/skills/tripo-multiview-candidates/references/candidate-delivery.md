@@ -7,20 +7,24 @@
 For local FBX/GLB files, use Stage 2 batch import or register one file per unused candidate slot. Replace example values and use the project's current revision.
 
 ```sh
-python3 -m server.cli asset-register --id demo --slot candidate_body_02 --file "body-repair.fbx" --expected-revision 12
+python3 -m server.cli asset-register --id demo --slot candidate_body_02 --file "body-export.fbx" --expected-revision 12
 ```
 
-Check the returned path and hash. Give a repair a fresh slot even if it came from the same model. Preserve its relationship to the source in the handoff. A prior cloud task may still contain the unmodified original.
+Check the returned path and hash. For a local revision use the [repair registration example](geometry-review.md#register-the-repair-for-later-stages) to retain the source and handoff notes.
+
+For paid work check the [live stage approval](../../../../docs/stage-approval.md) first. Use `approvals` for covered work. Its API submit places the order. Its web submit reserves the task count before browser work, followed by `record`. Use ordinary confirmation only when Stage 2 has neither an active grant nor an unresolved order.
 
 ## Tripo Studio web
 
 1. Check existing tasks and view labels. Use the requested count if specified. Otherwise reuse a verified comparison from this production run (conversation or project notes) when site, account, plan, model, topology, face limit and other billable options match. Switching from head to body alone does not require another comparison.
    - Without a match, finish configuration first. Compare whole-batch totals for one and the largest available batch with identical settings. If 1 and 4 match, skip 2. If 4 costs more, try 2. Recommend the largest same-price batch.
    - Keep the configuration, chosen count and total with the task record. A single paid receipt alone cannot establish which sizes share a price.
-2. Get approval for the site, input revision, views, settings, task count, output count and total credits. When several known batches are requested, present their costs and inputs together. If pricing requires an upload, get permission for that upload first.
+2. Without a grant, get approval for the site, input revision, views, settings, task count, output count and total credits. When several known batches are requested, present their costs and inputs together. If pricing requires an upload, get permission for that upload first.
 3. A matching price is not approval. Check that this batch falls within the user's approved scope without asking again. Immediately before submitting, check the quantity, each model's settings and the live total together. Stop on unclear pricing. If the quote or plan changes, discard the stale comparison and obtain fresh approval. Submit once and record all returned task IDs. Recover the original batch after interruptions. Never repeat submissions or place API orders to fill a batch.
 
 ## API input and confirmation
+
+A Studio Agent task package describes the chosen route and settings. Check that any active grant covers these exact parameters before using its fixed template. Do not silently change the model, seed or topology to fit.
 
 Studio Stage 2 uses Local Core `POST /api/projects/<id>/candidates/generate`. Preview one role per request with the actual project revision. For example, the following preview uses the Tripo topology preset.
 
@@ -46,3 +50,13 @@ python3 -m server.cli job-wait-download --id demo --target "${job}:candidate_bod
 ```
 
 Use the wait command for a pending download. Repeat `--target` with distinct jobs and slots in one invocation if needed. Refresh the project afterward and verify files, revisions and hashes. Do not resubmit a generation to recover a download.
+
+## Record a choice
+
+After the user chooses, select the approved roles in Studio or via the CLI. For example, to change only the head, replace the sample values with the current project, registered slot and revision.
+
+```sh
+python3 -m server.cli candidate-select --id demo --head candidate_head_09 --expected-revision 13
+```
+
+Use `--body` for a body choice. Omitted roles retain their selections. Verify the returned `selected` map and revision, then match the selected asset paths and hashes to the reviewed files. Registration alone leaves the previous choice in place.

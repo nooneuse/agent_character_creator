@@ -1,28 +1,26 @@
 ---
 name: tripo-multiview-candidates
-description: Generate, import, compare or adopt Stage 2 head and body 3D candidates from approved references. Recover interrupted jobs and evaluate repaired revisions before segmentation.
+description: Generate, import, compare or adopt Stage 2 head and body 3D candidates. Use when a batch disappoints, a favorite needs repair, or a generation job needs recovery before segmentation.
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 # Stage 2 candidate selection
 
-With a [Studio stage approval](../../../docs/stage-approval.md), check live scope and use `approvals` for covered uploads and paid tasks without asking again. The ordinary approval and submission steps below apply when this stage has no active grant or unresolved order.
+Check the current revision, selected slots, assets and job ledger via Local Core. Work on the requested roles. Use existing files for import or comparison. Review-only requests leave selections and assets unchanged. For generation, verify the approved front, left, back and right views. Studio requires the front. Resolve orientation or label errors before spending. Ask only when missing or disputed views change the intended input.
 
-Read the current revision, selected slots, assets and job ledger via Local Core. Work on the requested role(s). For a comparison or an import, use the available models directly. For generation, check the approved images for each role in front, left, back, right order. Studio requires the front. Resolve label or orientation mistakes against the approved views before spending credits. Ask only if a missing or disputed view changes the intended input.
+## Acquire candidates
 
-For paid API generation without a requested count, suggest one candidate per requested role first. Verify the first task ID before submitting another role. Review results before proposing extra draws.
+Follow the chosen route. See [delivery and recovery](references/candidate-delivery.md) for inputs, confirmation and downloads. Sync interrupted jobs before retrying. Use the latest `expected_revision` for writes and reconcile stale versions first.
 
-## Acquire only what is needed
+Check live [stage approval](../../../docs/stage-approval.md). Resolve unsettled orders first. Use `approvals` for covered work without asking again. Ordinary confirmation applies only when Stage 2 has no active grant or pending order. Obtain approval before uploads and paid work.
 
-- Follow the user's choice of import, web or API. Keep revisions in distinct unused slots such as `candidate_body_02`. Preserve accepted models. See [routes, download and recovery](references/candidate-delivery.md) for route-specific steps.
-- **Tripo Studio web** (CN and global). Honor an explicit count. Otherwise compare one with the largest batch (often four) once per billing configuration. Use the largest same-price batch and reuse the comparison across roles. Confirm uploads and paid work together when the quote is available. Check settings, count and total once before Generate. If the page total is unclear, pause submission. The in-page batch comparison still applies with external price lookup off. Get fresh approval for changed terms.
-- **API**. Keep calls and credentials in Local Core. Preview with `confirmed=false`. Show provider, endpoint, model, parameters, inputs, revision and exact task count. Submit only after explicit approval with `confirmed=true`. Check the recorded `provider_task_id` after each submission. Download promptly. On interruption sync first, including before requesting extra candidates.
-- Use the latest `expected_revision` on writes. A stale task or uncertain submission requires reconciliation before continuing.
+- **Tripo web** — Honor an explicit count. Otherwise compare one with the largest batch (often four) once per billing configuration, even with external price lookup off. Choose the largest same-price batch. Reuse across roles. For ordinary confirmation, combine upload and generation when the quote is available. Verify settings, count and total before Generate. Pause on unclear pricing and reconfirm changed terms.
+- **API** — Keep keys and calls in Local Core. Unless specified, suggest one per requested role. For ordinary confirmation preview with `confirmed=false` and show provider, endpoint, model, parameters, inputs, revision and task count. Only then submit the approved request with `confirmed=true`. Verify each `provider_task_id` before another submission and download promptly.
 
-## Compare and hand off
+## Decide and hand off
 
-View each candidate from front, both sides and back against the design. Check silhouette, part count, attachment, and separations needed for movement. Report consequential topology differences and likely repair cost separately from preview lighting. Check whether a printed motif became a solid or a raised ornament became flat. For ambiguous details, missing surfaces or repairs, use [targeted inspection and handoff](references/geometry-review.md).
+Compare front, both sides and back against the design. Judge likeness separately from repair effort. Check silhouette, part count, attachments and gaps needed for movement. Check whether printed motifs became solid or ornaments lost depth. Use [geometry checks and repair registration](references/geometry-review.md) for suspicious areas or local fixes.
 
-For a requested repair, try local fixes on a copy and compare the same views again. Keep the original candidate selectable. When registering a repair, include any relevant `repair`, `texture_handoff` and `rig_handoff` notes in its metadata. Carry forward only still-valid notes.
+If no candidate feels right, a favorite has flaws, or a later stage prompts a swap, [choose between revising inputs, another draw, a repair or a trial fit](references/candidate-decisions.md). Review existing results and check authorization before generating more.
 
-Show comparable views, slot names and tradeoffs. The user chooses the head and body. Record only approved roles in Studio or with `python3 -m server.cli candidate-select --id <id> --head <head_slot> --body <body_slot> --expected-revision <revision>` (omit an unrequested role). Verify `selected` and hand off the exact files, revisions and unresolved concerns to Stage 3.
+Show matched views, slot IDs and tradeoffs. Keep originals and accepted work. Try in-scope repairs on copies, recheck and register in unused slots with provenance and relevant `repair`, `texture_handoff` and `rig_handoff` notes. Let the user choose. [Select only approved roles](references/candidate-delivery.md#record-a-choice) and verify the exact files, revision and open issues for Stage 3.
