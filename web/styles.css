@@ -1062,86 +1062,111 @@ dialog #lightPanel {
   min-height: 360px;
 }
 
-.cand-preview-drawer {
+#candidatesWorkspace [hidden] { display: none !important; }
+.cand-pane .view-toolbar { gap: 6px; }
+.cand-mode-btn, #candDisplay summary, #candResetCamBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.cand-mode-btn svg, #candDisplay svg, #candResetCamBtn svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+#candDisplay { position: relative; }
+#candDisplay summary::-webkit-details-marker { display: none; }
+#candDisplay[open] summary, .cand-pane .ghost-btn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.cand-options {
+  width: max-content;
   position: absolute;
-  right: 12px;
-  top: 12px;
-  width: 180px;
-  background: var(--float);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 6px;
-  z-index: 6;
-  box-shadow: 0 8px 24px rgba(17, 24, 39, 0.14);
-}
-
-.cand-preview-drawer img {
-  width: 100%;
-  border-radius: 6px;
-  display: block;
-}
-
-.cand-filmstrip {
-  display: flex;
-  gap: 10px;
-  padding: 10px 12px;
-  border-top: 1px solid var(--border);
-  background: var(--subtle);
-  overflow-x: auto;
-  min-height: 126px;
-}
-
-.cand-card {
-  flex: 0 0 185px;
+  z-index: 12;
+  top: calc(100% + 6px);
+  padding: 12px;
+  display: grid;
+  gap: 8px;
   background: var(--panel);
-  border: 1.5px solid var(--border);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 22px #0002;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.cand-options label { margin-top: 5px; font-weight: 600; }
+.cand-options small, #candFocus { color: var(--muted); }
+.cand-options select, #candRanges, #candRefSelect {
+  width: auto;
+  background: var(--panel);
+  font-size: 12px;
+  border: 1px solid var(--border);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 6px;
+}
+#candPreviewDrawerImg { display: block; width: 100%; max-height: 35vh; object-fit: contain; }
+.cand-strip-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 10px 0 6px;
+  font-size: 12px;
+}
+#candRanges { margin-left: auto; }
+.cand-filmstrip {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+  overflow-x: auto;
+  padding: 2px 0 6px;
+}
+.cand-card {
+  position: relative;
+  flex: none;
+  display: flex;
+  border: 1px solid var(--border);
+  background: var(--panel);
   border-radius: 10px;
-  padding: 7px;
+}
+.cand-card.included { background: var(--accent-panel); border-color: var(--accent-line); }
+.cand-card:hover, .cand-card.active { border-color: var(--accent); }
+.cand-card.active { box-shadow: inset 0 0 0 1px var(--accent); }
+.cand-card-select {
+  padding: 8px 21px 8px 8px;
+  background: transparent;
+  border: none;
+  border-radius: inherit;
+  color: var(--ink);
+  cursor: pointer;
   display: flex;
   gap: 8px;
   align-items: center;
-  cursor: pointer;
-  transition: border-color 0.12s ease;
-}
-
-.cand-card:hover {
-  border-color: var(--accent);
-}
-
-.cand-card.active {
-  border-color: var(--accent);
-  background: var(--accent-panel);
-}
-
-.cand-card-thumb {
-  width: 58px;
-  height: 76px;
-  border-radius: 7px;
-  background: var(--raised);
-  object-fit: cover;
-  flex-shrink: 0;
-}
-
-.cand-card-meta {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.cand-card-title {
-  font-size: 12px;
-  font-weight: 700;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-align: left;
   white-space: nowrap;
 }
-
-.cand-card-sub {
+.cand-card-select:focus-visible { outline-offset: -3px; }
+.cand-card-thumb { width: 40px; height: 40px; object-fit: contain; border-radius: 6px; }
+.cand-card-meta { display: grid; gap: 3px; }
+.cand-card-title { display: flex; align-items: center; gap: 5px; height: 18px; font-size: 13px; font-weight: 600; }
+.cand-number {
+  width: 16px;
+  line-height: 16px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 50%;
   font-size: 11px;
-  color: var(--muted);
+  text-align: center;
 }
+.active .cand-number { background: var(--accent); color: var(--on-accent); }
+.cand-picked { font-size: 11px; color: var(--ok); background: var(--ok-soft); padding: 1px 5px; border-radius: 5px; }
+.cand-card-sub { font-size: 11px; color: var(--muted); }
 
 .provider-status-list {
   display: flex;
@@ -1700,56 +1725,28 @@ dialog #lightPanel {
   border-bottom: none;
 }
 
-.cand-quad-badge {
+.cand-quad-cell.active { box-shadow: inset 0 0 0 2px var(--accent); }
+.cand-quad-actions { display: flex; gap: 4px; }
+.cand-quad-cell button, .cand-card-del {
   pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
   background: var(--float);
   border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 3px 8px;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--ink);
-  box-shadow: 0 2px 8px rgba(20, 26, 48, 0.08);
-}
-
-.cand-quad-actions {
-  pointer-events: auto;
-  display: flex;
-  gap: 4px;
-}
-
-.cand-quad-empty {
-  margin: auto;
+  border-radius: 7px;
   font-size: 12px;
-  color: var(--muted);
-  background: var(--float);
-  padding: 4px 10px;
-  border-radius: 999px;
-}
-
-.cand-card {
-  position: relative;
-}
-
-.cand-card-del {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  border: none;
-  background: var(--float);
-  border-radius: 50%;
-  width: 18px;
-  height: 18px;
-  font-size: 11px;
-  line-height: 1;
-  color: var(--muted);
+  padding: 4px 7px;
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  color: var(--ink);
+}
+.cand-quad-badge { font-weight: 600; }
+.cand-quad-cell button:hover { background: var(--accent-soft); }
+.cand-quad-cell.active .cand-quad-badge { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.cand-quad-cell button:disabled { background: var(--ok-soft); color: var(--ok); cursor: default; }
+.cand-quad-empty { margin: auto; color: var(--muted); font-size: 12px; }
+.cand-card-del { position: absolute; right: 3px; top: 3px; background: transparent; color: var(--muted); border: none; font-size: 16px; padding: 0 5px; }
+@media (max-width: 920px) {
+  .cand-quad-cell { padding: 5px; flex-wrap: wrap; align-content: flex-start; gap: 3px; }
+  .cand-quad-cell button { font-size: 11px; padding: 3px 4px; }
+  .cand-options { left: -110px; }
 }
 
 .cand-card-del:hover {

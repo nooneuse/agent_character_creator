@@ -108,6 +108,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/skirt_weights.js": ("skirt_weights.js", "application/javascript; charset=utf-8"),
     "/vrm_preview.js": ("vrm_preview.js", "application/javascript; charset=utf-8"),
     "/stage_refs.js": ("stage_refs.js", "application/javascript; charset=utf-8"),
+    "/candidate_comparison.js": ("candidate_comparison.js", "application/javascript; charset=utf-8"),
     "/stage_candidates.js": ("stage_candidates.js", "application/javascript; charset=utf-8"),
     "/segment_comparison.js": ("segment_comparison.js", "application/javascript; charset=utf-8"),
     "/stage_groups.js": ("stage_groups.js", "application/javascript; charset=utf-8"),
