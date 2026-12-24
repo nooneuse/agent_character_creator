@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { candidateLabel, comparisonSlots, comparisonGroups, chooseSlot } from "./candidate_comparison.js";
 import { createFlow, candidateProgress, roleName, unfinishedJob } from "./flow_guide.js";
 import { setupVisualInspection } from "/visual_inspection.js";
 import { connectLights } from "/preview_lighting.js";
@@ -134,6 +135,14 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
   const gltfLoader = new GLTFLoader();
   const fbxLoader = new FBXLoader();
   const meshCache = new Map();
+  const comparisons = new Map();
+  const ranges = document.getElementById("candRanges");
+  const focusLabel = document.getElementById("candFocus");
+  const display = document.getElementById("candDisplay");
+  const reference = document.getElementById("candReference");
+  const refSelect = document.getElementById("candRefSelect");
+  let lastImport = [];
+  let picture = "";
 
   let projectId = null;
   let projectData = null;
@@ -213,11 +222,11 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
       adoptBtn.hidden = quad || !current;
       inspectBtn.hidden = quad || !current;
       draw(step, { done, progress: status,
-        title: quad ? "比较同一部位的轮廓" : current ? `查看${roleName(current.role)} · ${current.slot}` : "选择候选模型",
-        hint: quad ? "点击画面上的「精看」检查细节，或直接采纳对应格的候选。"
+        title: quad ? "同步对比候选" : current ? "查看" + candidateLabel(current.slot) : "选择候选模型",
+        hint: quad ? "点击画面选中一格，再点下方候选添加或替换。旋转、缩放会同步所有视角。"
           : current ? "旋转模型查看侧面和背面。定稿只记录选择，可随时换成另一版。"
           : "切换左侧筛选或先导入模型，再分别选定头部和身体。",
-        action: quad && getFilteredCandidates().length ? ["精看第一版", () => setViewMode("single", getFilteredCandidates()[0])]
+        action: quad && current ? ["单看" + candidateLabel(current.slot), () => setViewMode("single", current)]
           : pick ? "candAdoptBtn" : next, more: [get] });
     } else {
       draw(step, { done, progress: status, title: chosen.length === 2 ? "头部和身体都选好了" : "核对要拆件的版本",
@@ -245,7 +254,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
     quadScenes = [makeSubScene(), makeSubScene(), makeSubScene(), makeSubScene()];
 
     camera = new THREE.PerspectiveCamera(34, 1, 0.05, 40);
-    camera.position.set(0, 1.05, 2.9);
+    camera.position.set(0, 1.1, 3.5);
     inspecting = setupVisualInspection(visual, renderer, singleScene, () => ({
       camera, roots: [singleScene.userData.root], profile: "candidates",
       id: projectId, revision: getRevision(), label: currentSlot,
@@ -253,9 +262,22 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
 
     controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    controls.target.set(0, 0.8, 0);
+    controls.target.set(0, 0.86, 0);
 
-    window.addEventListener("resize", resizeRenderer);
+    // OrbitControls owns drag gestures. Only a stationary click selects a cell.
+    const canvas = renderer.domElement;
+    let down;
+    canvas.addEventListener("pointerdown", e => { down = e.isPrimary && e.button === 0 ? e : null; });
+    canvas.addEventListener("pointerup", e => {
+      if (viewMode !== "quad" || down?.pointerId !== e.pointerId ||
+          Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) > 4) return;
+      const rect = canvas.getBoundingClientRect();
+      const index = (e.clientX - rect.left >= rect.width / 2 ? 1 : 0)
+        + (e.clientY - rect.top >= rect.height / 2 ? 2 : 0);
+      const slot = currentBoard().slots[index];
+      if (slot) focusCell(slot);
+    });
+    new ResizeObserver(resizeRenderer).observe(stageContainer);
     resizeRenderer();
   }
 
@@ -368,7 +390,12 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
   function setWireframeMode(nextMode) {
     wireframeMode = nextMode === "solid" || nextMode === "xray" ? nextMode : "off";
     visual.hidden = viewMode === "quad" || wireframeMode !== "off";
-    wireBtns.forEach((btn) => btn.classList.toggle("active", btn.dataset.wire === wireframeMode));
+    wireBtns.forEach(btn => {
+      const selected = btn.dataset.wire === wireframeMode;
+      btn.classList.toggle("active", selected);
+      btn.setAttribute("aria-pressed", selected);
+      if (selected) display.querySelector("summary span").textContent = wireframeMode === "off" ? "显示" : btn.textContent;
+    });
     applyWireframe();
   }
 
@@ -389,12 +416,13 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
       obj = gltf.scene;
     }
     fitObjectNormalized(obj);
-    meshCache.set(cand.slot, obj);
+    if (candidates.includes(cand)) meshCache.set(cand.slot, obj);
     return obj.clone();
   }
 
   async function adoptCandidateSlot(slot, role) {
     if (!projectId || !slot) return;
+    const context = projectData;
     const normRole = role === "other" ? "head" : role;
     adoptBtn.disabled = true;
     selectStatus.textContent = `正在保存选定结果 ${normRole} = ${slot}…`;
@@ -409,6 +437,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
         }),
       });
       const out = await res.json();
+      if (context !== projectData) return;
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       candidates = out.candidates || candidates;
       projectData.project.selected = out.selected;
@@ -418,10 +447,11 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
       renderFilmstrip();
       if (viewMode === "quad") renderQuadOverlay();
       updateAdoptBtn();
-      selectStatus.textContent = `已将 ${slot} 设为${roleName(normRole)}定稿 (rev ${out.revision})`;
+      selectStatus.textContent = `已将${candidateLabel(slot)}设为定稿`;
       selectStatus.className = "save-status ok";
       onMutated(out.revision, false);
     } catch (err) {
+      if (context !== projectData) return;
       selectStatus.textContent = `选定失败：${err.message || err}`;
       selectStatus.className = "save-status err";
     } finally {
@@ -431,6 +461,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
 
   async function deleteCandidateSlot(slot) {
     if (!projectId || !slot) return;
+    const context = projectData;
     if (!window.confirm(`确定删除候选模型 ${slot}？（将从磁盘与列表移除，不可恢复）`)) return;
     selectStatus.textContent = `正在删除候选 ${slot}…`;
     selectStatus.className = "save-status";
@@ -444,14 +475,16 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
         }),
       });
       const out = await res.json();
+      if (context !== projectData) return;
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       meshCache.delete(slot);
+      delete projectData.project.assets?.[slot];
       candidates = out.candidates || [];
       projectData.project.selected = out.selected;
       onSelected(out.selected);
-      if (currentSlot === slot) {
-        currentSlot = candidates[0]?.slot || null;
-      }
+      lastImport = lastImport.filter(s => s !== slot);
+      for (const board of comparisons.values()) board.slots = board.slots.filter(s => s !== slot);
+      if (currentSlot === slot) currentSlot = currentBoard().focus;
       renderSelectedSummary();
       renderFilmstrip();
       updateAdoptBtn();
@@ -460,77 +493,109 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
       selectStatus.className = "save-status ok";
       onMutated(out.revision, false);
     } catch (err) {
+      if (context !== projectData) return;
       selectStatus.textContent = `删除失败：${err.message || err}`;
       selectStatus.className = "save-status err";
     }
   }
 
+  function currentBoard() {
+    const previous = comparisons.get(roleFilter);
+    const slots = comparisonSlots(getFilteredCandidates().map(c => c.slot), previous?.slots, currentSlot);
+    const focus = slots.includes(currentSlot) ? currentSlot
+      : slots.includes(previous?.focus) ? previous.focus : slots[0] || null;
+    const board = { slots, focus };
+    comparisons.set(roleFilter, board);
+    return board;
+  }
+
+  function selectCandidate(cand) {
+    if (viewMode === "single") return setViewMode("single", cand);
+    const board = currentBoard();
+    if (board.slots.includes(cand.slot)) return focusCell(cand.slot);
+    board.slots = chooseSlot(board.slots, board.focus, cand.slot);
+    setViewMode("quad", cand);
+  }
+
+  function focusCell(slot) {
+    currentSlot = slot;
+    step = "compare";
+    renderQuadOverlay();
+    renderFilmstrip();
+    updateAdoptBtn();
+  }
+
+  function showGroup(slots) {
+    comparisons.set(roleFilter, { slots, focus: slots[0] });
+    currentSlot = slots[0];
+    setViewMode("quad");
+  }
+
+  function showIncoming(imported) {
+    lastImport = imported.filter(slot => candidates.some(c => c.slot === slot));
+    const first = candidates.find(c => c.slot === lastImport[0]);
+    renderSelectedSummary();
+    if (!first) return setRoleFilter(roleFilter);
+    roleFilter = first.role === "other" ? "all" : first.role;
+    if (lastImport.length > 1) return showGroup(lastImport.slice(-4));
+    setViewMode("single", first);
+  }
+
+  function addElement(parent, tag, className, text) {
+    const el = document.createElement(tag);
+    el.className = className;
+    if (text) el.textContent = text;
+    if (tag === "button") el.type = "button";
+    parent.appendChild(el);
+    return el;
+  }
+
   function renderQuadOverlay() {
-    if (!quadOverlay) return;
-    quadOverlay.innerHTML = "";
-    const top4 = getFilteredCandidates().slice(0, 4);
+    quadOverlay.replaceChildren();
+    const { slots, focus } = currentBoard();
     for (let i = 0; i < 4; i++) {
-      const cand = top4[i];
-      const cell = document.createElement("div");
-      cell.className = "cand-quad-cell";
+      const cell = addElement(quadOverlay, "div", "cand-quad-cell");
+      const cand = candidates.find(c => c.slot === slots[i]);
       if (!cand) {
-        const empty = document.createElement("div");
-        empty.className = "cand-quad-empty";
-        empty.textContent = `空槽位 #${i + 1}`;
-        cell.appendChild(empty);
-        quadOverlay.appendChild(cell);
+        if (slots.length) addElement(cell, "span", "cand-quad-empty", "从下方添加候选");
         continue;
       }
-
-      const badge = document.createElement("div");
-      badge.className = "cand-quad-badge";
-      badge.innerHTML = `<span>#${i + 1} ${cand.slot}</span>${
-        cand.selected ? `<span class="status-pill approved">定稿</span>` : ""
-      }`;
-
-      const acts = document.createElement("div");
-      acts.className = "cand-quad-actions";
-      const focusBtn = document.createElement("button");
-      focusBtn.type = "button";
-      focusBtn.className = "ghost-btn small-btn";
-      focusBtn.textContent = "精看";
-      focusBtn.addEventListener("click", () => setViewMode("single", cand));
-      const pickBtn = document.createElement("button");
-      pickBtn.type = "button";
-      pickBtn.className = "secondary-btn small-btn";
-      pickBtn.textContent = cand.selected ? "已采纳" : "采纳";
-      pickBtn.disabled = cand.selected;
-      pickBtn.addEventListener("click", () => adoptCandidateSlot(cand.slot, cand.role));
-
-      acts.appendChild(focusBtn);
-      acts.appendChild(pickBtn);
-      cell.appendChild(badge);
-      cell.appendChild(acts);
-      quadOverlay.appendChild(cell);
+      const label = candidateLabel(cand.slot);
+      const active = cand.slot === focus;
+      cell.classList.toggle("active", active);
+      const badge = addElement(cell, "button", "cand-quad-badge", (i + 1) + " · " + label);
+      badge.setAttribute("aria-pressed", active);
+      badge.onclick = () => focusCell(cand.slot);
+      const actions = addElement(cell, "div", "cand-quad-actions");
+      const single = addElement(actions, "button", "", "单看");
+      single.onclick = () => setViewMode("single", cand);
+      const adopt = addElement(actions, "button", "", cand.selected ? "已定稿" : "定稿");
+      adopt.disabled = cand.selected;
+      adopt.onclick = () => adoptCandidateSlot(cand.slot, cand.role);
+      if (slots.length > 1) {
+        const minus = addElement(actions, "button", "", "−");
+        minus.title = "从对比中移出" + label + "，保留文件";
+        minus.setAttribute("aria-label", minus.title);
+        minus.onclick = () => {
+          const board = currentBoard();
+          board.slots = slots.filter(slot => slot !== cand.slot);
+          if (active) currentSlot = board.slots[Math.min(i, board.slots.length - 1)];
+          setViewMode("quad");
+        };
+      }
     }
   }
 
   async function loadSingleMesh(cand) {
     const mySeq = ++loadSeq;
     visual.disabled = true;
-    currentSlot = cand?.slot || null;
-    renderFilmstrip();
-    updateAdoptBtn();
     errorBanner.classList.add("hidden");
 
     if (!cand) {
       clearGroup(singleScene?.userData?.root);
       loadingBanner.textContent = "当前暂无候选 3D 文件，请在右侧拖入网页导出的模型，或直接调用 API 生成";
       loadingBanner.classList.remove("hidden");
-      previewDrawerImg.src = "";
-      previewDrawer.classList.add("hidden");
       return;
-    }
-
-    if (cand.preview_url) {
-      previewDrawerImg.src = cand.preview_url;
-    } else {
-      previewDrawer.classList.add("hidden");
     }
 
     if (!active) return;
@@ -558,58 +623,54 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
   async function loadQuadMeshes() {
     errorBanner.classList.add("hidden");
     renderQuadOverlay();
-    const top4 = getFilteredCandidates().slice(0, 4);
-    if (!top4.length) {
-      quadScenes.forEach((qs) => clearGroup(qs.userData.root));
-      loadingBanner.textContent = "当前筛选下暂无候选 3D 模型（可拖入 1~4 个 .fbx / .glb 并排对比）";
-      loadingBanner.classList.remove("hidden");
-      return;
-    }
-    if (!active) return;
-    initThree();
-    quadScenes.forEach((qs) => clearGroup(qs.userData.root));
-    loadingBanner.textContent = `正在同步加载 ${top4.length} 个候选 3D 网格进行 2×2 对比…`;
-    loadingBanner.classList.remove("hidden");
     const mySeq = ++loadSeq;
-
-    try {
-      const objs = await Promise.all(top4.map((c) => fetchNormalizedObject(c)));
-      if (mySeq !== loadSeq) return;
-      objs.forEach((obj, idx) => {
-        quadScenes[idx].userData.root.add(obj);
-      });
-      applyYawRotation();
-      applyWireframe();
-      loadingBanner.classList.add("hidden");
-    } catch (err) {
-      if (mySeq !== loadSeq) return;
-      loadingBanner.classList.add("hidden");
-      errorBanner.textContent = `四宫格加载出错：${err.message || err}`;
-      errorBanner.classList.remove("hidden");
-    }
+    const items = currentBoard().slots.map(slot => candidates.find(c => c.slot === slot));
+    quadScenes.forEach(qs => clearGroup(qs.userData.root));
+    loadingBanner.textContent = items.length ? "正在加载对比模型…" : "当前筛选下暂无候选模型";
+    loadingBanner.classList.remove("hidden");
+    if (!items.length) return;
+    await Promise.all(items.map(async (cand, i) => {
+      try {
+        const obj = await fetchNormalizedObject(cand);
+        if (mySeq === loadSeq) quadScenes[i].userData.root.add(obj);
+      } catch (err) {
+        if (mySeq !== loadSeq) return;
+        errorBanner.textContent = candidateLabel(cand.slot) + " 加载失败：" + err.message;
+        errorBanner.classList.remove("hidden");
+      }
+    }));
+    if (mySeq !== loadSeq) return;
+    applyYawRotation();
+    applyWireframe();
+    loadingBanner.classList.add("hidden");
   }
 
   async function refreshActiveViewport() {
     if (!active) return;
     if (viewMode === "quad") {
       quadOverlay.classList.remove("hidden");
-      previewDrawer.classList.add("hidden");
       await loadQuadMeshes();
     } else {
       quadOverlay.classList.add("hidden");
-      const target = getFilteredCandidates().find((c) => c.slot === currentSlot) || getFilteredCandidates()[0] || null;
+      const target = candidates.find(c => c.slot === currentSlot);
       await loadSingleMesh(target);
     }
   }
 
   function setViewMode(nextMode, focusCand = null) {
     viewMode = nextMode === "quad" ? "quad" : "single";
-    visual.hidden = viewMode === "quad" || wireframeMode !== "off";
-    modeSingleBtn?.classList.toggle("active", viewMode === "single");
-    modeQuadBtn?.classList.toggle("active", viewMode === "quad");
     if (focusCand) currentSlot = focusCand.slot;
     if (focusCand || viewMode === "quad") step = "compare";
-    showGuide();
+    if (viewMode === "single") {
+      const board = comparisons.get(roleFilter);
+      if (board?.slots.includes(currentSlot)) board.focus = currentSlot;
+    } else {
+      const board = currentBoard();
+      board.slots = chooseSlot(board.slots, board.focus, currentSlot);
+      currentSlot = currentSlot || board.focus;
+    }
+    renderFilmstrip();
+    updateAdoptBtn();
     refreshActiveViewport();
   }
 
@@ -706,80 +767,104 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
 
   function renderSelectedSummary() {
     const sel = projectData?.project?.selected || {};
-    const headTxt = sel.head ? `<code>${sel.head}</code>` : "<span style='color:var(--err)'>未定稿</span>";
-    const bodyTxt = sel.body ? `<code>${sel.body}</code>` : "<span style='color:var(--err)'>未定稿</span>";
-    selectedSummary.innerHTML = `<div>头部定稿：${headTxt}</div><div>身体定稿：${bodyTxt}</div><div>当前候选总数：${candidates.length} 个</div>`;
+    selectedSummary.textContent = [sel.head ? candidateLabel(sel.head) : "头部未定稿",
+      sel.body ? candidateLabel(sel.body) : "身体未定稿"].join("  ·  ");
+  }
+
+  function syncPicture() {
+    const cand = candidates.find(c => c.slot === currentSlot);
+    const views = { front: "正面", left: "左侧", right: "右侧", back: "背面" };
+    const refs = (projectData?.reference_images || []).filter(r => r.url && r.slot &&
+      (r.slot === "concept_three_view" || r.slot.startsWith((cand?.role || roleSelect.value) + "_")));
+    const prev = refSelect.value;
+    refSelect.replaceChildren(...refs.map(r => new Option(r.slot === "concept_three_view"
+      ? "原画三视图" : views[r.slot.split("_").at(-1)] || r.slot, r.slot)));
+    const preferred = refs.find(r => r.slot === prev)
+      || refs.find(r => r.slot.endsWith("_front"));
+    if (preferred) refSelect.value = preferred.slot;
+    reference.hidden = !refs.length;
+    togglePreviewBtn.hidden = !cand?.preview_url;
+    const url = picture === "reference" ? refs.find(r => r.slot === refSelect.value)?.url
+      : picture === "thumb" ? cand?.preview_url : null;
+    if (!url) picture = "";
+    reference.setAttribute("aria-pressed", picture === "reference");
+    togglePreviewBtn.setAttribute("aria-pressed", picture === "thumb");
+    refSelect.hidden = picture !== "reference";
+    previewDrawer.hidden = !url;
+    if (!url) {
+      previewDrawerImg.removeAttribute("src");
+      return;
+    }
+    const title = picture === "reference" ? "角色参考图" : candidateLabel(cand.slot) + " 缩略图";
+    document.getElementById("candImageLabel").textContent = title;
+    previewDrawerImg.alt = title;
+    if (previewDrawerImg.getAttribute("src") !== url) previewDrawerImg.src = url;
   }
 
   function renderFilmstrip() {
-    filmstrip.innerHTML = "";
     const filtered = getFilteredCandidates();
-    if (!filtered.length) {
-      const empty = document.createElement("div");
-      empty.className = "hint-text";
-      empty.style.margin = "auto 8px";
-      empty.textContent = "该分类下暂无候选模型，可在右栏拖入或点击生成。";
-      filmstrip.appendChild(empty);
-      return;
+    const quad = viewMode === "quad";
+    const slots = quad ? currentBoard().slots : [];
+    visual.hidden = quad || wireframeMode !== "off";
+    for (const [btn, active] of [[modeSingleBtn, !quad], [modeQuadBtn, quad],
+      ...filterBtns.map(b => [b, b.dataset.role === roleFilter])]) {
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active);
     }
-    filtered.forEach((cand) => {
-      const card = document.createElement("div");
-      card.className = `cand-card ${cand.slot === currentSlot ? "active" : ""}`;
+    syncPicture();
+    const groups = comparisonGroups(filtered, lastImport);
+    ranges.hidden = filtered.length <= 4;
+    ranges.replaceChildren(new Option("快速对比", ""), ...groups.map((g, i) => new Option(g.label, i)));
+    ranges.onchange = () => {
+      if (ranges.value !== "") showGroup(groups[Number(ranges.value)].slots);
+    };
+    focusLabel.textContent = !currentSlot ? "" : quad
+      ? "第 " + (slots.indexOf(currentSlot) + 1) + " 格 · " + (slots.length === 4 ? "点其他候选替换" : "点其他候选添加")
+      : "共 " + filtered.length + " 个候选";
+    const keepFocus = filmstrip.contains(document.activeElement);
+    filmstrip.replaceChildren();
+    if (!filtered.length) addElement(filmstrip, "span", "hint-text", "暂无候选，可在右栏导入或生成。");
+    for (const cand of filtered) {
+      const name = candidateLabel(cand.slot);
+      const active = currentSlot === cand.slot;
+      const index = slots.indexOf(cand.slot);
+      const card = addElement(filmstrip, "div", "cand-card");
+      card.classList.toggle("active", active);
+      card.classList.toggle("included", index >= 0);
+      const pick = addElement(card, "button", "cand-card-select");
+      pick.setAttribute("aria-pressed", active);
+      pick.title = cand.filename || cand.slot;
+      pick.onclick = () => selectCandidate(cand);
       if (cand.preview_url) {
-        const img = document.createElement("img");
-        img.className = "cand-card-thumb";
+        const img = addElement(pick, "img", "cand-card-thumb");
         img.src = cand.preview_url;
-        img.alt = cand.slot;
-        card.appendChild(img);
-      } else {
-        const ph = document.createElement("div");
-        ph.className = "cand-card-thumb";
-        ph.style.display = "flex";
-        ph.style.alignItems = "center";
-        ph.style.justifyContent = "center";
-        ph.style.fontSize = "11px";
-        ph.textContent = cand.ext.toUpperCase();
-        card.appendChild(ph);
+        img.alt = "";
       }
-      const meta = document.createElement("div");
-      meta.className = "cand-card-meta";
-      const title = document.createElement("div");
-      title.className = "cand-card-title";
-      title.textContent = cand.slot;
-      const sub = document.createElement("div");
-      sub.className = "cand-card-sub";
-      sub.textContent = `${cand.role} · ${(cand.bytes / (1024 * 1024)).toFixed(1)} MB`;
-      meta.appendChild(title);
-      meta.appendChild(sub);
-      if (cand.selected) {
-        const pill = document.createElement("span");
-        pill.className = "status-pill approved";
-        pill.style.alignSelf = "flex-start";
-        pill.textContent = "当前采用";
-        meta.appendChild(pill);
+      const meta = addElement(pick, "span", "cand-card-meta");
+      const title = addElement(meta, "span", "cand-card-title");
+      if (index >= 0) addElement(title, "span", "cand-number", String(index + 1));
+      addElement(title, "span", "", name);
+      if (cand.selected) addElement(title, "span", "cand-picked", "定稿");
+      const info = [(cand.bytes / 1048576).toFixed(1) + " MB", cand.ext.slice(1).toUpperCase()];
+      const source = projectData?.project?.assets?.[cand.slot]?.source_meta;
+      if (typeof source?.source_slot === "string" && source.source_slot) {
+        const from = candidateLabel(source.source_slot).replace(/^(头部|身体) /, "");
+        info.push(source.repair ? "基于 " + from + " 修复" : "源自 " + from);
       }
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "cand-card-del";
-      delBtn.textContent = "✕";
-      delBtn.title = `删除 ${cand.slot}`;
-      delBtn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        deleteCandidateSlot(cand.slot);
-      });
-
-      card.appendChild(meta);
-      card.appendChild(delBtn);
-      card.addEventListener("click", () => {
-        step = "compare";
-        if (viewMode === "quad") {
-          setViewMode("single", cand);
-        } else {
-          loadSingleMesh(cand);
-        }
-      });
-      filmstrip.appendChild(card);
-    });
+      addElement(meta, "span", "cand-card-sub", info.join(" · "));
+      const del = addElement(card, "button", "cand-card-del", "×");
+      del.title = "删除" + name + "文件";
+      del.setAttribute("aria-label", del.title);
+      del.onclick = () => deleteCandidateSlot(cand.slot);
+    }
+    const selected = filmstrip.querySelector(".active .cand-card-select");
+    if (keepFocus) selected?.focus({ preventScroll: true });
+    if (selected && filmstrip.clientWidth) {
+      const card = selected.parentElement;
+      const left = card.offsetLeft, right = left + card.offsetWidth;
+      if (left < filmstrip.scrollLeft) filmstrip.scrollLeft = left;
+      if (right > filmstrip.scrollLeft + filmstrip.clientWidth) filmstrip.scrollLeft = right - filmstrip.clientWidth;
+    }
   }
 
   function renderActiveProviderBanner() {
@@ -884,12 +969,13 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
   }
 
   function setRoleFilter(nextRole) {
-    roleFilter = nextRole || "all";
-    if (getFilteredCandidates().length) step = "compare";
-    showGuide();
-    filterBtns.forEach((b) => b.classList.toggle("active", b.dataset.role === roleFilter));
-    renderFilmstrip();
-    refreshActiveViewport();
+    roleFilter = nextRole;
+    const items = getFilteredCandidates();
+    const fallback = items.find(c => c.selected) || items[0];
+    currentSlot = items.find(c => c.slot === comparisons.get(roleFilter)?.focus)?.slot
+      || items.find(c => c.slot === currentSlot)?.slot || fallback?.slot || null;
+    if (items.length) step = "compare";
+    setViewMode(viewMode);
   }
 
   filterBtns.forEach((btn) => {
@@ -917,13 +1003,26 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
   });
   resetCamBtn.addEventListener("click", () => {
     if (!camera || !controls) return;
-    camera.position.set(0, 1.05, 2.9);
-    controls.target.set(0, 0.8, 0);
+    camera.position.set(0, 1.1, 3.5);
+    controls.target.set(0, 0.86, 0);
     controls.update();
   });
-  togglePreviewBtn.addEventListener("click", () => {
-    if (!previewDrawerImg.src) return;
-    previewDrawer.classList.toggle("hidden");
+  for (const [button, kind] of [[reference, "reference"], [togglePreviewBtn, "thumb"],
+    [document.getElementById("candHideImage"), ""]]) {
+    button.onclick = () => {
+      picture = picture === kind ? "" : kind;
+      syncPicture();
+    };
+  }
+  refSelect.onchange = syncPicture;
+  document.addEventListener("pointerdown", e => {
+    if (!display.contains(e.target)) display.open = false;
+  });
+  display.addEventListener("keydown", e => {
+    if (e.key === "Escape") {
+      display.open = false;
+      display.querySelector("summary").focus();
+    }
   });
 
   adoptBtn.addEventListener("click", () => {
@@ -987,16 +1086,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
       if (st === "success") {
         candidates = out.candidates || candidates;
         const dlKeys = Object.keys(out.downloaded_slots || {});
-        if (dlKeys.length) {
-          step = "compare";
-          currentSlot = dlKeys[0];
-          roleFilter = "all";
-          filterBtns.forEach(b => b.classList.toggle("active", b.dataset.role === roleFilter));
-        }
-        renderSelectedSummary();
-        renderFilmstrip();
-        updateAdoptBtn();
-        await refreshActiveViewport();
+        showIncoming(dlKeys);
         if (turn !== pollVersion) return;
         selectStatus.textContent = `3D 候选生成并自动入库：${dlKeys.join(", ") || "已同步"} (rev ${out.revision})`;
         selectStatus.className = "save-status ok";
@@ -1136,6 +1226,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
       imgByStem.set(stem, img);
     });
 
+    const context = projectData;
     const importedSlots = [];
     for (let i = 0; i < models.length; i++) {
       const m = models[i];
@@ -1155,6 +1246,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
         batchPayload.push({ filename: paired.name, content_base64: await readFileAsBase64(paired) });
       }
 
+      if (projectData !== context) return;
       try {
         const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/candidates/batch-upload`, {
           method: "POST",
@@ -1166,29 +1258,24 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
           }),
         });
         const out = await res.json();
+        if (projectData !== context) return;
         if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
         candidates = out.candidates || candidates;
         if (out.imported?.[0]?.slot) importedSlots.push(out.imported[0].slot);
         onMutated(out.revision, false);
       } catch (err) {
+        if (projectData !== context) return;
+        if (importedSlots.length) showIncoming(importedSlots);
         selectStatus.textContent = `导入 ${m.name} 失败：${err.message || err}`;
         selectStatus.className = "save-status err";
         return;
       }
     }
 
-    renderSelectedSummary();
     selectStatus.textContent = `已批量导入 ${importedSlots.length} 个${role === "head" ? "头部" : "身体"}候选：${importedSlots.join(", ")}`;
     selectStatus.className = "save-status ok";
 
-    step = "compare";
-    currentSlot = importedSlots[0] || currentSlot;
-    roleFilter = role;
-    filterBtns.forEach((b) => b.classList.toggle("active", b.dataset.role === roleFilter));
-    renderFilmstrip();
-
-    const roleCount = candidates.filter((c) => c.role === role).length;
-    setViewMode(roleCount >= 2 ? "quad" : "single");
+    showIncoming(importedSlots);
   }
 
   batchInput?.addEventListener("change", async () => {
@@ -1247,18 +1334,24 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
   return {
     loadProjectData(data) {
       stopPolling();
+      loadSeq++;
+      const sameProject = projectId === data.project.id;
+      if (!sameProject) {
+        comparisons.clear();
+        lastImport = [];
+        picture = "";
+        viewMode = "single";
+      }
+      display.open = false;
       projectData = data;
       projectId = data.project.id;
       candidates = data.candidates || [];
+      const available = new Set(candidates.map(c => c.slot));
+      lastImport = lastImport.filter(slot => available.has(slot));
+      for (const board of comparisons.values()) board.slots = board.slots.filter(slot => available.has(slot));
       step = progress().step;
       roleSelect.value = progress().role;
       request++;
-      roleFilter = "all";
-      filterBtns.forEach(b => b.classList.toggle("active", b.dataset.role === roleFilter));
-      viewMode = "single";
-      visual.hidden = wireframeMode !== "off";
-      modeSingleBtn.classList.add("active");
-      modeQuadBtn.classList.remove("active");
       const vpYaw = Number(data.view_prefs?.model_yaw_deg ?? -90);
       modelYawDeg = [-90, 0, 90, 180].includes(vpYaw) ? vpYaw : -90;
       if (yawSelect) yawSelect.value = String(modelYawDeg);
@@ -1274,7 +1367,11 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
       renderJobs();
       const initial = candidates.find(c => c.role === roleSelect.value && (step === "next" ? c.selected : !c.selected))
         || candidates.find(c => c.selected) || candidates[0] || null;
-      currentSlot = initial?.slot || null;
+      if (!sameProject || !available.has(currentSlot)) {
+        currentSlot = initial?.slot || null;
+        roleFilter = initial && initial.role !== "other" ? initial.role : "all";
+      }
+      if (viewMode === "quad") currentSlot = currentBoard().focus;
       renderFilmstrip();
       updateAdoptBtn();
       if (active) {
@@ -1303,6 +1400,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
       active = Boolean(nextActive);
       if (active) {
         initThree();
+        renderFilmstrip();
         resizeRenderer();
         if (!rafId) animate();
         refreshActiveViewport();
