@@ -312,8 +312,28 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
     showGuide();
   }
 
+  const hairButton = document.getElementById("grpHairRebuild");
+  hairButton.onclick = () => document.dispatchEvent(new CustomEvent("hair-rebuild", {
+    detail: { project: projectId, revision: getRevision() },
+  }));
+  let hairPending = false;
+
+  function resetGuide() {
+    const assets = projectData.project.assets || {};
+    const head = assets.parts_head_segmented;
+    hairPending = head?.source_meta?.stage === "hair_rebuild" &&
+      assets.work_parts_classified_blend?.source_meta?.head_sha256 !== head.sha256;
+    changedSinceExport = hairPending;
+    step = hairPending ? "group" : progress().step;
+  }
+
   function showGuide() {
     if (!projectId || !step) return;
+    document.getElementById("grpHair").hidden = !projectFiles.parts_head_glb;
+    hairButton.disabled = dirty;
+    document.getElementById("grpHairHint").textContent = dirty ? "先保存分组调整，再创建头发副本。"
+      : hairPending ? "已采用新发型。请复核变化件的分组和位置，重新导出后再做贴图。"
+      : "在副本试做整发或局部，可只保存候选。";
     const { missing, grouped } = progress();
     const count = 2 - missing.length;
     const done = count === 2 ? ["split"] : [];
@@ -983,7 +1003,10 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
 
     sceneObj.traverse((obj) => {
       if (!obj.isMesh) return;
-      const key = normalizePartKey(prefix, obj.name || `part_${obj.id}`);
+      // Three.js sanitizes names (e.g. Curl.001), but Blender groups by the GLB node name.
+      const rebuilt = prefix === "head" && projectData.project.assets?.parts_head_segmented?.source_meta?.stage === "hair_rebuild";
+      const rawName = rebuilt && obj.userData.name;
+      const key = normalizePartKey(prefix, rawName || obj.name || `part_${obj.id}`);
       obj.userData.partKey = key;
       const origMaterial = cloneMaterialPreservingMaps(obj.material);
       const colorMaterial = new THREE.MeshStandardMaterial({ color: 0x9aa3b2, roughness: 0.65, metalness: 0.05 });
@@ -1555,6 +1578,7 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       if (id !== projectId) return;
+      const changedHead = projectData.project.assets?.parts_head_segmented?.sha256 !== out.project.assets?.parts_head_segmented?.sha256;
       projectData = out;
       projectFiles = out.files || projectFiles;
       rawGroups = out.groups || { texture_groups: {}, material_groups: {}, physics_groups: {} };
@@ -1598,7 +1622,7 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
       });
 
       dirty = false;
-      step = progress().step;
+      resetGuide();
       roleSelect.value = progress().role;
       groupAgentBox.classList.add("hidden");
       resetCopy();
@@ -1610,7 +1634,9 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
       renderExportedList(out.part_groups_exported || []);
       populateDropdowns();
       const nextSig = `${projectId}|${projectFiles.parts_head_glb || ""}|${projectFiles.parts_body_glb || ""}`;
-      if (nextSig !== loadedSig) {
+      if (changedHead || nextSig !== loadedSig) {
+        selectedPartKeys.clear();
+        rebuildPartMapFromGroups();
         await ensureGlbsLoaded(true);
       } else {
         syncSelectionUI(false);
@@ -1894,7 +1920,7 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       rawGroups = out.groups;
-      dirty = changedSinceExport = false;
+      dirty = changedSinceExport = hairPending = false;
       projectData.part_groups_exported = out.part_groups_exported || [];
       if (out.files) projectFiles = out.files;
       renderStatsPanel();
@@ -1923,7 +1949,7 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
       projectFiles = data.files || {};
       rawGroups = data.groups || { texture_groups: {}, physics_groups: {} };
       dirty = changedSinceExport = false;
-      step = progress().step;
+      resetGuide();
       roleSelect.value = progress().role;
       resetCopy();
       loadPartNudgesFromGroups(rawGroups);

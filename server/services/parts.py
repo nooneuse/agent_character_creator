@@ -17,7 +17,7 @@ from server.blender_runner import BLENDER_SCRIPTS, BlenderRunner
 from server.project_store import ProjectStore, _sha256_file
 from server.services import (
     BlenderStepError, InvalidInput, ProjectResult, StaleRevision, checked_project, decode_base64_bytes,
-    UV_POLYGON_WARNING, project_write, read_project, register_upload,
+    UV_POLYGON_WARNING, hair_rebuild, project_write, read_project, register_upload,
 )
 from server.services.candidate_checks import COPY_MODES, candidate_file, segment_input
 from server.services.candidates import format_handoff
@@ -264,8 +264,23 @@ def export_part_groups(
     proj = checked_project(store, project_id, body)
     expected_rev = proj["revision"]
     strict_coords = bool(body.get("strict_coords", True))
+    source_meta = {"stage": "parts_classified"}
+    submitted = isinstance(body.get("texture_groups"), dict) and isinstance(body.get("physics_groups"), dict)
+    head = proj["assets"].get(hair_rebuild.SLOT, {})
+    if (head.get("source_meta") or {}).get("stage") == "hair_rebuild":
+        root = store.project_dir(project_id)
+        path = root / hair_rebuild.HEAD
+        if not path.is_file() or _sha256_file(path) != head["sha256"]:
+            raise InvalidInput("重建后的头部分件已变化，请重新核对。")
+        existing = root / "parts/groups.json"
+        groups = body if submitted else (json.loads(existing.read_bytes()) if existing.is_file() else proj["groups"])
+        assigned = [part for key, group in groups["texture_groups"].items() if key != "unassigned"
+                    for part in group.get("parts", []) if part.startswith("head__")]
+        if sorted(assigned) != sorted(hair_rebuild.inventory(path)):
+            raise InvalidInput("请为重建后的每个头部零件核对唯一的纹理分组，再重新导出。")
+        source_meta["head_sha256"] = head["sha256"]
 
-    if isinstance(body.get("texture_groups"), dict) and isinstance(body.get("physics_groups"), dict):
+    if submitted:
         part_nudges = body.get("part_nudges") if isinstance(body.get("part_nudges"), dict) else None
         mat_groups = body.get("material_groups") if isinstance(body.get("material_groups"), dict) else None
         with project_write():
@@ -373,7 +388,7 @@ def export_part_groups(
             project_id,
             "work_parts_classified_blend",
             work_blend,
-            source_meta={"stage": "parts_classified"},
+            source_meta=source_meta,
             expected_revision=updated["revision"],
         )
 
