@@ -318,7 +318,8 @@ export async function loadSimulation(url, lighting, signal) {
     }
     const strain = (take, options) => inspectDeformation(vrm, tracker, restore, take, options, rest);
     const screening = () => { restore(rest); return screeningZones(vrm, tracker); };
-    return { sha256, screening, restore, allChains, hasLibrary: !!banks, simulate, still, draw, frameCamera, tracker, pick, strain, dispose: () => VRMUtils.deepDispose(vrm.scene) };
+    const rawBone = name => vrm.humanoid.getRawBoneNode(name);
+    return { sha256, rawBone, screening, restore, allChains, hasLibrary: !!banks, simulate, still, draw, frameCamera, tracker, pick, strain, dispose: () => VRMUtils.deepDispose(vrm.scene) };
   } catch (error) {
     VRMUtils.deepDispose(gltf.scene);
     throw error;

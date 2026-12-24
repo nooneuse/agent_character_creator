@@ -145,7 +145,9 @@ export function createTracker(gltf, restore) {
     return anchor(part, [a, b, c].sort((i, j) => distance(i) - distance(j))[0]);
   }
 
-  return { parts, anchor, nearest, measure, pick };
+  const bindPoint = (part, vertex) => new THREE.Vector3()
+    .fromBufferAttribute(part.mesh.geometry.attributes.position, vertex).applyMatrix4(part.mesh.bindMatrix);
+  return { parts, anchor, nearest, measure, pick, position, bindPoint };
 }
 
 export function renderSelection(stage, setup, render) {

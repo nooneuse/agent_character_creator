@@ -2796,3 +2796,12 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 @media (max-width: 780px) {
   #rgWorkbench:has(#rgScreening:not([hidden])) { grid-template-columns: minmax(0,1fr); }
 }
+
+#rgDialog:has(#rgScreening.paired:not([hidden])) { width: min(1440px, 96vw); }
+#rgScreening.paired #rgPeaks button { border-left: 4px solid var(--warn-line); font-variant-numeric: tabular-nums; }
+#rgScreening.paired #rgPeaks button[data-trend=down] { border-left-color: var(--ok-line); }
+#rgScreening.paired #rgPeaks button[aria-pressed=true] { border-color: var(--accent); }
+#rgScreening.paired #rgNearby { white-space: pre-line; }
+#rgScreening.paired #rgNearby button { padding: 5px 2px; font-size: 12px; }
+#rgScreening.paired #rgFilters select { min-width: 0; padding: 4px; }
+#rgScreening.paired #rgCoverage div { overflow-wrap: anywhere; }

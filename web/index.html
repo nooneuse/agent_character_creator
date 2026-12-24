@@ -1221,14 +1221,18 @@
       <div id="rgWorkbench">
         <canvas id="rgSheet"></canvas>
         <aside id="rgScreening" hidden>
-          <div class="ms-row"><strong>动态形变筛查</strong><button class="ghost-btn" id="rgMeasure">开始筛查</button></div>
+          <div class="ms-row"><strong id="rgScreenHeading">动态形变筛查</strong><button class="ghost-btn" id="rgMeasure">开始筛查</button></div>
           <div id="rgScreenProgress" role="status"></div>
           <details id="rgCoverage"><summary>覆盖范围与未验证项</summary><div></div></details>
           <div class="ms-row" id="rgFilters" hidden>
             <select id="rgZone" aria-label="筛选部位"></select>
+            <select id="rgTrend" aria-label="筛选变化方向" hidden>
+              <option value="">全部方向</option><option value="up">退步线索</option><option value="down">改善线索</option>
+            </select>
             <label><input id="rgMarker" type="checkbox" checked> 标记落点</label>
           </div>
           <div id="rgPeaks" aria-label="可复查的形变峰值"></div>
+          <button class="ghost-btn" type="button" id="rgMore" hidden></button>
           <div id="rgNearby"></div>
         </aside>
         <aside id="rgReview" hidden>
