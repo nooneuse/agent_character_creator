@@ -214,7 +214,9 @@ def _instruction(task, directory, revision):
                   "仅用宿主内置生图，不另行上传或付费。不可用时说明限制。"
                   "核对共图保护区、重存比例后的效果，交付同机位对照。\n")
     elif task["stage"] == "rig":
-        review = rigging.BODY_REVIEW + "\n"
+        review = (rigging.BODY_REVIEW + "\n含两份预览时可在同帧对照的动作中打开「动态退步对照」。"
+                  "先独立看完整造型与连续动作，再结合目标、实际变化和邻接关系复查。清单不限定检查或修复范围，空清单不代表合格。"
+                  "范围内的明确缺陷一并处理并复测，范围外问题记录交接。\n")
     elif task["stage"] == "expressions":
         review = "按局部返工范围复查目标和受影响的联动。目录和交付以本返工任务为准。\n" + expressions.EXPRESSION_REVIEW + "\n"
     return (f"# 局部返工 · {title} · {task['project']} · 基线 rev {task['base_revision']}\n"

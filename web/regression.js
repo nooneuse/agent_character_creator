@@ -297,7 +297,7 @@ export async function showRegression(renderer, lighting, links, initial, project
         if (uv.active()) record.material.uv = uv.decorate(ctx, camera, panels, view.surface);
       }
       if (!shot) record.attachment = review.decorate(ctx, camera, f, size, header);
-      if (screening) record.screenMarker = screening.decorate(ctx, camera, size, header, id, f, simulated);
+      if (screening) record.screenMarker = screening.decorate(ctx, camera, size, header, id, f, simulated, panels);
       message.textContent = warnings.join("　") || (shot ? "同机位 · 静置姿态 · " + label :
         state + " · 60 帧/秒 · " + label + " / " + slider.max);
       canvas.hidden = false;
@@ -334,6 +334,7 @@ export async function showRegression(renderer, lighting, links, initial, project
     items = stills[id]?.[1];
     play.hidden = ui("MotionTools").hidden = !!items;
     if (items) {
+      screening?.toggle(false);
       material.toggle(false);
       ui("Tilt").value = 0;
       restoreParts();
@@ -373,44 +374,43 @@ export async function showRegression(renderer, lighting, links, initial, project
     };
     picking(false);
     const options = { signal: abort.signal };
-    if (single) {
-      screening = motionScreen({ ui, sim: sims[0], signal: abort.signal, pause, draw,
-        jump(hit, f) {
-          pause();
-          restoreParts();
-          physics.checked = false;
-          ink.setAttribute("aria-pressed", "false");
-          ui("Tilt").value = 0;
-          if (mode.value !== hit.action) {
-            mode.value = hit.action;
-            update();
-          } else updateContacts();
-          region.value = hit.region;
-          angle.value = hit.angle;
-          resetCrop();
-          if (hit.region === "shoulders") {
-            const view = { region: hit.region, angle: hit.angle };
-            const { camera } = sims[0].frameCamera(takes[0], f, 0, view);
-            const { mesh } = sims[0].tracker.parts.find(p => p.id === hit.a.id);
-            const p = mesh.getVertexPosition(hit.a.vertex, new THREE.Vector3()).applyMatrix4(mesh.matrixWorld).project(camera);
-            crop = cropAt(4, p.x, p.y);
-            zoom.value = "4";
-          }
-          seek(f);
-        }
-      });
-      ui("Screen").addEventListener("click", () => {
+    screening = motionScreen({ ui, sims, signal: abort.signal, pause, draw,
+      jump(hit, f) {
         pause();
-        if (!screening.active()) {
-          enabled = false;
-          material.toggle(false);
+        restoreParts();
+        if (!single) version.value = "both";
+        physics.checked = false;
+        ink.setAttribute("aria-pressed", "false");
+        ui("Tilt").value = 0;
+        if (mode.value !== hit.action) {
+          mode.value = hit.action;
+          update();
+        } else updateContacts();
+        region.value = hit.region;
+        angle.value = hit.angle;
+        resetCrop();
+        if (hit.region === "shoulders" || hit.kind === "drift" || hit.region === "") {
+          const view = { region: hit.region, angle: hit.angle };
+          const { camera } = sims[0].frameCamera(takes[0], f, 0, view);
+          const { mesh } = sims[0].tracker.parts.find(p => p.id === hit.a.id);
+          const p = mesh.getVertexPosition(hit.a.vertex, new THREE.Vector3()).applyMatrix4(mesh.matrixWorld).project(camera);
+          crop = cropAt(4, p.x, p.y);
+          zoom.value = "4";
         }
-        screening.toggle(!screening.active());
-        picking(false);
-        updateContacts();
-        draw();
-      }, options);
-    }
+        seek(f);
+      }
+    });
+    ui("Screen").addEventListener("click", () => {
+      pause();
+      if (!screening.active()) {
+        enabled = false;
+        material.toggle(false);
+      }
+      screening.toggle(!screening.active());
+      picking(false);
+      updateContacts();
+      draw();
+    }, options);
     accessory.addEventListener("click", () => {
       screening?.toggle(false);
       picking(false);
@@ -504,7 +504,7 @@ export async function showRegression(renderer, lighting, links, initial, project
       if (hide.getAttribute("aria-pressed") === "true") {
         material.clear();
         // Background screening yields between poses. Pick against the displayed frame.
-        if (screening?.active()) sims[0].restore(takes[0].frames[Number(physics.checked)][Number(slider.value)]);
+        if (screening?.active()) sims.forEach((s,i) => s.restore(takes[i].frames[Number(physics.checked)][Number(slider.value)]));
         hint.textContent = visibility.hide(hit.side, sharedCamera, hit.pointer);
       } else if (uv.active()) {
         uv.locate(hit, sharedCamera, ui("Layer").value);
