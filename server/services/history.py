@@ -56,7 +56,7 @@ def _belongs(scope, rel, registered=False):
         return False
     if folder == "work":
         return name in WORK[scope].split() or (
-            scope == "rig" and bool(re.fullmatch(r"rig_(skeleton_4view|left_hand|right_hand)(_corrected)?\.png", name)))
+            scope == "rig" and bool(re.fullmatch(r"rig_(skeleton_4view|(?:left|right)_(?:hand|foot))(_corrected)?\.png", name)))
     if folder == "exports":
         return name in OUTPUTS.get(scope, "").split()
     if DIRECTORIES.get(folder) != scope:

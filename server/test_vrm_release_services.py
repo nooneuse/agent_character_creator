@@ -91,7 +91,11 @@ class TestVrmReleaseServices(unittest.TestCase):
                     data["correction"]["state"] = "applied"
                 else:
                     data["correction"]["state"] = "disabled"
-            for name in ("skeleton_4view", "left_hand", "right_hand"):
+            data["feet"] = {v: {side: {"flags": [], "limitations": ["missing_chain"]}
+                                 for side in ("left", "right")} for v in ("raw", "corrected") if v in data}
+            for name in ("skeleton_4view", "left_hand", "right_hand", "left_foot", "right_foot"):
+                if name == "right_foot" and failure == "missing_foot":
+                    continue
                 (stage / f"rig_{name}.png").write_bytes(b"raw")
                 if "corrected" in data and failure != "incomplete":
                     (stage / f"rig_{name}_corrected.png").write_bytes(b"corrected")
@@ -111,6 +115,8 @@ class TestVrmReleaseServices(unittest.TestCase):
         bundle = rigging.agent_bundle(store, "sample", {"inspection_only": True, "notes": "复核右手"})
         prompt = bundle["agent_instruction"]
         self.assertIn("复核右手", prompt)
+        self.assertIn("rig_left_foot.png", prompt)
+        self.assertIn("不能只凭数字", prompt)
         self.assertNotIn("rig/build-vrm", prompt)
         self.assertNotIn("rig/run-api", prompt)
         command, = [shlex.split(s) for s in prompt.split("`") if s.startswith("python3 ")]
@@ -170,6 +176,8 @@ class TestVrmReleaseServices(unittest.TestCase):
             self.assertEqual(result.project["revision"], rev)
             info = result.fields["inspection"]
             self.assertFalse(info["stale"])
+            self.assertEqual(set(info["feet"]), set(info["counts"]))
+            self.assertEqual((self.work / "rig_right_foot.png").read_bytes(), b"raw")
             self.assertEqual(info["rig_group_coverage"]["missing"], ["cuff"])
             self.assertEqual(info["counts"], {"raw": 1, "corrected": 0} if info.get("enabled") else {"raw": 1})
             if change:
@@ -181,13 +189,27 @@ class TestVrmReleaseServices(unittest.TestCase):
         fbx.write_bytes(b"new rig")
         self.assertTrue(rigging.inspection_summary(self.work, fbx)["stale"])
 
+    def test_old_inspection_without_feet_still_shows_existing_views(self):
+        self.rig_inputs()
+        rigging.inspect_rig(self.store, "demo", {"expected_revision": 1}, self.inspect_runner())
+        report = self.work / "rig_diagnostics.json"
+        data = json.loads(report.read_text())
+        del data["feet"]
+        report.write_text(json.dumps(data))
+        for side in ("left", "right"):
+            (self.work / f"rig_{side}_foot.png").unlink()
+        info = rigging.inspection_summary(self.work, self.work / "rig_tripo_vrm.fbx")
+        self.assertIsNone(info["feet"])
+        self.assertEqual(info["counts"], {"raw": 1})
+        self.assertFalse(info["stale"])
+
     def test_inspection_failure_preserves_saved_patch_and_report(self):
         self.rig_inputs()
         body = {"expected_revision": 1, "corrections": {"bones": {"leftHand": {"tail": [.3, 0, .9]}}}}
         for name in ("rig_diagnostics.json", "rig_corrections.json", "rig_left_hand.png"):
             (self.work / name).write_bytes(b"previous")
         before = self.snapshot()
-        for failure in ("blender", "incomplete"):
+        for failure in ("blender", "incomplete", "missing_foot"):
             with self.assertRaises(BlenderStepError):
                 rigging.inspect_rig(self.store, "demo", body, self.inspect_runner(failure))
             self.assertEqual(self.snapshot(), before)
