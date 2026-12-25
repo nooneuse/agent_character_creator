@@ -1,6 +1,6 @@
 ---
 name: mesh-segmentation-and-grouping
-description: Verify Stage 3 segmentation inputs, inspect segmented head or body meshes, assign texture, material, physics and optional rig groups, and hand off grouped GLBs for texturing.
+description: Verify Stage 3 segmentation inputs, inspect segmented head or body meshes, optionally rebuild hair on a copy, assign texture, material, physics and optional rig groups, and hand off grouped GLBs for texturing.
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
@@ -9,6 +9,8 @@ description: Verify Stage 3 segmentation inputs, inspect segmented head or body 
 With a [Studio stage approval](../../../docs/stage-approval.md), check live scope and use `approvals` for covered uploads and paid tasks without asking again. The ordinary approval and submission steps below apply when this stage has no active grant or unresolved order.
 
 Read the project revision and `selected` slot for each requested role. Match the `source_meta` repair, texture and rig notes to the actual inputs. For grouping only, reuse valid splits and flag any editing limits in the handoff. Protect approved outputs before replacement. Use the current `expected_revision` for writes. Pause writes and reconcile conflicts.
+
+For an explicit [hair rebuild](references/hair-rebuild.md), start from the existing segmented head in the rework workspace. Deliver a complete head for review and wait for adoption before updating groups.
 
 ## Obtain the correct split
 

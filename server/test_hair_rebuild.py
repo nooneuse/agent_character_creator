@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: Apache-2.0
+import json
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from server.project_store import ProjectStore
+from server.services import InvalidInput, StaleRevision, hair_rebuild as hair, parts, rework
+
+
+def model(*names, move=None, indexed=False):
+    binary = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+    nodes = [dict(mesh=0, name=name) for name in names]
+    if move:
+        nodes[names.index(move)]["translation"] = [0, 1, 0]
+    primitive = dict(attributes=dict(POSITION=0))
+    views = [dict(buffer=0, byteLength=len(binary))]
+    accessors = [dict(bufferView=0, type="VEC3", count=3, componentType=5126)]
+    if indexed:
+        primitive["indices"] = 1
+        views.append(dict(buffer=0, byteOffset=len(binary), byteLength=12))
+        accessors.append(dict(bufferView=1, type="SCALAR", count=6, componentType=5123))
+        binary += struct.pack("<6H", 0, 1, 2, 2, 1, 0)
+    doc = dict(asset=dict(version="2.0"), scenes=[dict(nodes=list(range(len(names))))],
+               nodes=nodes, meshes=[dict(primitives=[primitive])], bufferViews=views,
+               accessors=accessors, buffers=[dict(byteLength=len(binary))])
+    raw = json.dumps(doc).encode()
+    raw += b" " * (-len(raw) % 4)
+    return (struct.pack("<4sIII4s", b"glTF", 2, 28 + len(raw) + len(binary), len(raw), b"JSON")
+            + raw + struct.pack("<I4s", len(binary), b"BIN\0") + binary)
+
+
+class HairRebuildTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.store = ProjectStore(temp.name)
+        self.store.create_project("demo")
+        self.root = self.store.project_dir("demo")
+        self.head = self.root / hair.HEAD
+        self.head.write_bytes(model("face", "curl", "tip"))
+        self.body = self.root / "parts/parts_body_segmented.glb"
+        self.body.write_bytes(b"body")
+        self.rev = 1
+        self.options = dict(stage="groups", goal="重建卷梢", preserve="五官", paths=[hair.HEAD], hair_rebuild="local")
+
+    def call(self, action, **kw):
+        return rework.execute(self.store, "demo", dict(expected_revision=self.rev, action=action, **kw))
+
+    def start(self):
+        info = self.call("create", **self.options)
+        self.key = info["task"]["workspace"]
+        self.directory = Path(info["directory"])
+        self.copy = self.directory / "files" / hair.HEAD
+        return info
+
+    def test_local_snapshot_survives_iteration_and_discard(self):
+        (self.root / "images/head_front.png").write_bytes(b"front")
+        first = self.start()
+        self.assertFalse(first["can_accept"])
+        for word in ("局部发束", "head__curl", "hair-rebuild.md", "images/head_front.png"):
+            self.assertIn(word, first["agent_instruction"])
+        self.assertFalse((self.directory / "files" / self.body.relative_to(self.root)).exists())
+        self.copy.write_bytes(model("face", "curl", "new", indexed=True))
+        blend = self.directory / "scratch/hair.blend"
+        blend.write_bytes(b"BLENDER edit")
+        result = self.call("inspect", workspace=self.key)
+        self.assertEqual(result["hair"]["after"]["triangles"], 6)
+        self.assertIn("compare.html", result["static_comparison"]["url"])
+        saved = self.call("save-hair", workspace=self.key, token=result["token"])
+        self.assertEqual(saved["revision"], 1)
+        snapshot = self.directory / saved["task"]["saved_hair"][0]["key"]
+        self.call("continue", workspace=self.key, token=saved["token"], feedback="再收一点")
+        self.copy.write_bytes(model("face", "short"))
+        blend.write_bytes(b"BLENDER edited")
+        with self.assertRaises(InvalidInput):
+            self.call("accept", workspace=self.key, token=saved["token"])
+        latest = self.call("inspect", workspace=self.key)
+        self.call("discard", workspace=self.key, token=latest["token"])
+        self.assertEqual(self.call("list", stage="groups")["tasks"][0]["saved_hair"], saved["task"]["saved_hair"])
+        self.assertEqual((snapshot / "head.glb").read_bytes(), model("face", "curl", "new", indexed=True))
+        self.assertEqual((snapshot / "hair.blend").read_bytes(), b"BLENDER edit")
+        self.assertEqual(self.head.read_bytes(), model("face", "curl", "tip"))
+        self.assertEqual(self.store.get_project("demo")["revision"], 1)
+
+    def test_regroup_and_protection(self):
+        groups = dict(texture_groups={"head": {"parts": ["head__face"]}, "hair": {"parts": ["head__curl", "head__tip"]}},
+                      material_groups={"hair": {"parts": ["head__tip"]}},
+                      physics_groups={"fixed": {"parts": ["head__face", "body__coat", "head__tip"]}},
+                      part_nudges={"body__coat": [0, 1, 0], "head__curl": [1, 0, 0]})
+        self.rev = self.store.set_groups("demo", expected_revision=1, **groups)["revision"]
+        self.options["hair_rebuild"] = "whole"
+        self.start()
+        self.copy.write_bytes(model("face", "curl", "end", move="curl"))
+        result = self.call("inspect", workspace=self.key)
+        h = result["hair"]
+        self.assertEqual(h["kept"], ["head__face"])
+        self.assertEqual(h["modified"], ["head__curl"])
+        self.assertEqual(h["added"], ["head__end"])
+        self.assertEqual(h["removed"], ["head__tip"])
+        self.assertEqual(h["after"]["changed_triangles"], 2)
+        self.assertEqual(h["after"]["by_part"]["head__end"], 1)
+        with patch.object(self.store, "_atomic_write", side_effect=OSError("full")):
+            with self.assertRaises(InvalidInput):
+                self.call("accept", workspace=self.key, token=result["token"])
+        self.assertEqual(self.head.read_bytes(), model("face", "curl", "tip"))
+        self.assertEqual(json.loads((self.root / "parts/groups.json").read_text()), groups)
+        result = self.call("inspect", workspace=self.key)
+        accepted = self.call("accept", workspace=self.key, token=result["token"])
+        project = self.store.get_project("demo")
+        self.assertTrue(accepted["backup"]["id"])
+        self.assertEqual(project["assets"][hair.SLOT]["source_meta"]["stage"], "hair_rebuild")
+        after = project["groups"]
+        self.assertEqual(after, json.loads((self.root / "parts/groups.json").read_text()))
+        self.assertEqual(after["texture_groups"], {"head": {"parts": ["head__face"]}})
+        self.assertEqual(after["material_groups"], {})
+        self.assertEqual(after["physics_groups"]["fixed"]["parts"], ["head__face", "body__coat"])
+        self.assertEqual(after["part_nudges"], {"body__coat": [0, 1, 0]})
+        self.assertEqual(self.body.read_bytes(), b"body")
+        self.assertEqual(self.head.read_bytes(), self.copy.read_bytes())
+        with self.assertRaisesRegex(InvalidInput, "纹理分组"):
+            parts.export_part_groups(self.store, "demo", dict(expected_revision=accepted["revision"]), None)
+
+    def test_scope_incomplete_and_stale(self):
+        for kw in [dict(stage="rig"), dict(paths=[hair.HEAD, "parts/parts_body_segmented.glb"]),
+                   dict(hair_rebuild="face")]:
+            with self.assertRaises(InvalidInput):
+                self.call("create", **{**self.options, **kw})
+        self.start()
+        for bad in [b"glTF", model("bang", "bang"), model("body__arm"), model("face")[:-4]]:
+            self.copy.write_bytes(bad)
+            result = self.call("inspect", workspace=self.key)
+            self.assertFalse(result["can_accept"])
+            self.assertTrue(result["problems"])
+        self.copy.write_bytes(model("face", "new"))
+        self.head.write_bytes(model("other"))
+        self.assertFalse(self.call("inspect", workspace=self.key)["can_accept"])
+        self.rev = 0
+        with self.assertRaises(StaleRevision):
+            self.call("inspect", workspace=self.key)
+
+    def test_selected_source_and_reference_changes(self):
+        src = self.root / "work/example.glb"
+        src.write_bytes(model("original"))
+        slot = "candidate_head_05"
+        self.store.register_asset("demo", slot, src, expected_revision=1)
+        self.rev = self.store.select_candidates("demo", {"head": slot}, expected_revision=2)["revision"]
+        created = self.start()
+        self.assertIn(slot, created["agent_instruction"])
+        self.copy.write_bytes(model("face", "new"))
+        ref = self.root / "images/head_left.png"
+        ref.write_bytes(b"changed")
+        self.assertFalse(self.call("inspect", workspace=self.key)["can_accept"])
+        ref.unlink()
+        self.assertTrue(self.call("inspect", workspace=self.key)["can_accept"])
+        (self.root / created["task"]["hair_rebuild"]["source"]["path"]).write_bytes(b"other")
+        self.assertFalse(self.call("inspect", workspace=self.key)["can_accept"])

@@ -8,10 +8,12 @@ import { requestPlan } from "./rig_trials.js";
 
 const stages = { refs: "参考图", candidates: "候选模型", groups: "分件分组",
   proportion: "贴图与比例", rig: "绑骨物理", expressions: "表情制作" };
-const stageName = task => task.repair || task.assembly ? "部件组装" : stages[task.stage];
+const stageName = task => task.hair_rebuild ? "重建头发" : task.repair || task.assembly ? "部件组装" : stages[task.stage];
 const pair = ["work/character_vrm_ready.blend", "exports/avatar_preview.vrm"];
 const assemblyFiles = ["work/character_assembly_base.blend", "work/character.blend",
   "work/assembly_params.json", "work/proportion_state.json", "work/preview_head.glb", "work/preview_body.glb"];
+const hairGoal = "保留原发型设计，结合参考图与拆件，改善轮廓、发束层次和衔接。";
+const hairHead = "parts/parts_head_segmented.glb";
 const detailGoals = {
   hair: "精修发丝，顺着发束增强层次与光泽，保留整体发色和发饰。",
   clothing: "精修服饰，参考现有底色还原纹样、布料明暗与饰件细节，保护标识、皮肤和头发。",
@@ -85,6 +87,32 @@ function prepareSuggestions(data) {
   }
 }
 
+function hairReport(panel, hair) {
+  panel.hidden = !hair;
+  panel.replaceChildren();
+  if (!hair) return;
+  const number = n => n.toLocaleString("zh-CN");
+  const pair = key => number(hair.before[key]) + " → " + number(hair.after[key]);
+  const delta = hair.after.triangles - hair.before.triangles;
+  panel.append(el("strong", "整头三角面　" + pair("triangles") + "（" + (delta > 0 ? "+" : "") + number(delta) + "）"),
+    el("p", "变化件三角面　" + pair("changed_triangles") + " · 可含连片的脸或饰品"),
+    el("p", "零件　" + pair("parts") + " · 按名称、顶点、索引及变换核对，材质和造型请看静态对照。"));
+  for (const [key, label] of Object.entries({removed:"移除", modified:"同名变化", added:"新增", kept:"几何保留"})) {
+    const names = hair[key];
+    if (!names.length) continue;
+    const detail = el("details", "");
+    const totals = [hair.before, hair.after].map(side =>
+      number(names.reduce((sum, name) => sum + (side.by_part[name] || 0), 0)));
+    const count = key === "modified" ? totals.join(" → ") : totals[key === "removed" ? 0 : 1];
+    detail.append(el("summary", label + " · " + names.length + " 件 · " + count + " 面"));
+    for (const name of names) {
+      const values = [hair.before, hair.after].map(side => side.by_part[name]).filter(Boolean).map(number);
+      detail.append(el("div", name + "　" + (key === "modified" ? values.join(" → ") : values[0])));
+    }
+    panel.append(detail);
+  }
+}
+
 function confirmDecision(data, addition, proceed) {
   const modal = ui("Confirm"), list = ui("ConfirmList");
   ui("ConfirmTitle").textContent = addition ? "确认下一轮补充范围" : "接回前核对";
@@ -103,7 +131,13 @@ function confirmDecision(data, addition, proceed) {
       history.open = true;
       list.append(history);
     }
-    const reminder = data.task.repair ? "将一并接回手调组装和本次物理修复。"
+    if (data.hair) {
+      const report = el("div", "");
+      hairReport(report, data.hair);
+      list.append(report);
+    }
+    const reminder = data.hair ? "确认脸、五官和饰品完整。移除和同名变化件将清除旧分组及偏移，需复核分组并重新导出。"
+      : data.task.repair ? "将一并接回手调组装和本次物理修复。"
       : data.attachment_options ? "将接回手调组装版，不包含另建的物理修复。" : "请确认已验收并核对保护要求。";
     ui("ConfirmNote").textContent = reminder + "系统将先保存当前阶段，再接回 " +
       data.changed.length + " 个工作文件及对应登记副本。正式发布包保持原样。";
@@ -269,6 +303,22 @@ export function setupRework(getProject) {
       button.onclick = () => run("inspect", { workspace: task.workspace });
       list.append(button);
     }
+    const saved = tasks.flatMap(task => (task.saved_hair || []).map(entry => ({task, entry})))
+      .sort((a, b) => b.entry.saved_at.localeCompare(a.entry.saved_at));
+    if (saved.length) {
+      list.append(el("p", "留存发型 · " + saved.length));
+      for (const {task, entry} of saved) {
+        const item = el("div", "");
+        item.append(el("strong", task.goal), el("small", entry.saved_at.slice(0, 19).replace("T", " ") + " · " + entry.key.slice(0, 6)), el("br", ""));
+        for (const file of entry.blend ? ["head.glb", "hair.blend"] : ["head.glb"]) {
+          const link = el("a", file === "head.glb" ? "整头 GLB ↓" : "编辑稿 ↓");
+          link.href = "/api/projects/" + encodeURIComponent(task.project) + "/files/.rework/" + task.workspace + "/" + entry.key + "/" + file;
+          link.download = "hair-" + entry.key.slice(0, 8) + "." + file.split(".")[1];
+          item.append(link);
+        }
+        list.append(item);
+      }
+    }
     const closed = tasks.filter(t => t.status !== "open");
     if (closed.length) {
       const details = el("details", "");
@@ -282,7 +332,11 @@ export function setupRework(getProject) {
     }
   }
 
+  const placeholder = ui("Goal").placeholder;
   function form(choices) {
+    ui("HairForm").hidden = true;
+    ui("Generic").hidden = ui("StageRow").hidden = false;
+    ui("Goal").placeholder = placeholder;
     textureDetail = undefined;
     current = null;
     ui("Review").hidden = true;
@@ -344,6 +398,13 @@ export function setupRework(getProject) {
     }
     const copies = Object.keys(data.mirrors);
     ui("Sync").textContent = copies.length ? "接受时同步登记副本 · " + copies.join("、") : "只接回已变化的选定文件。";
+    hairReport(ui("HairReport"), data.hair);
+    ui("Amend").hidden = !!task.hair_rebuild;
+    ui("SaveHair").hidden = !task.hair_rebuild;
+    ui("SaveHair").disabled = !data.can_accept;
+    ui("Accept").textContent = task.hair_rebuild ? "采用并检查分组" : "接受修改";
+    ui("Discard").textContent = task.hair_rebuild ? "沿用原件" : "放弃返工";
+    if (task.hair_rebuild) ui("Sync").textContent = "仅保存候选会留存当前副本，可继续调整。采用后需复核分组并重新导出。";
     ui("Static").hidden = !data.static_comparison;
     if (data.static_comparison) ui("Static").href = data.static_comparison.url;
     else ui("Static").removeAttribute("href");
@@ -358,7 +419,8 @@ export function setupRework(getProject) {
       !!data.diff?.counts.unexpected || !!data.diff?.binding_counts.unexpected);
     ui("Text").textContent = data.agent_instruction;
     ui("Accept").disabled = !data.can_accept;
-    message("接受前请核对变化范围，并通过只读验收逐项复查实际效果。");
+    if (task.hair_rebuild && !data.changed.length) message("复制任务包交给 Agent，完成后点「刷新检查」。");
+    else message("接受前请核对变化范围，并通过只读验收逐项复查实际效果。");
   }
 
   async function run(action, args = {}, autoOpen = false, openReport = false) {
@@ -390,6 +452,7 @@ export function setupRework(getProject) {
       } else {
         review(data);
         if (openReport) showDiff(data);
+        if (action === "save-hair") message("已独立留存，可在左侧下载。项目和工作副本不变。");
         if (action === "repair") message("修复副本已创建。复制任务包交给 Agent，修好后刷新检查。");
         if (action === "continue") {
           ui("Feedback").value = "";
@@ -408,12 +471,17 @@ export function setupRework(getProject) {
 
   for (const [stage, title] of Object.entries(stages)) ui("Stage").add(new Option(title, stage));
   ui("Open").onclick = () => openForm();
+  document.addEventListener("hair-rebuild", event => openForm({...event.detail, hair:true, path:hairHead}));
+  ui("HairMode").onchange = () => {
+    const goal = ui("Goal");
+    if (!goal.value || goal.value === hairGoal) goal.value = ui("HairMode").value === "whole" ? hairGoal : "";
+  };
   document.addEventListener("texture-polish", event => openForm(event.detail));
   async function openForm(hint, workspace) {
     session = getProject();
     if (!session.id) return;
     ui("Project").textContent = session.id + " · rev " + session.revision;
-    ui("Stage").value = hint ? "proportion" : stages[session.tab] ? session.tab : "rig";
+    ui("Stage").value = hint?.hair ? "groups" : hint ? "proportion" : stages[session.tab] ? session.tab : "rig";
     ui("Goal").value = ui("Preserve").value = ui("Feedback").value = "";
     ui("Form").hidden = ui("Review").hidden = true;
     ui("Tasks").replaceChildren();
@@ -429,6 +497,16 @@ export function setupRework(getProject) {
     if (!valid) {
       ui("Create").disabled = true;
       message("项目版本已变或缺少可返工的文件，请更新进度后重新检查。", true);
+      return;
+    }
+    if (hint.hair) {
+      ui("Generic").hidden = ui("StageRow").hidden = true;
+      ui("HairForm").hidden = false;
+      ui("HairMode").value = "whole";
+      ui("Goal").placeholder = "例如，仅重建耳前鬓发，保留原有分叉和眉眼留白";
+      ui("Goal").value = hairGoal;
+      ui("Preserve").value = "保留脸、五官、饰品、未选区域和既有修复，维持原有坐标和比例。";
+      message("无需再次拆件或付费。完成后可先对照，再决定是否采用。");
       return;
     }
     if (hint.mode) {
@@ -460,6 +538,7 @@ export function setupRework(getProject) {
   };
   ui("Create").onclick = () => run("create", {
     stage: ui("Stage").value, goal: ui("Goal").value, preserve: ui("Preserve").value,
+    hair_rebuild: ui("HairForm").hidden ? undefined : ui("HairMode").value,
     texture_detail: textureDetail, expected: readScope("Expected"),
     paths: [...ui("Files").querySelectorAll(":checked")].map(node => node.value),
   });
@@ -470,6 +549,7 @@ export function setupRework(getProject) {
     const cached = current.diff && (!blend || current.diff.sources.every(s => s.groups.length));
     run(cached ? "inspect" : "diff", { ...selected(), blend }, false, true);
   };
+  ui("SaveHair").onclick = () => run("save-hair", selected());
   ui("Refresh").onclick = () => run("inspect", selected());
   ui("Continue").onclick = () => {
     const args = { ...selected(), feedback: ui("Feedback").value.trim() };

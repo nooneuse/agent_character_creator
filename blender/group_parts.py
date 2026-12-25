@@ -71,7 +71,8 @@ def _import_tagged(glb_path: str, prefix: str) -> List[bpy.types.Object]:
         orig_name = obj.name
         obj["acc_source"] = prefix
         obj["acc_orig_name"] = orig_name
-        obj.name = f"{prefix}__{orig_name}"
+        if not orig_name.startswith(f"{prefix}__"):
+            obj.name = f"{prefix}__{orig_name}"
     return meshes
 
 

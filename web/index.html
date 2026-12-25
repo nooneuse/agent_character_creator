@@ -377,6 +377,10 @@
     </section>
 
     <aside class="control-pane" id="groupsFlow">
+      <div id="grpHair" class="card" hidden>
+        <button id="grpHairRebuild" class="secondary-btn">Agent 重建头发 · 可选</button>
+        <p id="grpHairHint" class="vrm-meta-summary"></p>
+      </div>
       <div class="card" data-flow="split">
         <details id="grpAcquireDetails" class="grp-details" open>
           <summary class="grp-details-summary">
@@ -1311,16 +1315,28 @@
         </section>
         <section id="rwMain">
           <div id="rwForm">
-            <div class="hist-row"><strong>划定修改范围</strong><select id="rwStage" aria-label="返工阶段"></select></div>
+            <div class="hist-row" id="rwStageRow"><strong>划定修改范围</strong><select id="rwStage" aria-label="返工阶段"></select></div>
+            <section id="rwHairForm" hidden>
+              <div class="hist-row">
+                <strong>Agent 重建头发</strong>
+                <select id="rwHairMode" aria-label="重建范围">
+                  <option value="whole">整套发型</option>
+                  <option value="local">局部发束</option>
+                </select>
+              </div>
+              <p>只复制头部分件。Agent 可以复用、修补或重建发束。可在目标中写明部位、参考图或想调整的轮廓。</p>
+            </section>
             <label>修改目标<textarea id="rwGoal" rows="2" maxlength="800" placeholder="例如，减轻转身时后裙穿腿的问题"></textarea></label>
             <label>必须保留<textarea id="rwPreserve" rows="2" maxlength="800" placeholder="例如，保留表情、眼神、发型和其他部位的权重"></textarea></label>
-            <strong>允许编辑的文件</strong>
-            <p>仅复制勾选的工作文件。未选择的文件和正式发布包保持原样。</p>
-            <div id="rwFiles"></div>
-            <details><summary>预期模型变化（可选）</summary>
-              <p>按类别填对象全名，多个用英文逗号分隔，* 表示整类。填写后其他变化会标注为范围外。留空可逐项人工核对。</p>
-              <div id="rwExpected"></div>
-            </details>
+            <div id="rwGeneric">
+              <strong>允许编辑的文件</strong>
+              <p>仅复制勾选的工作文件。未选择的文件和正式发布包保持原样。</p>
+              <div id="rwFiles"></div>
+              <details><summary>预期模型变化（可选）</summary>
+                <p>按类别填对象全名，多个用英文逗号分隔，* 表示整类。填写后其他变化会标注为范围外。留空可逐项人工核对。</p>
+                <div id="rwExpected"></div>
+              </details>
+            </div>
             <div class="rw-actions"><button id="rwCreate" class="primary-btn">创建副本与 Agent 任务包</button></div>
           </div>
           <div id="rwReview" hidden>
@@ -1336,6 +1352,7 @@
             </div>
             <div id="rwRepair" class="attachment-repair" hidden></div>
             <div id="rwChanges"></div>
+            <section id="rwHairReport" hidden></section>
             <p id="rwSync"></p>
             <div id="rwDiffActions">
               <button id="rwDiff" class="secondary-btn">模型差异</button>
@@ -1359,6 +1376,7 @@
               <div class="rw-actions">
                 <button id="rwDiscard" class="ghost-btn">放弃返工</button>
                 <button id="rwContinue" class="ghost-btn">继续修改</button>
+                <button id="rwSaveHair" class="secondary-btn" hidden>仅保存候选</button>
                 <button id="rwAccept" class="primary-btn">接受修改</button>
               </div>
             </div>

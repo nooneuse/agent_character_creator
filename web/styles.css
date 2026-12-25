@@ -2908,3 +2908,10 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 #scTargets button:hover { text-decoration: underline; }
 #scDialog #scPart { width: 100%; }
 #scLegend b::before { content: "● "; color: var(--dot); }
+
+#grpHair[hidden] { display: none; }
+#grpHairRebuild { width: 100%; }
+#grpHairHint { margin: 7px 0 0; }
+#rwHairReport { background: var(--accent-soft); border-radius: 10px; padding: 10px 14px; }
+#rwHairReport details { max-height: 145px; overflow: auto; overflow-wrap: anywhere; }
+#rwTasks a { display: inline-block; margin-right: 10px; color: var(--accent-hover); }

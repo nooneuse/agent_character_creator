@@ -14,13 +14,13 @@ from pathlib import Path
 from server.services.materials_and_assembly import ASSEMBLY_SKILL, inspect_texture_groups, texture_preview_status
 from server.services.static_compare import comparison
 from server.project_store import _now_iso, _sha256_file
-from server.services import InvalidInput, attachment_repair, expressions, history, impact, notebook, rework_diff, rigging, skirt_weights
+from server.services import InvalidInput, attachment_repair, expressions, hair_rebuild, history, impact, notebook, rework_diff, rigging, skirt_weights
 
 STAGES = {
     "refs": "参考图", "candidates": "候选模型", "groups": "分件分组",
     "proportion": "贴图与比例", "rig": "绑骨物理", "expressions": "表情制作",
 }
-ACTIONS = ("list", "create", "inspect", "diff", "handoff", "continue", "accept", "discard")
+ACTIONS = ("list", "create", "inspect", "diff", "handoff", "continue", "accept", "discard", "save-hair")
 TEXTURE_DETAIL = {"hair": ("发丝", "hair-strands"), "clothing": ("服饰", "clothing-and-ornaments")}
 PREVIEW = "exports/avatar_preview.vrm"
 PAIR = {impact.READY, PREVIEW}
@@ -106,6 +106,8 @@ def _create(root, base, project, body):
                 goal=_require_text(body, "goal"), preserve=_require_text(body, "preserve"),
                 created_at=_now_iso(), base_revision=project["revision"], feedback=[],
                 paths=sorted(set(paths)), origin=origin, expected=rework_diff.scope(body.get("expected", {})))
+    if "hair_rebuild" in body:
+        task["hair_rebuild"] = hair_rebuild.prepare(root, project, task, body["hair_rebuild"])
     if "texture_detail" in body:
         mode = body["texture_detail"]
         if stage != "proportion" or not isinstance(mode, str) or mode not in TEXTURE_DETAIL:
@@ -206,6 +208,9 @@ def _instruction(task, directory, revision):
     if "repair" in task:
         title = "附件物理精修"
         review = attachment_repair.brief(task["repair"], directory)
+    elif "hair_rebuild" in task:
+        title = "重建头发"
+        review = hair_rebuild.brief(task, revision)
     elif "texture_detail" in task:
         label, section = TEXTURE_DETAIL[task["texture_detail"]]
         title = f"{label}贴图精修"
@@ -301,6 +306,12 @@ def _inspect(root, project, task, directory):
                 json.loads((directory / "files" / rel).read_bytes())
             except ValueError:
                 problems.append("JSON 无法解析 · " + rel)
+    hair = None
+    if "hair_rebuild" in task and not problems:
+        try:
+            hair = hair_rebuild.inspect(root, project, task, directory, files)
+        except (InvalidInput, FileNotFoundError) as exc:
+            problems.append(str(exc))
     mirrors = _mirrors(state)
     copies = {mirrors[p]: p for p in changed if p in mirrors}
     # A draft changes the acceptance decision, not an existing model comparison.
@@ -311,6 +322,8 @@ def _inspect(root, project, task, directory):
     report = dict(changed=changed, mirrors=copies, problems=problems, token=token,
                   can_accept=bool(changed and not problems), directory=str(directory),
                   agent_instruction=_instruction(task, directory, project["revision"]))
+    if hair:
+        report["hair"] = hair
     if draft:
         report["file_token"] = file_token
         if (draft["files"] == history._hash(files) and draft["round"] == len(task["feedback"])
@@ -354,10 +367,13 @@ def _accept(store, root, project, task, directory, current, files, report):
             if slot in project["assets"] and project["assets"][slot]["path"] != dest:
                 raise InvalidInput(f"登记槽位 {slot} 指向其他文件，请先核对。")
             slots.add(slot)
+        meta = dict(stage="rework", workspace=task["workspace"])
+        if "hair" in report:
+            slots.add(hair_rebuild.SLOT)
+            meta.update(stage="hair_rebuild", previous_sha256=task["origin"]["files"][dest])
         for slot in slots:
             target["assets"][slot] = dict(path=dest, bytes=files[src]["bytes"], sha256=files[src]["sha256"],
-                                          registered_at=_now_iso(), source_meta={"stage": "rework",
-                                                                                "workspace": task["workspace"]})
+                                          registered_at=_now_iso(), source_meta=meta)
     backup = history.protect(store, project, stage, "rework", "接受返工")
     # Establish the PR22 baseline while the original files are still in place.
     _, observed = impact._observe(root, project)
@@ -376,15 +392,17 @@ def _accept(store, root, project, task, directory, current, files, report):
         rollback.callback(_save, directory, task)
         # Track the action without certifying any downstream step as rebuilt.
         impact._append(root, records, closed, "rework", {}, rollback=rollback, workspace=task["workspace"],
-                       changes={stage: sorted(sources)}, goal=task["goal"], handoff=report.get("handoff"),
+                       changes={stage: sorted(staged)}, goal=task["goal"], handoff=report.get("handoff"),
                        inputs=task["origin"]["files"],
                        before_revision=project["revision"], backups=[backup["id"]])
 
     with tempfile.TemporaryDirectory(dir=root / ".history") as tmp:
+        staged = {p: directory / "files" / src for p, src in sources.items()}
+        if "hair" in report:
+            hair_rebuild.stage_groups(root, current, target, report["hair"]["kept"], Path(tmp), staged)
         revision = history._apply(store, project, root, history._scope(stage), current, target,
-                                  [{"path": p, "action": "replace"} for p in sources], Path(tmp),
-                                  sources={p: directory / "files" / src for p, src in sources.items()},
-                                  verify=verify)
+                                  [{"path": p, "action": "replace"} for p in staged], Path(tmp),
+                                  sources=staged, verify=verify)
     return dict(revision=revision, backup=backup, task=_summary(closed))
 
 
@@ -488,6 +506,10 @@ def execute(store, pid, body, runner=None, *, studio=False):
                     if body["review_digest"] != report.get("review_digest"):
                         raise InvalidInput("差异报告已变化，请刷新检查并重新确认。")
                 return _accept(store, root, project, task, directory, state, files, report)
+            if action == "save-hair":
+                saved = hair_rebuild.save(directory, report, files)
+                task = dict(task, saved_hair=[*task.get("saved_hair", []), saved])
+                _save(directory, task)
             if action == "discard":
                 task = dict(task, status="discarded", closed_at=_now_iso(), changed=report["changed"])
                 _save(directory, task)

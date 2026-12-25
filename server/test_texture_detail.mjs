@@ -10,7 +10,7 @@ const project = { id: "demo", revision: 8, tab: "proportion" };
 
 function fixture(t, choices) {
   const controls = {}, requests = [];
-  let open;
+  let open, hair;
   const element = () => ({
     children: [], classList: { toggle() {} }, add() {}, showModal() {},
     append(...nodes) { this.children.push(...nodes); },
@@ -22,7 +22,10 @@ function fixture(t, choices) {
   });
   globalThis.document = {
     getElementById: id => controls[id] ??= element(), createElement: element,
-    addEventListener(name, handler) { if (name === "texture-polish") open = handler; },
+    addEventListener(name, handler) {
+      if (name === "texture-polish") open = handler;
+      if (name === "hair-rebuild") hair = handler;
+    },
   };
   globalThis.Option = class {};
   const fetch = globalThis.fetch;
@@ -40,6 +43,7 @@ function fixture(t, choices) {
   });
   setupRework(() => project);
   return {
+    rebuild: hint => hair({ detail: { project: project.id, revision: project.revision, ...hint } }),
     controls, requests, open: hint => open({ detail: { project: project.id, revision: project.revision, ...hint } }),
     selected: () => controls.rwFiles.querySelectorAll(":checked").map(box => box.value).sort(),
   };
@@ -112,4 +116,28 @@ test("editing both fields preserves the mode, which clears for other kinds of re
   const uv = await submit();
   assert.equal(uv.texture_detail, undefined);
   assert.deepEqual(uv.paths, [source]);
+});
+
+test("hair rebuild is isolated from texture polish and pins only the segmented head", async t => {
+  const head = "parts/parts_head_segmented.glb";
+  const { controls, requests, open, rebuild, selected } = fixture(t, [head, "parts/parts_body_segmented.glb", ...assembly]);
+  await open({ mode: "hair" });
+  await rebuild({revision: 7});
+  assert.equal(controls.rwCreate.disabled, true);
+  await rebuild();
+  assert.equal(controls.rwStage.value, "groups");
+  assert.equal(controls.rwHairMode.value, "whole");
+  assert.deepEqual(selected(), [head]);
+  controls.rwHairMode.value = "local";
+  controls.rwHairMode.onchange();
+  assert.equal(controls.rwGoal.value, "");
+  controls.rwGoal.value = "重建耳前鬓发";
+  await controls.rwCreate.onclick();
+  assert.equal(requests.at(-1)[1].hair_rebuild, "local");
+  assert.equal(requests.at(-1)[1].texture_detail, undefined);
+  await open({ mode: "hair" });
+  assert.equal(controls.rwHairForm.hidden, true);
+  await controls.rwCreate.onclick();
+  assert.equal(requests.at(-1)[1].hair_rebuild, undefined);
+  assert.equal(requests.at(-1)[1].texture_detail, "hair");
 });
