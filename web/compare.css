@@ -66,3 +66,5 @@ output { font-variant-numeric:tabular-nums; min-width:44px; }
   #legend { bottom:50px; }
   footer span { width:100%; font-size:11px; }
 }
+
+#observe { color:var(--accent-hover); text-decoration:none }

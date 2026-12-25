@@ -1,0 +1,80 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'">
+  <title>建模观察 · Studio</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/observe.css">
+</head>
+<body>
+<header>
+  <strong>Studio　/　建模观察</strong><small>本地只读</small>
+  <button id="change" hidden>更换文件</button>
+  <select class="theme-picker" aria-label="主题"></select>
+</header>
+<p id="error" role="alert" hidden></p>
+<form id="open">
+  <small>01　/　载入素材</small>
+  <h1>对齐参考，量一量轮廓和留白</h1>
+  <p>用两个同名点对齐原图，拖动测线比较一到两版模型。文件留在本机，复拍时按原顺序选回素材。</p>
+  <label>模型 1 · GLB / VRM<input type="file" id="first" accept=".glb,.vrm" required></label>
+  <label>模型 2 · 选填，需同原点和比例<input type="file" id="second" accept=".glb,.vrm"></label>
+  <label>参考图 · 可多选<input type="file" id="refs" accept=".png,.jpeg,.jpg,.webp" multiple></label>
+  <label>复拍 · 可选上次的 JSON<input type="file" id="recipe" accept=".json"></label>
+  <button class="primary">开始观察</button><button type="button" id="back" hidden>回到当前观察</button>
+</form>
+<main hidden>
+  <nav>
+    <select id="views" aria-label="机位"></select><button id="copy">复制机位</button><button id="remove">删除</button>
+    <button id="gray" aria-pressed="false">灰模</button><button id="all">全部显示</button>
+    <button id="png">当前 PNG</button><button id="save" class="primary">全部机位 JSON</button>
+  </nav>
+  <section>
+    <div id="pictures"></div>
+    <div class="legend"><span>● 覆盖</span><span>● 空隙</span>○ 取样点　<span id="hint"></span></div>
+    <div id="readings" aria-live="polite"></div>
+    <p id="note"></p>
+    <details><summary>各段覆盖与空隙</summary><div id="ranges"></div></details>
+  </section>
+  <aside>
+    <details open>
+      <summary>取景</summary>
+      <div class="row"><input id="name" maxlength="28" aria-label="机位名"><select id="preset" aria-label="取景范围"><option value="">快速取景</option></select></div>
+      <div class="row" id="angles"><button value="0">正面</button><button value="45">斜侧</button><button value="90">侧面</button><button value="180">背面</button></div>
+      <div class="row" id="coords"></div>
+      <small>Shift 滚轮缩放 · Shift 拖动平移 · 改机位会清除投影标记，建议先复制。</small>
+    </details>
+    <details open>
+      <summary>原图对齐</summary>
+      <select id="image" aria-label="参考图"></select>
+      <small>分别标 A、B 两对点，C 点用来检查偏差。两版模型共用坐标。</small>
+      <div id="marks"></div>
+      <label>叠加<input id="opacity" type="range" min="0" max="100"></label>
+      <label><input id="qualitative" type="checkbox">姿态不同，仅定性</label>
+      <p id="quality"></p>
+    </details>
+    <details open>
+      <summary>测量</summary>
+      <div class="row"><select id="axis" aria-label="测线方向"><option value="x">横线</option><option value="y">竖线</option></select>
+        <button id="line">拖动测线</button><button id="ends">标图两端</button></div>
+      <label>位置<input id="at" type="range" min="0" max="1200"></label>
+      <label>取样<input id="probe" type="range" min="0" max="1200"></label>
+    </details>
+    <details open>
+      <summary>部件</summary>
+      <div class="row"><select id="model" aria-label="选择模型"></select><button id="pick">点选部件</button></div>
+      <input id="search" type="search" placeholder="按名称或编号筛选" aria-label="筛选部件">
+      <div class="row" id="bulk"><button value="select">选中筛选项</button><button value="hide">隐藏</button><button value="clear">清空选中</button></div>
+      <small>测量　隐藏　部件名称</small>
+      <div id="parts"></div>
+    </details>
+  </aside>
+</main>
+<script type="module" src="/observe.mjs"></script>
+</body>
+</html>
