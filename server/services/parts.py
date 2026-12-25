@@ -247,6 +247,7 @@ def parts_group_bundle(
         f"python3 -m server.cli groups-set --id {shlex.quote(project_id)} --file {draft} "
         f"--expected-revision {proj['revision']}\n"
         "在第 3 页刷新分组，核对三种着色和未分配项。如要求导出，再检查覆盖范围并导出实际纹理组，核对文件、面数与警告。"
+        "如有三角面预算或超出 Smart UV 约束，可在保存分组后、导出前按 docs/rework.md 试减副本，采用需由用户决定。"
     )
     return {
         "agent_workflow": True,
@@ -266,19 +267,21 @@ def export_part_groups(
     strict_coords = bool(body.get("strict_coords", True))
     source_meta = {"stage": "parts_classified"}
     submitted = isinstance(body.get("texture_groups"), dict) and isinstance(body.get("physics_groups"), dict)
-    head = proj["assets"].get(hair_rebuild.SLOT, {})
-    if (head.get("source_meta") or {}).get("stage") == "hair_rebuild":
+    for role, label in (("head", "头部"), ("body", "身体")):
+        asset = proj["assets"].get(f"parts_{role}_segmented", {})
+        if (asset.get("source_meta") or {}).get("stage") not in ("hair_rebuild", "reduction"):
+            continue
         root = store.project_dir(project_id)
-        path = root / hair_rebuild.HEAD
-        if not path.is_file() or _sha256_file(path) != head["sha256"]:
-            raise InvalidInput("重建后的头部分件已变化，请重新核对。")
+        path = root / f"parts/parts_{role}_segmented.glb"
+        if not path.is_file() or _sha256_file(path) != asset["sha256"]:
+            raise InvalidInput(f"重建后的{label}分件已变化，请重新核对。")
         existing = root / "parts/groups.json"
         groups = body if submitted else (json.loads(existing.read_bytes()) if existing.is_file() else proj["groups"])
         assigned = [part for key, group in groups["texture_groups"].items() if key != "unassigned"
-                    for part in group.get("parts", []) if part.startswith("head__")]
-        if sorted(assigned) != sorted(hair_rebuild.inventory(path)):
-            raise InvalidInput("请为重建后的每个头部零件核对唯一的纹理分组，再重新导出。")
-        source_meta["head_sha256"] = head["sha256"]
+                    for part in group.get("parts", []) if part.startswith(role + "__")]
+        if sorted(assigned) != sorted(hair_rebuild.inventory(path, role)):
+            raise InvalidInput(f"请为重建后的每个{label}零件核对唯一的纹理分组，再重新导出。")
+        source_meta[role + "_sha256"] = asset["sha256"]
 
     if submitted:
         part_nudges = body.get("part_nudges") if isinstance(body.get("part_nudges"), dict) else None

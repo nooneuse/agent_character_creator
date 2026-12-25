@@ -134,13 +134,19 @@ export function partsFor(models) {
       });
     }
   }
-  function style(clay, highlight) {
+  function style(clay, highlight, wire = false) {
     if (highlight && !counts) mark();
     for (const row of parts) row.sides.forEach(({ mesh, geometry, marked, original, visible }, i) => {
       mesh.visible = visible && row.shown;
       const mat = clay ? gray : original;
       mesh.geometry = highlight && marked ? marked : geometry;
       mesh.material = highlight && marked ? [mat, highlights[i]] : mat;
+      for (const material of [mesh.material].flat()) {
+        if (material.wireframe !== wire) {
+          material.wireframe = wire;
+          material.needsUpdate = true;
+        }
+      }
     });
     return counts;
   }

@@ -2,6 +2,8 @@
 
 # UV and texture handoff
 
+Check the actual task GLB, including each split batch. [Tripo v3 Smart UV](https://developers.tripo3d.ai/en/docs/changelog) accepts up to 80,000 equivalent triangles per input. For larger inputs, consider splitting or [Stage 3 reduction](../../../../docs/rework.md#智能减面) before upload. Re-export adopted changes and verify UV and texture provenance before reuse. Check texture and web limits separately.
+
 With a [stage approval](../../../../docs/stage-approval.md), use the live authorized routes and submission protocol. Otherwise use the Stage 4 bundle's selected route. Paths below are relative to the project. Local POST routes start at `/api/projects/<id>/`. Read `stage4_textures.groups` on the current project and compare the source, UV and textured files with the approved split. A populated slot does not prove that a later edit is included.
 
 ## Before generating anything

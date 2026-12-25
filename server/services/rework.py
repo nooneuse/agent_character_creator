@@ -14,13 +14,14 @@ from pathlib import Path
 from server.services.materials_and_assembly import ASSEMBLY_SKILL, inspect_texture_groups, texture_preview_status
 from server.services.static_compare import comparison
 from server.project_store import _now_iso, _sha256_file
-from server.services import InvalidInput, attachment_repair, expressions, hair_rebuild, history, impact, notebook, rework_diff, rigging, skirt_weights
+from server.services import InvalidInput, attachment_repair, expressions, hair_rebuild, history, impact, notebook, reduction, rework_diff, rigging, skirt_weights
 
 STAGES = {
     "refs": "参考图", "candidates": "候选模型", "groups": "分件分组",
     "proportion": "贴图与比例", "rig": "绑骨物理", "expressions": "表情制作",
 }
-ACTIONS = ("list", "create", "inspect", "diff", "handoff", "continue", "accept", "discard", "save-hair")
+ACTIONS = ("list", "create", "inspect", "diff", "handoff", "continue", "accept", "discard", "save-hair",
+           "reduction-plan", "reduce", "save-reduction")
 TEXTURE_DETAIL = {"hair": ("发丝", "hair-strands"), "clothing": ("服饰", "clothing-and-ornaments")}
 PREVIEW = "exports/avatar_preview.vrm"
 PAIR = {impact.READY, PREVIEW}
@@ -92,7 +93,7 @@ def _origin(root, project, stage):
                        assets={k: a["path"] for k, a in state["assets"].items()})
 
 
-def _create(root, base, project, body):
+def _create(root, base, project, body, *, reduce_options=None, runner=None):
     stage = body["stage"]
     state, origin = _origin(root, project, stage)
     paths = body.get("paths")
@@ -130,6 +131,8 @@ def _create(root, base, project, body):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(history._path(root, rel), dest)
             history._check(dest, origin["files"][rel])
+        if reduce_options:
+            task["reduction"] = reduction.build(pending, reduce_options, runner)
         _save(pending, task)
         pending.rename(base / key)
     return task
@@ -199,6 +202,8 @@ def _scope_notes(task):
 
 
 def _instruction(task, directory, revision):
+    if "reduction" in task:
+        return "只读减面候选。请检查多角度轮廓、接缝和线框，核对实际面数。需调整时从原件重新试减。"
     baseline = task.get("repair", task["origin"])["files"]
     paths = "\n".join(f"- {p} · SHA-256 {baseline[p]}" for p in task["paths"])
     if any(p.startswith("textures/texture_") and p.endswith(".glb") for p in task["paths"]):
@@ -306,6 +311,8 @@ def _inspect(root, project, task, directory):
                 json.loads((directory / "files" / rel).read_bytes())
             except ValueError:
                 problems.append("JSON 无法解析 · " + rel)
+    if "reduction" in task and files.get(task["paths"][0], {}).get("sha256") != task["reduction"]["sha256"]:
+        problems.append("减面副本已变化，请重新生成候选。")
     hair = None
     if "hair_rebuild" in task and not problems:
         try:
@@ -368,6 +375,9 @@ def _accept(store, root, project, task, directory, current, files, report):
                 raise InvalidInput(f"登记槽位 {slot} 指向其他文件，请先核对。")
             slots.add(slot)
         meta = dict(stage="rework", workspace=task["workspace"])
+        if "reduction" in task:
+            slots.add(Path(dest).stem)
+            meta.update(stage="reduction", previous_sha256=task["origin"]["files"][dest])
         if "hair" in report:
             slots.add(hair_rebuild.SLOT)
             meta.update(stage="hair_rebuild", previous_sha256=task["origin"]["files"][dest])
@@ -484,7 +494,15 @@ def execute(store, pid, body, runner=None, *, studio=False):
             tasks = [_summary(_read(base, p.name, pid)) for p in base.glob("*") if ID.fullmatch(p.name)]
             tasks.sort(key=lambda t: t["created_at"], reverse=True)
             return dict(revision=revision, tasks=tasks, choices=_choices(state))
-        if action == "create":
+        if action == "reduction-plan":
+            return dict(revision=revision, **reduction.plan(root, project))
+        if action == "reduce":
+            options = reduction.prepare(root, project, body.get("reduction"))
+            request = dict(stage="groups", paths=[reduction.path_for(options["role"])],
+                           goal=f"智能减面 · {options['group']} · 目标 {options['target']:,} 面",
+                           preserve="保留分件、分组、保护件和组外网格")
+            task = _create(root, base, project, request, reduce_options=options, runner=runner)
+        elif action == "create":
             task = _create(root, base, project, body)
         else:
             task = _read(base, body.get("workspace"), pid)
@@ -494,7 +512,7 @@ def execute(store, pid, body, runner=None, *, studio=False):
         state, files, report = _inspect(root, project, task, directory)
         if action == "diff":
             _comparison(root, project, task, directory, report, body, runner)
-        elif action not in ("create", "inspect"):
+        elif action not in ("create", "inspect", "reduce"):
             if body.get("token") != report["token"]:
                 raise InvalidInput("工作区或原件已变化，请刷新并重新检查。")
             if action == "repair":
@@ -506,6 +524,12 @@ def execute(store, pid, body, runner=None, *, studio=False):
                     if body["review_digest"] != report.get("review_digest"):
                         raise InvalidInput("差异报告已变化，请刷新检查并重新确认。")
                 return _accept(store, root, project, task, directory, state, files, report)
+            if action == "save-reduction":
+                if "reduction" not in task or task.get("saved_reduction") or not report["can_accept"]:
+                    raise InvalidInput("请先检查减面候选。")
+                saved = hair_rebuild.save(directory, report, files, role=task["reduction"]["role"])
+                task = dict(task, saved_reduction=saved)
+                _save(directory, task)
             if action == "save-hair":
                 saved = hair_rebuild.save(directory, report, files)
                 task = dict(task, saved_hair=[*task.get("saved_hair", []), saved])
@@ -524,6 +548,8 @@ def execute(store, pid, body, runner=None, *, studio=False):
                                            files=history._hash(files), round=len(task["feedback"]))
                 _save(directory, task)
             if action == "continue":
+                if "reduction" in task:
+                    raise InvalidInput("请从原件重新试减。")
                 task = _next_round(task, body, studio)
                 _save(directory, task)
             _, _, report = _inspect(root, project, task, directory)

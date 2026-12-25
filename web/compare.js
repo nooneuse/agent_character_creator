@@ -118,7 +118,7 @@ function viewer({ labels, models, pairs, index, warning }) {
   });
   const camera = new T.OrthographicCamera(), target = new T.Vector3();
   const scale = frames.full[4];
-  let mode = "split", divider = 0.5, az, el, span, unit, frame, gray = false, mark = false;
+  let mode = "split", divider = 0.5, az, el, span, unit, frame, gray = false, wire = false, mark = false;
   let lighting, pending = false, width = 0, height = 0;
   function request() {
     if (!pending) requestAnimationFrame(() => draw());
@@ -163,9 +163,10 @@ function viewer({ labels, models, pairs, index, warning }) {
     for (const b of ui("angles").children) pressed(b, +b.dataset.az === az && +b.dataset.el === el);
   }
   function refresh() {
-    const counts = style(gray, mark);
+    const counts = style(gray, mark, wire);
     ui("legend").hidden = !mark;
     if (mark) ui("legend").textContent = "局部几何 · 左蓝 " + counts[0] + " 面 / 右橙 " + counts[1] + " 面";
+    pressed(ui("wire"), wire);
     pressed(ui("gray"), gray);
     pressed(ui("mark"), mark);
     request();
@@ -275,6 +276,7 @@ function viewer({ labels, models, pairs, index, warning }) {
   };
   window.addEventListener("studio-theme-change", request);
   ui("bg").onchange = request;
+  ui("wire").onclick = () => { wire = !wire; refresh(); };
   ui("gray").onclick = () => { gray = !gray; refresh(); };
   ui("mark").onclick = () => { mark = !mark; refresh(); };
   for (const b of ui("mode").children) b.onclick = () => choose(b.value);
@@ -282,7 +284,7 @@ function viewer({ labels, models, pairs, index, warning }) {
   ui("right").textContent = labels[1];
   function resetDisplay() {
     divider = 0.5;
-    gray = mark = false;
+    gray = wire = mark = false;
     ui("bg").selectedIndex = ui("light").selectedIndex = 0;
     ui("light").onchange();
     ui("show").click();

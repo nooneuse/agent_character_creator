@@ -78,8 +78,10 @@ def brief(task, revision):
             "说明零件对应、整头与发件各自的三角面变化、贴图和随动建议。先展示同机位对照，等待用户选择。\n")
 
 
-def inventory(path):
+def inventory(path, role="head"):
     """Count visible mesh instances. Only uniquely named, geometry-identical parts can inherit labels."""
+    label = "头部" if role == "head" else "身体"
+    prefix = role + "__"
     try:
         raw = path.read_bytes()
         magic, version, size, length, kind = struct.unpack_from("<4sIII4s", raw)
@@ -113,19 +115,19 @@ def inventory(path):
                 cache[m] = _mesh(doc, binary, mesh)
             triangles, signature = cache[m]
             name = node.get("name") or mesh.get("name")
-            if not isinstance(name, str) or not name.strip() or name.startswith("body__"):
-                raise InvalidInput("请给头部零件设置独立名称，避免使用 body__ 前缀。")
-            key = name if name.startswith("head__") else "head__" + name
+            if not isinstance(name, str) or not name.strip() or name.startswith(("body__" if role == "head" else "head__")):
+                raise InvalidInput(f"请给{label}零件设置独立名称，避免使用其他部位前缀。")
+            key = name if name.startswith(prefix) else prefix + name
             if key in parts:
-                raise InvalidInput("头部零件重名，请检查分件 · " + name)
+                raise InvalidInput(f"{label}零件重名，请检查分件 · " + name)
             parts[key] = (triangles, signature, transform)
         if not parts:
             raise ValueError
         return parts
     except InvalidInput as exc:
-        raise InvalidInput("请检查头部分件 GLB · " + str(exc).replace("VRM", "GLB")) from exc
+        raise InvalidInput(f"请检查{label}分件 GLB · " + str(exc).replace("VRM", "GLB")) from exc
     except (ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error, OverflowError, RecursionError) as exc:
-        raise InvalidInput("请提供含有效静态三角网格和内嵌资源的完整头部 GLB。") from exc
+        raise InvalidInput(f"请提供含有效静态三角网格和内嵌资源的完整{label} GLB。") from exc
 
 
 def _mesh(doc, binary, mesh):
@@ -215,22 +217,23 @@ def stage_groups(root, current, target, kept, staging, sources):
     sources[path] = dest
 
 
-def save(directory, report, files):
-    if not report.get("hair") or not report["can_accept"]:
+def save(directory, report, files, *, role=None):
+    if (not role and not report.get("hair")) or not report["can_accept"]:
         raise InvalidInput("请先完成并检查头发重建副本。")
+    rel = f"parts/parts_{role}_segmented.glb" if role else HEAD
     key = uuid4().hex
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         folder = Path(tmp) / "candidate"
         folder.mkdir()
-        model = folder / "head.glb"
-        shutil.copyfile(history._path(directory, "files/" + HEAD), model)
-        history._check(model, files[HEAD]["sha256"])
+        model = folder / f"{role or 'head'}.glb"
+        shutil.copyfile(history._path(directory, "files/" + rel), model)
+        history._check(model, files[rel]["sha256"])
         blend = history._path(directory, "scratch/hair.blend")
         blend_digest = None
-        if blend.is_file():
+        if not role and blend.is_file():
             blend_digest = _sha256_file(blend)
             shutil.copyfile(blend, folder / "hair.blend")
             history._check(folder / "hair.blend", blend_digest)
         folder.rename(directory / key)
-    return dict(key=key, saved_at=_now_iso(), sha256=files[HEAD]["sha256"], blend=bool(blend_digest),
+    return dict(key=key, saved_at=_now_iso(), sha256=files[rel]["sha256"], blend=bool(blend_digest),
                 blend_sha256=blend_digest)
