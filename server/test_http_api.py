@@ -342,7 +342,8 @@ class TestHTTPBoundary(unittest.TestCase):
 
     def test_static_comparison_serves_verified_versions_and_modules(self):
         for path in ("compare.html", "compare.css", "compare.js", "comparison_core.js",
-                     "comparison_models.js", "assembly_preview.js"):
+                     "comparison_models.js", "assembly_preview.js", "observe.html", "observe.css",
+                     "observe.mjs", "observe_render.mjs", "observe_mesh.mjs", "observation.mjs"):
             status, _, payload = self.request("GET", "/" + path)
             self.assertEqual(status, 200)
             self.assertEqual(payload, (StudioHandler.web_root / path).read_bytes())

@@ -1,0 +1,62 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+* { box-sizing:border-box }
+[hidden] { display:none!important }
+body { margin:0; font:14px/1.6 system-ui,sans-serif; background:var(--bg); color:var(--ink) }
+header,nav,.row,label,.legend { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
+header { padding:12px 3vw; background:var(--panel); border-bottom:1px solid var(--border) }
+strong { font-size:17px }
+small,p { color:var(--muted); font-size:13px }
+header small { color:var(--ok) }
+.theme-picker,#png { margin-left:auto }
+button,select,input { color:inherit; font:inherit; min-width:0; max-width:100%; border:1px solid var(--border); border-radius:8px; background:var(--subtle); padding:5px 9px; accent-color:var(--accent) }
+button,summary,select { cursor:pointer }
+button:hover,select:hover { border-color:var(--accent) }
+button:disabled { opacity:.5; cursor:default }
+.primary { background:var(--accent); color:var(--on-accent) }
+[aria-pressed=true] { background:var(--accent-soft); color:var(--accent-hover); border-color:var(--accent-line) }
+form { max-width:650px; margin:9vh auto; padding:36px; border:1px solid var(--border); border-radius:20px; background:var(--panel) }
+form small { color:var(--accent); font-weight:650 }
+h1 { font-size:25px; margin:6px 0 }
+form label { justify-content:space-between; margin:16px 0 }
+form button { margin-top:10px; padding:8px 18px }
+main { display:grid; grid-template-columns:minmax(0,1fr) 315px; gap:16px; padding:16px 2vw }
+nav { grid-column:1/-1 }
+section,aside { min-width:0 }
+aside { max-height:calc(100vh - 142px); overflow:auto }
+details,#readings { padding:12px 14px; border:1px solid var(--border); background:var(--panel); border-radius:12px; margin-bottom:9px }
+summary { font-weight:600 }
+.row,label,#image,#search { margin:8px 0 }
+.row input, input[type=range] { flex:1 }
+#coords label { width:30%; font-size:12px; color:var(--secondary); margin:0 }
+#coords input { flex-basis:100%; padding:3px; color:var(--ink) }
+#image,#search { width:100% }
+#marks input { width:80px }
+#parts { max-height:290px; overflow:auto }
+#parts .row { flex-wrap:nowrap; overflow-wrap:anywhere; font-size:12px }
+#parts span { min-width:0 }
+#parts input { flex-shrink:0; margin:0 12px 0 4px }
+#parts span { min-width:0 }
+#parts i { flex:0 0 10px; height:10px; border-radius:50% }
+#pictures { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:2px; background:#1b1f30; border-radius:14px; overflow:hidden; color:white }
+figure { margin:0; min-width:0; align-self:center }
+figcaption { padding:8px 12px; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; background:#25293c }
+canvas { display:block; width:100%; max-width:65vh; margin:auto; touch-action:none; cursor:crosshair }
+.legend { padding:10px 14px; color:var(--secondary); font-size:13px }
+.legend span:first-child { color:var(--warn) }
+.legend span:nth-child(2) { color:var(--teal) }
+#readings { font-variant-numeric:tabular-nums; overflow:auto }
+table { width:100%; text-align:right; white-space:nowrap; border-spacing:12px 3px }
+th:first-child,td:first-child { text-align:left }
+th { color:var(--secondary); font-weight:500 }
+tr.delta { color:var(--accent-hover); font-weight:600 }
+#error { color:var(--err); background:var(--err-soft); padding:10px 3vw; margin:0 }
+#quality,#note { margin:6px 0 }
+#ranges { overflow-wrap:anywhere }
+@media(max-width:900px) {
+  main { grid-template-columns:100% }
+  aside { max-height:none }
+  #pictures { grid-auto-flow:row }
+  form { margin:4vw; padding:20px }
+}
+
+#lens { position:fixed; width:168px; pointer-events:none; border:2px solid var(--panel); border-radius:50%; box-shadow:0 4px 20px #1117 }

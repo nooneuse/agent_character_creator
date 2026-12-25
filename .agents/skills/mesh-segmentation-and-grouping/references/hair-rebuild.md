@@ -10,6 +10,8 @@ Use this guide for a requested hair rebuild. Normal segmentation, grouping and S
 - Think like a character modeler. Name the features that carry the design, including parting, forehead height, space over the eyes, ear and jewelry overlap, the main silhouette and the direction of movement. Keep alignment with the face. Preserve the existing fixes. A local request stays local.
 - Inspect the whole head, then isolate representative pieces on a temporary copy. For connected meshes, section a region for observation and discard the cut surfaces. Trace each piece back to its root, neighboring locks and occlusion order. A painted shadow can suggest a boundary. Confirm it in other views. Reuse good pieces, repair small defects and rebuild where a cleaner form or better control matters.
 
+For a hard-to-judge opening, use [model observation](../../../../docs/model-observation.md) locally. Match two landmarks, check a third, and record the left and right edges separately. Reuse the view on the draft, inspect the side view, then restore accessories. A projected gap can help locate a change. Verify clearance and motion separately.
+
 ## Fit a small region, then coordinate the volume
 
 1. Try a difficult feature in context. For example, a temple may have one main lock, shorter tips beneath, a longer branch and a tiny lock in front of the ear. Check both sides at three-quarter and profile views. Preserve intentional asymmetry. Vary thickness and twist to keep a profile without making the front heavy.

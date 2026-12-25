@@ -204,6 +204,12 @@ function viewer({ labels, models, pairs, index, warning }) {
     const hash = new URLSearchParams({ views: JSON.stringify(list) });
     history.replaceState(null, "", "#" + hash);
   }
+  ui("observe").onclick = () => {
+    const shot = currentView("当前视角");
+    const rest = views.filter(v => v.slice(1).some((n, i) => Math.abs(n - shot[i + 1]) >= 1e-7));
+    const hash = new URLSearchParams({ views: JSON.stringify([shot, ...rest.slice(0, 15)]) });
+    ui("observe").href = "/observe.html#" + hash;
+  };
   ui("save").onclick = () => {
     if (views.length >= 16) return status("最多可添加 16 个机位。");
     const name = prompt("机位名称（最多 28 字）", "机位 " + (views.length + 1))?.trim();
