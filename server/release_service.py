@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager, nullcontext
 import os
 import shutil
 import subprocess
@@ -11,8 +12,10 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from server.project_store import ProjectStore, RevisionConflictError
-from server.services import read_project
+from server.project_access import project_access
+from server.project_store import ProjectStore, RevisionConflictError, _sha256_file
+from server.services import InvalidInput, checked_project, read_project, publish_outputs
+from server.release_textures import validate_options
 from server.settings_store import SettingsStore
 
 
@@ -67,6 +70,8 @@ def _release_meta(raw: Dict[str, Any], *, draft: bool) -> Dict[str, Any]:
         return value
 
     return {
+        **({"texture_compression": validate_options(raw["texture_compression"])}
+           if "texture_compression" in raw else {}),
         "name": name,
         "version": str(raw.get("version") or "1.0.0").strip() or "1.0.0",
         "authors": authors,
@@ -129,22 +134,49 @@ def run_release_export(
         )
 
     blender = find_blender_bin(blender_bin)
-    meta_path = pdir / "work" / "release_meta.json"
-    meta_path.parent.mkdir(parents=True, exist_ok=True)
-    meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+    with tempfile.TemporaryDirectory(dir=pdir) as tmp:
+        staging = Path(tmp)
+        meta_path = staging / "release_meta.json"
+        meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+        exports = pdir / "exports"
+        exports.mkdir(exist_ok=True)
+        names = ("avatar.vrm", "avatar.blend", "thumbnail.png", "release_check.json",
+                 "release_manifest.json", "bundle.zip")
+        files = [staging / name for name in names]
+        _export(blender, src_blend, meta_path, *files)
+        check_data = json.loads(files[3].read_text(encoding="utf-8"))
+        manifest_data = json.loads(files[4].read_text(encoding="utf-8"))
+        for path in (files[0], files[1], files[2], files[5]):
+            artifact = manifest_data["artifacts"][path.name]
+            if artifact["bytes"] != path.stat().st_size or artifact["sha256"] != _sha256_file(path):
+                raise RuntimeError(f"发布清单与 {path.name} 不匹配。")
+        info = {"stage": "release", "version": meta["version"], "name": meta["name"]}
+        registrations = [
+            ("export_avatar_vrm", files[0], info),
+            ("export_avatar_blend", files[1], info),
+            ("export_thumbnail", files[2], {"stage": "release", "size": "512x512"}),
+            ("export_release_bundle", files[5], info),
+        ]
+        outputs = {exports / path.name: path for path in files}
+        outputs[pdir / "work/release_meta.json"] = meta_path
+        # The outer impact transaction already holds the project lock.
+        updated = publish_outputs(store, proj, staging, outputs, registrations, nullcontext())
 
-    exports_dir = pdir / "exports"
-    exports_dir.mkdir(parents=True, exist_ok=True)
-    out_vrm = exports_dir / "avatar.vrm"
-    out_blend = exports_dir / "avatar.blend"
-    out_thumb = exports_dir / "thumbnail.png"
-    out_check = exports_dir / "release_check.json"
-    out_manifest = exports_dir / "release_manifest.json"
-    out_zip = exports_dir / "bundle.zip"
+    return {
+        "ok": True,
+        "project_id": project_id,
+        "revision": updated["revision"],
+        "release_meta": meta,
+        "release_check": check_data,
+        "release_manifest": manifest_data,
+    }
 
+
+def _export(blender, src_blend, meta_path, out_vrm, out_blend, out_thumb, out_check, out_manifest, out_zip):
     cmd = [
         blender,
         "--background",
+        "--python-exit-code", "1",
         "--python",
         str(EXPORT_SCRIPT),
         "--",
@@ -170,38 +202,71 @@ def run_release_export(
         detail = (proc.stderr or proc.stdout)[-1400:]
         raise RuntimeError(f"Blender export_release failed (exit {proc.returncode}): {detail}")
 
-    check_data = json.loads(out_check.read_text(encoding="utf-8"))
-    manifest_data = json.loads(out_manifest.read_text(encoding="utf-8"))
 
-    # Re-check revision right before registering to guard against concurrent writes while Blender ran
-    cur_proj = store.get_project(project_id)
-    cur_rev = int(cur_proj["revision"])
-    if expected_revision is not None and int(expected_revision) != cur_rev:
-        raise RevisionConflictError(
-            f"Revision conflict after Blender export: expected {expected_revision}, current is {cur_rev}"
-        )
+@contextmanager
+def _preview_access(store, project_id, body):
+    # Inspection may wait for a concurrent trial, just like a normal file read.
+    if type(body.get("expected_revision")) is not int:
+        raise InvalidInput("请提供当前项目的 expected_revision。")
+    try:
+        with project_access(store, project_id, exclusive=body.get("action") != "inspect"):
+            project = checked_project(store, project_id, body)
+            root = store.project_dir(project_id)
+            if root.is_symlink():
+                raise InvalidInput("试压项目不能使用符号链接。")
+            yield root, project
+    except BlockingIOError as exc:
+        raise InvalidInput("项目正在读写，请稍后再试。") from exc
+    except (OSError, ValueError) as exc:
+        raise InvalidInput(str(exc)) from exc
 
-    slot_items = [
-        ("export_avatar_vrm", out_vrm, {"stage": "release", "version": meta["version"], "name": meta["name"]}),
-        ("export_avatar_blend", out_blend, {"stage": "release", "version": meta["version"], "name": meta["name"]}),
-        ("export_thumbnail", out_thumb, {"stage": "release", "size": "512x512"}),
-        ("export_release_bundle", out_zip, {"stage": "release", "version": meta["version"], "name": meta["name"]}),
-    ]
-    for slot, fpath, smeta in slot_items:
-        updated = store.register_asset(
-            project_id,
-            slot,
-            fpath,
-            source_meta=smeta,
-            expected_revision=cur_rev,
-        )
-        cur_rev = int(updated["revision"])
 
-    return {
-        "ok": True,
-        "project_id": project_id,
-        "revision": cur_rev,
-        "release_meta": meta,
-        "release_check": check_data,
-        "release_manifest": manifest_data,
-    }
+def preview_textures(store, project_id, body, blender_bin=None):
+    """One scratch preview per profile. Re-read both hashes when opening a comparison."""
+    from server.services.static_compare import pair_links
+
+    with _preview_access(store, project_id, body) as (root, project):
+        action = body.get("action")
+        if action not in ("preview", "inspect"):
+            raise ValueError("请选择试压或查看对照。")
+        if (root / "work").is_symlink() or (root / "exports").is_symlink():
+            raise ValueError("试压目录不能使用符号链接。")
+        source = root / "exports/avatar_preview.vrm"
+        if not source.is_file():
+            source = root / "exports/export_avatar_preview.vrm"
+        if not source.is_file() or source.is_symlink():
+            raise ValueError("请先在绑骨或表情阶段生成高清 VRM 预览。")
+        original = _sha256_file(source)
+        if action == "preview":
+            options = validate_options(body.get("texture_compression"))
+            mode = options["mode"]
+        else:
+            mode = body.get("profile")
+        if mode not in ("lossless", "quality", "compact", "custom"):
+            raise ValueError("请选择需要试压的模式。")
+        target = root / "work" / f"texture-preview-{mode}.vrm"
+        if target.is_symlink():
+            raise ValueError("试压文件不能使用符号链接。")
+        result = {}
+        if action == "preview":
+            with tempfile.TemporaryDirectory(dir=root) as tmp:
+                candidate, report = Path(tmp) / "preview.vrm", Path(tmp) / "report.json"
+                cmd = [find_blender_bin(blender_bin), "--background", "--factory-startup",
+                       "--python-exit-code", "1", "--python", str(EXPORT_SCRIPT.with_name("release_textures.py")),
+                       "--", str(source), str(candidate), json.dumps(options), str(report)]
+                proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                if proc.returncode or not report.is_file() or not candidate.is_file():
+                    raise RuntimeError("贴图试压失败，原件未改动。" + (proc.stderr or proc.stdout)[-800:])
+                result["texture_compression"] = json.loads(report.read_text(encoding="utf-8"))
+                store._assert_revision(store.get_project(project_id), project["revision"])
+                if _sha256_file(source) != original:
+                    raise ValueError("高清预览已变化，请重新试压。")
+                candidate.replace(target)
+        if not target.is_file():
+            raise ValueError("找不到此模式的试压文件，请重新试压。")
+        after = _sha256_file(target)
+        pair = dict(label="贴图试压", changed=original != after,
+                    before=dict(model=dict(path=source.relative_to(root).as_posix(), sha256=original)),
+                    after=dict(model=dict(path=target.relative_to(root).as_posix(), sha256=after)))
+        result["static_comparison"] = pair_links(project, "vrm", [pair], profile=mode)
+        return result

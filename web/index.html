@@ -2268,12 +2268,25 @@
               <input type="checkbox" id="vrmMetaRedist" />
             </label>
 
+            <section id="relTextureBox" class="release-textures">
+              <label class="release-field"><span>VRM 贴图压缩</span><select id="relTextureMode"></select></label>
+              <div id="relTextureHint"></div>
+              <div id="relTextureGrid" hidden><b>部位</b><b>长边上限</b><b>编码</b></div>
+              <div>透明、眼部与数据贴图仅做无损处理。可编辑 Blend 保留高清贴图。</div>
+              <div class="actions-row-tight">
+                <button type="button" id="relTexturePreview" class="secondary-btn">试压预览</button>
+                <a id="relTextureCompare" target="_blank" rel="noopener" hidden>打开静态对照 ↗</a>
+              </div>
+              <div role="status" id="relTextureStatus"></div>
+              <div id="relTextureResult"></div>
+            </section>
             <button id="vrmExportReleaseBtn" class="primary-btn">写入署名与许可，导出正式版</button>
           </div>
         </div>
         <div id="vrmExportStatus" class="save-status" role="status"></div>
         <div class="card" data-flow="download">
             <div id="vrmReleaseDownloads" class="release-downloads hidden">
+              <div id="relTextureFinal" class="release-textures"></div>
               <div class="release-thumb-row">
                 <img id="vrmRelThumbPreview" class="release-thumb hidden" alt="512x512 角色缩略图" />
                 <div class="release-dl-links">

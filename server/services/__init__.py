@@ -9,7 +9,7 @@ import shutil
 import tempfile
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Any, ContextManager, Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, ContextManager, Dict, List, NamedTuple, Optional, Tuple, Union
 
 from server.project_store import ProjectNotFoundError, ProjectStore, RevisionConflictError
 
@@ -118,7 +118,7 @@ def register_upload(
 
 def publish_outputs(
     store: ProjectStore, project: Dict[str, Any], staging: Path, outputs: Dict[Path, Path],
-    registrations: List[Tuple[str, Path, str]], publish_lock: ContextManager,
+    registrations: List[Tuple[str, Path, Union[str, Dict[str, Any]]]], publish_lock: ContextManager,
 ) -> Dict[str, Any]:
     """Publish Blender outputs and optional asset registrations as one revision-checked batch."""
     project_id = project["id"]
@@ -130,7 +130,8 @@ def publish_outputs(
     updated = project
     for slot, source, stage in registrations:
         updated = staged_store.register_asset(
-            project_id, slot, source, source_meta={"stage": stage}, expected_revision=updated["revision"]
+            project_id, slot, source, source_meta=stage if isinstance(stage, dict) else {"stage": stage},
+            expected_revision=updated["revision"]
         )
         rel = updated["assets"][slot]["path"]
         outputs[pdir / rel] = manifest.parent / rel

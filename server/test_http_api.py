@@ -26,7 +26,7 @@ class TestRouteTable(unittest.TestCase):
         })
         self.assertEqual(set(routes.PROJECT_POST_ROUTES), {
             "approvals", "history", "notebook", "impact", "rework", "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
-            "release-meta", "ref-review", "ref-prompts", "profile/extract-bundle", "profile",
+            "release-meta", "release-textures", "ref-review", "ref-prompts", "profile/extract-bundle", "profile",
             "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
             "candidates/inspect", "candidates/agent-bundle", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
             "parts/prepare", "parts/compare", "parts/segment", "parts/upload", "parts/group-bundle", "parts/export-groups",
@@ -159,6 +159,18 @@ class TestHTTPBoundary(unittest.TestCase):
         self.assertIn("face", plan["agent_instruction"])
         self.assertEqual(self.server.store.get_project("demo")["revision"], 2)
         self.assertFalse((self.project_dir / "textures/texturePlan.json").exists())
+
+    def test_texture_preview_rejects_stale_or_missing_source_and_invalid_drafts(self):
+        url = "/api/projects/demo/release-textures"
+        for revision, expected in [(2, 409), (1, 400)]:
+            status, _, _ = self.request("POST", url, json.dumps({
+                "action": "preview", "texture_compression": {"mode": "quality"}, "expected_revision": revision,
+            }).encode())
+            self.assertEqual(status, expected)
+        status, _, _ = self.request("POST", "/api/projects/demo/release-meta",
+                                    b'{"texture_compression":{"mode":"unknown"}}')
+        self.assertEqual(status, 400)
+        self.assertFalse((self.project_dir / "work/release_meta.json").exists())
 
     def test_release_overwrite_requires_current_preview_and_protection(self):
         release = self.project_dir / "exports/avatar.vrm"

@@ -2947,3 +2947,36 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 #rwHairHint, #rwHairIntent p { color:var(--muted); margin:6px 0; font-size:13px; }
 #rwHairIntent summary { cursor:pointer; color:var(--accent); }
 #rwHairReport { overflow-wrap:anywhere; }
+
+.release-textures:not(:empty) {
+  display: grid;
+  gap: 7px;
+  padding: 10px;
+  margin: 4px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.release-textures [hidden], .release-textures div:empty { display: none; }
+.release-textures strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+.release-textures summary, #relTextureCompare { color: var(--accent); cursor: pointer; }
+.release-textures details div { padding: 5px 0; border-bottom: 1px solid var(--border); }
+#relTextureGrid:not([hidden]) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 5px;
+  align-items: center;
+}
+#relTextureGrid select {
+  padding: 5px 2px;
+  font-size: 12px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+}

@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import struct
+from pathlib import Path
 import zipfile
 from datetime import datetime, timezone
 from mathutils import Vector
@@ -23,6 +24,9 @@ from blender.expressions_vrm import (  # noqa: E402
     EXPRESSION_PRESETS, audit_vrm_gltf_uv_normals, sanitize_vrm_materials_and_uvs,
 )
 from blender.vrm_gaze import bind_count, inspect_gaze  # noqa: E402
+
+
+from blender.release_textures import optimize, encode  # noqa: E402
 
 
 VALID_AVATAR_PERMS = {"onlyAuthor", "onlySeparatelyLicensedPerson", "everyone"}
@@ -299,6 +303,7 @@ def _write_bundle(
         "schema_version": 1,
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "release_meta": meta,
+        "texture_compression": check_data["texture_compression"],
         "verification": {
             "vrm_spec_version": check_data["vrm_spec_version"],
             "humanoid_bone_count": check_data["humanoid_bone_count"],
@@ -343,6 +348,8 @@ def _write_bundle(
         f"  Humanoid Bones: {check_data['humanoid_bone_count']} | Bound Expressions: {check_data['bound_expression_count']}",
         f"  Spring Chains: {check_data['spring_count']} | Colliders: {check_data['collider_count']} | MToon Materials: {check_data['mtoon_material_count']}",
         "",
+        f"VRM texture profile: {check_data['texture_compression']['options']['mode']}",
+        "The editable Blender file keeps full resolution textures.",
         "Files & SHA-256 Checksums:",
         f"  avatar.vrm     ({vrm_bytes:,} bytes)  sha256={vrm_sha}",
         f"  avatar.blend   ({blend_bytes:,} bytes)  sha256={blend_sha}",
@@ -372,7 +379,9 @@ def _write_bundle(
 def main() -> None:
     args = _parse_args(sys.argv)
     with open(args.meta_json, "r", encoding="utf-8") as f:
-        meta = _validate_meta(json.load(f))
+        raw = json.load(f)
+        meta = _validate_meta(raw)
+        options = raw.get("texture_compression", {"mode": "original"})
 
     blend_in = os.path.abspath(args.blend)
     out_vrm = os.path.abspath(args.out_vrm)
@@ -390,10 +399,8 @@ def main() -> None:
     _render_thumbnail(arm, out_thumb)
     _apply_vrm1_meta(arm, meta, out_thumb)
     sanitize_vrm_materials_and_uvs()
-    try:
-        bpy.ops.file.pack_all()
-    except Exception:
-        pass
+    if "FINISHED" not in bpy.ops.file.pack_all():
+        raise RuntimeError("Could not pack full-resolution Blender textures")
 
     os.makedirs(os.path.dirname(out_blend), exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=out_blend)
@@ -408,7 +415,12 @@ def main() -> None:
     )
     print(f"export_scene.vrm result: {res}")
 
+    if "FINISHED" not in res:
+        raise RuntimeError("VRM export cancelled")
+    report = optimize(Path(out_vrm), Path(out_vrm), options, encode)
     check_data = _inspect_release_vrm(out_vrm)
+    check_data["vrm_path"] = "exports/avatar.vrm"
+    check_data["texture_compression"] = report
     os.makedirs(os.path.dirname(out_check), exist_ok=True)
     with open(out_check, "w", encoding="utf-8") as f:
         json.dump(check_data, f, indent=2, ensure_ascii=False)

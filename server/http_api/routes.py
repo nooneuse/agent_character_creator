@@ -51,6 +51,7 @@ PROJECT_POST_ROUTES = {
     "proportion/agent-bundle": PostRoute("_handle_proportion_agent_bundle"),
     "proportion/neck-fix-bundle": PostRoute("_handle_neck_fix_agent_bundle"),
     "export-release": PostRoute("_handle_export_release"),
+    "release-textures": PostRoute("_handle_release_textures"),
     "release-meta": PostRoute("_handle_save_release_meta"),
     "ref-review": PostRoute("_handle_save_ref_review"),
     "ref-prompts": PostRoute("_handle_save_ref_prompts"),
