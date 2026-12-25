@@ -9,6 +9,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from server.project_store import ProjectStore, RevisionConflictError
+from server.blender_runner import BlenderRunner
+from server.release_service import find_blender_bin
 from server.services import InvalidInput, history, impact, notebook, rework
 
 
@@ -96,6 +98,12 @@ REWORK = {
             "preserve": {"type": "string"},
             "expected": {"type": "object", "description": "create only: category -> exact item names or [*]",
                          "additionalProperties": {"type": "array", "items": {"type": "string"}}},
+            "reduction": {"type": "object", "description": "reduce only, using a fresh reduction-plan",
+                          "properties": {"token": {"type": "string"}, "group": {"type": "string"},
+                                         "mode": {"enum": ["uv", "target", "ratio"]},
+                                         "value": {"type": "integer"},
+                                         "protected": {"type": "array", "items": {"type": "string"}}},
+                          "required": ["token", "group", "mode"], "additionalProperties": False},
             "blend": {"type": "boolean", "description": "diff only: also inspect trusted Blender scenes"},
             "workspace": {"type": "string"},
             "feedback": {"type": "string"},
@@ -125,7 +133,10 @@ def dispatch(store, request):
         return {"error": {"code": -32602, "message": "Invalid tool call"}}
     try:
         service = SERVICES[params["name"]]
-        data = service.execute(store, args["id"], args)
+        if service is rework and args.get("action") == "reduce":
+            data = service.execute(store, args["id"], args, BlenderRunner(lambda: find_blender_bin(None)))
+        else:
+            data = service.execute(store, args["id"], args)
     except (InvalidInput, RevisionConflictError, FileNotFoundError) as exc:
         return {"result": {"isError": True, "content": [{"type": "text", "text": str(exc)}]}}
     return {"result": {"content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}]}}

@@ -14,7 +14,7 @@ from typing import Any, ContextManager, Dict, List, NamedTuple, Optional, Tuple
 from server.project_store import ProjectNotFoundError, ProjectStore, RevisionConflictError
 
 
-UV_POLYGON_WARNING = 80_000  # Local advisory only. Check the selected route before submitting.
+UV_POLYGON_WARNING = 80_000  # Tripo v3 /mesh/uv equivalent triangles per input. Other routes may differ.
 SAFE_SLOT_RE = re.compile(r"^[a-zA-Z0-9_.-]+$")
 
 

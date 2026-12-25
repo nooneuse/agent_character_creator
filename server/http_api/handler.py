@@ -83,6 +83,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/vrm_guide.js": ("vrm_guide.js", "application/javascript; charset=utf-8"),
     "/rig_trials.js": ("rig_trials.js", "application/javascript; charset=utf-8"),
     "/rework_review.js": ("rework_review.js", "application/javascript; charset=utf-8"),
+    "/reduction.js": ("reduction.js", "application/javascript; charset=utf-8"),
     "/rework.js": ("rework.js", "application/javascript; charset=utf-8"),
     "/impact.js": ("impact.js", "application/javascript; charset=utf-8"),
     "/notebook.js": ("notebook.js", "application/javascript; charset=utf-8"),
@@ -845,7 +846,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     @local_endpoint()
     def _handle_rework(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         return rework.execute(self.store, project_id, body,
-                              self.blender_runner if body.get("blend") is True else None, studio=True)
+                              self.blender_runner if body.get("blend") is True or body.get("action") == "reduce" else None, studio=True)
 
     @local_endpoint()
     def _handle_impact(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

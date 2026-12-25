@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { setupReduction, reductionReport } from "./reduction.js";
 import { showHandoff } from "./notebook.js";
 import { attachmentActions } from "./attachment_motion.js";
 import { repairOptions } from "./attachment_repair.js";
@@ -136,7 +137,8 @@ function confirmDecision(data, addition, proceed) {
       hairReport(report, data.hair);
       list.append(report);
     }
-    const reminder = data.hair ? "确认脸、五官和饰品完整。移除和同名变化件将清除旧分组及偏移，需复核分组并重新导出。"
+    const reminder = data.task.reduction ? "实际 " + data.task.reduction.after.toLocaleString() + " 面。采用后请重新导出，复做受影响的 UV、贴图并检查后续绑定。"
+      : data.hair ? "确认脸、五官和饰品完整。移除和同名变化件将清除旧分组及偏移，需复核分组并重新导出。"
       : data.task.repair ? "将一并接回手调组装和本次物理修复。"
       : data.attachment_options ? "将接回手调组装版，不包含另建的物理修复。" : "请确认已验收并核对保护要求。";
     ui("ConfirmNote").textContent = reminder + "系统将先保存当前阶段，再接回 " +
@@ -303,6 +305,13 @@ export function setupRework(getProject) {
       button.onclick = () => run("inspect", { workspace: task.workspace });
       list.append(button);
     }
+    for (const task of tasks.filter(t => t.saved_reduction)) {
+      const {role, after} = task.reduction;
+      const link = el("a", task.reduction.group + " · " + after.toLocaleString() + " 面 · " + (role === "head" ? "整头" : "身体") + " GLB ↓");
+      link.href = "/api/projects/" + encodeURIComponent(task.project) + "/files/.rework/" + task.workspace + "/" + task.saved_reduction.key + "/" + role + ".glb";
+      link.download = "reduced-" + task.workspace.slice(0, 8) + ".glb";
+      list.append(el("p", "留存减面候选"), link);
+    }
     const saved = tasks.flatMap(task => (task.saved_hair || []).map(entry => ({task, entry})))
       .sort((a, b) => b.entry.saved_at.localeCompare(a.entry.saved_at));
     if (saved.length) {
@@ -399,12 +408,17 @@ export function setupRework(getProject) {
     const copies = Object.keys(data.mirrors);
     ui("Sync").textContent = copies.length ? "接受时同步登记副本 · " + copies.join("、") : "只接回已变化的选定文件。";
     hairReport(ui("HairReport"), data.hair);
-    ui("Amend").hidden = !!task.hair_rebuild;
-    ui("SaveHair").hidden = !task.hair_rebuild;
-    ui("SaveHair").disabled = !data.can_accept;
-    ui("Accept").textContent = task.hair_rebuild ? "采用并检查分组" : "接受修改";
-    ui("Discard").textContent = task.hair_rebuild ? "沿用原件" : "放弃返工";
+    reductionReport(ui("HairReport"), task.reduction);
+    for (const field of [ui("Copy"), ui("Details"), ui("Continue"), ui("Feedback").parentElement]) {
+      field.hidden = !!task.reduction;
+    }
+    ui("Amend").hidden = !!(task.hair_rebuild || task.reduction);
+    ui("SaveHair").hidden = !(task.hair_rebuild || task.reduction);
+    ui("SaveHair").disabled = !data.can_accept || !!task.saved_reduction;
+    ui("Accept").textContent = task.hair_rebuild || task.reduction ? "采用并检查分组" : "接受修改";
+    ui("Discard").textContent = task.hair_rebuild || task.reduction ? "沿用原件" : "放弃返工";
     if (task.hair_rebuild) ui("Sync").textContent = "仅保存候选会留存当前副本，可继续调整。采用后需复核分组并重新导出。";
+    if (task.reduction) ui("Sync").textContent = "请对照轮廓、线框和接缝。采用后保留分组与偏移，需重新导出并更新受影响的 UV 和贴图。";
     ui("Static").hidden = !data.static_comparison;
     if (data.static_comparison) ui("Static").href = data.static_comparison.url;
     else ui("Static").removeAttribute("href");
@@ -452,7 +466,7 @@ export function setupRework(getProject) {
       } else {
         review(data);
         if (openReport) showDiff(data);
-        if (action === "save-hair") message("已独立留存，可在左侧下载。项目和工作副本不变。");
+        if (action === "save-hair" || action === "save-reduction") message("已独立留存，可在左侧下载。项目和工作副本不变。");
         if (action === "repair") message("修复副本已创建。复制任务包交给 Agent，修好后刷新检查。");
         if (action === "continue") {
           ui("Feedback").value = "";
@@ -470,6 +484,7 @@ export function setupRework(getProject) {
   }
 
   for (const [stage, title] of Object.entries(stages)) ui("Stage").add(new Option(title, stage));
+  setupReduction(getProject, request, workspace => openForm(null, workspace));
   ui("Open").onclick = () => openForm();
   document.addEventListener("hair-rebuild", event => openForm({...event.detail, hair:true, path:hairHead}));
   ui("HairMode").onchange = () => {
@@ -549,7 +564,7 @@ export function setupRework(getProject) {
     const cached = current.diff && (!blend || current.diff.sources.every(s => s.groups.length));
     run(cached ? "inspect" : "diff", { ...selected(), blend }, false, true);
   };
-  ui("SaveHair").onclick = () => run("save-hair", selected());
+  ui("SaveHair").onclick = () => run(current.task.reduction ? "save-reduction" : "save-hair", selected());
   ui("Refresh").onclick = () => run("inspect", selected());
   ui("Continue").onclick = () => {
     const args = { ...selected(), feedback: ui("Feedback").value.trim() };

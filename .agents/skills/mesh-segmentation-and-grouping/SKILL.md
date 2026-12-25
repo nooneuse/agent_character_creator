@@ -1,6 +1,6 @@
 ---
 name: mesh-segmentation-and-grouping
-description: Verify Stage 3 segmentation inputs, inspect segmented head or body meshes, optionally rebuild hair on a copy, assign texture, material, physics and optional rig groups, and hand off grouped GLBs for texturing.
+description: Verify Stage 3 segmentation inputs, inspect segmented head or body meshes, optionally rebuild hair or reduce triangles on a copy, assign texture, material, physics and optional rig groups, and hand off grouped GLBs for texturing.
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
@@ -32,3 +32,5 @@ Compare color-ID and textured views, inventory and design. Isolate unclear parts
 Give every mesh one texture, one material and one physics assignment. Keep head and body in separate texture groups until aligned. For shader or motion differences alone, prefer separate material or physics assignments on a shared texture. Extra texture groups can add UV and texture jobs. Use optional `rig_groups` for confirmed upper-body roles. A fixed `waist_chain` can use either the `upper_body` or `lower_body` texture. Check the character's own left/right. Recheck old labels and offsets after a new split.
 
 Use the [group draft format and export checks](references/group-draft.md) when writing or updating groups. Verify all three color views, coverage and unresolved parts. Saving `parts/groups.json` and exporting the classified scene and GLBs are separate actions. Report which completed. Hand off actual group files, face counts and warnings before Stage 4.
+
+For a triangle budget or an oversized Smart UV input, use [local reduction](../../../docs/rework.md#智能减面) on saved groups before export. Confirm membership, count protected pieces in the target and budget the rest of the model separately. Review the suggested locks, especially eyes, hands, fringe and joint seams. Compare the full silhouette and close-ups with wireframe and shaded views. Report actual counts, visible losses and any overrun. Offer a split if the UV file remains too large. Keep the original until the user chooses adoption. Recheck labels and offsets, export again and mark affected downstream assets for revalidation.

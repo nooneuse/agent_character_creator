@@ -2915,3 +2915,22 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 #rwHairReport { background: var(--accent-soft); border-radius: 10px; padding: 10px 14px; }
 #rwHairReport details { max-height: 145px; overflow: auto; overflow-wrap: anywhere; }
 #rwTasks a { display: inline-block; margin-right: 10px; color: var(--accent-hover); }
+
+/* Optional local triangle budget */
+#grpBudget { margin: 10px 0; }
+#grpReduce, #reduceSubmit { width: 100%; }
+#reduceDialog { width: min(470px, 94vw); }
+#reduceTitle { margin-right: auto; }
+#reduceFields { padding: 18px 22px; margin: 0; border: 0; min-width: 0; }
+#reduceFields > label { display: block; font-weight: 600; margin-bottom: 12px; }
+#reduceFields [hidden], #reduceMessage:empty { display: none; }
+#reduceFields :is(select, input:not([type=checkbox])) {
+  display: block; width: 100%; margin-top: 5px; padding: 9px; font: inherit;
+  border: 1px solid var(--border); background: var(--panel); color: var(--ink); border-radius: 8px;
+}
+#reduceDialog :is(small, p) { color: var(--muted); font-size: 12px; line-height: 1.65; }
+#reduceEstimate { background: var(--accent-soft); padding: 14px; border-radius: 10px; margin: 12px 0; }
+#reduceTotal { font-size: 12px; margin-top: 4px; }
+#reduceParts { overflow: auto; max-height: 22vh; }
+#reduceParts label { display: block; padding: 4px; overflow-wrap: anywhere; font-size: 12px; }
+#reduceDialog button:disabled, #grpReduce:disabled { opacity: .55; cursor: default; }

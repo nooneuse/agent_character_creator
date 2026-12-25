@@ -581,6 +581,10 @@
         <div id="grpPartList" class="grp-part-list" style="margin-bottom:8px;"></div>
 
       </div>
+      <div data-flow="group export" id="grpBudget">
+        <button id="grpReduce" type="button" class="secondary-btn">智能减面 · 可选</button>
+        <p id="grpReduceHint" class="vrm-meta-summary"></p>
+      </div>
       <div class="actions-row-tight" data-flow="group export">
           <button id="grpSaveBtn" type="button" class="secondary-btn">仅保存分组</button>
           <button id="grpExportBtn" type="button" class="secondary-btn" data-flow="export">保存并导出贴图分组</button>
@@ -1301,6 +1305,34 @@
       <button id="rwCancel" class="ghost-btn" autofocus>返回核对</button>
       <button id="rwProceed" class="primary-btn"></button>
     </footer>
+  </dialog>
+  <dialog id="reduceDialog" class="impact-dialog" aria-labelledby="reduceTitle">
+    <div class="hist-head">
+      <strong id="reduceTitle">智能减面</strong><small>本地副本 · 三角面</small>
+      <button id="reduceClose" class="ghost-btn small-btn">关闭</button>
+    </div>
+    <fieldset id="reduceFields" hidden>
+      <label>纹理组<select id="reduceGroup"></select></label>
+      <label>减面目标<select id="reduceMode">
+        <option value="uv">适配 Tripo Smart UV</option>
+        <option value="target">自定义目标面数</option>
+        <option value="ratio">自定义保留比例</option>
+      </select></label>
+      <label id="reduceCustom"><span id="reduceUnit"></span><input type="number" min="1" step="1" id="reduceValue"></label>
+      <small id="reduceHint"></small>
+      <div id="reduceEstimate" aria-live="polite"><strong id="reduceForecast"></strong><div id="reduceTotal"></div></div>
+      <details id="reduceProtection">
+        <summary id="reduceCount"></summary>
+        <small>按名称和绑定分组预选，请核对。勾选的零件保持原样，也计入预算。</small>
+        <input type="search" id="reduceSearch" aria-label="筛选零件" placeholder="筛选零件名称">
+        <button id="reduceClear" class="ghost-btn small-btn">全部取消</button>
+        <button id="reduceDefault" class="ghost-btn small-btn">恢复推荐保护</button>
+        <div id="reduceParts"></div>
+      </details>
+      <p>优先保护轮廓和边界，实际面数可能略高。试减后可对照原件，再决定是否采用。</p>
+      <button id="reduceSubmit" class="primary-btn">生成减面副本</button>
+    </fieldset>
+    <footer id="reduceMessage" role="status"></footer>
   </dialog>
   <dialog id="rwDialog" class="impact-dialog" aria-labelledby="rwTitle">
     <div class="hist-head">

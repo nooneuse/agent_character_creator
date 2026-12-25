@@ -265,10 +265,21 @@ def run_texture_api(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -
     groups = proj.get("groups") or {}
     rows, _, _ = inspect_texture_groups(pdir, assets, groups)
     g_row = rows.get(group)
+    if g_row and g_row.get("problem"):
+        raise InvalidInput(g_row["problem"])
     if not g_row or not g_row["group_glb"]["exists"]:
         raise InvalidInput(f"找不到 parts/group_{group}.glb，请先在第 3 页导出该分组 GLB。")
 
     polys = int(g_row.get("polygons") or 0)
+    uv_warning = ""
+    if stage == "uv":
+        measured = g_row.get("measured_triangles")
+        if measured is None:
+            uv_warning = "未能读取任务文件的三角面数，请在提交前核对 Smart UV 上限。"
+        elif measured > UV_POLYGON_WARNING:
+            uv_warning = f"当前文件 {measured:,} 面，超过 Smart UV 上限 {UV_POLYGON_WARNING:,}，请先减面或拆组。"
+            if confirmed:
+                raise InvalidInput(uv_warning)
     uv_task_id = g_row["uv_glb"]["provider_task_id"]
     uv_provider = g_row["uv_glb"]["provider"]
     can_reuse_task = bool(reuse_uv and uv_task_id and uv_provider == provider)
@@ -293,8 +304,8 @@ def run_texture_api(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -
 
     if not confirmed:
         warnings: List[str] = []
-        if polys > UV_POLYGON_WARNING:
-            warnings.append(f"该组面数 {polys:,} > {UV_POLYGON_WARNING:,}，Tripo UV 可能失败或自动降面")
+        if uv_warning:
+            warnings.append(uv_warning)
         if stage == "texture" and g_row.get("parent", group) != "head" and not ref_b_rel:
             warnings.append("未检测到背面参考图，将仅用正面参考图进行重绘")
         return {

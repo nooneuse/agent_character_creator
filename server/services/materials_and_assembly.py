@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import struct
 import subprocess
 import tempfile
 import time
@@ -121,6 +122,39 @@ def find_latest_group_asset(
     return None, None, {}
 
 
+def file_triangles(path: Path) -> Optional[int]:
+    """Count triangle instances in the actual GLB task, including split texture batches."""
+    try:
+        with path.open("rb") as f:
+            magic, version, size, length, kind = struct.unpack("<4sIII4s", f.read(20))
+            if (magic, version, size, kind) != (b"glTF", 2, path.stat().st_size, b"JSON") or length > size - 20:
+                return None
+            doc = json.loads(f.read(length))
+        pending = list(doc["scenes"][doc.get("scene", 0)]["nodes"])
+        seen = set()
+        total = 0
+        while pending:
+            i = pending.pop()
+            if i in seen or i < 0:
+                return None
+            seen.add(i)
+            node = doc["nodes"][i]
+            pending.extend(node.get("children", []))
+            if "mesh" not in node:
+                continue
+            if "EXT_mesh_gpu_instancing" in node.get("extensions", {}):
+                return None
+            for prim in doc["meshes"][node["mesh"]]["primitives"]:
+                index = prim.get("indices", prim["attributes"]["POSITION"])
+                count = doc["accessors"][index]["count"]
+                if prim.get("mode", 4) != 4 or type(count) is not int or count <= 0 or count % 3:
+                    return None
+                total += count // 3
+        return total or None
+    except (OSError, struct.error, ValueError, IndexError, KeyError, TypeError, AttributeError, RecursionError):
+        return None
+
+
 def inspect_texture_groups(
     pdir: Path,
     assets: Dict[str, Any],
@@ -141,11 +175,21 @@ def inspect_texture_groups(
     group_rows: Dict[str, Any] = {}
     textured_count = 0
     latest_texture_mtime = 0.0
+    classified = (assets.get("work_parts_classified_blend") or {}).get("source_meta") or {}
+    pending = set()
+    for role in ("head", "body"):
+        source = assets.get(f"parts_{role}_segmented") or {}
+        if ((source.get("source_meta") or {}).get("stage") == "reduction"
+                and source.get("sha256") != classified.get(role + "_sha256")):
+            pending.add(role + "__")
     batches = texture_batches.active(pdir, assets, tex_meta_map)
     split = {b["parent"] for b in batches.values()}
     for grp in [g for g in canonical + extra_groups if g not in split] + list(batches):
         batch = batches.get(grp, {})
         grp_glb = pdir / "textures" / f"{grp}.glb" if batch else parts_dir / f"group_{grp}.glb"
+        members = tex_meta_map.get(batch.get("parent", grp), {}).get("parts", [])
+        if pending and any(part.startswith(tuple(pending)) for part in members):
+            batch = dict(batch, problem="分件已减面，请先在第三阶段复核分组并重新导出。")
         present = not batch.get("problem") and grp_glb.is_file()
         guide_f = pdir / "textures" / "guides" / f"guide_{grp}_front.png"
         guide_b = pdir / "textures" / "guides" / f"guide_{grp}_back.png"
@@ -174,10 +218,12 @@ def inspect_texture_groups(
         uv_task_id = str(((uv_meta or {}).get("source_meta") or {}).get("provider_task_id") or "")
         uv_provider = str(((uv_meta or {}).get("source_meta") or {}).get("provider") or "")
         polys = int((tex_meta_map.get(grp) or {}).get("polygons") or 0) if isinstance(tex_meta_map.get(grp), dict) else 0
+        measured = file_triangles(grp_glb) if present else None
         group_rows[grp] = {
             "group": grp,
-            "polygons": batch.get("polygons", polys),
             **batch,
+            "polygons": measured or batch.get("polygons", polys),
+            "measured_triangles": measured,
             "group_glb": {
                 "exists": present,
                 "path": grp_glb.relative_to(pdir).as_posix() if present else None,

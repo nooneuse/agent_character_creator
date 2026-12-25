@@ -302,7 +302,8 @@ def cmd_notebook(store: ProjectStore, args: argparse.Namespace) -> None:
 
 def cmd_rework(store: ProjectStore, args: argparse.Namespace) -> None:
     try:
-        _print_json(rework.execute(store, args.id, vars(args)))
+        runner = BlenderRunner(lambda: find_blender_bin(None)) if args.action == "reduce" else None
+        _print_json(rework.execute(store, args.id, vars(args), runner))
     except (InvalidInput, RevisionConflictError, FileNotFoundError) as exc:
         raise SystemExit(str(exc)) from exc
 
@@ -356,6 +357,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rework.add_argument("--path", dest="paths", action="append", help="Repeat for each editable relative path")
     for name in ("goal", "preserve", "workspace", "token", "feedback"):
         p_rework.add_argument("--" + name)
+    p_rework.add_argument("--reduction", type=json.loads, default=argparse.SUPPRESS)
     p_rework.add_argument("--hair-rebuild", choices=("whole", "local"), default=argparse.SUPPRESS)
     p_rework.add_argument("--note", type=json.loads, default=argparse.SUPPRESS)
     p_rework.add_argument("--expected", type=json.loads, default=argparse.SUPPRESS, help="Expected changes by category at creation")
