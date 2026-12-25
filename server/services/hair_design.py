@@ -94,7 +94,8 @@ def _camera(c):
 def observation(task, directory, original, candidate):
     """An optional local report supplies cameras, never approval or a file to register."""
     index = len(task["feedback"]) + 1
-    rel = f"scratch/hair-check-{index}/report.json"
+    kind = "face" if "face_topology" in task else "hair"
+    rel = f"scratch/{kind}-check-{index}/report.json"
     try:
         path = history._path(directory, rel)
         if not path.exists():
@@ -103,7 +104,7 @@ def observation(task, directory, original, candidate):
             raise ValueError
         data = json.loads(path.read_bytes())
         sources = data["sources"]
-        refs = task["hair_rebuild"]["references"].values()
+        refs = (task.get("face_topology") or task["hair_rebuild"])["references"].values()
         if (data["version"] != 1 or data["projection"] != "orthographic" or not isinstance(sources, list)
                 or any(s["type"] not in ("model", "image") for s in sources)):
             raise ValueError

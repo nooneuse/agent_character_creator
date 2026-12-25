@@ -319,13 +319,17 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
   hairButton.onclick = () => document.dispatchEvent(new CustomEvent("hair-rebuild", {
     detail: { project: projectId, revision: getRevision() },
   }));
+  const faceButton = document.getElementById("grpFaceTopology");
+  faceButton.onclick = () => document.dispatchEvent(new CustomEvent("face-topology", {
+    detail: { project: projectId, revision: getRevision(), parts: [...selectedPartKeys] },
+  }));
   let partsPending = false;
 
   function resetGuide() {
     const assets = projectData.project.assets || {};
     partsPending = ["head", "body"].some(role => {
       const item = assets["parts_" + role + "_segmented"];
-      return ["hair_rebuild", "reduction"].includes(item?.source_meta?.stage) &&
+      return ["hair_rebuild", "face_topology", "reduction"].includes(item?.source_meta?.stage) &&
         assets.work_parts_classified_blend?.source_meta?.[role + "_sha256"] !== item.sha256;
     });
     changedSinceExport = partsPending;
@@ -335,10 +339,10 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
   function showGuide() {
     if (!projectId || !step) return;
     document.getElementById("grpHair").hidden = !projectFiles.parts_head_glb;
-    hairButton.disabled = dirty;
-    document.getElementById("grpHairHint").textContent = dirty ? "先保存分组调整，再创建头发副本。"
+    faceButton.disabled = hairButton.disabled = dirty;
+    document.getElementById("grpHairHint").textContent = dirty ? "先保存分组调整，再创建头部副本。"
       : partsPending ? "已采用新分件。请复核变化件的分组和位置，重新导出后再做贴图。"
-      : "在副本试做整发或局部，可只保存候选。";
+      : "做 UV 前可在副本上试做。支持只保存候选。";
     const { missing, grouped } = progress();
     document.getElementById("grpReduce").disabled = dirty || !grouped;
     document.getElementById("grpReduceHint").textContent = dirty || !grouped ? "先保存分组，再按纹理组试减。"
@@ -1015,7 +1019,7 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
     sceneObj.traverse((obj) => {
       if (!obj.isMesh) return;
       // Three.js sanitizes names (e.g. Curl.001), but Blender groups by the GLB node name.
-      const rebuilt = ["hair_rebuild", "reduction"].includes(projectData.project.assets?.["parts_" + prefix + "_segmented"]?.source_meta?.stage);
+      const rebuilt = ["hair_rebuild", "face_topology", "reduction"].includes(projectData.project.assets?.["parts_" + prefix + "_segmented"]?.source_meta?.stage);
       const rawName = rebuilt && obj.userData.name;
       const key = normalizePartKey(prefix, rawName || obj.name || `part_${obj.id}`);
       obj.userData.partKey = key;

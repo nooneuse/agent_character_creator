@@ -269,7 +269,7 @@ def export_part_groups(
     submitted = isinstance(body.get("texture_groups"), dict) and isinstance(body.get("physics_groups"), dict)
     for role, label in (("head", "头部"), ("body", "身体")):
         asset = proj["assets"].get(f"parts_{role}_segmented", {})
-        if (asset.get("source_meta") or {}).get("stage") not in ("hair_rebuild", "reduction"):
+        if (asset.get("source_meta") or {}).get("stage") not in ("hair_rebuild", "face_topology", "reduction"):
             continue
         root = store.project_dir(project_id)
         path = root / f"parts/parts_{role}_segmented.glb"

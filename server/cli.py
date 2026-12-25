@@ -363,6 +363,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("goal", "preserve", "workspace", "token", "feedback"):
         p_rework.add_argument("--" + name)
     p_rework.add_argument("--reduction", type=json.loads, default=argparse.SUPPRESS)
+    p_rework.add_argument("--face-topology", type=json.loads, default=argparse.SUPPRESS)
     p_rework.add_argument("--hair-design", type=json.loads, default=argparse.SUPPRESS)
     p_rework.add_argument("--hair-rebuild", choices=("whole", "local"), default=argparse.SUPPRESS)
     p_rework.add_argument("--note", type=json.loads, default=argparse.SUPPRESS)

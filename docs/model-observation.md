@@ -63,3 +63,14 @@ node server/observe.mjs run checked.json hair-check-1 original.glb candidate.glb
 默认不猜参考图的方向或眼睛坐标。先按实际朝向调整机位，必要时复制放大局部。分色按照各模型自己的部件顺序，两版同色未必是同一件。未选件、未标点时按形状复核。换稿后重新生成方案并核对部件编号，保留旧方案与图。
 
 返工任务按轮次读取工作区内的 `scratch/hair-check-N/report.json`，首次 N 为 1。每轮最终出图前移开已有的同名输出，保留初稿。刷新检查时会核对报告中的模型与所用项目参考图摘要。有效报告的机位可在静态对照打开，显隐、分色和测线仅在观察页及复拍图中显示。报告留在本地，不参与采用判定。
+
+## 面部布线复拍
+
+在第三阶段任务包里复制命令。选件名与本次两份完整静态头部对应。示意如下。
+
+```sh
+node server/observe.mjs face '["head__Lid_L","head__Lid_R"]' original.glb candidate.glb > face-views-1.json
+node server/observe.mjs run face-views-1.json face-check-1 original.glb candidate.glb
+```
+
+从两个版本选件的联合范围生成正面、接触边分色、左右斜前、左右侧与两侧斜仰灰模。保留周围零件参与遮挡。按实际朝向、眼角和唇缝调整机位与测线，连片头模需另设局部特写。Studio 按轮次读取 `scratch/face-check-N/report.json`。报告与本次模型摘要匹配时把机位加入静态对照。视角和读数用于定位，表情动作留到第六阶段复验。
