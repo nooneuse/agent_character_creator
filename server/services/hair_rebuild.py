@@ -15,7 +15,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from server.project_store import _now_iso, _sha256_file
-from server.services import InvalidInput, history, impact
+from server.services import InvalidInput, hair_design, history, impact
 from server.services.candidate_checks import candidate_file
 from server.services.candidates import format_handoff
 from server.services.references import find_image_rel
@@ -46,7 +46,7 @@ def inputs(root, project):
     return dict(source=source, references=refs)
 
 
-def prepare(root, project, task, mode):
+def prepare(root, project, task, mode, design):
     if task["stage"] != "groups" or task["paths"] != [HEAD] or not isinstance(mode, str) or mode not in MODES:
         raise InvalidInput("重建头发只能使用第三阶段的头部分件 GLB，请指定整发或局部。")
     asset = project["assets"].get(SLOT)
@@ -55,26 +55,31 @@ def prepare(root, project, task, mode):
     context = inputs(root, project)
     context.update(mode=mode, handoff=format_handoff(project, stage=3, roles=("head",)))
     context["parts"] = sorted(inventory(root / HEAD))
+    context["design"] = hair_design.prepare(design, context["parts"])
     return context
 
 
-def brief(task, revision):
+def brief(task, revision, directory):
     info = task["hair_rebuild"]
     refs = "".join(f"- {key} · {digest}\n" for key, digest in info["references"].items())
     source = info["source"]
     original = (f"拆件前对照 {source['slot']} · {source['path']} · SHA-256 {source['sha256']}"
                 if source else "只有本地拆件时，按现有参考判断，缺少原件处标明未验证。")
     pid = shlex.quote(task["project"])
+    cli = f"python3 -m server.cli --projects-root {shlex.quote(str(directory.parents[2]))}"
     options = f"--id {pid} --expected-revision {revision}"
-    check = f"拆件前后对照 · python3 -m server.cli compare-parts --role head {options}\n" if source else ""
+    check = f"拆件前后对照 · {cli} compare-parts --role head {options}\n" if source else ""
+    if info.get("design", {}).get("method") == "reference":
+        check = ""
+        original = "仅用当前头部分件定位与装配，独立建发请先隔离目标旧发。"
     return (f"\n## Agent 重建头发 · {MODES[info['mode']]}\n"
             f"按 {SKILL}/SKILL.md 和 {SKILL}/references/hair-rebuild.md 制作。\n"
             f"只读参考相对项目目录。{original}\n{refs}{info['handoff']}\n"
             f"{check}原件清单 · {'、'.join(info['parts'])}\n"
-            "从拆件副本辨认零件，结合多视图和意图决定复用、修补或重新放样。先看整头，再拆看分叉、"
-            "厚度和轮廓，放回后复验。保护未选区域、脸、五官和饰品。不得上传、重新调用拆件或代为采用。\n"
+            f"{hair_design.brief(task, directory, HEAD)}"
+            "保护未选区域、脸、五官和饰品。不得上传、重新调用拆件或代为采用。\n"
             "交付完整头部分件 GLB，保持坐标与独立可编辑的零件。编辑稿保存为 scratch/hair.blend。"
-            f"用 python3 -m server.cli rework inspect {options} --workspace {task['workspace']} 核对。"
+            f"用 {cli} rework inspect {options} --workspace {task['workspace']} 核对。"
             "说明零件对应、整头与发件各自的三角面变化、贴图和随动建议。先展示同机位对照，等待用户选择。\n")
 
 
@@ -161,6 +166,9 @@ def inspect(root, project, task, directory, files):
     before = inventory(root / HEAD)
     after = before if files[HEAD]["sha256"] == task["origin"]["files"][HEAD] else inventory(directory / "files" / HEAD)
     kept = sorted(k for k, v in before.items() if after.get(k) == v)
+    changed_locks = sorted(set(info.get("design", {}).get("locked", [])) - set(kept))
+    if changed_locks:
+        raise InvalidInput("几何锁零件有变动或缺失，请恢复后再检查 · " + "、".join(changed_locks))
     unchanged = sum(before[k][0] for k in kept)
 
     def stats(parts):
@@ -168,7 +176,8 @@ def inspect(root, project, task, directory, files):
         return dict(triangles=total, changed_triangles=total - unchanged, parts=len(parts),
                     by_part={k: v[0] for k, v in parts.items()})
 
-    return dict(before=stats(before), after=stats(after), kept=kept,
+    review = hair_design.observation(task, directory, task["origin"]["files"][HEAD], files[HEAD]["sha256"])
+    return dict(observation=review, before=stats(before), after=stats(after), kept=kept,
                 removed=sorted(before.keys() - after.keys()), added=sorted(after.keys() - before.keys()),
                 modified=sorted((before.keys() & after.keys()) - set(kept)))
 

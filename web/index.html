@@ -1356,10 +1356,31 @@
                   <option value="local">局部发束</option>
                 </select>
               </div>
-              <p>只复制头部分件。Agent 可以复用、修补或重建发束。可在目标中写明部位、参考图或想调整的轮廓。</p>
+              <label>建模路线
+                <select id="rwHairMethod">
+                  <option value="hybrid">分区混合 · 推荐</option>
+                  <option value="pieces">拆件重建</option>
+                  <option value="reference">看图独立建发</option>
+                </select>
+              </label>
+              <p id="rwHairHint"></p>
+              <div id="rwHairZones">
+                <label>刘海与鬓发<select id="rwHairFront"></select></label>
+                <label>头顶<select id="rwHairCrown"></select></label>
+                <label>后发<select id="rwHairBack"></select></label>
+                <label>编发<select id="rwHairBraid"></select></label>
+              </div>
             </section>
             <label>修改目标<textarea id="rwGoal" rows="2" maxlength="800" placeholder="例如，减轻转身时后裙穿腿的问题"></textarea></label>
             <label>必须保留<textarea id="rwPreserve" rows="2" maxlength="800" placeholder="例如，保留表情、眼神、发型和其他部位的权重"></textarea></label>
+            <section id="rwHairIntent" hidden>
+              <label>尽量接近<textarea id="rwHairMatch" rows="2" maxlength="800" placeholder="如发际线、眼角留白和耳侧分叉"></textarea></label>
+              <label>可自由设计<textarea id="rwHairFree" rows="2" maxlength="800" placeholder="如次级卷梢、碎发的数量和位置"></textarea></label>
+              <details><summary>锁定原件几何（可选）</summary>
+                <p>每行一个完整分件名。检查名称、顶点位置、三角索引与变换，材质和外观仍需目视复核。</p>
+                <textarea id="rwHairLocked" rows="2" aria-label="锁定原件几何" placeholder="head__零件名"></textarea>
+              </details>
+            </section>
             <div id="rwGeneric">
               <strong>允许编辑的文件</strong>
               <p>仅复制勾选的工作文件。未选择的文件和正式发布包保持原样。</p>

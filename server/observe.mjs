@@ -2,6 +2,7 @@
 import {readFile,writeFile,mkdir} from "node:fs/promises";
 import {basename,join} from "node:path";
 import {createRequire} from "node:module";
+import {hairViews} from "./hair_views.mjs";
 import {openSession,report,capture,sheet} from "../web/observe_render.mjs";
 
 async function main([command,...args]) {
@@ -9,7 +10,7 @@ async function main([command,...args]) {
   if (command==="run") {
     recipe=JSON.parse(await readFile(args.shift(),"utf8"));
     output=args.shift();
-  } else if (command!=="init") throw Error("init MODEL [MODEL] [IMAGE ...] | run PLAN.json NEW_DIR MODEL [MODEL] [IMAGE ...]");
+  } else if (command!=="init" && command!=="hair") throw Error("init|hair MODEL [MODEL] [IMAGE ...] | run PLAN.json NEW_DIR MODEL [MODEL] [IMAGE ...]");
   if (command==="run" || args.some(f=>!/\.(glb|vrm)$/i.test(f))) {
     try { canvas=createRequire(import.meta.url)("@napi-rs/canvas"); }
     catch { throw Error("批量出图需要 @napi-rs/canvas，安装方法见 docs/model-observation.md。"); }
@@ -17,7 +18,8 @@ async function main([command,...args]) {
   const files=[];
   for (const path of args) files.push({name:basename(path),bytes:await readFile(path)});
   const session=await openSession(files,b=>canvas.loadImage(b),recipe);
-  if (command==="init") return report(session,[]);
+  if (command==="hair") session.views=hairViews(session.models);
+  if (command!=="run") return report(session,[]);
   await mkdir(output);
   const results=[];
   for (const [i,v] of session.views.entries()) {

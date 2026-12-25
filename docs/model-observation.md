@@ -49,3 +49,17 @@ node server/observe.mjs run plan.json local/take01 before.glb after.glb front.pn
 - `results` 与机位一一对应。`fit.transform` 为 Canvas 形式的图到画布变换，`fit.residual` 为 C 点误差除以 AB 间距。`readings` 按模型顺序列出 `coverage`、`gaps` 和白点所在的 `focus`。碰到画框的覆盖标记 `clipped`。开口缺一侧或白点落在覆盖上时 `focus` 为 null，不能当成零宽。空隙指所选件之间的可见投影，里面可以有脸、衣物等其他几何。
 - `startMm`、`endMm` 相对 AB 中点，缺模型标志点时相对画面中心。`widthMm` 是净宽，`ratio` 为净宽除以 AB 间距。原图毫米值通过 AB 推算。`secondMinusFirst` 和 `modelMinusReference` 分别记录两侧有符号偏移和宽度变化。正面左界正移、右界负移表示两侧向内收。先检查边界零件，再决定是否改形。
 - 在每个像素中心对双面三角网格做深度测试，边界位于相邻像素之间。精度参照 `mmPerPixel`，小于一个像素的碎缝可能漏测。按 glTF 默认姿态和权重读取，最多四个骨骼影响，透明贴图按不透明几何处理。暂不支持压缩网格、实例、稀疏顶点属性。VRM 特有约束、材质和动画未执行。图上间距不能替代三维截面、碰撞检测或审美判断。
+
+## 按头发任务复拍
+
+在仓库根目录运行任务包给出的两条命令。第一条使用 `hair` 代替 `init`，按模型联合范围生成整头灰模、正面分色、左右斜面、两侧、后脑、头顶和仰视九个画面。独立看图模式只传新稿，其他模式先原件再副本。参考图排在模型后面。也可以单独试用。
+
+```sh
+node server/observe.mjs hair original.glb candidate.glb front.png > views-1.json
+# 在观察页载入相同素材与方案，调好局部、选件、测线和对齐点，另存 checked.json
+node server/observe.mjs run checked.json hair-check-1 original.glb candidate.glb front.png
+```
+
+默认不猜参考图的方向或眼睛坐标。先按实际朝向调整机位，必要时复制放大局部。分色按照各模型自己的部件顺序，两版同色未必是同一件。未选件、未标点时按形状复核。换稿后重新生成方案并核对部件编号，保留旧方案与图。
+
+返工任务按轮次读取工作区内的 `scratch/hair-check-N/report.json`，首次 N 为 1。每轮最终出图前移开已有的同名输出，保留初稿。刷新检查时会核对报告中的模型与所用项目参考图摘要。有效报告的机位可在静态对照打开，显隐、分色和测线仅在观察页及复拍图中显示。报告留在本地，不参与采用判定。

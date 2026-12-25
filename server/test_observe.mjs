@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import test from "node:test";
+import {hairViews} from "./hair_views.mjs";
 import assert from "node:assert/strict";
 import {Output,store} from "../web/part_glb.mjs";
 import {newView,alignment,restore,measure,scan} from "../web/observation.mjs";
@@ -127,4 +128,23 @@ test("replay is read-only, deterministic, version-bound and rejects invalid mark
     assert.throws(()=>restore(bad,session.sources,session.models,[]));
   }
   assert.throws(()=>loadModel(fixture((_,d)=>d.buffers[0].uri="bad")),/内嵌/);
+});
+
+test("hair cameras frame both heads, disambiguate sides and leave alignment explicit",()=>{
+  const models=[loadModel(fixture()),loadModel(fixture((_,d)=>d.nodes[1].translation=[2,1,.25]))];
+  const views=hairViews(models);
+  assert.equal(views.length,9);
+  assert.deepEqual(views.map(v=>v.camera.slice(5)),[[0,0],[0,0],[45,0],[-45,0],[90,0],[-90,0],[180,0],[180,70],[0,-60]]);
+  assert.equal(views[0].gray,true);
+  assert.deepEqual(views[1].parts.map(x=>x.selected),models.map(m=>m.parts.map(p=>p.id)));
+  for (const {camera,image} of views) {
+    assert.equal(image,null);
+    for(const axis of axes(camera).slice(0,2)) for(const m of models) for(const {points} of m.parts){
+      for(let i=0;i<points.length;i+=3) {
+        const distance=axis.reduce((s,n,k)=>s+n*(points[i+k]-camera[1+k]),0);
+        assert.ok(Math.abs(distance)<camera[4]/2);
+      }
+    }
+  }
+  assert.equal(hairViews([models[0]])[0].parts.length,1);
 });

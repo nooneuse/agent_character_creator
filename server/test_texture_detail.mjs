@@ -141,3 +141,25 @@ test("hair rebuild is isolated from texture polish and pins only the segmented h
   assert.equal(requests.at(-1)[1].hair_rebuild, undefined);
   assert.equal(requests.at(-1)[1].texture_detail, "hair");
 });
+
+test("hybrid preferences are scoped to this hair form and cleared for independent design",async t=>{
+  const {controls:c,requests,rebuild,open}=fixture(t,["parts/parts_head_segmented.glb",...assembly]);
+  await rebuild();
+  c.rwHairBack.value="keep";
+  c.rwHairLocked.value=" head__face \n\nhead__hat";
+  c.rwHairFree.value="发尾";
+  await c.rwCreate.onclick();
+  const plan=requests.at(-1)[1].hair_design;
+  assert.equal(plan.method,"hybrid");
+  assert.deepEqual(plan.regions,{front:"lock",crown:"sheet",back:"keep",braid:"auto"});
+  assert.deepEqual(plan.locked,["head__face","head__hat"]);
+  assert.equal(plan.free,"发尾");
+  c.rwHairMethod.value="reference";
+  c.rwHairMethod.onchange();
+  assert.ok(c.rwHairZones.hidden);
+  await c.rwCreate.onclick();
+  assert.deepEqual(requests.at(-1)[1].hair_design.regions,{});
+  await open({mode:"hair"});
+  await c.rwCreate.onclick();
+  assert.equal(requests.at(-1)[1].hair_design,undefined);
+});

@@ -2934,3 +2934,12 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 #reduceParts { overflow: auto; max-height: 22vh; }
 #reduceParts label { display: block; padding: 4px; overflow-wrap: anywhere; font-size: 12px; }
 #reduceDialog button:disabled, #grpReduce:disabled { opacity: .55; cursor: default; }
+
+#rwHairForm, #rwHairIntent { padding:0; }
+#rwHairZones { display:grid; grid-template-columns:repeat(auto-fit,minmax(128px,1fr)); gap:8px; }
+#rwMain #rwHairZones label { margin:0; color:var(--secondary); font-size:13px; }
+#rwHairZones select { display:block; width:100%; margin-top:4px; }
+#rwHairForm select { background:var(--panel); color:var(--ink); border:1px solid var(--border); border-radius:8px; padding:6px; }
+#rwHairHint, #rwHairIntent p { color:var(--muted); margin:6px 0; font-size:13px; }
+#rwHairIntent summary { cursor:pointer; color:var(--accent); }
+#rwHairReport { overflow-wrap:anywhere; }

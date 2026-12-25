@@ -107,8 +107,11 @@ def _create(root, base, project, body, *, reduce_options=None, runner=None):
                 goal=_require_text(body, "goal"), preserve=_require_text(body, "preserve"),
                 created_at=_now_iso(), base_revision=project["revision"], feedback=[],
                 paths=sorted(set(paths)), origin=origin, expected=rework_diff.scope(body.get("expected", {})))
+    if "hair_design" in body and "hair_rebuild" not in body:
+        raise InvalidInput("头发建模方案需要指定重建范围。")
     if "hair_rebuild" in body:
-        task["hair_rebuild"] = hair_rebuild.prepare(root, project, task, body["hair_rebuild"])
+        task["hair_rebuild"] = hair_rebuild.prepare(
+            root, project, task, body["hair_rebuild"], body.get("hair_design", {"method": "pieces"}))
     if "texture_detail" in body:
         mode = body["texture_detail"]
         if stage != "proportion" or not isinstance(mode, str) or mode not in TEXTURE_DETAIL:
@@ -215,7 +218,7 @@ def _instruction(task, directory, revision):
         review = attachment_repair.brief(task["repair"], directory)
     elif "hair_rebuild" in task:
         title = "重建头发"
-        review = hair_rebuild.brief(task, revision)
+        review = hair_rebuild.brief(task, revision, directory)
     elif "texture_detail" in task:
         label, section = TEXTURE_DETAIL[task["texture_detail"]]
         title = f"{label}贴图精修"
@@ -353,6 +356,9 @@ def _inspect(root, project, task, directory):
         view = comparison(project, task["stage"], reference, files,
                           workspace=task["workspace"], baseline=bool(repair))
         if view:
+            cameras = hair and hair["observation"].get("cameras")
+            if cameras:
+                view["url"] += "#" + urlencode({"views": json.dumps(cameras, ensure_ascii=False, separators=(",", ":"))})
             report["static_comparison"] = view
             report["agent_instruction"] += "\n向用户提供静态版本对照链接（相对 Studio，修改后重新 inspect） · " + view["url"]
     return state, files, report
@@ -478,6 +484,8 @@ def execute(store, pid, body, runner=None, *, studio=False):
         if base.is_symlink():
             raise InvalidInput("工作区目录不能是链接。")
         action = body.get("action")
+        if ("hair_design" in body or "hair_rebuild" in body) and action != "create":
+            raise InvalidInput("请在创建头发任务时选择建模方案。")
         if "note" in body and action != "handoff":
             raise InvalidInput("请用 handoff 保存交接草稿。")
         if "scope_change" in body and action != "continue":
