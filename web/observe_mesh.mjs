@@ -96,7 +96,7 @@ export function loadModel(bytes) {
           max[r]=Math.max(max[r],v);
         }
       }
-      parts.push({id:i+"/"+j, name:[node.name || mesh.name || "网格",mat?.name].filter(Boolean).join(" · "), points, idx});
+      parts.push({id:i+"/"+j, nodeName:node.name || mesh.name, name:[node.name || mesh.name || "网格",mat?.name].filter(Boolean).join(" · "), points, idx});
     }
   }
   return {parts, cameras:framing(min,max), warnings:[...warnings]};
@@ -108,7 +108,7 @@ export function axes([,,,,,yaw,pitch]) {
   return [[c,0,-s],[u*s,-v,u*c],[v*s,u,v*c]]; // right, down, toward camera
 }
 
-export function raster(model, camera, hidden, n=size) {
+export function raster(model, camera, hidden, n=size, faces=null) {
   const ids=new Uint16Array(n*n), shade=new Uint8Array(n*n);
   const depth=new Float64Array(n*n).fill(-Infinity);
   const [,cx,cy,cz,span]=camera, scale=n/span, mid=(n-1)/2;
@@ -146,6 +146,7 @@ export function raster(model, camera, hidden, n=size) {
         if (d>depth[offset]) {
           depth[offset]=d;
           ids[offset]=part+1;
+          if (faces) faces[offset]=k/3;
           shade[offset]=value;
         }
       }

@@ -9,6 +9,16 @@ export function hairViews(models) {
     ["整头",0,0], ["正面分色",0,0], ["左前",45,0], ["右前",-45,0],
     ["左侧",90,0], ["右侧",-90,0], ["后脑",180,0], ["头顶",180,70], ["仰视",0,-60],
   ];
+  return framedCameras(models, angles).map((camera,index)=>{
+    const view=newView(camera,models.length);
+    view.gray=index===0;
+    if (index===1) models.forEach((m,i)=>view.parts[i].selected=m.parts.map(p=>p.id));
+    return view;
+  });
+}
+
+// Use identical framing for observation and reduction, including body parts.
+export function framedCameras(models, angles) {
   const min=[Infinity,Infinity,Infinity], max=min.map(n=>-n);
   for (const model of models) for (const {points} of model.parts) {
     for (let j=0; j<points.length; j++) {
@@ -17,14 +27,11 @@ export function hairViews(models) {
     }
   }
   const center=min.map((lo,i)=>(lo+max[i])/2);
-  return angles.map(([title,yaw,pitch],index)=>{
+  return angles.map(([title,yaw,pitch])=>{
     const camera=[title,...center,1,yaw,pitch];
     const span=axis=>axis.reduce((s,n,i)=>s+Math.abs(n)*(max[i]-min[i]),0);
     const [right,down]=axes(camera);
     camera[4]=Math.max(.00001,span(right)*1.08,span(down)*1.08);
-    const view=newView(camera,models.length);
-    view.gray=index===0;
-    if (index===1) models.forEach((m,i)=>view.parts[i].selected=m.parts.map(p=>p.id));
-    return view;
+    return camera;
   });
 }

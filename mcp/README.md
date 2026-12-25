@@ -34,3 +34,7 @@
 - `method` 选 `pieces`、`reference` 或 `hybrid`。混合方案可在 `regions` 对 `front`、`crown`、`back`、`braid` 分别指定 `auto`、`lock`（立体发束）、`sheet` 或 `keep`。
 - `match` 与 `free` 分别描述尽量接近和自由设计的范围。`locked` 是强制保护几何的原件全名列表。
 - 依[头发任务](../docs/rework.md#agent-重建头发)在副本上制作。`inspect` 的 `hair.observation` 可返回本轮复拍机位。用最新令牌执行 `save-hair` 只留存候选，采用或放弃须由用户决定。
+
+### 按观察结果减面
+
+通过 `rework` 的 `reduction-plan` 获取最新分组、活动件、建议锁定件和令牌。`reduce` 的 `reduction` 可选 `strategy="adaptive"`，用 `priority` 列出重点件全名，`observation` 传入当前分件的观察 JSON 对象。省略策略时保留基础分配。试减后检查 `task.reduction.review` 的机位、开口和变化比例，核对实际面数与静态对照。见[智能减面](../docs/rework.md#智能减面)。

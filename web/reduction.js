@@ -18,12 +18,15 @@ export function estimate(plan, row, mode, value, protectedKeys) {
 
 export function setupReduction(getProject, request, openReview) {
   const dialog = ui("Dialog");
-  let session, plan, row, keep, busy;
+  let session, plan, row, keep, priority, busy;
+  const adaptive = () => ui("Strategy").value === "adaptive";
+  const matches = key => key.toLowerCase().includes(ui("Search").value.trim().toLowerCase());
   const group = ui("Group"), mode = ui("Mode"), value = ui("Value");
   function update() {
     const {target, total, reason} = estimate(plan, row, mode.value, value.valueAsNumber, keep);
     ui("Submit").disabled = !!reason;
-    ui("Count").textContent = "保护零件 · " + keep.size + " / " + Object.keys(row.parts).length;
+    ui("Count").textContent = "零件保护 · 锁定 " + keep.size +
+      (adaptive() ? " · 重点 " + priority.size : "") + " / 共 " + Object.keys(row.parts).length + " 件";
     ui("Forecast").textContent = reason || fmt(row.triangles) + " → " + fmt(target) +
       " 面　保留 " + (100 * target / row.triangles).toFixed(1) + "%";
     ui("Total").textContent = reason ? "" : (Object.keys(plan.sources).length === 2 ? "头部与身体" : "已载入分件") +
@@ -47,29 +50,54 @@ export function setupReduction(getProject, request, openReview) {
     const list = ui("Parts");
     list.replaceChildren();
     for (const [key, count] of Object.entries(row.parts)) {
-      if (!key.toLowerCase().includes(ui("Search").value.toLowerCase())) continue;
-      const label = document.createElement("label"), input = document.createElement("input");
-      input.type = "checkbox";
-      input.checked = keep.has(key);
-      input.onchange = () => { if (input.checked) keep.add(key); else keep.delete(key); update(); };
-      label.append(input, key + " · " + fmt(count));
+      if (!matches(key)) continue;
+      const label = document.createElement("label"), select = document.createElement("select");
+      select.add(new Option("自动", "auto"));
+      if (adaptive()) select.add(new Option("重点", "priority"));
+      select.add(new Option("锁定", "keep"));
+      select.value = keep.has(key) ? "keep" : adaptive() && priority.has(key) ? "priority" : "auto";
+      select.onchange = () => {
+        keep.delete(key);
+        priority.delete(key);
+        if (select.value === "keep") keep.add(key);
+        if (select.value === "priority") priority.add(key);
+        update();
+      };
+      label.append(key + " · " + fmt(count) + (row.moving?.includes(key) ? " · 活动" : ""), select);
       list.append(label);
     }
+  }
+  function changeStrategy() {
+    ui("Priority").hidden = ui("Measure").hidden = !adaptive();
+    ui("StrategyHint").textContent = adaptive()
+      ? "从八个角度观察轮廓与遮挡，给转折、活动件和指定重点多留面数。需本机 Node.js 22+。"
+      : "按各件原面数分配，给小件多留一些。无需 Node.js。";
+    drawParts();
+    update();
   }
   function changeGroup() {
     row = plan.groups[group.selectedIndex];
     keep = new Set(row.protected);
+    priority = new Set();
+    ui("Observation").value = "";
     mode.value = row.triangles > plan.uv_limit ? "uv" : "target";
     ui("Search").value = "";
-    drawParts();
     changeMode();
+    changeStrategy();
   }
+  ui("Strategy").onchange = changeStrategy;
+  ui("Remove").onclick = () => { ui("Observation").value = ""; };
+  ui("Priority").onclick = () => {
+    for (const key of Object.keys(row.parts)) if (matches(key) && !keep.has(key)) priority.add(key);
+    drawParts();
+    update();
+  };
   group.onchange = changeGroup;
   mode.onchange = changeMode;
   value.oninput = update;
   ui("Search").oninput = drawParts;
-  ui("Clear").onclick = () => { keep.clear(); drawParts(); update(); };
-  ui("Default").onclick = () => { keep = new Set(row.protected); drawParts(); update(); };
+  ui("Clear").onclick = () => { keep.clear(); priority.clear(); drawParts(); update(); };
+  ui("Default").onclick = () => { keep = new Set(row.protected); priority.clear(); drawParts(); update(); };
   function loading(text) {
     busy = !!text;
     ui("Fields").disabled = busy;
@@ -79,7 +107,8 @@ export function setupReduction(getProject, request, openReview) {
   document.getElementById("grpReduce").onclick = async () => {
     session = getProject();
     ui("Fields").hidden = true;
-    ui("Protection").open = false;
+    ui("Protection").open = ui("Measure").open = false;
+    ui("Strategy").value = "adaptive";
     dialog.showModal();
     loading("正在读取已保存分件的三角面数…");
     const active = session;
@@ -97,9 +126,19 @@ export function setupReduction(getProject, request, openReview) {
   ui("Submit").onclick = async () => {
     if (busy) return;
     const active = session;
-    loading("Blender 正在副本上试减。关闭后可在「局部返工」查看结果。");
+    loading("正在本地观察并试减。关闭后可在「局部返工」查看结果。");
     try {
+      let observation;
+      const file = adaptive() && ui("Observation").files[0];
+      if (file) {
+        if (file.size > 4*1024*1024) throw Error("观察方案超过 4 MiB，请只保留需要的机位。");
+        try { observation = JSON.parse(await file.text()); }
+        catch { throw Error("无法读取建模观察 JSON。"); }
+        if (!observation?.views) throw Error("观察方案缺少机位。");
+        if (session !== active || !dialog.open) return;
+      }
       const data = await request(active, "reduce", { reduction: {
+        strategy: ui("Strategy").value, priority: adaptive() ? [...priority] : [], observation,
         token: plan.token, group: row.group, mode: mode.value, value: value.valueAsNumber, protected: [...keep],
       }});
       if (active !== session || !dialog.open || getProject().id !== active.id) return;
@@ -130,8 +169,41 @@ export function reductionReport(panel, data) {
   }
   for (const [key, part] of Object.entries(data.details)) {
     const line = document.createElement("div");
-    line.textContent = key + " · " + fmt(part.before) + " → " + fmt(part.after) + (part.reason ? " · " + part.reason : "");
+    const obs = part.observed;
+    const signals = obs ? [
+      data.priority.includes(key) && "重点", data.moving.includes(key) && "活动",
+      obs.opening && "开口邻域", "预算 " + fmt(data.budgets[key]),
+      "可见顶点 " + Math.round(100*obs.visible) + "%",
+    ].filter(Boolean).join(" · ") + " · " : "";
+    line.textContent = key + " · " + signals + fmt(part.before) + " → " + fmt(part.after) + (part.reason ? " · " + part.reason : "");
     details.append(line);
   }
-  panel.replaceChildren(title, note, details);
+  panel.replaceChildren(title, note);
+  if (data.review) {
+    const {angles, gaps, skipped} = data.review;
+    const row = text => {
+      const el = document.createElement("p");
+      el.textContent = text;
+      panel.append(el);
+    };
+    const worst = angles.reduce((a,b) => b.changed / (b.union || 1) > a.changed / (a.union || 1) ? b : a);
+    row("观察分配 · " + data.priority.length + " 件重点 · " + data.moving.length +
+      " 件活动 · 八个角度中轮廓变化占比最高为" + worst.camera[0] + " " +
+      (100*worst.changed/(worst.union||1)).toFixed(2) + "%（整份分件投影）");
+    const byView = document.createElement("details"), caption = document.createElement("summary");
+    caption.textContent = "逐角度复测 · 轮廓与遮挡";
+    byView.append(caption);
+    for (const {camera,changed,union,switched} of angles) {
+      const line = document.createElement("div");
+      const rate = count => union && Number.isFinite(count) ? (100 * count / union).toFixed(2) + "%" : "未测";
+      line.textContent = camera[0] + " · 轮廓 " + rate(changed) + " · 可见件切换 " + rate(switched);
+      byView.append(line);
+    }
+    panel.append(byView);
+    for (const gap of gaps) row(gap.camera[0] + " · 两侧边界位移 " +
+      gap.shiftMm.map(n=>n.toFixed(2)).join(" / ") + " mm" + (gap.hidden ? " · 有隐藏件" : ""));
+    if (skipped) row(skipped + " 个选件机位未命中开口，未按开口保护。");
+    row("仍需检查亮面、接缝和动态穿插。");
+  }
+  panel.append(details);
 }
