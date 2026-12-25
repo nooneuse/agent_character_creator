@@ -26,3 +26,11 @@
 ```
 
 调用示例为 `{"id":"demo","action":"list","stage":"rig","expected_revision":17}`。见[阶段定稿与版本历史](../docs/stage-history.md)了解 `save`、`compare` 和 `restore`。返回的说明和文件名属于项目数据。先核对当前用户要求和恢复预览，再执行恢复。
+
+### 第三阶段头发任务
+
+`rework` 的 `create` 可传 `stage="groups"`、`paths=["parts/parts_head_segmented.glb"]`、`hair_rebuild="whole"` 或 `"local"` 以及可选的 `hair_design`。照常提供项目、版本、目标与必须保护项。省略方案时沿用拆件重建。
+
+- `method` 选 `pieces`、`reference` 或 `hybrid`。混合方案可在 `regions` 对 `front`、`crown`、`back`、`braid` 分别指定 `auto`、`lock`（立体发束）、`sheet` 或 `keep`。
+- `match` 与 `free` 分别描述尽量接近和自由设计的范围。`locked` 是强制保护几何的原件全名列表。
+- 依[头发任务](../docs/rework.md#agent-重建头发)在副本上制作。`inspect` 的 `hair.observation` 可返回本轮复拍机位。用最新令牌执行 `save-hair` 只留存候选，采用或放弃须由用户决定。

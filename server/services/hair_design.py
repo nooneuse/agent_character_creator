@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Modeling intent and read-only PR97 camera handoff for a Stage 3 hair task."""
+from __future__ import annotations
+
+import json
+import math
+import shlex
+
+from server.services import InvalidInput, history
+
+METHODS = {"pieces": "拆件重建", "reference": "看图独立建发", "hybrid": "分区混合"}
+ZONES = {"front": "刘海与鬓发", "crown": "头顶", "back": "后发", "braid": "编发"}
+FORMS = {"auto": "按造型判断", "lock": "立体发束", "sheet": "连续发片", "keep": "保留原件"}
+DEFAULTS = dict(front="lock", crown="sheet", back="sheet", braid="auto")
+APPROACH = {
+    "pieces": "先看完整头型，再拆看原件的分叉、厚度、遮挡与根部。逐件决定保留、修补或重建，装回后协调邻束。",
+    "reference": "以原画与各视图独立设计。先在临时副本隔离目标旧发，保留无发头模、脸、饰品锚点及范围外零件。"
+                 "不要用目标旧发网格描形、投射或复用。完成首稿后再与旧版对照。连片时先保护脸并记录切界。",
+    "hybrid": "按分区决定每处使用拆件、看图新建或复用。协调发根到发梢的流向、接缝和活动边界。"
+              "发片要有横向起伏，编发先定正侧两条投影的弧线。"
+}
+
+
+def prepare(value, parts):
+    if not isinstance(value, dict) or set(value) - {"method", "regions", "match", "free", "locked"}:
+        raise InvalidInput("头发建模方案格式有误。")
+    method = value.get("method")
+    if not isinstance(method, str) or method not in METHODS:
+        raise InvalidInput("请选择拆件重建、看图独立建发或分区混合。")
+    regions = value.get("regions", {})
+    if (not isinstance(regions, dict) or (regions and method != "hybrid")
+            or any(k not in ZONES or not isinstance(v, str) or v not in FORMS for k, v in regions.items())):
+        raise InvalidInput("仅分区混合可指定各区的建模方式，请核对分区和方式。")
+    result = dict(method=method, regions={**DEFAULTS, **regions} if method == "hybrid" else {})
+    for key in ("match", "free"):
+        text = value.get(key, "")
+        if not isinstance(text, str) or len(text) > 800:
+            raise InvalidInput("尽量接近和可自由设计各限 800 字。")
+        result[key] = text.strip()
+    locked = value.get("locked", [])
+    names = set(parts)
+    if (not isinstance(locked, list) or len(locked) > len(parts)
+            or any(not isinstance(p, str) or p not in names for p in locked) or len(set(locked)) != len(locked)):
+        raise InvalidInput("几何锁需要原头部分件全名（含 head__），请核对名称并去重。")
+    result["locked"] = sorted(locked)
+    return result
+
+
+def brief(task, directory, head):
+    info = task["hair_rebuild"]
+    plan = info.get("design") or prepare({"method": "pieces"}, info["parts"])
+    method = plan["method"]
+    regions = "、".join(ZONES[k] + " · " + FORMS[v] for k, v in plan["regions"].items())
+    parts = "、".join(plan["locked"]) or "未指定，仍须复核保护要求"
+    text = [f"建模路线 · {METHODS[method]}。{APPROACH[method]}"]
+    if regions:
+        text.append(f"仅适用于目标范围内已有或明确要求的区域 · {regions}。没有的部件不要额外添加。")
+    if method == "reference" and not info["references"]:
+        text.append("项目未找到参考图。先核对本次随附图片，仍缺图时请创作者补充，不自行改走拆件路线。")
+    text.extend([
+        f"几何锁 · {parts}",
+        "尽量接近 · " + (plan["match"] or "按目标与参考判断"),
+        "可自由设计 · " + (plan["free"] or "未指定，不扩大修改范围"),
+        "必须保留优先于上述偏好。局部任务只处理目标部位。先列出影响神态的关键关系、可见证据与推测，"
+        "再做低密度主体。可用 blender/hair_modeling.py 在 Blender 副本放样。保留粗稿与自检后首稿。",
+        "按 docs/model-observation.md 分色拆看，复拍正面、两侧、后脑及仰视。"
+        "先改观察方案中的机位、同名点、选件与测线，再出图。看左右边界和遮挡，恢复完整造型复核。"
+        "报告自行修正之处、未验证项及动态风险。"
+    ])
+    scratch = directory / "scratch"
+    index = len(task["feedback"]) + 1
+    inputs = [directory / "files" / head]
+    if method != "reference":
+        inputs.insert(0, directory.parents[1] / head)
+    inputs += [directory.parents[1] / rel for rel in info["references"]
+               if rel.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))]
+    files = shlex.join([str(p) for p in inputs])
+    recipe = shlex.quote(str(scratch / f"views-{index}.json"))
+    folder = shlex.quote(str(scratch / f"hair-check-{index}"))
+    text.extend(["在仓库根目录对本轮最后导出的 GLB 复拍。手调前留存方案，已有输出先另存，切勿覆盖。",
+                 f"(set -C; node server/observe.mjs hair {files} > {recipe})",
+                 f"node server/observe.mjs run {recipe} {folder} {files}"])
+    return "\n".join(text) + "\n"
+
+
+def _camera(c):
+    # Same bounds and UTF-16 title limit as comparison_core.readViews.
+    return (isinstance(c, list) and len(c) == 7
+            and isinstance(c[0], str) and c[0].strip() and len(c[0].encode("utf-16-le")) <= 56
+            and all(type(x) in (int, float) and abs(x) <= 1e5 and math.isfinite(x) for x in c[1:])
+            and c[4] >= .00001 and abs(c[5]) <= 360 and abs(c[6]) <= 89)
+
+
+def observation(task, directory, original, candidate):
+    """An optional local report supplies cameras, never approval or a file to register."""
+    index = len(task["feedback"]) + 1
+    rel = f"scratch/hair-check-{index}/report.json"
+    try:
+        path = history._path(directory, rel)
+        if not path.exists():
+            return dict(status="missing")
+        if path.stat().st_size > 8 * 1024 * 1024:
+            raise ValueError
+        data = json.loads(path.read_bytes())
+        sources = data["sources"]
+        refs = task["hair_rebuild"]["references"].values()
+        if (data["version"] != 1 or data["projection"] != "orthographic" or not isinstance(sources, list)
+                or any(s["type"] not in ("model", "image") for s in sources)):
+            raise ValueError
+        models = [s["sha256"] for s in sources if s["type"] == "model"]
+        if (models not in ([candidate], [original, candidate])
+                or any(s["sha256"] not in refs for s in sources if s["type"] == "image")):
+            return dict(status="stale")
+        views, results = data["views"], data["results"]
+        cameras = [v["camera"] for v in views]
+        if (not isinstance(views, list) or not isinstance(results, list)
+                or not 1 <= len(cameras) <= 16 or len(cameras) != len(results)
+                or any(not _camera(c) or c[0] != r["name"] or not isinstance(r["readings"], list)
+                       or len(r["readings"]) != len(models) or any(not isinstance(m, dict) for m in r["readings"])
+                       for c, r in zip(cameras, results))):
+            raise ValueError
+        return dict(status="current", cameras=cameras)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, InvalidInput):
+        return dict(status="invalid")

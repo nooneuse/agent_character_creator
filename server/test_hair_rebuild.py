@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+import hashlib
 import json
 import struct
 import tempfile
@@ -157,3 +158,77 @@ class HairRebuildTests(unittest.TestCase):
         self.assertTrue(self.call("inspect", workspace=self.key)["can_accept"])
         (self.root / created["task"]["hair_rebuild"]["source"]["path"]).write_bytes(b"other")
         self.assertFalse(self.call("inspect", workspace=self.key)["can_accept"])
+
+    def test_hybrid_locks_and_continuation(self):
+        self.options["hair_design"] = dict(method="hybrid", locked=["head__face"], regions={"braid": "keep"},
+                                           match=" 下缘 ", free="翘起角度")
+        first = self.start()
+        design = first["task"]["hair_rebuild"]["design"]
+        self.assertEqual(design["regions"], dict(front="lock", crown="sheet", back="sheet", braid="keep"))
+        for label in ("分区混合", "几何锁 · head__face", "编发 · 保留原件", "尽量接近 · 下缘", "翘起角度"):
+            self.assertIn(label, first["agent_instruction"])
+        for bad in [model("curl"), model("face", "new", move="face"), model("face", "new", indexed=True)]:
+            self.copy.write_bytes(bad)
+            review = self.call("inspect", workspace=self.key)
+            self.assertFalse(review["can_accept"])
+            self.assertIn("几何锁", str(review["problems"]))
+            with self.assertRaises(InvalidInput):
+                self.call("accept", workspace=self.key, token=review["token"])
+        self.copy.write_bytes(model("face", "new"))
+        good = self.call("inspect", workspace=self.key)
+        self.assertTrue(good["can_accept"])
+        args = dict(workspace=self.key, token=good["token"], feedback="收紧")
+        with self.assertRaises(InvalidInput):
+            self.call("continue", **args, hair_design={"method": "pieces"})
+        result = self.call("continue", **args)
+        self.assertEqual(result["task"]["hair_rebuild"]["design"], design)
+        self.assertIn("hair-check-2", result["agent_instruction"])
+
+    def test_design_scope_and_invalid_inputs(self):
+        self.assertEqual(self.start()["task"]["hair_rebuild"]["design"]["method"], "pieces")
+        for bad in [None, {}, {"method": []}, {"method": "bad"}, {"method": "hybrid", "regions": {"front": "curve"}},
+                    dict(method="pieces", regions={"front": "sheet"}), dict(method="reference", free="x"*801),
+                    dict(method="pieces", locked=["head__face"]*2), dict(method="hybrid", locked=["head__???"]),
+                    dict(method="pieces", extra=True), dict(method="hybrid", regions={"tail": "lock"})]:
+            with self.subTest(bad=bad), self.assertRaises(InvalidInput):
+                self.call("create", **self.options, hair_design=bad)
+        del self.options["hair_rebuild"]
+        with self.assertRaises(InvalidInput):
+            self.call("create", **self.options, hair_design={"method": "pieces"})
+
+    def test_independent_and_report_cameras(self):
+        self.options["hair_design"] = {"method": "reference"}
+        self.assertIn("未找到参考图", self.start()["agent_instruction"])
+        (self.root / "images/head_front.png").write_bytes(b"front")
+        first = self.start()
+        cmd = next(line for line in first["agent_instruction"].splitlines() if "observe.mjs hair" in line)
+        self.assertIn("--projects-root", first["agent_instruction"])
+        self.assertIn(str(self.copy), cmd)
+        self.assertNotIn(str(self.head), cmd)
+        self.assertIn("head_front.png", cmd)
+        self.copy.write_bytes(model("face", "new"))
+        out = self.directory / "scratch/hair-check-1/report.json"
+        out.parent.mkdir()
+        cam = ["耳前", 0, 0, 0, .3, 45, 0]
+        src = dict(type="model", sha256=hashlib.sha256(self.copy.read_bytes()).hexdigest())
+        data = dict(version=1, projection="orthographic", sources=[src], views=[dict(camera=cam)],
+                    results=[dict(name=cam[0], readings=[{}])])
+
+        def check(status):
+            out.write_text(json.dumps(data))
+            review = self.call("inspect", workspace=self.key)
+            self.assertTrue(review["can_accept"])
+            self.assertEqual(review["hair"]["observation"]["status"], status)
+            self.assertEqual("#views=" in review["static_comparison"]["url"], status == "current")
+            return review
+
+        check("current")
+        cam[6] = 90
+        check("invalid")
+        cam[6] = 0
+        data["sources"].append(dict(type="image", sha256="other"))
+        check("stale")
+        data["sources"][-1]["sha256"] = hashlib.sha256(b"front").hexdigest()
+        check("current")
+        self.copy.write_bytes(model("face", "another"))
+        check("stale")

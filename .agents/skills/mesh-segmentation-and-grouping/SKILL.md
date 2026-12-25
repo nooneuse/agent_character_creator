@@ -10,7 +10,7 @@ With a [Studio stage approval](../../../docs/stage-approval.md), check live scop
 
 Read the project revision and `selected` slot for each requested role. Match the `source_meta` repair, texture and rig notes to the actual inputs. For grouping only, reuse valid splits and flag any editing limits in the handoff. Protect approved outputs before replacement. Use the current `expected_revision` for writes. Pause writes and reconcile conflicts.
 
-For an explicit [hair rebuild](references/hair-rebuild.md), start from the existing segmented head in the rework workspace. Deliver a complete head for review and wait for adoption before updating groups.
+For an explicit [hair rebuild](references/hair-rebuild.md), start from the existing segmented head in the rework workspace. Read the chosen route and protection levels. Map expression-critical relationships first, block out the form, inspect color-separated parts, and recheck the complete draft from multiple angles before showing it. Deliver a complete head for review and wait for adoption before updating groups.
 
 ## Obtain the correct split
 

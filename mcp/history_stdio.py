@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT))
 from server.project_store import ProjectStore, RevisionConflictError
 from server.blender_runner import BlenderRunner
 from server.release_service import find_blender_bin
-from server.services import InvalidInput, history, impact, notebook, rework
+from server.services import InvalidInput, hair_design, history, impact, notebook, rework
 
 
 TOOL = {
@@ -98,6 +98,16 @@ REWORK = {
             "preserve": {"type": "string"},
             "expected": {"type": "object", "description": "create only: category -> exact item names or [*]",
                          "additionalProperties": {"type": "array", "items": {"type": "string"}}},
+            "hair_rebuild": {"enum": ["whole", "local"]},
+            "hair_design": {"type": "object", "required": ["method"], "additionalProperties": False,
+                            "properties": {
+                                "method": {"enum": list(hair_design.METHODS)},
+                                "match": {"type": "string", "maxLength": 800},
+                                "free": {"type": "string", "maxLength": 800},
+                                "locked": {"type": "array", "items": {"type": "string"}, "uniqueItems": True},
+                                "regions": {"type": "object", "additionalProperties": False,
+                                            "properties": {k: {"enum": list(hair_design.FORMS)}
+                                                           for k in hair_design.ZONES}}}},
             "reduction": {"type": "object", "description": "reduce only, using a fresh reduction-plan",
                           "properties": {"token": {"type": "string"}, "group": {"type": "string"},
                                          "mode": {"enum": ["uv", "target", "ratio"]},

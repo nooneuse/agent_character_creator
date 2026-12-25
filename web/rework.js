@@ -13,7 +13,21 @@ const stageName = task => task.hair_rebuild ? "重建头发" : task.repair || ta
 const pair = ["work/character_vrm_ready.blend", "exports/avatar_preview.vrm"];
 const assemblyFiles = ["work/character_assembly_base.blend", "work/character.blend",
   "work/assembly_params.json", "work/proportion_state.json", "work/preview_head.glb", "work/preview_body.glb"];
-const hairGoal = "保留原发型设计，结合参考图与拆件，改善轮廓、发束层次和衔接。";
+const hairGoal = "延续参考图的发型设计，改善轮廓、层次和衔接。";
+const hairMethods = {
+  hybrid: ["分区混合", "各区可单独指定做法。仅处理目标内的区域，未出现的编发等不会自动添加。"],
+  pieces: ["拆件重建", "检查原发件的形状和遮挡，逐件选择复用、修补或重建。"],
+  reference: ["看图独立建发", "在副本上隔离目标旧发，按原画和多视图重新设计。保留头模和饰品锚点，无需已有发型。"],
+};
+const zones = {front:"刘海与鬓发", crown:"头顶", back:"后发", braid:"编发"};
+const forms = {auto:"按造型判断", lock:"立体发束", sheet:"连续发片", keep:"保留原件"};
+const zoneField = key => ui("Hair"+key[0].toUpperCase()+key.slice(1));
+function hairPlan() {
+  const method = ui("HairMethod").value;
+  const regions = method === "hybrid" ? Object.fromEntries(Object.keys(zones).map(k=>[k,zoneField(k).value])) : {};
+  return {method,regions,match:ui("HairMatch").value,free:ui("HairFree").value,
+    locked:ui("HairLocked").value.split("\n").map(s=>s.trim()).filter(Boolean)};
+}
 const hairHead = "parts/parts_head_segmented.glb";
 const detailGoals = {
   hair: "精修发丝，顺着发束增强层次与光泽，保留整体发色和发饰。",
@@ -88,10 +102,23 @@ function prepareSuggestions(data) {
   }
 }
 
-function hairReport(panel, hair) {
+function hairReport(panel, hair, design) {
   panel.hidden = !hair;
   panel.replaceChildren();
   if (!hair) return;
+  if (design) {
+    const regions = Object.entries(design.regions).map(([k,v])=>zones[k]+" · "+forms[v]);
+    panel.append(el("strong", hairMethods[design.method][0]), el("div", regions.join("　")));
+    if (design.match) panel.append(el("div", "尽量接近 · "+design.match));
+    if (design.free) panel.append(el("div", "可自由设计 · "+design.free));
+    if (design.locked.length) panel.append(el("div", "几何锁 · "+design.locked.join("、")));
+  }
+  const review = hair.observation;
+  if (review) {
+    const status = {missing:"本轮还没有复拍报告", invalid:"无法读取本轮复拍报告",
+      stale:"复拍输入与当前文件不符，请重新观察", current:"已载入 "+(review.cameras?.length || 0)+" 个复拍机位，造型待复核"};
+    panel.append(el("p", status[review.status]));
+  }
   const number = n => n.toLocaleString("zh-CN");
   const pair = key => number(hair.before[key]) + " → " + number(hair.after[key]);
   const delta = hair.after.triangles - hair.before.triangles;
@@ -134,7 +161,7 @@ function confirmDecision(data, addition, proceed) {
     }
     if (data.hair) {
       const report = el("div", "");
-      hairReport(report, data.hair);
+      hairReport(report, data.hair, data.task.hair_rebuild?.design);
       list.append(report);
     }
     const reminder = data.task.reduction ? "实际 " + data.task.reduction.after.toLocaleString() + " 面。采用后请重新导出，复做受影响的 UV、贴图并检查后续绑定。"
@@ -343,7 +370,7 @@ export function setupRework(getProject) {
 
   const placeholder = ui("Goal").placeholder;
   function form(choices) {
-    ui("HairForm").hidden = true;
+    ui("HairForm").hidden = ui("HairIntent").hidden = true;
     ui("Generic").hidden = ui("StageRow").hidden = false;
     ui("Goal").placeholder = placeholder;
     textureDetail = undefined;
@@ -407,7 +434,7 @@ export function setupRework(getProject) {
     }
     const copies = Object.keys(data.mirrors);
     ui("Sync").textContent = copies.length ? "接受时同步登记副本 · " + copies.join("、") : "只接回已变化的选定文件。";
-    hairReport(ui("HairReport"), data.hair);
+    hairReport(ui("HairReport"), data.hair, task.hair_rebuild?.design);
     reductionReport(ui("HairReport"), task.reduction);
     for (const field of [ui("Copy"), ui("Details"), ui("Continue"), ui("Feedback").parentElement]) {
       field.hidden = !!task.reduction;
@@ -487,6 +514,14 @@ export function setupRework(getProject) {
   setupReduction(getProject, request, workspace => openForm(null, workspace));
   ui("Open").onclick = () => openForm();
   document.addEventListener("hair-rebuild", event => openForm({...event.detail, hair:true, path:hairHead}));
+  for (const key of Object.keys(zones)) {
+    for (const [value,name] of Object.entries(forms)) zoneField(key).add(new Option(name,value));
+  }
+  ui("HairMethod").onchange = () => {
+    const method = ui("HairMethod").value;
+    ui("HairZones").hidden = method !== "hybrid";
+    ui("HairHint").textContent = hairMethods[method][1];
+  };
   ui("HairMode").onchange = () => {
     const goal = ui("Goal");
     if (!goal.value || goal.value === hairGoal) goal.value = ui("HairMode").value === "whole" ? hairGoal : "";
@@ -516,7 +551,14 @@ export function setupRework(getProject) {
     }
     if (hint.hair) {
       ui("Generic").hidden = ui("StageRow").hidden = true;
-      ui("HairForm").hidden = false;
+      ui("HairForm").hidden = ui("HairIntent").hidden = false;
+      ui("HairMethod").value = "hybrid";
+      ui("HairMethod").onchange();
+      for (const [key,value] of Object.entries({front:"lock",crown:"sheet",back:"sheet",braid:"auto"})) {
+        zoneField(key).value = value;
+      }
+      ui("HairMatch").value = "发际线、眉眼留白、分缝和主要轮廓";
+      ui("HairFree").value = ui("HairLocked").value = "";
       ui("HairMode").value = "whole";
       ui("Goal").placeholder = "例如，仅重建耳前鬓发，保留原有分叉和眉眼留白";
       ui("Goal").value = hairGoal;
@@ -553,6 +595,7 @@ export function setupRework(getProject) {
   };
   ui("Create").onclick = () => run("create", {
     stage: ui("Stage").value, goal: ui("Goal").value, preserve: ui("Preserve").value,
+    hair_design: ui("HairForm").hidden ? undefined : hairPlan(),
     hair_rebuild: ui("HairForm").hidden ? undefined : ui("HairMode").value,
     texture_detail: textureDetail, expected: readScope("Expected"),
     paths: [...ui("Files").querySelectorAll(":checked")].map(node => node.value),
