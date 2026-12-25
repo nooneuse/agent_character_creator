@@ -145,6 +145,7 @@ BUILD_ROUTES = {routes.PROJECT_POST_ROUTES[path].method: path for path in impact
 
 # Only production briefs that can replace managed outputs need a build history.
 BUNDLE_STEPS = {
+    "_handle_segment_agent_bundle": "groups",
     "_handle_parts_group_bundle": "groups",
     "_handle_texture_agent_bundle": "assembly",
     "_handle_proportion_agent_bundle": "proportion",
@@ -159,12 +160,14 @@ PAID_STEPS = {
     "_handle_rig_run_api": "rig", "_handle_submit_job": None,
 }
 APPROVAL_BRIEFS = {
+    "_handle_segment_agent_bundle": "groups",
     **PAID_STEPS, "_handle_candidate_agent_bundle": "candidates",
     "_handle_texture_agent_bundle": "proportion", "_handle_rig_agent_bundle": "rig",
 }
 
 
 NOTE_STAGES = {
+    "_handle_segment_agent_bundle": "groups",
     "_handle_candidate_agent_bundle": "candidates",
     "_handle_generate_image": "refs", "_handle_profile_extract_bundle": "refs",
     "_handle_generate_candidate": "candidates", "_handle_segment_parts": "groups",
@@ -205,7 +208,8 @@ def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
                 if name in NOTE_STAGES and "agent_instruction" in fields:
                     fields["agent_instruction"] += notebook.brief(self.store, project_id, NOTE_STAGES[name])
                 stage = APPROVAL_BRIEFS.get(name)
-                if stage and "agent_instruction" in fields and not body.get("inspection_only"):
+                if (stage and "agent_instruction" in fields and not body.get("inspection_only")
+                        and fields.get("provider") != "agent_local"):
                     fields["agent_instruction"] = approvals.agent_note(self.store.project_dir(project_id), stage) + fields["agent_instruction"]
             except InvalidInput as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc), **exc.fields})
@@ -702,6 +706,10 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     @local_endpoint()
     def _handle_save_groups(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         return parts.save_groups(self.store, project_id, body)
+
+    @local_endpoint()
+    def _handle_segment_agent_bundle(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return parts.segment_agent_bundle(self.provider_jobs, project_id, body)
 
     @local_endpoint()
     def _handle_segment_parts(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

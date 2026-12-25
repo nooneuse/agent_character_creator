@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { createFlow, referenceProgress, roleName } from "./flow_guide.js";
+import { approvableSlots, createFlow, referenceProgress, roleName } from "./flow_guide.js";
 
 const SLOT_LABELS = {
   concept_three_view: "全身三视图参考",
@@ -110,6 +110,7 @@ export function createRefsController({ navigate, getRevision, onMutated, openSet
   const mirrorBtn = document.getElementById("refMirrorBtn");
   const uploadInput = document.getElementById("refUploadInput");
   const openGenModalBtn = document.getElementById("refOpenGenModalBtn");
+  const approveAll = document.getElementById("refApproveAll");
   const saveReviewBtn = document.getElementById("refSaveReviewBtn");
   const saveStatus = document.getElementById("refSaveStatus");
 
@@ -269,7 +270,18 @@ export function createRefsController({ navigate, getRevision, onMutated, openSet
     renderGrid();
   }
 
+  function visibleImages() {
+    return images.filter(img => activeFilter === "all" || slotGroup(img.slot) === activeFilter);
+  }
+
+  function syncBatchButton() {
+    const count = approvableSlots(visibleImages(), reviewState).length;
+    approveAll.disabled = saveReviewBtn.disabled || !count;
+    approveAll.textContent = `一键通过并保存 · ${count} 张`;
+  }
+
   function updateSummary() {
+    syncBatchButton();
     const { count, pending, fixes, ready, missing } = referenceProgress(images, reviewState);
     const current = SLOT_LABELS[selectedSlot] || "参考图";
     const unfinished = pending.find(i => i.slot !== selectedSlot);
@@ -375,6 +387,7 @@ export function createRefsController({ navigate, getRevision, onMutated, openSet
   }
 
   function renderDefects() {
+    syncBatchButton();
     const slotStatus = selectedSlot ? ensureSlotReview(selectedSlot).status : "pending";
     const showActive = Boolean(selectedSlot && slotStatus === "needs_fix");
     activeDefectsSection.classList.toggle("hidden", !showActive);
@@ -430,8 +443,7 @@ export function createRefsController({ navigate, getRevision, onMutated, openSet
 
   function renderGrid() {
     refsGrid.innerHTML = "";
-    const filtered = images.filter((img) => activeFilter === "all" || slotGroup(img.slot) === activeFilter);
-    filtered.forEach((img) => {
+    visibleImages().forEach((img) => {
       const st = reviewState.slots[img.slot]?.status || "pending";
       const tile = document.createElement("div");
       tile.className = `ref-card-tile ${selectedSlot === img.slot ? "selected" : ""}`;
@@ -987,35 +999,47 @@ export function createRefsController({ navigate, getRevision, onMutated, openSet
     renderDefects();
   });
 
-  saveReviewBtn.addEventListener("click", async () => {
-    if (!projectId) return;
-    saveReviewBtn.disabled = true;
+  saveReviewBtn.addEventListener("click", () => saveReview());
+  approveAll.addEventListener("click", () => saveReview(approvableSlots(visibleImages(), reviewState)));
+
+  async function saveReview(batch = []) {
+    if (!projectId || saveReviewBtn.disabled) return;
+    const original = reviewState;
+    const slots = structuredClone(original.slots);
+    for (const key of batch) slots[key] = { ...slots[key], status: "approved" };
+    saveReviewBtn.disabled = approveAll.disabled = true;
     saveStatus.textContent = "正在保存审图记录…";
     saveStatus.className = "save-status";
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ref-review`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          expected_revision: getRevision(),
-          slots: reviewState.slots,
-          defects: reviewState.defects,
-        }),
+        body: JSON.stringify({ expected_revision: getRevision(), slots, defects: original.defects }),
       });
       const out = await res.json();
+      if (reviewState !== original) return;
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
-      reviewState = out.ref_review;
-      saveStatus.textContent = `已保存审图标记和备注 (rev ${out.revision})`;
+      // Keep edits made while saving. Apply batch badges only after a successful write.
+      const eligible = new Set(approvableSlots(images, reviewState));
+      for (const key of batch) if (eligible.has(key)) ensureSlotReview(key).status = "approved";
+      reviewState.updated_at = out.ref_review.updated_at;
+      saveStatus.textContent = batch.length ? `已通过并保存 ${batch.length} 张，保留待修记录与备注。`
+        : `已保存审图标记和备注 (rev ${out.revision})`;
       saveStatus.className = "save-status ok";
-      updateSummary();
+      if (batch.length) {
+        renderActiveEditor();
+        renderGrid();
+      }
       onMutated(out.revision, false);
     } catch (err) {
+      if (reviewState !== original) return;
       saveStatus.textContent = `保存失败：${err.message || err}`;
       saveStatus.className = "save-status err";
     } finally {
       saveReviewBtn.disabled = false;
+      syncBatchButton();
     }
-  });
+  }
 
   mirrorBtn.addEventListener("click", async () => {
     if (!projectId || !selectedSlot) return;

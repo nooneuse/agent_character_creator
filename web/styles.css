@@ -126,7 +126,7 @@ body {
   overflow: hidden;
 }
 
-.view-btn, .vrm-cam-btn, .ref-filter-btn, .cand-filter-btn, .cand-mode-btn, .cand-wire-btn, .grp-dim-btn {
+.grp-model, .view-btn, .vrm-cam-btn, .ref-filter-btn, .cand-filter-btn, .cand-mode-btn, .cand-wire-btn, .grp-dim-btn {
   border: none;
   background: transparent;
   padding: 6px 11px;
@@ -136,11 +136,11 @@ body {
   white-space: nowrap;
 }
 
-.view-btn:hover, .vrm-cam-btn:hover, .ref-filter-btn:hover, .cand-filter-btn:hover, .cand-mode-btn:hover, .cand-wire-btn:hover, .grp-dim-btn:hover {
+.grp-model:hover, .view-btn:hover, .vrm-cam-btn:hover, .ref-filter-btn:hover, .cand-filter-btn:hover, .cand-mode-btn:hover, .cand-wire-btn:hover, .grp-dim-btn:hover {
   background: var(--subtle);
 }
 
-.view-btn.active, .vrm-cam-btn.active, .ref-filter-btn.active, .cand-filter-btn.active, .cand-mode-btn.active, .cand-wire-btn.active, .grp-dim-btn.active {
+.grp-model.active, .view-btn.active, .vrm-cam-btn.active, .ref-filter-btn.active, .cand-filter-btn.active, .cand-mode-btn.active, .cand-wire-btn.active, .grp-dim-btn.active {
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 600;
@@ -1063,13 +1063,24 @@ dialog #lightPanel {
 }
 
 #candidatesWorkspace [hidden] { display: none !important; }
-.cand-pane .view-toolbar { gap: 6px; }
-.cand-mode-btn, #candDisplay summary, #candResetCamBtn {
+.preview-tools { gap: 6px; position: relative; }
+.preview-tools .btn-group { flex-wrap: wrap; }
+.preview-tools [hidden], #groupsFlow [hidden] { display: none !important; }
+.preview-check { display: inline-flex; align-items: center; gap: 5px; }
+.preview-check input { margin: 0; }
+#grpMethod { margin: 10px 0; }
+#grpMethod + .release-two-col { grid-template-columns: 1fr 1.6fr; margin-bottom: 8px; }
+#grpAcquireStatus:empty, #grpAgentPanel .preset-chips-row:not(:has(> :not(.hidden, [hidden]))) { display: none; }
+#grpAcquireDetails .sub-box { margin-top: 8px; }
+#grpAgentHint { margin: 0 0 6px; }
+#grpCopyOptions { margin-top: 10px; }
+#refApproveAll:disabled { opacity: .55; cursor: default; }
+.cand-mode-btn, .preview-menu summary, .camera-reset {
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
-.cand-mode-btn svg, #candDisplay svg, #candResetCamBtn svg {
+.cand-mode-btn svg, .preview-menu svg, .camera-reset svg {
   width: 16px;
   height: 16px;
   fill: none;
@@ -1078,14 +1089,18 @@ dialog #lightPanel {
   stroke-linejoin: round;
   stroke-linecap: round;
 }
-#candDisplay { position: relative; }
-#candDisplay summary::-webkit-details-marker { display: none; }
-#candDisplay[open] summary, .cand-pane .ghost-btn[aria-pressed="true"] {
+.preview-menu summary { list-style: none; }
+.preview-menu summary::-webkit-details-marker { display: none; }
+.preview-menu[open] summary, .cand-pane .ghost-btn[aria-pressed="true"] {
   background: var(--accent-soft);
   color: var(--accent);
 }
-.cand-options {
-  width: max-content;
+.preview-options {
+  --menu-width: 222px;
+  width: min(100%, var(--menu-width));
+  max-height: min(360px, 55vh);
+  overflow: auto;
+  left: clamp(0px, var(--menu-x, 0px), 100% - var(--menu-width));
   position: absolute;
   z-index: 12;
   top: calc(100% + 6px);
@@ -1098,9 +1113,12 @@ dialog #lightPanel {
   border-radius: 12px;
   font-size: 13px;
 }
-.cand-options label { margin-top: 5px; font-weight: 600; }
-.cand-options small, #candFocus { color: var(--muted); }
-.cand-options select, #candRanges, #candRefSelect {
+.preview-options label { cursor: pointer; }
+.preview-options label[for] { font-weight: 600; }
+.preview-options input { vertical-align: middle; accent-color: var(--accent); }
+.preview-options button { text-align: left; }
+.preview-options small, #candFocus { color: var(--muted); }
+.preview-options select, #candRanges, #candRefSelect {
   width: auto;
   background: var(--panel);
   font-size: 12px;
@@ -1746,7 +1764,6 @@ dialog #lightPanel {
 @media (max-width: 920px) {
   .cand-quad-cell { padding: 5px; flex-wrap: wrap; align-content: flex-start; gap: 3px; }
   .cand-quad-cell button { font-size: 11px; padding: 3px 4px; }
-  .cand-options { left: -110px; }
 }
 
 .cand-card-del:hover {

@@ -96,7 +96,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
   const activeProviderInfo = document.getElementById("candActiveProviderInfo");
   const openSettingsBtn = document.getElementById("candOpenSettingsBtn");
 
-  const methodBtns = document.querySelectorAll(".cand-method button");
+  const methodBtns = document.querySelectorAll("#candidatesFlow .cand-method button");
   const agentPanel = document.getElementById("candAgentPanel");
   const directPanel = document.getElementById("candDirectPanel");
   const apiHint = document.getElementById("candApiHint");
@@ -1036,16 +1036,6 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
     };
   }
   refSelect.onchange = syncPicture;
-  document.addEventListener("pointerdown", e => {
-    if (!display.contains(e.target)) display.open = false;
-  });
-  display.addEventListener("keydown", e => {
-    if (e.key === "Escape") {
-      display.open = false;
-      display.querySelector("summary").focus();
-    }
-  });
-
   adoptBtn.addEventListener("click", () => {
     const cand = candidates.find((c) => c.slot === currentSlot);
     if (cand) adoptCandidateSlot(cand.slot, cand.role);

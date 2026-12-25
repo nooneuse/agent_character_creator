@@ -4,6 +4,12 @@ import { createStepNav } from "./stage_guide.js";
 const roles = ["head", "body"];
 export const roleName = role => role === "head" ? "头部" : role === "body" ? "身体" : "通用";
 
+export function approvableSlots(visible, review) {
+  const unresolved = new Set(review.defects.filter(d => !d.resolved).map(d => d.slot));
+  return visible.filter(i => i.url && !unresolved.has(i.slot) &&
+    (review.slots[i.slot]?.status ?? "pending") === "pending").map(i => i.slot);
+}
+
 export function referenceProgress(images, review) {
   const present = images.filter(i => i.url);
   const pending = present.filter(i => review.slots[i.slot]?.status !== "approved");

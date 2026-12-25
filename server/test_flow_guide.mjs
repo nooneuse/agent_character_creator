@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  referenceProgress, candidateProgress, groupProgress, releaseProgress, unfinishedJob,
+  approvableSlots, referenceProgress, candidateProgress, groupProgress, releaseProgress, unfinishedJob,
 } from "../web/flow_guide.js";
 
 const head = { slot: "head_02", role: "head" };
@@ -67,4 +67,14 @@ test("a previous release remains downloadable when preview points elsewhere", ()
   assert.equal(releaseProgress(files).step, "download");
   assert.equal(releaseProgress({ release_blend: "work.blend" }).step, "download");
   assert.equal(releaseProgress({ release_thumbnail: "thumb.png" }).step, "check");
+});
+
+test("batch approval uses only visible pending files and excludes unresolved defects", () => {
+  const views = ["front", "left", "back", "right"].map(side => ({ slot: "head_" + side, url: side }));
+  const review = { slots: { head_back: { status: "needs_fix" }, head_left: { status: "approved" },
+    head_right: { status: "pending", note: "keep" } },
+    defects: [{ slot: "head_front", resolved: false }, { slot: "head_right", resolved: true }] };
+  assert.deepEqual(approvableSlots([...views, { slot: "body_back", url: null }], review), ["head_right"]);
+  assert.deepEqual(approvableSlots(views.slice(0, 3), review), []);
+  assert.equal(review.slots.head_right.note, "keep");
 });

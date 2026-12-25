@@ -36,3 +36,25 @@ export function candidateRequest(mode, provider, role, revision, options) {
   }
   return payload;
 }
+
+export const segmentChannels = {
+  agent_local: "Agent 本地自行拆件",
+  tripo_web_cn: candidateChannels.tripo_web_cn,
+  tripo_web_global: candidateChannels.tripo_web_global,
+  tripo_cn: candidateChannels.tripo_cn,
+  tripo_global: candidateChannels.tripo_global,
+};
+
+export function isSegmentApi(provider) {
+  return provider === "tripo_cn" || provider === "tripo_global";
+}
+
+export function segmentRoute(provider, mode) {
+  if (provider === "manual_web") provider = "tripo_web_cn";
+  if (!Object.hasOwn(segmentChannels, provider)) provider = "agent_local";
+  if (!mode) mode = isSegmentApi(provider) ? "studio" : "agent";
+  if (mode === "studio" && !isSegmentApi(provider)) {
+    provider = provider === "tripo_web_global" ? "tripo_global" : "tripo_cn";
+  }
+  return { mode, provider };
+}
