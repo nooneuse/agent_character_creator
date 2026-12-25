@@ -38,6 +38,12 @@ Both the CLI (`python3 -m server.cli export-release`) and Web Studio endpoint (`
    - Inspects `exports/avatar.vrm` directly: verifies `VRMC_vrm` (`specVersion == "1.0"`, `meta`, `thumbnailImage != null`, the approved humanoid mapping, 13 base expressions and separate `gaze` status), `VRMC_springBone` (springs & colliders preserved), and `VRMC_materials_mtoon`.
    - Computes exact byte sizes & SHA-256 checksums for `avatar.vrm`, `avatar.blend`, `thumbnail.png`, and `bundle.zip`, bundling them with `release_check.json`, `release_manifest.json`, and `README.txt`.
 
+### Release texture policy
+
+Use the [release texture guide](../../../docs/release-textures.md) to try a local preview before exporting. Studio recommends lossless optimization. CLI and HTTP calls without a texture_compression field preserve the original VRM. For size-sensitive delivery, compare the quality and compact profiles at the hairline, eyes and garment trim. Report the actual before and after VRM sizes, visible losses and the static comparison URL. Keep the full-resolution editable scene. The preview does not require release metadata and never authorizes publication.
+
+Pass the selected policy to the formal export. Verify the final texture_compression report and hashes in both release records against the delivered files. Check the packed Blend separately. Recheck rendering and motion in the intended VRM host.
+
 ## 3. Running Formal Export & Auditing Outputs
 
 ```bash

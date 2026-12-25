@@ -48,10 +48,14 @@ def comparison(project, stage, original, current, *, workspace=None, snapshot=No
     if not pairs:
         return None
     pairs.sort(key=lambda pair: not pair["changed"])
+    return pair_links(project, stage, pairs, **(dict(workspace=workspace) if workspace else dict(snapshot=snapshot)))
+
+
+def pair_links(project, stage, pairs, **params):
     # The public link pins the displayed bytes, never an accept or restore token.
     fingerprint = hashlib.sha256(json.dumps(pairs, sort_keys=True).encode()).hexdigest()
     query = dict(project=project["id"], revision=project["revision"], stage=stage, pair=fingerprint)
-    query.update(dict(workspace=workspace) if workspace else dict(snapshot=snapshot))
+    query.update(params)
     result = dict(url="/compare.html?" + urlencode(query), fingerprint=fingerprint, pairs=pairs)
     if not any(pair["changed"] for pair in pairs):
         result["warning"] = "两版预览文件相同。如果改过模型，请确认预览已更新。"

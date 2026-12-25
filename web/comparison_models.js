@@ -22,8 +22,9 @@ export async function readPair(query) {
   const project = query.get("project"), revision = Number(query.get("revision"));
   const workspace = query.get("workspace"), stage = query.get("stage"), snapshot = query.get("snapshot");
   const base = "/api/projects/" + encodeURIComponent(project) + "/";
-  const body = workspace ? { action: "inspect", workspace } : { action: "compare", stage, snapshot };
-  const response = await fetch(base + (workspace ? "rework" : "history"), {
+  const profile = query.get("profile");
+  const body = profile ? { action: "inspect", profile } : workspace ? { action: "inspect", workspace } : { action: "compare", stage, snapshot };
+  const response = await fetch(base + (profile ? "release-textures" : workspace ? "rework" : "history"), {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...body, expected_revision: revision }),
   });
@@ -62,7 +63,7 @@ export async function readPair(query) {
   }
   const pair = info.pairs[index];
   const record = data.records?.find(r => r.id === snapshot);
-  const labels = data.task?.repair ? ["手调组装", "物理修复"] : workspace ? ["原件 · rev " + revision, "返工副本"] :
+  const labels = profile ? ["高清预览", "贴图试压"] : data.task?.repair ? ["手调组装", "物理修复"] : workspace ? ["原件 · rev " + revision, "返工副本"] :
     ["历史 #" + record.sequence + " · rev " + record.revision, "当前 · rev " + revision];
   const warning = pair.changed ? "" : info.warning || "这组预览文件相同。选择带 ● 的文件查看变化。";
   return { labels, index, pairs: info.pairs, warning, models: await Promise.all([side(pair.before), side(pair.after)]) };

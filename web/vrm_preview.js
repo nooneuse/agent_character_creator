@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { setupReleaseTextures } from "./release_textures.js";
 import { createFlow, releaseProgress } from "./flow_guide.js";
 import { connectLights } from "/preview_lighting.js";
 import { guardedFetch } from "./impact.js";
@@ -431,7 +432,7 @@ export function createVrmPreviewController(els) {
         more: [downloads.length && download, preview && ["回看表情", () => els.navigate("expressions")]] });
     } else if (step === "publish") {
       drawRelease(step, { progress, disabled, title: "确认作者和使用范围",
-        hint: "填写名称和作者，逐项核对许可。底部按钮会把信息写入模型，生成 VRM、Blender 工程和 ZIP，文件都留在本机。",
+        hint: "填写名称和作者，逐项核对许可。可先试压对照贴图。底部按钮会把信息写入模型，生成 VRM、Blender 工程和 ZIP，文件都留在本机。",
         more: [downloads.length && download] });
     } else {
       const archive = downloads.includes("release_bundle");
@@ -443,7 +444,9 @@ export function createVrmPreviewController(els) {
     }
   }
 
+  const textures = setupReleaseTextures(() => ({ id: activeProjectId, revision: activeProjectRevision }));
   function syncReleaseUi(data) {
+    textures.sync(data);
     const meta = data?.release_meta || {};
     const files = data?.files || {};
     if (metaNameInput && meta.name) {
@@ -576,16 +579,6 @@ export function createVrmPreviewController(els) {
     if (vrmUrl.startsWith("blob:")) disposeCurrentVrm();
     try {
       const banks = await loadMotions().catch(() => null);
-      let springsMeta = null;
-      if (data?.files?.springs_json) {
-        try {
-          const sr = await fetch(`${data.files.springs_json}?t=${Date.now()}`);
-          if (sr.ok) springsMeta = await sr.json();
-        } catch (_ignored) {
-          springsMeta = null;
-        }
-      }
-
       const nextHelperRoot = new THREE.Group();
       const loader = new GLTFLoader();
       loader.register((parser) => new VRMLoaderPlugin(parser, { helperRoot: nextHelperRoot }));
@@ -644,10 +637,11 @@ export function createVrmPreviewController(els) {
 
       const meta = vrm.meta || {};
       const boneCount = Object.keys(vrm.humanoid?.humanBones || {}).length;
-      const mgrSprings = vrm.springBoneManager?.springs;
-      const springCount =
-        mgrSprings?.size ?? mgrSprings?.length ?? springsMeta?.springs?.length ?? 0;
-      const colliderCount = springsMeta?.colliders?.length ?? "--";
+      // A release can be opened without the rigging sidecar. Count the
+      // serialized chains, not the runtime manager's individual joints.
+      const physics = gltf.parser.json.extensions?.VRMC_springBone;
+      const springCount = physics?.springs?.length ?? 0;
+      const colliderCount = physics?.colliders?.length ?? 0;
       const exprMap = vrm.expressionManager?.expressionMap || {};
       const exprCount = Object.entries(exprMap).filter(([k, expr]) => {
         if (!expr) return false;
@@ -657,7 +651,7 @@ export function createVrmPreviewController(els) {
         return !["neutral", "lookUp", "lookDown", "lookLeft", "lookRight"].includes(k);
       }).length;
 
-      const chk = latestStage56?.vrm_check || {};
+      const chk = (data.files?.vrm_filename === "avatar.vrm" ? data.release_check : latestStage56?.vrm_check) || {};
       let mtoonMatCount = 0;
       let totalMatSet = new Set();
       vrm.scene.traverse((obj) => {
@@ -958,6 +952,7 @@ export function createVrmPreviewController(els) {
 
   function collectReleaseMetaForm() {
     return {
+      texture_compression: textures.collect(),
       name: (metaNameInput?.value || "").trim(),
       version: (metaVersionInput?.value || "1.0.0").trim() || "1.0.0",
       authors: (metaAuthorsInput?.value || "")

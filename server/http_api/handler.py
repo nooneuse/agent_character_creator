@@ -20,7 +20,7 @@ from server.blender_runner import BlenderRunner
 from server.http_api import project_views, routes
 from server.project_access import project_access
 from server.project_store import ProjectNotFoundError, ProjectStore, RevisionConflictError
-from server.release_service import save_release_meta
+from server.release_service import save_release_meta, preview_textures
 from server.services import (
     SAFE_SLOT_RE, BlenderStepError, ImageProviderError, InvalidInput, MissingAsset, ProjectResult, StaleRevision,
     approvals, candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, notebook, part_assembly, parts, references, rework, rigging, skirt_weights, texture_advice, texture_batches, texture_check,
@@ -113,6 +113,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/skirt_simulation.js": ("skirt_simulation.js", "application/javascript; charset=utf-8"),
     "/skirt_dynamics.js": ("skirt_dynamics.js", "application/javascript; charset=utf-8"),
     "/skirt_weights.js": ("skirt_weights.js", "application/javascript; charset=utf-8"),
+    "/release_textures.js": ("release_textures.js", "application/javascript; charset=utf-8"),
     "/vrm_preview.js": ("vrm_preview.js", "application/javascript; charset=utf-8"),
     "/stage_refs.js": ("stage_refs.js", "application/javascript; charset=utf-8"),
     "/candidate_channels.js": ("candidate_channels.js", "application/javascript; charset=utf-8"),
@@ -275,7 +276,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         # Checkpoint and build services hold an exclusive lock through publication.
         route = "/".join(parts[3:])
         if (parts[:2] == ("api", "projects") and len(parts) >= 4
-                and route not in ("history", "impact", "notebook", "rework", "parts/prepare", "approvals", "textures/batches") and route not in impact.OPERATIONS):
+                and route not in ("history", "impact", "notebook", "rework", "parts/prepare", "approvals", "textures/batches", "release-textures") and route not in impact.OPERATIONS):
             with project_access(getattr(self, "store", None), parts[2]):
                 routes.dispatch_post(self, path, parts)
         else:
@@ -910,7 +911,19 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
 
     @local_endpoint()
     def _handle_save_release_meta(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
-        return save_release_meta(self.store, project_id, body)
+        try:
+            return save_release_meta(self.store, project_id, body)
+        except ValueError as exc:
+            raise InvalidInput(str(exc)) from exc
+
+    @local_endpoint()
+    def _handle_release_textures(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            return preview_textures(self.store, project_id, body, self.blender_bin)
+        except RevisionConflictError:
+            raise
+        except RuntimeError as exc:
+            raise BlenderStepError(str(exc)) from exc
 
     @local_endpoint()
     def _handle_export_release(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
@@ -919,6 +932,8 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
                                       blender_bin=self.blender_bin)
         except (ValueError, FileNotFoundError) as exc:
             raise InvalidInput(str(exc)) from exc
+        except RevisionConflictError:
+            raise
         except RuntimeError as exc:
             raise BlenderStepError(str(exc)) from exc
         project = self.store.get_project(project_id)

@@ -280,6 +280,11 @@ def cmd_export_release(store: ProjectStore, args: argparse.Namespace) -> None:
         raw_meta = json.loads(args.meta)
     else:
         raise SystemExit("Provide --meta-file JSON_PATH or --meta JSON_STRING")
+    if args.texture_compression:
+        try:
+            raw_meta["texture_compression"] = json.loads(args.texture_compression)
+        except json.JSONDecodeError as exc:
+            raise SystemExit("--texture-compression 需要 JSON 对象") from exc
     body = dict(raw_meta, expected_revision=args.expected_revision)
     if args.impact_token:
         body["impact_token"] = args.impact_token
@@ -495,6 +500,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rel.add_argument("--blender", default="")
     p_rel.add_argument("--expected-revision", type=int, required=True)
     p_rel.add_argument("--impact-token")
+    p_rel.add_argument("--texture-compression", help='JSON profile, e.g. {"mode":"lossless"}')
     p_rel.set_defaults(func=cmd_export_release)
 
     return parser
