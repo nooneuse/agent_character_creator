@@ -357,6 +357,9 @@ def _inspect(root, project, task, directory):
                           workspace=task["workspace"], baseline=bool(repair))
         if view:
             cameras = hair and hair["observation"].get("cameras")
+            observed = task.get("reduction", {}).get("review")
+            if observed:
+                cameras = [item["camera"] for item in observed["gaps"] + observed["angles"]][:16]
             if cameras:
                 view["url"] += "#" + urlencode({"views": json.dumps(cameras, ensure_ascii=False, separators=(",", ":"))})
             report["static_comparison"] = view

@@ -135,3 +135,45 @@ class ReductionTests(unittest.TestCase):
             self.call("reduce", reduction=self.opts)
         self.assertEqual(self.head.read_bytes(), pieces(100))
         self.assertEqual(len(self.call("list", stage="groups")["tasks"]), 1)
+
+    def test_priority_is_optional_disjoint_and_bounded(self):
+        self.assertEqual(reduction.prepare(self.root, self.project, self.opts)["strategy"], "balanced")
+        weights = {"a": 1, "b": 2, "c": 6}
+        counts = dict.fromkeys(weights, 100)
+        for target in (36, 130, 290):
+            budgets = reduction.allocate(counts, target, weights)
+            self.assertEqual(sum(budgets.values()), target)
+            self.assertTrue(all(12 <= n <= 100 for n in budgets.values()))
+        budgets = reduction.allocate(counts, 130, weights)
+        self.assertLess(budgets["a"], budgets["b"])
+        self.assertLess(budgets["b"], budgets["c"])
+        key = "head__Hair_Surface"
+        for bad in [dict(strategy="bad"), dict(priority=[key]), dict(observation={}),
+                    dict(strategy="adaptive", priority=[key, key]), dict(strategy="adaptive", priority=["head__Face"]),
+                    dict(strategy="adaptive", priority=["body__Face"]), dict(strategy="adaptive", observation="path")]:
+            with self.subTest(bad=bad), self.assertRaises(InvalidInput):
+                self.call("reduce", reduction=dict(self.opts, **bad))
+        self.runner.run.assert_not_called()
+
+    def test_adaptive_observations_and_failure_isolation(self):
+        from unittest.mock import patch
+        def observe(folder, phase):
+            if phase == "measure":
+                info = {"name": "Hair_Surface", "mask": "", "visible": .5, "pixels": 100,
+                        "opening": 2, "outline": .1, "bend": .5}
+                (folder / "visibility.json").write_text(json.dumps({"0/0": info}))
+            else:
+                views = dict(angles=[{"camera": ["正面", 0, 0, 0, 1, 0, 0]}], gaps=[])
+                (folder / "changes.json").write_text(json.dumps(views))
+        opts = dict(self.opts, strategy="adaptive", priority=["head__Hair_Surface"])
+        with patch.object(reduction, "_observe", side_effect=observe):
+            result = self.call("reduce", reduction=opts)
+        data = result["task"]["reduction"]
+        self.assertEqual(data["after"], 25)
+        self.assertEqual(data["details"]["head__Hair_Surface"]["observed"]["opening"], 2)
+        self.assertNotIn("mask", str(data))
+        self.assertIn("#views=", result["static_comparison"]["url"])
+        with patch.object(reduction.shutil, "which", return_value=None), self.assertRaisesRegex(InvalidInput, "Node"):
+            self.call("reduce", reduction=opts)
+        self.assertEqual(len(self.call("list", stage="groups")["tasks"]), 1)
+        self.assertEqual(self.head.read_bytes(), pieces(100))

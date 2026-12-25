@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Reduce independent static GLB parts with Blender, keeping the source node hierarchy."""
+import base64
 import json
 import struct
 import sys
@@ -23,6 +24,8 @@ class Model:
         self.binary = memoryview(data)[end + 8:]
         self.nodes = {}
         self.transforms = {}
+        self.importance = {}
+        self.indices = {}
 
         def visit(i, parent):
             node = self.doc["nodes"][i]
@@ -36,6 +39,7 @@ class Model:
                 mesh = self.doc["meshes"][node["mesh"]]
                 name = node.get("name") or mesh["name"]
                 self.nodes[name] = node
+                self.indices[name] = i
                 self.transforms[name] = np.array(world)
             for child in node.get("children", []):
                 visit(child, world)
@@ -172,7 +176,7 @@ def topology(v, f):
         bm.free()
 
 
-def collapse(v, f, ratio):
+def collapse(v, f, ratio, importance=None):
     mesh = bpy.data.meshes.new("Source")
     obj = bpy.data.objects.new("Source", mesh)
     bpy.context.scene.collection.objects.link(obj)
@@ -186,13 +190,27 @@ def collapse(v, f, ratio):
         movable[unique[counts != 2].ravel()] = False
         poles = np.bincount(f.ravel(), minlength=len(v)) >= 8
         movable[f[poles[f].any(axis=1)].ravel()] = False
+        if importance is not None:
+            if len(importance) != len(v):
+                raise ValueError("Observation vertex count does not match the source")
+            movable[importance == 255] = False
         if not movable.any():
             return v, f
         group = obj.vertex_groups.new(name="Editable")
-        group.add(np.where(movable)[0].tolist(), 1, "REPLACE")
+        if importance is None:
+            group.add(np.where(movable)[0].tolist(), 1, "REPLACE")
+        else:
+            # Fewer collapses near turns and visible boundaries. Zero-weight
+            # vertices are never offered for collapse, even in tight budgets.
+            bands = importance // 32
+            for band in np.unique(bands[movable]):
+                ids = np.flatnonzero(movable & (bands == band))
+                group.add(ids.tolist(), 1 - .1 * int(band), "REPLACE")
         mod = obj.modifiers.new("Reduce", "DECIMATE")
         mod.vertex_group = group.name
         mod.use_collapse_triangulate = True
+        if importance is not None:
+            mod.vertex_group_factor = .002
         mod.ratio = ratio
         result = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
         return np.array([p.co[:] for p in result.vertices]), np.array([p.vertices[:] for p in result.polygons])
@@ -257,8 +275,9 @@ def simplify(model, name, budget, tolerance, blockers):
     attempts = [start, start**.72, (1 + start) * .5]
     if len(f) < 1000:
         attempts.append(.85 + start * .15)
+    importance = model.importance.get(name)
     for ratio in sorted(set(attempts)):
-        x, y = collapse(v, f, ratio)
+        x, y = collapse(v, f, ratio, importance)
         if not len(y) or len(y) >= len(f) or topology(x, y) != original:
             reason = "保护边界或连通性"
             continue
@@ -281,6 +300,12 @@ def main(folder):
     model = Model(folder / "source.glb")
     keys = {name if name.startswith(request["role"] + "__") else request["role"] + "__" + name: name
             for name in model.nodes}
+    if request.get("strategy") == "adaptive":
+        visibility = json.loads((folder / "visibility.json").read_bytes())
+        for key in request["budgets"]:
+            name = keys[key]
+            item = visibility[str(model.indices[name]) + "/0"]
+            model.importance[name] = np.frombuffer(base64.b64decode(item["mask"], validate=True), dtype="u1")
     blockers, bounds = {}, []
     for key, name in keys.items():
         mesh = model.doc["meshes"][model.nodes[name]["mesh"]]
@@ -298,11 +323,15 @@ def main(folder):
     target = sum(budgets.values())
     counts = {key: sum(len(model.geometry(p)[1]) for p in
                        model.doc["meshes"][model.nodes[keys[key]]["mesh"]]["primitives"]) for key in budgets}
+    priority = set(request.get("priority", []))
+    priority.update(key for key in budgets if keys[key] in model.importance and
+                    np.any(model.importance[keys[key]] == 255))
     # Rebalance around pieces that needed more detail. Each attempt starts from the original.
     for step in range(3):
         for key, count in budgets.items():
             name = keys[key]
-            proposal, reason, error = simplify(model, name, count, tolerance, blockers)
+            limit = tolerance * (.55 if key in priority else 1)
+            proposal, reason, error = simplify(model, name, count, limit, blockers)
             if proposal and len(proposal[1]) < counts[key]:
                 updates[name] = proposal
                 counts[key] = len(proposal[1])
@@ -317,6 +346,9 @@ def main(folder):
         free = {k: n - 12 for k, n in counts.items() if n > 12 and not details[k]["reason"]}
         if not free:
             break
+        regular = {k: size for k, size in free.items() if k not in priority}
+        if sum(regular.values()) >= over:
+            free = regular
         fraction = min(1, over / sum(free.values()))
         budgets = {k: max(12, int(counts[k] - size * fraction)) for k, size in free.items()}
     model.save(folder / "preview.glb", updates)

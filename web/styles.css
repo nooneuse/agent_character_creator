@@ -2919,7 +2919,7 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 /* Optional local triangle budget */
 #grpBudget { margin: 10px 0; }
 #grpReduce, #reduceSubmit { width: 100%; }
-#reduceDialog { width: min(470px, 94vw); }
+#reduceDialog { width: min(520px, 94vw); }
 #reduceTitle { margin-right: auto; }
 #reduceFields { padding: 18px 22px; margin: 0; border: 0; min-width: 0; }
 #reduceFields > label { display: block; font-weight: 600; margin-bottom: 12px; }
@@ -2932,7 +2932,11 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 #reduceEstimate { background: var(--accent-soft); padding: 14px; border-radius: 10px; margin: 12px 0; }
 #reduceTotal { font-size: 12px; margin-top: 4px; }
 #reduceParts { overflow: auto; max-height: 22vh; }
-#reduceParts label { display: block; padding: 4px; overflow-wrap: anywhere; font-size: 12px; }
+#reduceDialog details { margin: 10px 0; }
+#reduceDialog summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+#reduceDialog small { display:block; margin: 6px 0; }
+#reduceDialog #reduceParts select { margin:0; padding:5px; }
+#reduceParts label { display: grid; grid-template-columns:1fr 86px; align-items:center; gap:6px; padding: 4px; overflow-wrap: anywhere; font-size: 12px; }
 #reduceDialog button:disabled, #grpReduce:disabled { opacity: .55; cursor: default; }
 
 #rwHairForm, #rwHairIntent { padding:0; }

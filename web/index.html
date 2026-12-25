@@ -1313,6 +1313,11 @@
     </div>
     <fieldset id="reduceFields" hidden>
       <label>纹理组<select id="reduceGroup"></select></label>
+      <label>分配方式<select id="reduceStrategy">
+        <option value="adaptive">多角度观察 · 推荐</option>
+        <option value="balanced">基础分配 · 按原面数</option>
+      </select></label>
+      <small id="reduceStrategyHint"></small>
       <label>减面目标<select id="reduceMode">
         <option value="uv">适配 Tripo Smart UV</option>
         <option value="target">自定义目标面数</option>
@@ -1323,13 +1328,20 @@
       <div id="reduceEstimate" aria-live="polite"><strong id="reduceForecast"></strong><div id="reduceTotal"></div></div>
       <details id="reduceProtection">
         <summary id="reduceCount"></summary>
-        <small>按名称和绑定分组预选，请核对。勾选的零件保持原样，也计入预算。</small>
+        <small>锁定件保持原样并计入预算。重点件多分面数，仍可减面。活动标记来自物理分组。</small>
         <input type="search" id="reduceSearch" aria-label="筛选零件" placeholder="筛选零件名称">
+        <button id="reducePriority" class="ghost-btn small-btn">重点保留筛选件</button>
         <button id="reduceClear" class="ghost-btn small-btn">全部取消</button>
         <button id="reduceDefault" class="ghost-btn small-btn">恢复推荐保护</button>
         <div id="reduceParts"></div>
       </details>
-      <p>优先保护轮廓和边界，实际面数可能略高。试减后可对照原件，再决定是否采用。</p>
+      <details id="reduceMeasure">
+        <summary>保护测线开口（可选）</summary>
+        <small>用当前分件在 <a href="/observe.html" target="_blank" rel="noopener">建模观察 ↗</a> 选件并把测点放在开口内。导入 JSON 后复测命中的开口，隐藏件仅用于测线。</small>
+        <input type="file" id="reduceObservation" accept=".json,application/json" aria-label="建模观察方案或报告">
+        <button id="reduceRemove" class="ghost-btn small-btn">移除方案</button>
+      </details>
+      <p>保留边界与独立分件。实际面数可能高于目标，采用前请对照轮廓并复核随动。</p>
       <button id="reduceSubmit" class="primary-btn">生成减面副本</button>
     </fieldset>
     <footer id="reduceMessage" role="status"></footer>

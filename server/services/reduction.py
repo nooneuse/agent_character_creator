@@ -2,11 +2,12 @@
 """Local triangle budgets for saved Stage 3 groups. Work only on rework copies."""
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
-from server.blender_runner import BLENDER_SCRIPTS
+from server.blender_runner import BLENDER_SCRIPTS, REPO_ROOT
 from server.project_store import _sha256_file
 from server.services import InvalidInput, UV_POLYGON_WARNING, hair_rebuild, history
 
@@ -41,6 +42,8 @@ def plan(root, project):
     rows, used = [], set()
     rigged = {p for name, entry in groups.get("rig_groups", {}).items()
               if name in ("left_hand", "right_hand", "torso") for p in entry["parts"]}
+    moving = {p for name, entry in groups.get("physics_groups", {}).items()
+              if name not in ("fixed", "unassigned") for p in entry.get("parts", [])}
     for group, entry in groups.get("texture_groups", {}).items():
         members = entry.get("parts", [])
         if not members or group == "unassigned":
@@ -56,19 +59,19 @@ def plan(root, project):
         minimum = sum(counts[k] if k in locked else min(counts[k], 12) for k in members)
         rows.append(dict(group=group, role=next(iter(roles)) if len(roles) == 1 else None,
                          triangles=count, recommended=max(minimum, min(UV_TARGET, round(count * .7))),
-                         parts={k: counts[k] for k in members}, protected=suggested))
+                         parts={k: counts[k] for k in members}, protected=suggested, moving=sorted(keys & moving)))
     if not rows:
         raise InvalidInput("请先保存至少一个纹理分组。")
     return dict(token=history._hash([project["revision"], groups, sources]), sources=sources,
                 groups=rows, total=sum(counts.values()), uv_limit=UV_POLYGON_WARNING, uv_target=UV_TARGET)
 
 
-def allocate(counts, target):
+def allocate(counts, target, factors=None):
     # Sublinear weighting gives small details a larger retained fraction.
     floor = {k: min(12, n) for k, n in counts.items()}
     if target < sum(floor.values()) or not counts:
         raise InvalidInput("目标不足以容纳保护件和每件的基础面数，请提高目标或调整保护。")
-    weights = {k: n ** .9 for k, n in counts.items()}
+    weights = {k: n ** .9 * (factors[k] if factors else 1) for k, n in counts.items()}
     lo, hi = 0, max(n / weights[k] for k, n in counts.items())
     for _ in range(48):
         scale = (lo + hi) / 2
@@ -110,14 +113,74 @@ def prepare(root, project, options):
     editable = {k: v for k, v in row["parts"].items() if k not in protected}
     available = target - sum(row["parts"][k] for k in protected)
     budgets = allocate(editable, available)
-    return dict(group=row["group"], role=row["role"], before=n, total=current["total"], target=target,
+    strategy = options.get("strategy", "balanced")
+    priority = options.get("priority", [])
+    observation = options.get("observation")
+    if strategy not in ("adaptive", "balanced"):
+        raise InvalidInput("请选择观察分配或基础分配。")
+    if (not isinstance(priority, list) or any(not isinstance(k, str) or k not in editable for k in priority)
+            or len(set(priority)) != len(priority)):
+        raise InvalidInput("重点保留件须在可减范围内，且不能重复或已锁定。")
+    if observation is not None and (not isinstance(observation, dict) or
+                                    len(json.dumps(observation)) > 4 * 1024 * 1024):
+        raise InvalidInput("请使用有效的建模观察方案，过大时请只保留需要的机位。")
+    if strategy != "adaptive" and (priority or observation is not None):
+        raise InvalidInput("请在观察分配中指定重点件与开口。")
+    return dict(strategy=strategy, priority=sorted(priority), observation=observation,
+                counts=editable, moving=sorted(set(row["moving"]).intersection(editable)),
+                group=row["group"], role=row["role"], before=n, total=current["total"], target=target,
                 mode=mode, protected=sorted(protected), source=current["sources"][row["role"]],
                 budgets=budgets, tolerance=min(.004, .0008 * sum(editable.values()) / available))
+
+
+def _observe(folder, phase):
+    node = shutil.which("node")
+    if not node:
+        raise InvalidInput("观察分配需要本机 Node.js 22 或更新版本，也可选基础分配。")
+    try:
+        proc = subprocess.run([node, str(REPO_ROOT / "server/reduction_views.mjs"), str(folder), phase],
+                              capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise InvalidInput("本地观察失败或超时，保留原件。") from exc
+    if proc.returncode:
+        raise InvalidInput("本地观察失败，保留原件。 " + proc.stderr.strip()[:220])
+
+
+def _adapt(folder, options, counts):
+    _observe(folder, "measure")
+    records = json.loads((folder / "visibility.json").read_bytes())
+    stats, factors = {}, {}
+    prefix = options["role"] + "__"
+    for item in records.values():
+        key = item["name"]
+        key = key if key.startswith(prefix) else prefix + key
+        if key not in counts:
+            continue
+        # Multi-primitive nodes are retained by the worker.
+        item.pop("mask")
+        stats[key] = item
+        # Area per triangle distinguishes large, smooth visible surfaces from
+        # many tiny overlapping strands. Bound each signal to avoid starvation.
+        area = min(1, (item["pixels"] / counts[key] / 60) ** .5)
+        weight = .55 + .45*area + .35*item["visible"] + .45*item["outline"] + .55*item["bend"]
+        if key in options["moving"]:
+            weight = max(weight, 1.5) * 1.15
+        if key in options["priority"] or item["opening"]:
+            weight *= 2.8
+        factors[key] = weight
+    if factors.keys() != counts.keys():
+        raise InvalidInput("观察零件与分件清单不一致。")
+    options["budgets"] = allocate(counts, sum(options["budgets"].values()), factors)
+    return stats
 
 
 def build(directory, options, runner):
     if runner is None:
         raise InvalidInput("请先配置 Blender。")
+    options = options.copy()
+    observation = options.pop("observation")
+    counts = options.pop("counts")
+    adaptive = options["strategy"] == "adaptive"
     role = options["role"]
     source = directory / "files" / path_for(role)
     history._check(source, options["source"])
@@ -125,6 +188,9 @@ def build(directory, options, runner):
     with tempfile.TemporaryDirectory(dir=directory / "scratch") as tmp:
         folder = Path(tmp)
         source.rename(folder / "source.glb")
+        if adaptive:
+            (folder / "observation.json").write_text(json.dumps(observation), encoding="utf-8")
+            stats = _adapt(folder, options, counts)
         (folder / "request.json").write_text(json.dumps(options), encoding="utf-8")
         try:
             proc = runner.run(BLENDER_SCRIPTS / "reduce_parts.py", [str(folder)], factory_startup=True, timeout=600)
@@ -132,6 +198,9 @@ def build(directory, options, runner):
             raise InvalidInput("无法运行 Blender 或减面超时，原件已保留。") from exc
         if proc.returncode or not (folder / "preview.glb").is_file():
             raise InvalidInput("Blender 减面失败，请检查静态 GLB 网格与属性。原件已保留。")
+        if adaptive:
+            _observe(folder, "compare")
+            options["review"] = json.loads((folder / "changes.json").read_bytes())
         (folder / "preview.glb").rename(source)
         details = json.loads((folder / "report.json").read_bytes())
     result = hair_rebuild.inventory(source, role)
@@ -140,6 +209,8 @@ def build(directory, options, runner):
                    (k not in details and result[k] != v) for k, v in original.items())):
         raise InvalidInput("零件、变换或保护范围校验失败，原件已保留。")
     for key, item in details.items():
+        if adaptive:
+            item["observed"] = stats[key]
         item.update(before=original[key][0], after=result[key][0])
     removed = sum(d["before"] - d["after"] for d in details.values())
     if not removed:
