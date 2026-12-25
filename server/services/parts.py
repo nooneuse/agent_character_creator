@@ -483,6 +483,69 @@ def _web_segment_bundle(proj, pdir, role, source, *, granularity, split_by_conne
     }
 
 
+def segment_agent_bundle(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    """Bind a handoff to the selected file. This endpoint cannot submit a job."""
+    if body.get("confirmed", False) is not False or body.get("expected_revision") is None:
+        raise InvalidInput("拆件任务包需要当前版本，不能提交付费任务。")
+    role, provider = body.get("role"), body.get("provider")
+    if role not in ("head", "body") or not provider:
+        raise InvalidInput("请选择拆件部位和通道。")
+    proj = checked_project(jobs.store, project_id, body)
+    pdir = jobs.store.project_dir(project_id)
+    revision = proj["revision"]
+    target = f"parts_{role}_segmented"
+    label = "头部" if role == "head" else "身体"
+    protect = ""
+    if target in proj["assets"] or (pdir / "parts" / f"{target}.glb").exists():
+        protect = "已有分件先核对能否复用。替换前先保护 groups 阶段，等用户确认采用。"
+    if provider == "agent_local":
+        if body.get("copy_id") or body.get("web_copy_mode") or body.get("input_mode") not in (None, "auto"):
+            raise InvalidInput("本地拆件只使用当前定稿，不能指定上传副本或云端任务。")
+        _, source = segment_input(pdir, proj, role, provider, body)
+        if source["registered_sha256"] != source["local_sha256"]:
+            raise InvalidInput("本地文件与登记的定稿不一致，请先核对版本。")
+        instruction = (
+            f"# Agent 本地自行拆件 · {label} · {project_id} · rev {revision}\n"
+            "仅在本机用 Blender 或本地脚本对定稿副本拆件，不上传、不付费，不转到网页或 API。"
+            "按 .agents/skills/mesh-segmentation-and-grouping/SKILL.md 执行。\n"
+            f"核对选定槽位 `{source['slot']}`、版本和文件 `projects/{project_id}/{source['local_path']}`"
+            f" · SHA-256 `{source['local_sha256']}`。有变化先停止并同步。{protect}\n"
+            f"{format_handoff(proj, stage=3, roles=(role,))}"
+            f"{format_profile_for_prompt(load_character_profile(pdir), focus_role=role)}\n"
+            "先观察多角度与连通块，按材质、遮挡和运动边界判断。粘连处局部试切，保留原件、比例、朝向、法线与已有 UV。"
+            f"{_editability_hint((role,))}\n"
+            "导出独立命名的多对象 GLB，回读检查轮廓、缺面、着色与可编辑性。交付拆件前后对照，说明疑点。"
+            "核对定稿和版本后登记，冲突时停止写入。复核旧分组与偏移，不自动覆盖分组。\n"
+            f'python3 -m server.cli asset-register --id {shlex.quote(project_id)} --slot {target} '
+            f'--file "<导出GLB路径>" --expected-revision {revision}'
+        )
+        return dict(agent_workflow=True, provider=provider, role=role, selected_slot=source["slot"],
+                    target_slot=target, revision=revision, input_check=source, agent_instruction=instruction)
+
+    preview = segment_parts(jobs, project_id, body)
+    if preview.get("agent_workflow"):
+        return preview
+    source = preview["input_check"]
+    request = {k: preview[k] for k in ("provider", "role", "model", "segmentation_granularity", "split_by_connectivity")}
+    request.update(expected_revision=revision, confirmed=False, input_mode=preview["resolved_input_mode"])
+    if source.get("copy_id"):
+        request["copy_id"] = source["copy_id"]
+    instruction = (
+        f"# Agent API 拆件 · {label} · {project_id} · rev {revision}\n"
+        "按 .agents/skills/mesh-segmentation-and-grouping/SKILL.md 执行，任务包不代表上传或付费授权。"
+        f"先核对已有任务，避免重复提交。{protect}\n"
+        f"{provider} · /mesh/segment · 1 个任务 · {source['slot']} → {target}\n"
+        f"预检输入 {source['input']} · SHA-256 {source['input_sha256']}。核对定稿和副本。\n"
+        f"本地 POST /api/projects/{project_id}/parts/segment 重新预检\n{json.dumps(request, ensure_ascii=False)}\n"
+        "按 docs/stage-approval.md 查 groups 实时授权。若覆盖同一输入、通道和参数，用 approvals 预检和提交。"
+        "授权不匹配或有待核实任务先暂停。没有预授权时单独确认上传和付费，说明总费用、参数、任务数和输入版本。"
+        "获准后仅以相同请求、预检 input_check 作为 expected_input 和 confirmed=true 提交一次。版本或文件变化先停止。\n"
+        f"{price_guidance(preview['agent_price_lookup'])}\n"
+        f"核对 provider_task_id，同步并下载到 {target}。检查拆件前后对照、运动边界与分组。{_editability_hint((role,))}"
+    )
+    return {**preview, "agent_workflow": True, "agent_instruction": instruction}
+
+
 def segment_parts(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
     proj = checked_project(jobs.store, project_id, body)
 

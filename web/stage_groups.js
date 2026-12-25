@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createFlow, groupProgress, roleName, unfinishedJob } from "./flow_guide.js";
+import { isSegmentApi, segmentChannels, segmentRoute } from "./candidate_channels.js";
 import { setupSegmentComparison } from "./segment_comparison.js";
 import { connectLights } from "/preview_lighting.js";
 import { guardedFetch } from "./impact.js";
@@ -62,7 +63,6 @@ const FALLBACK_PALETTE = [
   0x5b5fe0, 0xec4899, 0x10b981, 0xf59e0b, 0x06b6d4, 0x8b5cf6,
   0xf97316, 0x84cc16, 0x3b82f6, 0xef4444, 0x14b8a6, 0xa855f7,
 ];
-const API_PROVIDERS = new Set(["tripo_cn", "tripo_global"]);
 
 function readFileAsBase64(file) {
   return new Promise((resolve, reject) => {
@@ -193,7 +193,7 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
   const loadingBanner = document.getElementById("grpLoadingBanner");
   const errorBanner = document.getElementById("grpErrorBanner");
 
-  const modelSelect = document.getElementById("grpModelSelect");
+  const modelButtons = document.querySelectorAll(".grp-model");
   const colorModeSelect = document.getElementById("grpColorMode");
   const isolateToggle = document.getElementById("grpIsolateToggle");
   const multiSelectToggle = document.getElementById("grpMultiSelectToggle");
@@ -217,7 +217,10 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
   const segmentBtn = document.getElementById("grpSegmentBtn");
   const dryRunOutput = document.getElementById("grpDryRunOutput");
   const jobsTable = document.getElementById("grpJobsTable");
-  const webPanel = document.getElementById("grpWebPanel");
+  const agentPanel = document.getElementById("grpAgentPanel");
+  const methodButtons = document.querySelectorAll("#grpMethod button");
+  let segmentMode = "agent";
+  let lastChannels = {};
   const tripoWebLink = document.getElementById("grpTripoWebLink");
   const agentBundleBtn = document.getElementById("grpAgentBundleBtn");
   const copyAgentBtn = document.getElementById("grpCopyAgentBtn");
@@ -353,11 +356,13 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
     if (step === "split") {
       const role = roleSelect.value, name = roleName(role);
       const job = unfinishedJob(projectData.project.jobs, ["segment"], role);
-      const api = API_PROVIDERS.has(providerSelect.value);
-      const copy = api && copyMode.value && !uploadCopy;
+      const direct = segmentMode === "studio";
+      const copy = isSegmentApi(providerSelect.value) && copyMode.value && !uploadCopy;
       const needModel = !projectData.project.selected?.[role];
       const ready = !missing.includes(role);
-      segmentBtn.hidden = !!job || !!copy || needModel;
+      const blocked = !!job || !!copy || needModel;
+      segmentBtn.hidden = !direct || blocked;
+      agentBundleBtn.disabled = dryRunBtn.disabled = blocked;
       const other = missing.find(r => r !== role);
       const change = other && [`切换到${roleName(other)}`, () => { roleSelect.value = other; resetCopy(); }];
       const candidates = ["去选定" + name + "模型", () => chooseCandidate(role)];
@@ -367,11 +372,12 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
           : ready ? "若需重新拆件，可在下方选择通道或导入替换。已有分件可以直接分组。"
           : needModel ? "先选定模型，或在下方直接导入已拆好的 GLB。"
           : copy ? "先在本机生成上传副本，回读检查不会上传文件或扣费。"
-          : api ? "先预检定稿和拆件参数。提交付费拆件前会再次确认。也可导入本地分件。"
+          : providerSelect.value === "agent_local" ? "复制任务包交给 Agent，在本机拆分定稿副本。登记后点「更新进度」。"
+          : direct ? "先预检定稿和拆件参数。提交付费拆件前会再次确认。也可导入本地分件。"
           : "将任务包交给 Agent 拆件，完成后更新进度。已有分件可以直接导入。",
         action: job ? ["同步已有任务", () => pollSegmentJob(job.job_id)]
           : ready ? change || goGroup : needModel ? candidates : copy ? "grpBuildCopy"
-          : api ? "grpDryRunBtn" : "grpAgentBundleBtn",
+          : direct ? "grpDryRunBtn" : "grpAgentBundleBtn",
         more: [!ready && change, count && (!ready || change) && goGroup] });
     } else if (step === "group") {
       draw(step, { done, disabled, progress: dirty ? "有未保存的调整" : progressText,
@@ -1083,7 +1089,7 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
     while (headRoot.children.length) headRoot.remove(headRoot.children[0]);
     while (bodyRoot.children.length) bodyRoot.remove(bodyRoot.children[0]);
     errorBanner.classList.add("hidden");
-    loadingBanner.textContent = "正在加载 Tripo 分件 GLB…";
+    loadingBanner.textContent = "正在加载分件 GLB…";
     loadingBanner.classList.remove("hidden");
     const mySeq = ++loadSeq;
 
@@ -1147,19 +1153,40 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
     showGuide();
   }
 
-  function renderActiveProviderBanner() {
-    if (!activeProviderInfo) return;
-    const prov = providerSelect?.value || "tripo_cn";
-    const isApi = API_PROVIDERS.has(prov);
-    apiPanel?.classList.toggle("hidden", !isApi);
-    webPanel?.classList.toggle("hidden", isApi);
-    if (tripoWebLink) {
-      tripoWebLink.href = prov === "tripo_web_global" ? "https://studio.tripo3d.ai" : "https://studio.tripo3d.com";
-      tripoWebLink.textContent = prov === "tripo_web_global" ? "打开 Tripo 国际站 ↗" : "打开 Tripo 国内站 ↗";
+  function setSegmentRoute(provider, mode) {
+    const route = segmentRoute(provider, mode);
+    segmentMode = route.mode;
+    lastChannels[segmentMode] = route.provider;
+    for (const button of methodButtons) button.setAttribute("aria-pressed", button.dataset.mode === segmentMode);
+    providerSelect.replaceChildren();
+    for (const [key, label] of Object.entries(segmentChannels)) {
+      if (segmentMode === "agent" || isSegmentApi(key)) providerSelect.add(new Option(label, key));
     }
+    providerSelect.value = route.provider;
+    if (route.provider === "agent_local") copyMode.value = "";
+    resetCopy();
+    renderActiveProviderBanner();
+  }
+
+  function renderActiveProviderBanner() {
+    const prov = providerSelect.value;
+    const isApi = isSegmentApi(prov);
+    const local = prov === "agent_local";
+    const agent = segmentMode === "agent";
+    apiPanel.classList.toggle("hidden", !isApi);
+    agentPanel.classList.toggle("hidden", !agent);
+    openSettingsBtn.hidden = !isApi;
+    document.getElementById("grpDirectActions").classList.toggle("hidden", agent);
+    document.getElementById("grpCopyOptions").hidden = local;
+    document.getElementById("grpAgentHint").textContent = local
+      ? "按连通块、材质和运动边界拆件，回读 GLB 并对照原件。任务包只提供指令，复制后发给 Agent 执行。"
+      : "任务包不会上传或扣费。请交给 Agent 核对授权和已有任务。";
+    tripoWebLink.hidden = local || isApi;
+    tripoWebLink.href = prov === "tripo_web_global" ? "https://studio.tripo3d.ai" : "https://studio.tripo3d.com";
+    tripoWebLink.textContent = prov === "tripo_web_global" ? "打开 Tripo 国际站 ↗" : "打开 Tripo 国内站 ↗";
     const st = projectData?.provider_status?.[prov];
     if (!isApi) {
-      activeProviderInfo.innerHTML = `<span class="status-dot ok"></span>网页端 / Agent 任务包 · 导出 .glb 后拖入下方`;
+      activeProviderInfo.textContent = local ? "本机处理 · 无需密钥，不上传、不扣费" : "Tripo 网页 · 可由 Agent 准备上传副本";
       return;
     }
     if (!st) {
@@ -1276,7 +1303,7 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
   }
   copyMode.addEventListener("change", resetCopy);
   roleSelect.addEventListener("change", resetCopy);
-  for (const control of [inputModeSelect, splitConnCheck, granularitySelect, providerSelect]) {
+  for (const control of [inputModeSelect, splitConnCheck, granularitySelect]) {
     control.addEventListener("change", () => {
       invalidateInput();
       if (buildCopy.disabled && !uploadCopy) copyStatus.textContent = "";
@@ -1336,10 +1363,11 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
       expected_revision: getRevision(),
       provider,
       role: roleSelect.value,
-      copy_id: uploadCopy,
       confirmed: false,
     };
-    if (!API_PROVIDERS.has(provider)) {
+    if (provider === "agent_local") return payload;
+    payload.copy_id = uploadCopy;
+    if (!isSegmentApi(provider)) {
       return { ...payload, input_mode: "upload_file", web_copy_mode: copyMode.value || undefined };
     }
     if (copyMode.value && !uploadCopy) throw new Error("请先生成并回读当前副本。");
@@ -1352,8 +1380,8 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
     };
   }
 
-  async function requestSegment(payload) {
-    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/parts/segment`, {
+  async function requestSegment(payload, route = "segment") {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/parts/${route}`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
@@ -1453,12 +1481,20 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
   }
 
   // Toolbar listeners
-  modelSelect?.addEventListener("change", () => {
-    const v = modelSelect.value;
-    if (headRoot) headRoot.visible = v === "both" || v === "head";
-    if (bodyRoot) bodyRoot.visible = v === "both" || v === "body";
+  function showModel(value) {
+    for (const button of modelButtons) {
+      const selected = button.dataset.model === value;
+      button.classList.toggle("active", selected);
+      button.setAttribute("aria-pressed", selected);
+    }
+    if (headRoot) headRoot.visible = value !== "body";
+    if (bodyRoot) bodyRoot.visible = value !== "head";
+  }
+  for (const button of modelButtons) button.onclick = () => showModel(button.dataset.model);
+  colorModeSelect.addEventListener("change", () => {
+    document.querySelector("#grpDisplay summary span").textContent = colorModeSelect.selectedOptions[0].textContent;
+    applyMeshColors();
   });
-  colorModeSelect?.addEventListener("change", applyMeshColors);
   isolateToggle?.addEventListener("change", applyMeshColors);
   showAllBtn?.addEventListener("click", () => {
     hiddenTexGroups.clear();
@@ -1764,13 +1800,14 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
   });
 
   // Acquisition listeners
-  providerSelect?.addEventListener("change", () => {
-    renderActiveProviderBanner();
-    showGuide();
-    dryRunOutput?.classList.add("hidden");
-    agentOutput?.classList.add("hidden");
-    copyAgentBtn?.classList.add("hidden");
-  });
+  for (const button of methodButtons) {
+    button.addEventListener("click", () => {
+      const mode = button.dataset.mode;
+      if (mode !== segmentMode) setSegmentRoute(lastChannels[mode] ||
+        (mode === "agent" ? "agent_local" : providerSelect.value), mode);
+    });
+  }
+  providerSelect.addEventListener("change", () => setSegmentRoute(providerSelect.value, segmentMode));
   openSettingsBtn?.addEventListener("click", () => openSettings?.());
 
   dryRunBtn?.addEventListener("click", async () => {
@@ -1787,7 +1824,7 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
   });
 
   segmentBtn?.addEventListener("click", async () => {
-    if (!projectId) return;
+    if (!projectId || segmentMode !== "studio") return;
     segmentBtn.disabled = true;
     acquireStatus.textContent = "正在核对拆件输入…";
     acquireStatus.className = "save-status";
@@ -1824,22 +1861,34 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
   });
 
   agentBundleBtn?.addEventListener("click", async () => {
-    if (!projectId) return;
+    if (!projectId || segmentMode !== "agent") return;
+    const version = ++inputVersion;
+    acquireStatus.textContent = "";
     agentOutput.textContent = "正在生成 Agent 拆件任务包…";
     agentOutput.classList.remove("hidden");
-    copyAgentBtn?.classList.add("hidden");
+    copyAgentBtn.classList.add("hidden");
     try {
-      const version = inputVersion;
-      const out = await requestSegment(buildSegmentPayload());
+      const payload = buildSegmentPayload();
+      const out = await requestSegment(payload, "agent-bundle");
       if (version !== inputVersion) return;
-      agentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
-      copyAgentBtn?.classList.remove("hidden");
-      acquireStatus.textContent = out.copy_request
-        ? "已生成任务包，Agent 会先准备并核对所选副本。"
-        : "已生成拆件任务包，完成后可在下方导入拆件 GLB。";
-      acquireStatus.className = "save-status ok";
+      if (out.revision !== getRevision()) throw new Error("项目版本已变化，请重新生成。");
+      agentOutput.textContent = out.agent_instruction;
+      copyAgentBtn.classList.remove("hidden");
+      try {
+        await navigator.clipboard.writeText(out.agent_instruction);
+        if (version !== inputVersion) return;
+        acquireStatus.textContent = "已复制，请发给 Agent。登记分件后点「更新进度」。";
+        acquireStatus.className = "save-status ok";
+      } catch {
+        if (version !== inputVersion) return;
+        acquireStatus.textContent = "浏览器未允许复制，请手动复制任务包。";
+        acquireStatus.className = "save-status err";
+      }
     } catch (err) {
-      agentOutput.textContent = `生成失败：${err.message || err}`;
+      if (version !== inputVersion) return;
+      agentOutput.classList.add("hidden");
+      acquireStatus.textContent = `生成失败：${err.message || err}`;
+      acquireStatus.className = "save-status err";
     }
   });
 
@@ -1851,7 +1900,8 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
         copyAgentBtn.textContent = "一键复制指令";
       }, 1500);
     } catch {
-      // Ignore clipboard failure in non-HTTPS contexts
+      acquireStatus.textContent = "浏览器未允许复制，请手动复制任务包。";
+      acquireStatus.className = "save-status err";
     }
   });
 
@@ -1956,7 +2006,9 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
       dirty = changedSinceExport = false;
       resetGuide();
       roleSelect.value = progress().role;
-      resetCopy();
+      showModel("both");
+      lastChannels = {};
+      setSegmentRoute(data.project.default_provider);
       loadPartNudgesFromGroups(rawGroups);
       const vpYaw = Number(data.view_prefs?.model_yaw_deg ?? -90);
       modelYawDeg = [-90, 0, 90, 180].includes(vpYaw) ? vpYaw : -90;
@@ -1975,15 +2027,9 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
       groupAgentBox?.classList.add("hidden");
       syncAutoModeUI();
 
-      const defProv = data.project?.default_provider || "tripo_cn";
-      if (providerSelect && Array.from(providerSelect.options).some((o) => o.value === defProv)) {
-        providerSelect.value = defProv;
-      }
-
       rebuildPartMapFromGroups();
       populateDropdowns();
       renderSourceStatus();
-      renderActiveProviderBanner();
       renderSegmentJobs();
       renderStatsPanel();
       renderExportedList(data.part_groups_exported || []);

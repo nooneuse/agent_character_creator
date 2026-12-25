@@ -70,6 +70,7 @@ PROJECT_POST_ROUTES = {
     "groups": PostRoute("_handle_save_groups"),
     "parts/prepare": PostRoute("_handle_prepare_parts", UPLOAD_BODY_LIMIT),
     "parts/compare": PostRoute("_handle_compare_parts"),
+    "parts/agent-bundle": PostRoute("_handle_segment_agent_bundle"),
     "parts/segment": PostRoute("_handle_segment_parts"),
     "parts/upload": PostRoute("_handle_upload_segmented_part", UPLOAD_BODY_LIMIT),
     "parts/group-bundle": PostRoute("_handle_parts_group_bundle"),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { candidateChannels, candidateRequest, candidateRoute, isCandidateApi } from "../web/candidate_channels.js";
+import { candidateChannels, candidateRequest, candidateRoute, isCandidateApi, segmentRoute, segmentChannels, isSegmentApi } from "../web/candidate_channels.js";
 
 test("legacy browser and API projects keep their old route until explicitly switched", () => {
   assert.deepEqual(candidateRoute("manual_web"), { mode: "agent", provider: "tripo_web_cn" });
@@ -31,5 +31,16 @@ test("share API settings, keeping private URLs only on the direct TokenHub reque
     assert.equal(agent.confirmed, false);
     assert.ok(!("public_urls" in agent));
     assert.deepEqual(studio, provider === "tokenhub" ? { ...agent, public_urls: ["https://a", "https://b"] } : agent);
+  }
+});
+
+test("segmentation keeps local and web routes on Agent and offers only Tripo APIs in Studio", () => {
+  assert.deepEqual(segmentRoute("tokenhub"), { mode: "agent", provider: "agent_local" });
+  assert.deepEqual(segmentRoute("manual_web"), { mode: "agent", provider: "tripo_web_cn" });
+  assert.equal(segmentRoute("tripo_web_global", "studio").provider, "tripo_global");
+  assert.equal(segmentRoute("tripo_cn").mode, "studio");
+  for (const key of Object.keys(segmentChannels)) {
+    assert.deepEqual(segmentRoute(key, "agent"), { provider: key, mode: "agent" });
+    assert.ok(isSegmentApi(segmentRoute(key, "studio").provider));
   }
 });

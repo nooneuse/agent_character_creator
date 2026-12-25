@@ -132,7 +132,9 @@ def segment_input(pdir: Path, project: dict, role: str, provider: str, body: dic
     if requested not in ("auto", "upload_file", "task_id"):
         raise InvalidInput("未知的拆件输入来源。")
 
-    if provider not in ("tripo_cn", "tripo_global"):
+    if provider == "agent_local":
+        reason = "Agent 本地拆件使用当前定稿"
+    elif provider not in ("tripo_cn", "tripo_global"):
         reason = "网页拆件使用本地文件"
     elif not task:
         reason = "本地定稿没有关联的云端任务"
@@ -148,6 +150,8 @@ def segment_input(pdir: Path, project: dict, role: str, provider: str, body: dic
     if requested == "task_id" and (reason or copy_id):
         raise InvalidInput(f"不能复用原任务：{reason or '已指定上传副本'}。请使用本地文件。")
     mode = "upload_file" if reason or copy_id or requested == "upload_file" else "task_id"
+    if provider == "agent_local":
+        mode = "local"
     parent = project["assets"].get(meta.get("source_slot"), {})
     parent_meta = parent.get("source_meta") or {}
     if registered and registered != digest:

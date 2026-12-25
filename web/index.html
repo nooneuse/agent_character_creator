@@ -62,6 +62,8 @@
           <button class="ref-filter-btn" data-filter="head">头部四视图</button>
           <button class="ref-filter-btn" data-filter="body">身体四视图</button>
         </div>
+        <button type="button" id="refApproveAll" class="secondary-btn small-btn" disabled
+          title="通过并保存当前筛选中的待审图。跳过缺图、需修图和未解决瑕疵，保留备注。">一键通过</button>
         <span id="refsSummaryPill" class="badge">审校进度 -</span>
       </div>
       <div id="refsGrid" class="refs-grid"></div>
@@ -112,7 +114,7 @@
         </div>
 
         <button id="refSaveReviewBtn" class="secondary-btn" data-flow="review next">保存审图标记和备注</button>
-        <div id="refSaveStatus" class="save-status"></div>
+        <div id="refSaveStatus" class="save-status" role="status"></div>
 
         <div data-flow="review next" id="refOtherDefectsWrap" class="other-defects-wrap hidden">
           <button id="refOtherDefectsToggle" class="link-mini-btn" type="button"></button>
@@ -170,14 +172,14 @@
 
   <main id="candidatesWorkspace" class="workspace hidden">
     <section class="viewport-pane cand-pane">
-      <div class="view-toolbar">
+      <div class="view-toolbar preview-tools">
         <div class="btn-group" aria-label="预览方式" role="group">
           <button id="candModeSingleBtn" class="cand-mode-btn active" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="2"/></svg>单看</button>
           <button id="candModeQuadBtn" class="cand-mode-btn" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M3 10h14M10 3v14"/></svg>对比</button>
         </div>
-        <details id="candDisplay">
+        <details class="preview-menu" id="candDisplay">
           <summary class="ghost-btn"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6l8-4 8 4v8l-8 4-8-4zM2 6l8 4 8-4M10 10v8"/></svg><span>显示</span> ▾</summary>
-          <div class="cand-options">
+          <div class="preview-options">
             <strong>显示方式</strong>
             <div class="btn-group" role="group" aria-label="显示方式">
               <button class="cand-wire-btn active" data-wire="off" type="button">实体</button>
@@ -198,7 +200,7 @@
         <button id="candVisual" class="ghost-btn" disabled>同帧诊断</button>
         <button id="candReference" class="ghost-btn" hidden aria-pressed="false">参考图</button>
         <button id="candTogglePreviewBtn" class="ghost-btn" hidden aria-pressed="false">缩略图</button>
-        <button id="candResetCamBtn" class="ghost-btn" title="重置镜头" aria-label="重置镜头"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3v5h5M3 8a7 7 0 1 1 1 6"/></svg></button>
+        <button id="candResetCamBtn" class="ghost-btn camera-reset" title="重置镜头" aria-label="重置镜头"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3v5h5M3 8a7 7 0 1 1 1 6"/></svg></button>
       </div>
       <div id="candStageContainer" class="stage-container cand-stage">
         <div id="candLoadingBanner" class="loading-banner">请选择下方候选卡片加载 3D 网格，或拖入 Tripo 4 候选模型…</div>
@@ -335,48 +337,53 @@
 
   <main id="groupsWorkspace" class="workspace hidden">
     <section class="viewport-pane">
-      <div class="view-toolbar">
-        <select id="grpModelSelect" style="max-width:170px;">
-          <option value="both">全部拆件 (头+身)</option>
-          <option value="head">仅头部 GLB</option>
-          <option value="body">仅身体 GLB</option>
-        </select>
-        <select id="grpColorMode" style="max-width:165px;">
-          <option value="texture">按纹理组着色</option>
-          <option value="material">按材质组着色</option>
-          <option value="physics">按物理组着色</option>
-          <option value="textured">原始贴图对照</option>
-          <option value="random">按零件随机着色</option>
-        </select>
-        <label class="toggle-chip">
-          <input type="checkbox" id="grpIsolateToggle" />
-          <span>仅突出当前组</span>
-        </label>
-        <label class="toggle-chip" title="开启后左键点击可多选零件，也可按住 Shift 点击 3D 视口">
-          <input type="checkbox" id="grpMultiSelectToggle" />
-          <span>多选模式</span>
-        </label>
-        <button id="grpShowAllBtn" type="button" class="ghost-btn">显示全部组</button>
-        <select id="grpYawSelect" style="width:auto; max-width:210px;" title="非破坏性旋转默认预览朝向（与第 2 页同步）">
-          <option value="-90">朝向：-90° (Tripo 正面)</option>
-          <option value="0">朝向：0° (原始)</option>
-          <option value="90">朝向：+90°</option>
-          <option value="180">朝向：180° (背面)</option>
-        </select>
-        <button type="button" id="grpCompare" class="secondary-btn small-btn" hidden>拆件前后对照</button>
+      <div class="view-toolbar preview-tools">
+        <div class="btn-group" role="group" aria-label="预览部位">
+          <button class="grp-model active" data-model="both" aria-pressed="true">全部</button>
+          <button class="grp-model" data-model="head" aria-pressed="false">头部</button>
+          <button class="grp-model" data-model="body" aria-pressed="false">身体</button>
+        </div>
+        <details class="preview-menu" id="grpDisplay">
+          <summary class="ghost-btn"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6l8-4 8 4v8l-8 4-8-4zM2 6l8 4 8-4M10 10v8"/></svg><span>纹理组</span> ▾</summary>
+          <div class="preview-options">
+            <label for="grpColorMode">显示方式</label>
+            <select id="grpColorMode">
+              <option value="texture">纹理组</option>
+              <option value="material">材质组</option>
+              <option value="physics">物理组</option>
+              <option value="textured">原始贴图</option>
+              <option value="random">零件随机色</option>
+            </select>
+            <label><input type="checkbox" id="grpIsolateToggle" /> 仅突出当前组</label>
+            <button id="grpShowAllBtn" type="button" class="ghost-btn">显示全部组</button>
+            <label for="grpYawSelect">校正预览正面</label>
+            <select id="grpYawSelect">
+              <option value="-90">Tripo 默认 · −90°</option>
+              <option value="0">文件原朝向 · 0°</option>
+              <option value="90">旋转 +90°</option>
+              <option value="180">旋转 180°</option>
+            </select>
+            <small>同步到候选页，仅影响预览。</small>
+          </div>
+        </details>
         <button type="button" id="grpLight" data-lighting="groups"></button>
-        <button id="grpResetCamBtn" type="button" class="ghost-btn">重置相机</button>
+        <label class="ghost-btn preview-check" title="左键多选零件，也可按住 Shift 点击模型">
+          <input type="checkbox" id="grpMultiSelectToggle" /> 多选
+        </label>
+        <button type="button" id="grpCompare" class="ghost-btn" hidden>拆件前后对照</button>
+        <button id="grpResetCamBtn" type="button" class="ghost-btn camera-reset" title="重置镜头" aria-label="重置镜头"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3v5h5M3 8a7 7 0 1 1 1 6"/></svg></button>
       </div>
       <div id="grpStageContainer" class="stage-container">
         <div id="grpLoadingBanner" class="loading-banner">等待拆件模型加载… 可在右侧一键发起智能拆件或上传 .glb</div>
         <div id="grpErrorBanner" class="error-banner hidden"></div>
       </div>
       <div class="viewport-hint">
-        左键单选零件 · Shift+点击或开启「多选模式」批量选中 · 隐藏整组后可直接穿透点选内部零件 · 右键平移 · 滚轮缩放
+        左键单选零件 · Shift+点击或开启「多选」批量选中 · 隐藏整组后可直接穿透点选内部零件 · 右键平移 · 滚轮缩放
       </div>
     </section>
 
     <aside class="control-pane" id="groupsFlow">
+      <div id="grpAcquireStatus" class="save-status" role="status"></div>
       <div id="grpHair" class="card" hidden>
         <button id="grpHairRebuild" class="secondary-btn">Agent 重建头发 · 可选</button>
         <p id="grpHairHint" class="vrm-meta-summary"></p>
@@ -389,6 +396,10 @@
           </summary>
           <div class="grp-details-body">
             <div id="grpSourceStatus" class="vrm-meta-summary" style="margin-bottom:8px;">正在读取候选与分件状态…</div>
+            <div class="cand-method" id="grpMethod" role="group" aria-label="拆件方式">
+              <button type="button" data-mode="agent">交给 Agent</button>
+              <button type="button" data-mode="studio">Studio 直接拆件</button>
+            </div>
             <div class="release-two-col">
               <label class="release-field">
                 目标部位
@@ -399,34 +410,30 @@
               </label>
               <label class="release-field">
                 拆件通道
-                <select id="grpProviderSelect">
-                  <option value="tripo_cn">Tripo 官方 API 国内站</option>
-                  <option value="tripo_global">Tripo 官方 API 国际站</option>
-                  <option value="tripo_web_cn">Tripo 网页端 国内站 (Agent)</option>
-                  <option value="tripo_web_global">Tripo 网页端 国际站 (Agent)</option>
-                  <option value="manual_web">手动 / Agent 任务包</option>
-                </select>
+                <select id="grpProviderSelect"></select>
               </label>
             </div>
             <div class="stage-prov-strip">
               <span id="grpActiveProviderInfo" style="overflow:hidden; text-overflow:ellipsis;">正在读取配置…</span>
-              <button id="grpOpenSettingsBtn" class="link-mini-btn" type="button">⚙ 设置密钥</button>
+              <button id="grpOpenSettingsBtn" class="link-mini-btn" type="button">设置密钥</button>
             </div>
 
-            <label class="release-field">
-              拆件用上传副本（可选）
-              <select id="grpCopyMode" aria-describedby="grpCopyHint">
-                <option value="" data-hint="不确定时先选这项。拆件平台能直接使用定稿时，无需生成副本。">使用定稿，保留原文件格式</option>
-                <option value="triangulated" data-hint="平台只接受三角面，但允许多个对象时选这项。保留原有的对象划分。">三角化，保留对象划分</option>
-                <option value="joined" data-hint="平台要求单个对象，或把多个对象误判为已拆件时选这项。只合并对象，不改变原有的面。">仅合并为单对象</option>
-                <option value="single" data-hint="平台既要求三角面，又要求单个对象时选这项。一次完成三角化和合并。">三角化并合并为单对象</option>
-              </select>
-            </label>
-            <div id="grpCopyHint" class="vrm-meta-summary" aria-live="polite"></div>
-            <div id="grpCopyBox" hidden>
-              <p class="vrm-meta-summary">仅在本地生成纯几何 FBX，保留原件，不焊接顶点，不自动上传。<span id="grpTriangulationNote" hidden>三角化会排除零面积与同向重复三角面。</span></p>
-              <button id="grpBuildCopy" type="button" class="ghost-btn small-btn">本地生成并回读</button>
-              <div id="grpCopyStatus" class="vrm-meta-summary" role="status"></div>
+            <div id="grpCopyOptions">
+              <label class="release-field">
+                拆件用上传副本（可选）
+                <select id="grpCopyMode" aria-describedby="grpCopyHint">
+                  <option value="" data-hint="不确定时先选这项。拆件平台能直接使用定稿时，无需生成副本。">使用定稿，保留原文件格式</option>
+                  <option value="triangulated" data-hint="平台只接受三角面，但允许多个对象时选这项。保留原有的对象划分。">三角化，保留对象划分</option>
+                  <option value="joined" data-hint="平台要求单个对象，或把多个对象误判为已拆件时选这项。只合并对象，不改变原有的面。">仅合并为单对象</option>
+                  <option value="single" data-hint="平台既要求三角面，又要求单个对象时选这项。一次完成三角化和合并。">三角化并合并为单对象</option>
+                </select>
+              </label>
+              <div id="grpCopyHint" class="vrm-meta-summary" aria-live="polite"></div>
+              <div id="grpCopyBox" hidden>
+                <p class="vrm-meta-summary">仅在本地生成纯几何 FBX，保留原件，不焊接顶点，不自动上传。<span id="grpTriangulationNote" hidden>三角化会排除零面积与同向重复三角面。</span></p>
+                <button id="grpBuildCopy" type="button" class="ghost-btn small-btn">本地生成并回读</button>
+                <div id="grpCopyStatus" class="vrm-meta-summary" role="status"></div>
+              </div>
             </div>
             <div id="grpApiPanel" class="sub-box">
               <div class="release-two-col">
@@ -448,20 +455,20 @@
                 </label>
               </div>
               <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer; margin:4px 0 6px;">
-                <input type="checkbox" id="grpSplitConnCheck" checked /> 按连通性分离独立漂浮配饰 (split_by_connectivity)
+                <input type="checkbox" id="grpSplitConnCheck" checked /> 按连通性分离独立配饰
               </label>
-              <div class="actions-row-tight">
+              <div class="actions-row-tight" id="grpDirectActions">
                 <button id="grpDryRunBtn" type="button" class="ghost-btn small-btn">参数预检 (不扣费)</button>
                 <button id="grpSegmentBtn" type="button" class="secondary-btn small-btn">提交付费拆件</button>
               </div>
               <pre id="grpDryRunOutput" class="code-preview hidden"></pre>
             </div>
 
-            <div id="grpWebPanel" class="sub-box hidden">
-              <p class="vrm-meta-summary" style="margin:0 0 6px;">可直接让 Agent 准备所选副本。生成任务包不会上传或扣费。</p>
+            <div id="grpAgentPanel" class="sub-box hidden">
+              <p id="grpAgentHint" class="vrm-meta-summary"></p>
               <div class="preset-chips-row">
                 <a id="grpTripoWebLink" class="ghost-btn small-btn" href="https://studio.tripo3d.com" target="_blank" rel="noopener" style="text-decoration:none;">打开 Tripo 网页端 ↗</a>
-                <button id="grpAgentBundleBtn" type="button" class="secondary-btn small-btn">准备 Agent 拆件任务包</button>
+                <button id="grpAgentBundleBtn" type="button" class="secondary-btn small-btn">生成并复制拆件任务包</button>
                 <button id="grpCopyAgentBtn" type="button" class="ghost-btn small-btn hidden">一键复制指令</button>
               </div>
               <pre id="grpAgentOutput" class="code-preview hidden"></pre>
@@ -479,7 +486,6 @@
         </details>
       </div>
 
-      <div id="grpAcquireStatus" class="save-status" role="status"></div>
       <details class="step-drawer" data-flow="split"><summary>云端任务记录</summary>
         <div id="grpJobsTable" class="jobs-ledger"></div>
       </details>
@@ -648,26 +654,28 @@
 
   <main id="proportionWorkspace" class="workspace">
     <section class="viewport-pane">
-      <div class="view-toolbar">
+      <div class="view-toolbar preview-tools">
         <div class="btn-group" role="group" aria-label="相机视角">
           <button class="view-btn active" data-view="front">正视图</button>
           <button class="view-btn" data-view="left">左侧面</button>
           <button class="view-btn" data-view="right">右侧面</button>
           <button class="view-btn" data-view="back">背视图</button>
         </div>
-        <button id="cameraModeBtn" class="ghost-btn" title="切换正交与透视。正交适合对齐三视图，透视适合自然观察">正交视图 ⇄</button>
+        <details class="preview-menu">
+          <summary class="ghost-btn"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6l8-4 8 4v8l-8 4-8-4zM2 6l8 4 8-4M10 10v8"/></svg><span>显示</span> ▾</summary>
+          <div class="preview-options">
+            <button id="cameraModeBtn" class="ghost-btn" title="切换正交与透视。正交适合对齐三视图，透视适合自然观察">正交视图 ⇄</button>
+            <label><input type="checkbox" id="overlayToggle" /> 叠放三视图参考</label>
+          </div>
+        </details>
         <button id="lightToggle" data-lighting="assembly" class="ghost-btn small-btn" aria-expanded="false" aria-controls="lightPanel">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
             <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
           </svg>
           打光 · <span id="lightMode">原光</span>
         </button>
-        <button id="inspectAssembly" class="secondary-btn small-btn" disabled>局部视觉检查</button>
-        <button id="propVisual" class="secondary-btn small-btn" disabled>同帧诊断</button>
-        <label class="toggle-chip">
-          <input type="checkbox" id="overlayToggle" />
-          <span>叠放三视图参考</span>
-        </label>
+        <button id="inspectAssembly" class="ghost-btn" disabled>局部检查</button>
+        <button id="propVisual" class="ghost-btn" disabled>同帧诊断</button>
       </div>
 
       <div id="stageContainer" class="stage-container">
@@ -1741,35 +1749,39 @@
 
   <main id="vrmWorkspace" class="workspace hidden">
     <section class="viewport-pane">
-      <div class="view-toolbar">
+      <div class="view-toolbar preview-tools">
         <div id="vrmBodyCamGroup" class="btn-group" role="group" aria-label="相机聚焦">
           <button class="vrm-cam-btn active" data-focus="front">全身正面</button>
           <button class="vrm-cam-btn" data-focus="back">背面</button>
           <button class="vrm-cam-btn" data-focus="side">侧面</button>
-          <button class="vrm-cam-btn" data-focus="head">头部特写</button>
-          <button class="vrm-cam-btn" data-focus="left_hand">左手特写</button>
-          <button class="vrm-cam-btn" data-focus="right_hand">右手特写</button>
+          <button class="vrm-cam-btn" data-focus="head">头部</button>
+          <button class="vrm-cam-btn" data-focus="left_hand">左手</button>
+          <button class="vrm-cam-btn" data-focus="right_hand">右手</button>
         </div>
-        <button type="button" id="vrmLight" data-lighting="vrm"></button>
-        <button id="skInspect" class="secondary-btn small-btn" disabled>裙摆权重检查</button>
-        <button id="sdOpen" class="secondary-btn small-btn" disabled>动态验收 · 手部 / 裙摆 / 跟随</button>
-        <button id="vrmContour" class="secondary-btn small-btn" disabled>动态轮廓 · 形变 · 材质</button>
-        <button id="vrmVisual" class="secondary-btn small-btn" disabled>同帧诊断</button>
         <div id="vrmFaceCamGroup" class="btn-group hidden" role="group" aria-label="面部检视相机">
           <button class="vrm-cam-btn active" data-focus="head">正面特写</button>
-          <button class="vrm-cam-btn" data-focus="head_up">微仰角检视</button>
+          <button class="vrm-cam-btn" data-focus="head_up">微仰角</button>
           <button class="vrm-cam-btn" data-focus="head_left">左 45°</button>
           <button class="vrm-cam-btn" data-focus="head_right">右 45°</button>
           <button class="vrm-cam-btn" data-focus="front">全身正面</button>
         </div>
-        <label class="toggle-chip" title="开启后可直接用鼠标左键在地面水平拖动角色甩动头发和裙摆">
-          <input type="checkbox" id="vrmDragToggle" />
-          <span>拖拽甩动（或按住 Shift）</span>
-        </label>
-        <label class="toggle-chip">
-          <input type="checkbox" id="vrmHelpersToggle" />
-          <span>显示物理骨架与碰撞体</span>
-        </label>
+        <details class="preview-menu">
+          <summary class="ghost-btn"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6l8-4 8 4v8l-8 4-8-4zM2 6l8 4 8-4M10 10v8"/></svg><span>显示</span> ▾</summary>
+          <div class="preview-options">
+            <label title="也可按住 Shift 拖动"><input type="checkbox" id="vrmDragToggle" /> 拖拽甩动</label>
+            <label><input type="checkbox" id="vrmHelpersToggle" /> 显示物理骨架与碰撞体</label>
+          </div>
+        </details>
+        <button type="button" id="vrmLight" data-lighting="vrm"></button>
+        <details class="preview-menu">
+          <summary class="ghost-btn">检查 ▾</summary>
+          <div class="preview-options">
+            <button id="skInspect" class="ghost-btn" disabled>裙摆权重检查</button>
+            <button id="sdOpen" class="ghost-btn" disabled>动态验收 · 手部 / 裙摆 / 跟随</button>
+            <button id="vrmContour" class="ghost-btn" disabled>动态轮廓 · 形变 · 材质</button>
+          </div>
+        </details>
+        <button id="vrmVisual" class="ghost-btn" disabled>同帧诊断</button>
       </div>
 
       <div id="vrmStageContainer" class="stage-container">

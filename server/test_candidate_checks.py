@@ -13,7 +13,7 @@ from server.project_store import ProjectStore
 from server.services import BlenderStepError, InvalidInput, StaleRevision
 from server.services.candidate_checks import inspect_candidate
 from server.services.jobs import ProviderJobs, download_to_slot
-from server.services.parts import compare_parts, parts_group_bundle, segment_parts
+from server.services.parts import compare_parts, parts_group_bundle, segment_agent_bundle, segment_parts
 
 
 class InputTests(unittest.TestCase):
@@ -87,6 +87,49 @@ class InputTests(unittest.TestCase):
         with self.assertRaises(StaleRevision):
             compare_parts(self.store, "test", {**self.payload, "expected_revision": 1}, runner)
         runner.run.assert_not_called()
+
+    def test_agent_local_uses_selected_bytes_without_cloud_or_mutation(self):
+        payload = dict(self.payload, provider="agent_local")
+        before = self.store.get_project("test")
+        result = segment_agent_bundle(self.jobs, "test", payload)
+        self.assertEqual(result["input_check"]["mode"], "local")
+        self.assertEqual(result["target_slot"], "parts_head_segmented")
+        text = result["agent_instruction"]
+        for required in (self.path.name, sha256(self.path.read_bytes()).hexdigest(), "--expected-revision 3",
+                         "不上传、不付费", "运动边界", "parts_head_segmented"):
+            self.assertIn(required, text)
+        self.assertNotIn("https://", text)
+        self.assertNotIn("web_url", result)
+        self.assertEqual(before, self.store.get_project("test"))
+        for invalid in (dict(expected_revision=None), dict(confirmed=True), dict(copy_id="copy"),
+                        dict(input_mode="task_id"), dict(role="body"), dict(web_copy_mode="joined")):
+            with self.assertRaises(InvalidInput):
+                segment_agent_bundle(self.jobs, "test", {**payload, **invalid})
+        with self.assertRaises(StaleRevision):
+            segment_agent_bundle(self.jobs, "test", dict(payload, expected_revision=2))
+        self.path.write_bytes(b"changed")
+        with self.assertRaises(InvalidInput):
+            segment_agent_bundle(self.jobs, "test", payload)
+        self.assertFalse(self.client.mock_calls)
+
+    def test_agent_segment_channels_are_handoffs_only(self):
+        for provider in ("tripo_cn", "tripo_global", "tripo_web_global", "manual_web"):
+            payload = dict(self.payload, provider=provider, segmentation_granularity="detailed",
+                           split_by_connectivity=False)
+            with self.assertRaises(InvalidInput):
+                segment_agent_bundle(self.jobs, "test", dict(payload, confirmed=True))
+            result = segment_agent_bundle(self.jobs, "test", payload)
+            self.assertTrue(result["agent_workflow"])
+            text = result["agent_instruction"]
+            self.assertIn("detailed", text)
+            if provider in ("tripo_cn", "tripo_global"):
+                self.assertTrue(result["dry_run"])
+                self.assertIn("expected_input", text)
+                self.assertIn('"split_by_connectivity": false', text)
+                self.assertIn("/mesh/segment", text)
+            else:
+                self.assertIn(result["web_url"], text)
+        self.assertFalse(self.client.mock_calls)
 
     def test_web_brief_keeps_the_quote_separate_from_technical_checks(self):
         before = self.store.get_project("test")

@@ -29,7 +29,7 @@ class TestRouteTable(unittest.TestCase):
             "release-meta", "release-textures", "ref-review", "ref-prompts", "profile/extract-bundle", "profile",
             "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
             "candidates/inspect", "candidates/agent-bundle", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
-            "parts/prepare", "parts/compare", "parts/segment", "parts/upload", "parts/group-bundle", "parts/export-groups",
+            "parts/prepare", "parts/compare", "parts/agent-bundle", "parts/segment", "parts/upload", "parts/group-bundle", "parts/export-groups",
             "textures/advice", "textures/batches", "textures/inspect", "textures/guides", "textures/agent-bundle", "textures/run-api", "textures/upload",
             "material-styles", "materials/reapply", "assemble", "rig/export-input", "rig/agent-bundle",
             "rig/run-api", "rig/upload-fbx", "rig/plan", "rig/inspect", "rig/skirt-weights", "rig/skirt-dynamics", "rig/build-vrm", "expressions/agent-bundle",
@@ -92,6 +92,34 @@ class TestHTTPBoundary(unittest.TestCase):
             return response.status, response.headers, response.read()
         finally:
             conn.close()
+
+    def test_segment_handoff_only_includes_cloud_approval_on_cloud_routes(self):
+        store = self.server.store
+        model = self.root / "head.fbx"
+        model.write_bytes(b"demo")
+        store.register_asset("demo", "candidate_head_01", model, expected_revision=1)
+        store.select_candidates("demo", {"head": "candidate_head_01"}, expected_revision=2)
+
+        def post(provider, **options):
+            payload = dict(provider=provider, role="head", expected_revision=3, **options)
+            status, _, raw = self.request("POST", "/api/projects/demo/parts/agent-bundle", json.dumps(payload).encode())
+            return status, json.loads(raw)
+
+        with patch("server.services.approvals.agent_note", return_value="STAGE GRANT") as note, \
+             patch("server.services.notebook.brief", return_value="PROJECT NOTE"), \
+             patch("server.services.jobs.ProviderJobs.client") as client:
+            status, reply = post("agent_local")
+            self.assertEqual(status, 200)
+            self.assertIn("PROJECT NOTE", reply["agent_instruction"])
+            note.assert_not_called()
+            for channel in ("tripo_web_global", "tripo_cn"):
+                status, reply = post(channel)
+                self.assertEqual(status, 200)
+                self.assertTrue(reply["agent_instruction"].startswith("STAGE GRANT"))
+                self.assertEqual(note.call_args.args[1], "groups")
+                self.assertEqual(post(channel, confirmed=True)[0], 400)
+            client.assert_not_called()
+        self.assertEqual(store.get_project("demo")["revision"], 3)
 
     def test_candidate_handoff_is_separate_from_submission_and_uses_stage_notes(self):
         (self.project_dir / "images/head_front.png").touch()

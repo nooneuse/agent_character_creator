@@ -19,6 +19,31 @@ import { createMaterialsController } from "/stage_materials.js";
 import { createVrmPipelineController } from "/stage_vrm_pipeline.js";
 import { createSettingsController } from "/settings_modal.js";
 
+// Keep the same disclosure behavior in all Stage 2–7 viewports.
+for (const menu of document.querySelectorAll(".preview-menu")) {
+  const panel = menu.querySelector(".preview-options");
+  const summary = menu.querySelector("summary");
+  summary.addEventListener("click", () => {
+    panel.style.setProperty("--menu-x", menu.offsetLeft + "px");
+  });
+  menu.addEventListener("keydown", e => {
+    if (e.key === "Escape" && menu.open) {
+      menu.open = false;
+      summary.focus();
+    }
+  });
+  panel.addEventListener("click", e => {
+    if (e.target.closest("button")) menu.open = false;
+  });
+}
+function closeOtherMenus(e) {
+  for (const menu of document.querySelectorAll(".preview-menu[open]")) {
+    if (!menu.contains(e.target)) menu.open = false;
+  }
+}
+document.addEventListener("pointerdown", closeOtherMenus);
+document.addEventListener("focusin", closeOtherMenus);
+
 const VALID_TABS = new Set(["refs", "candidates", "groups", "proportion", "rig", "expressions", "vrm"]);
 const VRM_TABS = new Set(["rig", "expressions", "vrm"]);
 
