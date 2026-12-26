@@ -448,7 +448,11 @@ def _accept(store, root, project, task, directory, current, files, report):
 
 
 def _summary(task):
-    return {k: v for k, v in task.items() if k not in ("origin", "handoff")}
+    summary = {k: v for k, v in task.items() if k not in ("origin", "handoff")}
+    if hair_rebuild.independent(task) and task["hair_rebuild"].get("handoff"):
+        # Older workspaces embedded candidate notes. Keep the original manifest intact.
+        summary["hair_rebuild"] = dict(task["hair_rebuild"], handoff="")
+    return summary
 
 
 def _comparison(root, project, task, directory, report, body, runner):
@@ -597,5 +601,6 @@ def execute(store, pid, body, runner=None, *, studio=False):
                                         "接回后才进入制作记录。见 docs/character-notebook.md。")
         if report.get("stale_handoff"):
             report["agent_instruction"] += "旧草稿已失效，需按最新副本重新核验。"
-        report["agent_instruction"] += notebook.brief(store, pid, task["stage"])
+        if not hair_rebuild.independent(task):
+            report["agent_instruction"] += notebook.brief(store, pid, task["stage"])
         return dict(revision=revision, task=_summary(task), **report)

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import hashlib
 import json
+import shlex
 import struct
 import tempfile
 import unittest
@@ -8,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from server.project_store import ProjectStore
-from server.services import InvalidInput, StaleRevision, hair_rebuild as hair, parts, rework
+from server.services import InvalidInput, StaleRevision, hair_rebuild as hair, notebook, parts, rework
 
 
 def model(*names, move=None, indexed=False):
@@ -195,6 +196,64 @@ class HairRebuildTests(unittest.TestCase):
         del self.options["hair_rebuild"]
         with self.assertRaises(InvalidInput):
             self.call("create", **self.options, hair_design={"method": "pieces"})
+
+    def test_reference_defers_hints_and_preserves_constraints(self):
+        src = self.root / "work/source.glb"
+        src.write_bytes(model("source"))
+        slot = "candidate_head_05"
+        repair = "上次在鬓角内侧加了短束"
+        note = "旧版分叉在眉尾上方"
+        self.store.register_asset("demo", slot, src, source_meta={"repair": repair}, expected_revision=1)
+        self.rev = self.store.select_candidates("demo", {"head": slot}, expected_revision=2)["revision"]
+        notebook.execute(self.store, "demo", dict(action="add", stage="groups", expected_revision=self.rev,
+                                                 note=dict(subject="前发", goal=note)))
+        ref = self.root / "images/head_front.png"
+        ref.write_bytes(b"front")
+        self.options["hair_design"] = dict(method="reference", locked=["head__face"], match="保持偏分")
+        first = self.start()
+        self.assertNotIn(repair, (self.directory / "task.json").read_text())
+        self.copy.write_bytes(model("face", "fresh"))
+        review = self.call("inspect", workspace=self.key)
+        self.assertTrue(review["can_accept"])
+        self.assertIn("static_comparison", review)
+        again = self.call("continue", workspace=self.key, token=review["token"], feedback="梢端收尖")
+        self.assertIn("梢端收尖", again["agent_instruction"])
+        for result in (first, review, again):
+            brief = result["agent_instruction"]
+            self.assertFalse(result["task"]["hair_rebuild"]["handoff"])
+            for hint in (slot, repair, note, "compare-parts", "head__curl"):
+                self.assertNotIn(hint, brief)
+            for requirement in (self.options["goal"], self.options["preserve"], "保持偏分", "head__face"):
+                self.assertIn(requirement, brief)
+            commands = [line for line in brief.splitlines() if "observe.mjs" in line]
+            self.assertEqual(len(commands), 2)
+            for line in commands:
+                argv = shlex.split(line.split(" > ")[0])
+                self.assertEqual(argv[-2:], [str(self.copy), str(ref)])
+                self.assertNotIn(str(self.head), argv)
+        source = self.root / first["task"]["hair_rebuild"]["source"]["path"]
+        original = source.read_bytes()
+        source.write_bytes(b"other")
+        self.assertFalse(self.call("inspect", workspace=self.key)["can_accept"])
+        source.write_bytes(original)
+        for method in ("pieces", "hybrid"):
+            self.options["hair_design"] = dict(method=method)
+            brief = self.start()["agent_instruction"]
+            for hint in (slot, repair, note, "compare-parts", "head__curl"):
+                self.assertIn(hint, brief)
+
+    def test_resuming_older_independent_task_keeps_notes_out_of_summary(self):
+        self.options["hair_design"] = {"method": "reference"}
+        self.start()
+        task = rework._read(self.directory.parent, self.key, "demo")
+        task["hair_rebuild"]["handoff"] = "旧候选备注"
+        rework._save(self.directory, task)
+        before = (self.directory / "task.json").read_bytes()
+        review = self.call("inspect", workspace=self.key)
+        self.assertNotIn("旧候选备注", review["agent_instruction"])
+        self.assertFalse(review["task"]["hair_rebuild"]["handoff"])
+        self.assertFalse(self.call("list", stage="groups")["tasks"][0]["hair_rebuild"]["handoff"])
+        self.assertEqual((self.directory / "task.json").read_bytes(), before)
 
     def test_independent_and_report_cameras(self):
         self.options["hair_design"] = {"method": "reference"}

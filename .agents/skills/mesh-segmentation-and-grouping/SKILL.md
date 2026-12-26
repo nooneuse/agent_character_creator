@@ -8,11 +8,11 @@ description: Verify Stage 3 segmentation inputs, inspect segmented head or body 
 
 With a [Studio stage approval](../../../docs/stage-approval.md), check live scope and use `approvals` for covered uploads and paid tasks without asking again. The ordinary approval and submission steps below apply when this stage has no active grant or unresolved order.
 
-Read the project revision and `selected` slot for each requested role. Match the `source_meta` repair, texture and rig notes to the actual inputs. For grouping only, reuse valid splits and flag any editing limits in the handoff. Protect approved outputs before replacement. Use the current `expected_revision` for writes. Pause writes and reconcile conflicts.
+For a [hair rebuild](references/hair-rebuild.md), read the route and protection levels first. Independent work defers original previews, `source_meta` and prior notes until the standalone draft and assessment are saved. Isolate the old target before opening a view. For bangs or temples, use the [front hair cases](references/front-hair-cases.md) to choose a construction and a view that could disprove it. Save the blockout and self-reviewed draft separately. Deliver the complete head for review and wait for adoption before updating groups.
+
+Read the project revision and `selected` slot for each requested role. Match permitted repair, texture and rig notes to the actual inputs. For grouping only, reuse valid splits and flag any editing limits in the handoff. Protect approved outputs before replacement. Use the current `expected_revision` for writes. Pause writes and reconcile conflicts.
 
 For [face retopology and expression loops](references/face-topology.md), work on the Stage 3 static head copy before UV. Respect the editable part list, protect resting features and contact loops, and hand off motion checks to Stage 6.
-
-For an explicit [hair rebuild](references/hair-rebuild.md), start from the existing segmented head in the rework workspace. Read the chosen route and protection levels. Map expression-critical relationships first, block out the form, inspect color-separated parts, and recheck the complete draft from multiple angles before showing it. Deliver a complete head for review and wait for adoption before updating groups.
 
 ## Obtain the correct split
 
