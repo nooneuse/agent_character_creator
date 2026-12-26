@@ -67,6 +67,8 @@ def brief(task, directory, head):
         "可用 blender/hair_modeling.py 放样。保留粗稿与自检后首稿。",
         "已有可用的满意稿时，试改前按 docs/hair-review.md 用 node server/hair_review.mjs start 留底。"
         "先匿名看整头，记录初判与换边复判，再查局部、读数和版本。独立首稿完成前只比自己的内部稿。",
+        "按 docs/hair-flow.md 留存放样截面，用 node server/hair_flow.mjs 复查可疑转折与换边。"
+        "核对邻角，说明接触或造型依据后决定保留或试改。",
         "按 docs/model-observation.md 分色拆看，复拍正面、两侧、后脑及仰视。"
         "先改观察方案中的机位、同名点、选件与测线，再出图。看左右边界和遮挡，恢复完整造型复核。"
         "用预留角度核对目标和退步，主形受损时先回到满意稿。说明取舍、未验证项和动态风险。"

@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0
+import test from "node:test";
+import assert from "node:assert/strict";
+import {analyzeCage,bends} from "./hair_flow_geometry.mjs";
+import {analyze,edgePoints,init} from "./hair_flow.mjs";
+import {size,raster} from "../web/observe_mesh.mjs";
+import {profile,project} from "./hair_profiles.mjs";
+
+const sample=(n,fn)=>Array.from({length:n+1},(_,i)=>fn(i/n));
+const along=(hints,k)=>hints.some(h=>h.channel===k && Math.abs(h.u-.5)<.06);
+test("arc-length tests tolerate scale, irregular sampling, steady curvature and a smooth S",()=>{
+  for (const n of [4,6,16,33,64,161]) for (const scale of [.001,1,100]) {
+    const curve=f=>bends(sample(n,t=>f(t).map(v=>v*scale))).hints;
+    assert.deepEqual(curve(t=>[0,t,0]),[]);
+    assert.deepEqual(curve(t=>[Math.cos(2.8*t),Math.sin(2.8*t)]),[]);
+    if (n>=16) assert.deepEqual(curve(t=>[t,.13*Math.sin(2*Math.PI*t)]),[]);
+    const kink=curve(t=>[t,.45*Math.abs(t-.5)]);
+    assert.equal(kink.length,1);
+    assert.ok(Math.abs(kink[0].u-.5)<.03);
+  }
+  const kink=bends([[0,0],[.39,0],[.402,0],[.5,0],[.6,.11],[.9,.44]]);
+  assert.equal(kink.hints.length,1);
+  assert.ok(Math.abs(kink.hints[0].point[0]-.5)<.01);
+  assert.throws(()=>bends([[0,0],[0,0],[1,1]]),/重合/);
+});
+
+function sheet(change=()=>{}) {
+  return {form:"sheet",rows:sample(32,t=>{
+    const row=sample(4,s=>[(s-.5)*.2,t,.032*Math.sin(s*Math.PI)]);
+    change(row,t,Math.max(0,1-12*Math.abs(t-.5)));
+    return row;
+  })};
+}
+
+test("one edge, internal ridge, width, lock depth and a pinched sheet have independent witnesses",()=>{
+  const hints=edit=>analyzeCage(sheet(edit)).hints;
+  assert.deepEqual(hints(),[]);
+  const left=hints((r,t,d)=>r[0][0]+=.06*d);
+  assert.ok(along(left,"left") && along(left,"width"));
+  assert.ok(!left.some(h=>h.channel==="right"));
+  assert.ok(along(hints((r,t,d)=>r[2][2]+=.03*d),"ridge"));
+  const inside=hints((r,t,d)=>r[1][2]+=.05*d);
+  assert.ok(along(inside,"strip2"));
+  assert.ok(inside.every(h=>h.channel.startsWith("strip")));
+  const lock=sheet((r,t,d)=>r.push([0,t,-.03-.06*d]));
+  lock.form="lock";
+  assert.ok(along(analyzeCage(lock).hints,"depth"));
+  assert.throws(()=>analyzeCage({...lock,form:"sheet"}),/截面/);
+});
+
+test("distinguish rapid roll from an ordinary bend, steady roll and linear taper",()=>{
+  const turn=fn=>analyzeCage(sheet((row,t)=>{
+    const angle=fn(t),c=Math.cos(angle),s=Math.sin(angle);
+    for (const p of row) [p[0],p[2]]=[c*p[0]-s*p[2],s*p[0]+c*p[2]];
+  })).hints;
+  assert.deepEqual(turn(t=>t*Math.PI/3),[]);
+  assert.ok(along(turn(t=>Math.max(0,Math.min(1.3,(t-.5)*18))),"twist"));
+  const arc=sheet((row,t)=>{
+    for (const p of row) [p[0],p[1]]=[(1+p[0])*Math.sin(t*1.4),(1+p[0])*Math.cos(t*1.4)];
+  });
+  assert.deepEqual(analyzeCage(arc).hints,[]);
+  assert.deepEqual(analyzeCage(sheet((row,t)=>row.forEach(p=>p[0]*=1-.95*t))).hints,[]);
+});
+
+const camera=["正面",0,0,0,1.201,0,0];
+function strip(id,left,right,z,top=.22,bottom=-.22) {
+  return {id,nodeName:"node"+id,idx:[0,1,2,2,1,3],
+    points:[left,top,z,right,top,z,left,bottom,z,right,bottom,z]};
+}
+const spec={selected:["0"],axis:"x",rows:[430,770],window:[430,735],edge:"min",probe:600};
+function full(model) {
+  const depth=new Float64Array(size*size);
+  return {...raster(model,camera,[],size,null,depth),depth};
+}
+
+test("split at a partial occluder instead of diagnosing a bend and never join through a lost span",()=>{
+  const model={parts:[strip("0",-.1,.1,0),strip("1",-.2,0,.02,.1,-.1)]};
+  const frame=full(model);
+  const r=profile(model,camera,frame,spec);
+  assert.deepEqual(r.turns,[]);
+  assert.equal(r.breaks.filter(b=>b.reason==="occlusion").length,2);
+  assert.equal(r.samples[170].blockedBy,"1");
+  assert.equal(project(model,camera,frame,[-.05,0,0],["0"]).state,"occluded");
+  assert.equal(project(model,camera,frame,[.09,0,0],["0"]).state,"same-part");
+  assert.equal(project(model,camera,frame,[1,0,0],["0"]).state,"outside");
+  const blocked=profile(model,camera,frame,{...spec,window:[510,560]});
+  assert.ok(blocked.breaks.some(b=>b.reason==="lost"));
+  assert.equal(blocked.samples[170].seen,0);
+  assert.equal(blocked.samples[170].focus,null);
+  assert.equal(blocked.samples[170].pixels,null);
+});
+
+test("an unrelated far layer in the selected set does not make a visible edge an occlusion",()=>{
+  const model={parts:[strip("0",-.08,.1,.1),strip("1",-.13,.08,-.2),strip("2",-.2,.04,.01)]};
+  const result=profile(model,camera,full(model),{...spec,selected:["0","1"]});
+  assert.equal(result.samples[80].neighbor,"2");
+  assert.equal(result.samples[80].blockedBy,null);
+});
+
+test("the same bend behind a clip still prompts review, with the camera and blocker attached",()=>{
+  const camera=["正面",0,.5,0,1.2,0,0];
+  const parts=[strip("0",-.1,.1,0,1,0),strip("1",-.2,.2,.2,.57,.43)];
+  const cage={...sheet((row,t)=>row.forEach(p=>p[0]+=.45*Math.abs(t-.5))),node:"node0"};
+  const controls={version:1,sha256:"head",cages:[cage]};
+  const plan={version:1,sha256:"head",views:[{camera}]};
+  const r=analyze({parts},"head",plan,controls);
+  const id=r.traces[0].hints.find(h=>h.channel==="center").id;
+  const event=r.views[0].locations.find(l=>l.id===id);
+  assert.equal(event.state,"occluded");
+  assert.equal(event.frontPart,"1");
+  assert.equal(r.parts[1].nodeName,"node1");
+  assert.equal(r.traces[0].rows,cage.rows.length);
+  assert.throws(()=>analyze({parts:parts.slice(1)},"head",plan,controls),/放样节点/);
+});
+
+test("zero selected pixels, a real gap and a change of boundary owner stay distinct",()=>{
+  const parts=[strip("0",-.1,-.02,0),strip("1",.02,.1,0),strip("2",-.12,-.01,.1,.2,.02)];
+  const m={parts},frame=full(m);
+  const r=profile(m,camera,frame,{...spec,selected:["0","1","2"],window:[595,605]});
+  assert.equal(r.samples[100].seen,0);
+  assert.deepEqual(r.samples[100].focus.parts,["2","1"]);
+  assert.deepEqual(r.samples[200].focus.parts,["0","1"]);
+  const wide=profile(m,camera,frame,{...spec,selected:["0","1","2"]});
+  assert.ok(wide.breaks.some(b=>b.reason==="owner"));
+  assert.deepEqual(wide.turns,[]);
+});
+
+test("profile localizes an angular edge and tracks an opening without silently picking the next one",()=>{
+  const kink=strip("0",-.12,.1,0);
+  kink.points.push(0,0,0);
+  kink.idx=[0,1,4,4,1,3,4,3,2];
+  const m={parts:[kink,strip("1",-.22,-.2,0)]};
+  const frame=full(m);
+  const result=profile(m,camera,frame,{...spec,selected:["0","1"],probe:460});
+  assert.ok(result.turns.some(h=>Math.abs(h.point[1]-600)<5));
+  assert.deepEqual(result.samples[170].focus.parts,["1","0"]);
+  assert.ok(result.sweeps.some(h=>h.reach.every(r=>r>50)));
+  assert.equal(profile(m,camera,frame,{...spec,selected:["0","1"]}).samples[170].focus,null);
+});
+
+test("validate explicit mesh edges, camera and geometry versions, then link hints to views",()=>{
+  const mesh={parts:[strip("0",-.1,.1,0)]}, plan=init(mesh,"head");
+  const edge={part:"0",vertices:[0,1,3]};
+  assert.throws(()=>edgePoints(mesh,{...edge,vertices:[0,3,1]}),/没有网格边/);
+  assert.throws(()=>edgePoints(mesh,{...edge,vertices:[0,1,0]}),/顶点号/);
+  assert.throws(()=>analyze(mesh,"other",plan),/版本/);
+  assert.throws(()=>analyze(mesh,"head",plan,{version:1,sha256:"edited",cages:[]}),/控制笼/);
+  assert.throws(()=>analyze(mesh,"head",plan),/请提供/);
+  plan.edges=[edge];
+  plan.views=[{camera}];
+  const before=structuredClone(mesh);
+  const r=analyze(mesh,"head",plan);
+  assert.equal(r.traces[0].hints.length,1);
+  assert.equal(r.views[0].locations[0].id,r.traces[0].hints[0].id);
+  assert.deepEqual(mesh,before);
+  plan.views[0].profiles=[{...spec,selected:["missing"]}];
+  assert.throws(()=>analyze(mesh,"head",plan),/可见边/);
+});

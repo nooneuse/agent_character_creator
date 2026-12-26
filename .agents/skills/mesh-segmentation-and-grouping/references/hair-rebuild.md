@@ -39,6 +39,8 @@ Keep a low-density blockout using the [Blender guide](../../../../blender/README
 
 For a disputed opening use [model observation](../../../../docs/model-observation.md) with two stable landmarks and a third check point. Compare both edges and their owners at several heights using separate views. A missing focus can mean the probe missed the opening. Check visually. Keep uncertain perspective or hidden boundaries qualitative.
 
+Use the [hair flow checks](../../../../docs/hair-flow.md) on a suspicious lock, sheet or visible edge. Save cage rows at export. For a blind pair, wait until both votes are recorded before reading diagnostics. Check the projected location in the actual GLB and a neighboring view. If the visible edge changes owners, revisit the overlap. For an abrupt turn, cite the restraint, contact or style cue that warrants keeping it, or relax just that span on a copy. Never rank drafts by warning counts.
+
 ## Fit a small region, then coordinate the volume
 
 1. Test the hardest junction cheaply. If several tips could come from one trunk or from nested locks, try both at the same scale. Change one factor at a time. Choose by the long surfaces, spaces and intended motion.
