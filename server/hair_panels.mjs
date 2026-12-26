@@ -26,7 +26,14 @@ export function checkFace(models,name) {
 export function checkPlan(plan) {
   const string=s=>typeof s==="string" && s.trim() && s.length<=1200;
   check([plan?.goal,plan?.keep,plan?.risk,plan?.face].every(string),"需要目标 goal、保护项 keep、风险 risk、脸部节点名 face。");
-  const {held,details=[]}=plan;
+  const {held,details=[],structures}=plan;
+  if (structures!==undefined) {
+    check(Array.isArray(structures) && structures.length>=1 && structures.length<=4 &&
+      structures.every(s=>string(s?.question)) &&
+      new Set(structures.map(s=>s.question.trim())).size===structures.length,
+      "请列出 1～4 项不同的结构问题及特写机位。");
+    readViews(JSON.stringify(structures.map(s=>s.camera)));
+  }
   check(Array.isArray(held) && held.length===2 && held.every(Number.isFinite) &&
     Math.abs(held[0])<=180 && Math.abs(held[1])<=89 && (held[0] || held[1]),"请指定正面以外的预留角度 held [水平角, 仰角]。");
   check(Array.isArray(details) && details.length<=10,"最多支持十个复核局部。");
@@ -41,14 +48,15 @@ export function checkPlan(plan) {
   }
 }
 
-export function cameras(models,{held,face}) {
+export function cameras(models,{held,face,structures=[]}) {
   // Long ponytails can reduce the face to a few pixels on a full-head sheet.
   // Frame the portraits from a verified shared mesh, never one crop per draft.
   const [full]=framedCameras(models,[["整头",0,0]]);
   const [[,x,y,z,span]]=framedCameras([{parts:parts(models[0],face)}],[["脸",0,0]]);
   const angles=[["预留",...held],["正面",0,0],["左侧",85,-5],["右侧",-85,-5],["前俯",0,59]];
   return [full,...angles.filter(([,x,y],i)=>angles.findIndex(([,a,b])=>a===x&&b===y)===i)
-    .map(([title,yaw,pitch])=>[title,x,y+span*.15,z-span*.1,span*1.95,yaw,pitch])];
+    .map(([title,yaw,pitch])=>[title,x,y+span*.15,z-span*.1,span*1.95,yaw,pitch]),
+    ...structures.map(({camera},i)=>["结构 "+(i+1),...camera.slice(1)])];
 }
 
 export function selectedParts(model,names) {
@@ -59,7 +67,7 @@ export function selectedParts(model,names) {
 // creases for readability without changing the silhouette or measurement IDs.
 const radii=[2,6,15,30].map(r=>({r,offsets:[r,r*size,r*(size-1),r*(size+1)]}));
 const slope=(h,r)=>Number.isFinite(h) ? h/(Math.abs(h)+r) : 0;
-function contactShade({shade,ids},depth) {
+export function contactShade({shade,ids},depth) {
   for (let k=0;k<ids.length;k++) {
     if (!ids[k]) continue;
     const x=k%size,y=Math.floor(k/size), z=depth[k];

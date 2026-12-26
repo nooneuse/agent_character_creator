@@ -16,7 +16,7 @@ Choose the task's route. Older tasks default to pieces.
 
 ## Write a testable plan in scratch
 
-Before changing geometry, pick the few relationships that carry identity in this design. For bangs and temples, consult the relevant [illustrated cases](front-hair-cases.md). Use a few lines or a marked sketch. Keep these notes with the version they describe.
+Before changing geometry, ask which relationship would change the entire style if removed while keeping every tip in place. [Record the structure plan](../../../../docs/hair-structure.md) in order of impact. Mark observed boundaries and inferred paths separately on copies of permitted references. Account for origins, parting, overlap, negative space, supports and asymmetry. For a local edit, include adjacent structures as evidence while keeping them protected. For bangs and temples, consult the relevant [illustrated cases](front-hair-cases.md). Use a few lines or a marked sketch. Keep these notes with the version they describe.
 
 - **Intent and protection.** What should change? Which strengths and neighboring junctions have to survive? Specify which region can actually move.
 - **Evidence and uncertainty.** Trace each important tip back to its root. Follow both edges, the widest point, the turn, who covers whom and where the gap beside it opens. Look at each side separately. Distinguish observed contours from painted lines, hidden roots and inferred depth.
@@ -28,7 +28,9 @@ For example, write â€œOpen the cheek gap earlier while keeping the outer sweep a
 
 ## Decide what to revise before adding detail
 
-Keep a low-density blockout using the [Blender guide](../../../../blender/README.md#hair_modelingpy) or local geometry tools. Fit in the full head. If a check fails, revise the earliest affected layer and repeat the downstream checks.
+Test the highest-impact uncertainty first. Compare two coarse constructions at the same scale if the drawings support both. For example, check whether a dark wedge below a parting is a painted change on a continuous sheet or the underside of an overhang. Select an angle that distinguishes them. A smooth sheet may be the right answer.
+
+Keep a low-density blockout using the [Blender guide](../../../../blender/README.md#hair_modelingpy) or local geometry tools. Fit in the full head. Use the structure plan to capture each junction in layers, including a full-look view at the same angle. Inspect a local cross-section when depth is ambiguous. If a check fails, revise the earliest affected layer and repeat the downstream checks. Rebuild locally if moving tips cannot recover the intended order.
 
 | Inspect | Look for | First change to try |
 |---|---|---|
@@ -56,6 +58,7 @@ For precise control see [paired edges and forks](../../../../blender/README.md#å
 
 - Restore the full look. First judge the unmarked head from the reserved angle. Then check front, both three-quarter views and profiles, back, top and underside. Reopen your plan and cite visible evidence for each goal and protected strength. Mark uncertain judgments.
 - Compare the same framing and lighting with the last satisfactory version available under the route. For a blind review use only each round's `blind/` folder. Judge each version on its own merits, record your preference, then repeat with positions swapped. Inspect details before revealing identities. Record unstable choices, any recognition of familiar drafts and reasons for changing your mind. With no compatible pair, review the single draft and state the limitation.
+- Include the neutral structure questions and shared close-ups from `review-fields.json` in the blind plan. After both votes, check for omissions shared by both drafts. For each question, cite a full-look view and a diagnostic view, or flag it as unverified. If an important relationship is missing, distinguish interpretation, construction and review errors.
 - What improved, what got worse, what would you keep if you could transfer just one change? If a local gain costs the expression or a major surface, return to the stronger base and try a different construction. If neither works, revisit the blockout. Fix in-scope problems before delivery.
 - In scratch keep the initial blockout, first self-reviewed draft, any post-comparison refinement and later creator edits distinct. Note the decisive views, rejected changes and remaining uncertainties. For an independent route, review the standalone export first. Only after saving that result may you compare with the old style and consult earlier handoffs. Keep any stricter reference limits in the task.
 - Use the supplied commands for the final export of each round. Customize framing, landmarks, selections and scan lines after the first command. A changed GLB needs fresh hashes and verified part IDs. Preserve old shots. If batch rendering is unavailable, inspect manually and report the views actually checked.

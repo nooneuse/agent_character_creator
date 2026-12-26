@@ -227,6 +227,17 @@ class HairRebuildTests(unittest.TestCase):
                 self.assertIn(requirement, brief)
             self.assertIn("hair_review.mjs start", brief)
             self.assertIn("hair_flow.mjs", brief)
+            self.assertIn("结构优先", brief)
+            self.assertIn("共同漏项", brief)
+            self.assertIn("review-fields.json", brief)
+            commands = [line for line in brief.splitlines() if "hair_structure.mjs" in line]
+            self.assertEqual(len(commands), 3)
+            self.assertEqual(shlex.split(commands[0])[-1], str(ref))
+            self.assertNotIn(".glb", commands[0])
+            for line in commands[1:]:
+                self.assertIn("blockout-", line)
+                self.assertNotIn(str(self.head), line)
+                self.assertNotIn(str(self.copy), line)
             self.assertIn("strand_from_edges", brief)
             self.assertIn("fork_from_edges", brief)
             self.assertIn("独立首稿完成前只比自己的内部稿", brief)

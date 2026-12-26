@@ -35,3 +35,14 @@ export function framedCameras(models, angles) {
     return camera;
   });
 }
+
+// Keep the same local frame for each layer and every angle of a junction.
+// A world-space override allows a root close-up even on a single long mesh.
+export function structureViews(parts,focus,angles) {
+  const box=focus??framedCameras([{parts}],[["局部",0,0]])[0].slice(1,5);
+  if (!focus) {
+    const depth=framedCameras([{parts}],[["侧面",90,0]])[0][4];
+    box[3]=Math.max(depth,box[3])*Math.sqrt(3);
+  }
+  return angles.map(([yaw,pitch],i)=>["局部 "+(i+1),...box,yaw,pitch]);
+}

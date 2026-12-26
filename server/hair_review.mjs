@@ -1,55 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Local, append-only checkpoints. Files are never selected by a path from JSON.
 import {randomInt,randomUUID} from "node:crypto";
-import {mkdir,mkdtemp,readFile,rename,rm,stat,writeFile} from "node:fs/promises";
+import {mkdir,readFile} from "node:fs/promises";
 import {join} from "node:path";
 import {pathToFileURL} from "node:url";
 import {sha256} from "../web/part_fit.mjs";
 import {loadModel} from "../web/observe_mesh.mjs";
 import {newView,measure} from "../web/observation.mjs";
 import {requireValue as check} from "../web/part_glb.mjs";
+import {json,digest,save,read,exists,publish,load} from "./hair_checkpoint.mjs";
 import {checkPlan,checkFace,cameras,selectedParts,panel} from "./hair_panels.mjs";
 
 const usage="node server/hair_review.mjs (start DIR BASE.glb PLAN.json | pair DIR TRIAL.glb | vote DIR BALLOT.json | reveal DIR | finish DIR DECISION.json)";
 const arity={start:4,pair:3,vote:3,reveal:2,finish:3};
-const json=data=>JSON.stringify(data,null,2)+"\n";
-const save=(path,data)=>writeFile(path,data,{flag:"wx"});
-const digest=data=>sha256(Buffer.from(json(data)));
 const filled=s=>typeof s==="string" && s.trim() && s.length<=2000;
-
-async function read(path) {
-  check((await stat(path)).size<=2**20,"请使用不超过 1 MiB 的评审 JSON。");
-  return JSON.parse(await readFile(path,"utf8"));
-}
-
-async function exists(path) {
-  try { await stat(path); return true; }
-  catch (err) { if (err.code==="ENOENT") return false; throw err; }
-}
-
-// Finish rendering before publishing a new round. A failed attempt can be retried.
-async function publish(path,build) {
-  check(!await exists(path),"这一步已有留档，请保留旧稿，勿重复执行。");
-  const stage=await mkdtemp(path+".tmp-");
-  try {
-    const record=await build(stage);
-    const sha=await digest(record);
-    await save(join(stage,"record.json"),json({sha,record}));
-    await rename(stage,path);
-    return record;
-  } catch (error) {
-    await rm(stage,{recursive:true,force:true});
-    throw error;
-  }
-}
-
-async function load(folder,parent) {
-  check(await exists(join(folder,"record.json")),"缺少上一轮记录，请依次执行 start、pair、两次 vote、reveal、finish。");
-  const {record,sha}=await read(join(folder,"record.json"));
-  check(sha===await digest(record) && record.parent===parent?.sha,
-    "评审记录已改变或不属于本轮，请核对备份。");
-  return {...record,sha};
-}
 
 async function snapshot(path,hash) {
   const bytes=await readFile(path);
@@ -58,15 +22,19 @@ async function snapshot(path,hash) {
   return {bytes,sha,model:loadModel(bytes)};
 }
 
-const options=()=>({ready:"",goal:"",keep:""});
-async function anonymous(folder,models,views,{goal,keep,risk},render) {
+const options=structures=>({ready:"",goal:"",keep:"",
+  ...(structures && {structures:structures.map(()=>({state:"",evidence:""}))})});
+async function anonymous(folder,models,views,{goal,keep,risk,structures},render) {
   const dir=join(folder,"blind"), id=randomUUID(), panels=[];
   await mkdir(dir);
   const brief={goal,keep,risk,views:views.map(c=>[c[0],...c.slice(5)])};
+  if (structures) brief.questions=structures.map(s=>s.question);
   await save(join(dir,"brief.json"),json(brief));
-  await save(join(dir,"ballot.json"),json({id,A:options(),B:options(),prefer:"",evidence:""}));
+  await save(join(dir,"ballot.json"),json({id,A:options(structures),B:options(structures),prefer:"",evidence:""}));
   for (const [i,camera] of views.entries()) {
-    const {png}=render(models,camera);
+    // A structure may be absent or out of frame in just one draft.
+    const local=i>=views.length-(structures?.length??0);
+    const {png}=render(models,camera,undefined,{allowEmpty:local});
     await save(join(dir,(i+1)+".png"),png);
     panels.push(await sha256(png));
   }
@@ -76,7 +44,8 @@ async function anonymous(folder,models,views,{goal,keep,risk},render) {
 async function ballot(folder,round,input) {
   const {id,A,B,prefer,evidence}=await read(input);
   check(id===round.id,"选票和本轮画面不匹配，请用本轮模板。");
-  check(await digest(await read(join(folder,"blind","brief.json")))===round.brief,
+  const brief=await read(join(folder,"blind","brief.json"));
+  check(await digest(brief)===round.brief,
     "初始目标或预留视图有变，请核对原计划。");
   check([A,B].every(v=>["yes","no","unsure"].includes(v?.ready) && filled(v.goal) && filled(v.keep)),
     "逐稿填写 ready（yes / no / unsure）、目标和保护项的可见证据。");
@@ -85,7 +54,13 @@ async function ballot(folder,round,input) {
   for (const [i,sha] of round.panels.entries()) {
     check(await sha256(await readFile(join(folder,"blind",(i+1)+".png")))===sha,"盲选画面已变，请核对备份。");
   }
-  const entry=({ready,goal,keep})=>({ready,goal,keep});
+  function entry({ready,goal,keep,structures}) {
+    if (!brief.questions) return {ready,goal,keep};
+    check(Array.isArray(structures) && structures.length===brief.questions.length &&
+      structures.every(s=>["seen","missing","unsure"].includes(s?.state) && filled(s.evidence)),
+      "逐稿按问题顺序填写结构判断 seen / missing / unsure 和画面证据。");
+    return {ready,goal,keep,structures:structures.map(({state,evidence})=>({state,evidence}))};
+  }
   return {id,A:entry(A),B:entry(B),prefer,evidence};
 }
 
@@ -120,12 +95,24 @@ async function inspect(folder,models,{details},held,render) {
   await save(join(dir,"readings.json"),json(readings));
 }
 
-function compare(first,second) {
+function compare(first,second,structures) {
   const toFirst={A:"B",B:"A"};
   const changed=["A","B"].filter(k=>first[k].ready!==second[toFirst[k]].ready);
   const swapped=toFirst[second.prefer]??second.prefer;
-  return {initial:first.prefer,afterSwap:swapped,changed,
+  const result={initial:first.prefer,afterSwap:swapped,changed,
     stable:!changed.length && swapped===first.prefer};
+  if (structures) {
+    result.structures=structures.map(({question},i)=>{
+      const initial=[first.A,first.B].map(v=>v.structures[i].state);
+      const afterSwap=[second.B,second.A].map(v=>v.structures[i].state);
+      const bothMissing=states=>states.every(s=>s==="missing");
+      const stable=initial.every((state,j)=>state===afterSwap[j]);
+      return {question,initial,afterSwap,stable,
+        sharedOmission:[bothMissing(initial),bothMissing(afterSwap)]};
+    });
+    if (result.structures.some(s=>!s.stable)) result.stable=false;
+  }
+  return result;
 }
 
 export async function review(args,render=panel) {
@@ -187,7 +174,7 @@ export async function review(args,render=panel) {
       await save(join(d,"decision.json"),json({id:s.second.id,next:"",gain:"",loss:"",transfer:"",reason:""}));
       return {parent:s.sha,plan,views:p.views,base:start.base,trial:p.trial,
         initial:{A:order[0],B:order[1]},swap:{A:order[1],B:order[0]},
-        first:c.first,second:s.second,comparison:compare(c.first,s.second)};
+        first:c.first,second:s.second,comparison:compare(c.first,s.second,plan.structures)};
     });
     return {initial:record.initial,swap:record.swap,comparison:record.comparison,
       next:"详见 reveal/record.json。另存填好的 reveal/decision.json，用 finish 留下取舍。"};
