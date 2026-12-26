@@ -44,6 +44,15 @@ def _frames(path, axis):
         yield point, x, tangent.cross(x), width, depth
 
 
+def _bridge(faces, previous, current, closed):
+    """Join equal-size rows. Open rows traverse the front in reverse order."""
+    n = len(current)
+    for j in range(n if closed else n - 1):
+        k = (j + 1) % n
+        face = (previous[j], previous[k], current[k], current[j])
+        faces.append(face if closed else face[::-1])
+
+
 def _cage(path, axis, form, ridge):
     if not math.isfinite(ridge) or abs(ridge) > .6:
         raise ValueError("Keep the ridge offset in [-0.6, 0.6].")
@@ -60,12 +69,8 @@ def _cage(path, axis, form, ridge):
         start = len(verts)
         height = depth if form == "sheet" else depth/2
         verts.extend(point + x*(u*width/2) + y*(v*height) for u, v in profile)
-        if not start:
-            continue
-        for j in range(n if form == "lock" else n-1):
-            a, b = start+j, start+(j+1) % n
-            face = (a-n, b-n, b, a)
-            faces.append(face if form == "lock" else face[::-1])
+        if start:
+            _bridge(faces, range(start-n, start), range(start, start+n), form == "lock")
     if form == "lock":
         faces.extend([tuple(reversed(range(n))), tuple(range(len(verts)-n, len(verts)))])
     return verts, faces
@@ -99,6 +104,141 @@ def strand(name, sections, *, axis=(1, 0, 0), form="lock", ridge=0, levels=1, co
     """Create one closed lock or open sheet, with a movable longitudinal ridge."""
     cage = _cage(_path(sections), axis, form, ridge)
     return _objects({name: cage}, collection, material, levels)[0]
+
+
+def _edge_rows(sections, form, origin=None):
+    if form not in ("lock", "sheet"):
+        raise ValueError("Choose lock or sheet.")
+    rows, centers = [], []
+    for left, right, outer, inner in sections:
+        if (len(left) != 3 or len(right) != 3 or not all(map(math.isfinite, (*left, *right, outer, inner)))
+                or outer <= 0 or (inner <= 0 if form == "lock" else inner != 0)):
+            raise ValueError("Use finite edges and positive heights. Set inner to zero for a sheet.")
+        a, b = Vector(left), Vector(right)
+        rows.append((a, b, outer, inner))
+        centers.append((a+b)*.5)
+    if len(rows) < 2:
+        raise ValueError("Each sweep needs at least two rows.")
+    directions = [_unit(q-p) for p, q in zip(centers, centers[1:])]
+    start = directions[0] if origin is None else _unit(centers[0]-origin)
+    normals = []
+    for (a, b, _, _), before, after in zip(rows, [start]+directions, directions+[directions[-1]]):
+        # The artist owns both edge positions. Only construct the depth axis.
+        normal = _unit(_unit(before+after).cross(_unit(b-a)))
+        if normals and normal.dot(normals[-1]) < -.999:
+            raise ValueError("A section flips over. Check the edge order or add an intermediate row.")
+        normals.append(normal)
+    return [(*r, n) for r, n in zip(rows, normals)]
+
+
+def _ring(row, ridge):
+    a, b, outer, inner, normal = row
+    peak = .5*(1+ridge)
+    front = [a.lerp(b, peak*.5)+normal*(outer*.68), a.lerp(b, peak)+normal*outer,
+             a.lerp(b, .5+.5*peak)+normal*(outer*.68)]
+    if not inner:
+        return [a, *front, b]
+    back = [a.lerp(b, u)-normal*(inner*h) for u, h in ((.11, .68), (.5, 1), (.89, .68))]
+    return [a, *back, b, *reversed(front)]
+
+
+def _append(verts, faces, points, previous, closed):
+    current = range(len(verts), len(verts)+len(points))
+    verts.extend(points)
+    if previous is not None:
+        _bridge(faces, previous, current, closed)
+    elif closed:
+        faces.append(tuple(reversed(current)))
+    return current
+
+
+def strand_from_edges(name, sections, *, form="lock", ridge=0, edge_crease=0, levels=1,
+                      collection=None, material=None):
+    """Follow paired 3D rails. Rows are (edge_a, edge_b, outer_height, inner_height).
+
+    Both heights are measured from the chord. Outer points along tangent ×
+    (edge_b - edge_a). Keep the ordering from root to tip, with inner=0 for
+    an open sheet. An optional longitudinal crease separates the two surfaces
+    during subdivision. It does not interpolate the positions along the rails.
+    """
+    if not -.6 <= ridge <= .6 or not 0 <= edge_crease <= 1:
+        raise ValueError("Use ridge in [-0.6, 0.6] and edge_crease in [0, 1].")
+    rows = _edge_rows(sections, form)
+    verts, faces, previous = [], [], None
+    for row in rows:
+        previous = _append(verts, faces, _ring(row, ridge), previous, form == "lock")
+    if form == "lock":
+        faces.append(tuple(previous))
+    obj = _objects({name: (verts, faces)}, collection, material, levels)[0]
+    if edge_crease:
+        mesh, stride = obj.data, len(previous)
+        creases = mesh.attributes.new("crease_edge", "FLOAT", "EDGE")
+        for edge in mesh.edges:
+            a, b = edge.vertices
+            if abs(b-a) == stride and a % stride in (0, 4):
+                creases.data[edge.index].value = edge_crease
+        mesh.update()
+    return obj
+
+
+def _trunk_ring(row, split):
+    a, b, outer, inner, normal = row
+    # The central interval on the last row belongs to both tips. Retain enough
+    # columns on either side to continue each branch without extra caps.
+    samples = [(0, 0), (.22, .62), (.60, .92), (1, 1)] if inner else [
+        (0, 0), (.25, .4), (.5, .72), (.75, .92), (1, 1)]
+    profile = [(split*u, h) for u, h in samples]
+    profile.extend((1-(1-split)*u, h) for u, h in reversed(samples[:-1]))
+    front = [a.lerp(b, u)+normal*(outer*h) for u, h in profile]
+    if not inner:
+        return front
+    back = [a.lerp(b, u)-normal*(inner*h) for u, h in profile]
+    return back + front[-2:0:-1]
+
+
+def _joint_rings(ring, joint):
+    if joint is None:
+        return ring[:5], ring[4:]
+    # A shared two-edge seam from the back to the front. Its orientation
+    # is opposite in the two child cycles, so the crotch has no inner cap.
+    return [*ring[:4], joint, *ring[9:]], [joint, *ring[3:10]]
+
+
+def fork_from_edges(name, trunk, first, second, *, split=.5, form="lock", levels=1,
+                    collection=None, material=None):
+    """Make a connected fork. The last trunk row spans both branches.
+
+    Each branch starts one step beyond the junction. The first takes edge A,
+    the second takes B. Both continue in the same A-to-B section order.
+    """
+    if not .2 <= split <= .8:
+        raise ValueError("Leave at least 20% of the joint row for either branch.")
+    rows = _edge_rows(trunk, form)
+    closed = form == "lock"
+    verts, faces, ring = [], [], None
+    for i, row in enumerate(rows):
+        fraction = .5+(split-.5)*i/(len(rows)-1)
+        ring = _append(verts, faces, _trunk_ring(row, fraction), ring, closed)
+    a, b = rows[-1][:2]
+    center = a.lerp(b, split)
+    counts = [len(ring), len(rows)]
+    left, right = _joint_rings(ring, len(verts) if closed else None)
+    if closed:
+        verts.append(center)
+    for sections, previous, edge in ((first, left, a), (second, right, b)):
+        child = _edge_rows(sections, form, (center+edge)*.5)
+        counts.append(len(child))
+        if child[0][-1].dot(rows[-1][-1]) <= 0:
+            raise ValueError("Check branch orientation at the junction.")
+        for row in child:
+            previous = _append(verts, faces, _ring(row, 0), previous, closed)
+        if closed:
+            faces.append(tuple(previous))
+    obj = _objects({name: (verts, faces)}, collection, material, levels)[0]
+    # Remember the row layout in the editable mesh. Re-read the actual vertices
+    # after hand edits, and verify connectivity before interpreting the rows.
+    obj.data["acc_fork_rows"] = counts
+    return obj
 
 
 def braid(name, sections, *, turns=3, axis=(1, 0, 0), levels=1, collection=None, material=None):

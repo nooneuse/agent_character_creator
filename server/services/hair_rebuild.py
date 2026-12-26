@@ -53,29 +53,38 @@ def prepare(root, project, task, mode, design):
     if asset and (asset["path"] != HEAD or asset.get("sha256") != task["origin"]["files"][HEAD]):
         raise InvalidInput("头部分件和登记不符，请先核对拆件版本。")
     context = inputs(root, project)
-    context.update(mode=mode, handoff=format_handoff(project, stage=3, roles=("head",)))
+    context["mode"] = mode
     context["parts"] = sorted(inventory(root / HEAD))
     context["design"] = hair_design.prepare(design, context["parts"])
+    context["handoff"] = ("" if context["design"]["method"] == "reference"
+                          else format_handoff(project, stage=3, roles=("head",)))
     return context
+
+
+def independent(task):
+    """Keep old styling advice out of a drawing-led brief, including resumed tasks."""
+    design = task.get("hair_rebuild", {}).get("design")
+    return bool(design and design.get("method") == "reference")
 
 
 def brief(task, revision, directory):
     info = task["hair_rebuild"]
     refs = "".join(f"- {key} · {digest}\n" for key, digest in info["references"].items())
     source = info["source"]
-    original = (f"拆件前对照 {source['slot']} · {source['path']} · SHA-256 {source['sha256']}"
-                if source else "只有本地拆件时，按现有参考判断，缺少原件处标明未验证。")
     pid = shlex.quote(task["project"])
     cli = f"python3 -m server.cli --projects-root {shlex.quote(str(directory.parents[2]))}"
     options = f"--id {pid} --expected-revision {revision}"
-    check = f"拆件前后对照 · {cli} compare-parts --role head {options}\n" if source else ""
-    if info.get("design", {}).get("method") == "reference":
-        check = ""
-        original = "仅用当前头部分件定位与装配，独立建发请先隔离目标旧发。"
+    if independent(task):
+        original = "初始副本可能含原发。先在临时场景隔离目标旧发再预览。"
+        context = ""
+    else:
+        original = (f"拆件前对照 {source['slot']} · {source['path']} · SHA-256 {source['sha256']}"
+                    if source else "只有本地拆件时，按现有参考判断，缺少原件处标明未验证。")
+        check = f"拆件前后对照 · {cli} compare-parts --role head {options}\n" if source else ""
+        context = f"{info['handoff']}\n{check}原件清单 · {'、'.join(info['parts'])}\n"
     return (f"\n## Agent 重建头发 · {MODES[info['mode']]}\n"
             f"按 {SKILL}/SKILL.md 和 {SKILL}/references/hair-rebuild.md 制作。\n"
-            f"只读参考相对项目目录。{original}\n{refs}{info['handoff']}\n"
-            f"{check}原件清单 · {'、'.join(info['parts'])}\n"
+            f"只读参考相对项目目录。{original}\n{refs}{context}"
             f"{hair_design.brief(task, directory, HEAD)}"
             "保护未选区域、脸、五官和饰品。不得上传、重新调用拆件或代为采用。\n"
             "交付完整头部分件 GLB，保持坐标与独立可编辑的零件。编辑稿保存为 scratch/hair.blend。"
