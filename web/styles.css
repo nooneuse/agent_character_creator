@@ -2997,3 +2997,16 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
   background: var(--panel);
   color: var(--ink);
 }
+
+/* Stage 3 neutral mesh, Stage 6 motion review */
+#grpFaceTopology { width:100%; margin-top:8px; }
+#rwFaceForm p { color:var(--muted); font-size:13px; margin:6px 0; }
+#rwFaceRegions { display:flex; flex-wrap:wrap; gap:16px; }
+#rwFaceCount { margin-right:auto; }
+#rwFaceFilter { width:100%; margin:6px 0; padding:7px; border:1px solid var(--border); border-radius:8px; background:var(--panel); color:var(--ink); }
+#rwFaceParts { max-height:clamp(120px,21vh,230px); overflow:auto; border:1px solid var(--border); border-radius:8px; }
+#rwMain #rwFaceParts label:not([hidden]) { display:flex; align-items:center; gap:8px; margin:0; padding:6px 10px; cursor:pointer; font-size:13px; }
+#rwFaceParts label:has(:checked) { background:var(--accent-soft); }
+#rwFaceParts span { overflow-wrap:anywhere; }
+#rwFaceParts small { margin-left:auto; white-space:nowrap; color:var(--muted); }
+#exprFaceNotes { white-space:pre-line; overflow-wrap:anywhere; }

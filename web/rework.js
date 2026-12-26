@@ -9,7 +9,7 @@ import { requestPlan } from "./rig_trials.js";
 
 const stages = { refs: "参考图", candidates: "候选模型", groups: "分件分组",
   proportion: "贴图与比例", rig: "绑骨物理", expressions: "表情制作" };
-const stageName = task => task.hair_rebuild ? "重建头发" : task.repair || task.assembly ? "部件组装" : stages[task.stage];
+const stageName = task => task.face_topology ? "面部布线" : task.hair_rebuild ? "重建头发" : task.repair || task.assembly ? "部件组装" : stages[task.stage];
 const pair = ["work/character_vrm_ready.blend", "exports/avatar_preview.vrm"];
 const assemblyFiles = ["work/character_assembly_base.blend", "work/character.blend",
   "work/assembly_params.json", "work/proportion_state.json", "work/preview_head.glb", "work/preview_body.glb"];
@@ -102,10 +102,14 @@ function prepareSuggestions(data) {
   }
 }
 
-function hairReport(panel, hair, design) {
-  panel.hidden = !hair;
+function headReport(panel, geometry, design) {
+  panel.hidden = !geometry;
   panel.replaceChildren();
-  if (!hair) return;
+  if (!geometry) return;
+  if (geometry.labels) {
+    panel.append(el("strong", geometry.labels.join(" · ")), el("p", "可编辑 · " + geometry.editable.join("、")),
+      el("p", "请复核眼线、闭唇缝和侧脸轮廓。第 6 阶段再验收动态表情。"));
+  }
   if (design) {
     const regions = Object.entries(design.regions).map(([k,v])=>zones[k]+" · "+forms[v]);
     panel.append(el("strong", hairMethods[design.method][0]), el("div", regions.join("　")));
@@ -113,28 +117,28 @@ function hairReport(panel, hair, design) {
     if (design.free) panel.append(el("div", "可自由设计 · "+design.free));
     if (design.locked.length) panel.append(el("div", "几何锁 · "+design.locked.join("、")));
   }
-  const review = hair.observation;
+  const review = geometry.observation;
   if (review) {
     const status = {missing:"本轮还没有复拍报告", invalid:"无法读取本轮复拍报告",
       stale:"复拍输入与当前文件不符，请重新观察", current:"已载入 "+(review.cameras?.length || 0)+" 个复拍机位，造型待复核"};
     panel.append(el("p", status[review.status]));
   }
   const number = n => n.toLocaleString("zh-CN");
-  const pair = key => number(hair.before[key]) + " → " + number(hair.after[key]);
-  const delta = hair.after.triangles - hair.before.triangles;
+  const pair = key => number(geometry.before[key]) + " → " + number(geometry.after[key]);
+  const delta = geometry.after.triangles - geometry.before.triangles;
   panel.append(el("strong", "整头三角面　" + pair("triangles") + "（" + (delta > 0 ? "+" : "") + number(delta) + "）"),
     el("p", "变化件三角面　" + pair("changed_triangles") + " · 可含连片的脸或饰品"),
     el("p", "零件　" + pair("parts") + " · 按名称、顶点、索引及变换核对，材质和造型请看静态对照。"));
   for (const [key, label] of Object.entries({removed:"移除", modified:"同名变化", added:"新增", kept:"几何保留"})) {
-    const names = hair[key];
+    const names = geometry[key];
     if (!names.length) continue;
     const detail = el("details", "");
-    const totals = [hair.before, hair.after].map(side =>
+    const totals = [geometry.before, geometry.after].map(side =>
       number(names.reduce((sum, name) => sum + (side.by_part[name] || 0), 0)));
     const count = key === "modified" ? totals.join(" → ") : totals[key === "removed" ? 0 : 1];
     detail.append(el("summary", label + " · " + names.length + " 件 · " + count + " 面"));
     for (const name of names) {
-      const values = [hair.before, hair.after].map(side => side.by_part[name]).filter(Boolean).map(number);
+      const values = [geometry.before, geometry.after].map(side => side.by_part[name]).filter(Boolean).map(number);
       detail.append(el("div", name + "　" + (key === "modified" ? values.join(" → ") : values[0])));
     }
     panel.append(detail);
@@ -159,12 +163,13 @@ function confirmDecision(data, addition, proceed) {
       history.open = true;
       list.append(history);
     }
-    if (data.hair) {
+    if (data.hair || data.face) {
       const report = el("div", "");
-      hairReport(report, data.hair, data.task.hair_rebuild?.design);
+      headReport(report, data.face || data.hair, data.task.hair_rebuild?.design);
       list.append(report);
     }
     const reminder = data.task.reduction ? "实际 " + data.task.reduction.after.toLocaleString() + " 面。采用后请重新导出，复做受影响的 UV、贴图并检查后续绑定。"
+      : data.face ? "仅接回静态整头。变化件会清除旧分组和偏移，需再分组导出，并复查后续 UV、贴图和绑定。"
       : data.hair ? "确认脸、五官和饰品完整。移除和同名变化件将清除旧分组及偏移，需复核分组并重新导出。"
       : data.task.repair ? "将一并接回手调组装和本次物理修复。"
       : data.attachment_options ? "将接回手调组装版，不包含另建的物理修复。" : "请确认已验收并核对保护要求。";
@@ -339,17 +344,17 @@ export function setupRework(getProject) {
       link.download = "reduced-" + task.workspace.slice(0, 8) + ".glb";
       list.append(el("p", "留存减面候选"), link);
     }
-    const saved = tasks.flatMap(task => (task.saved_hair || []).map(entry => ({task, entry})))
+    const saved = tasks.flatMap(task => (task.saved_face || task.saved_hair || []).map(entry => ({task, entry})))
       .sort((a, b) => b.entry.saved_at.localeCompare(a.entry.saved_at));
     if (saved.length) {
-      list.append(el("p", "留存发型 · " + saved.length));
+      list.append(el("p", "留存头部候选 · " + saved.length));
       for (const {task, entry} of saved) {
         const item = el("div", "");
         item.append(el("strong", task.goal), el("small", entry.saved_at.slice(0, 19).replace("T", " ") + " · " + entry.key.slice(0, 6)), el("br", ""));
-        for (const file of entry.blend ? ["head.glb", "hair.blend"] : ["head.glb"]) {
+        for (const file of entry.blend ? ["head.glb", task.face_topology ? "face.blend" : "hair.blend"] : ["head.glb"]) {
           const link = el("a", file === "head.glb" ? "整头 GLB ↓" : "编辑稿 ↓");
           link.href = "/api/projects/" + encodeURIComponent(task.project) + "/files/.rework/" + task.workspace + "/" + entry.key + "/" + file;
-          link.download = "hair-" + entry.key.slice(0, 8) + "." + file.split(".")[1];
+          link.download = (task.face_topology ? "face-" : "hair-") + entry.key.slice(0, 8) + "." + file.split(".")[1];
           item.append(link);
         }
         list.append(item);
@@ -370,7 +375,7 @@ export function setupRework(getProject) {
 
   const placeholder = ui("Goal").placeholder;
   function form(choices) {
-    ui("HairForm").hidden = ui("HairIntent").hidden = true;
+    ui("FaceForm").hidden = ui("HairForm").hidden = ui("HairIntent").hidden = true;
     ui("Generic").hidden = ui("StageRow").hidden = false;
     ui("Goal").placeholder = placeholder;
     textureDetail = undefined;
@@ -434,17 +439,17 @@ export function setupRework(getProject) {
     }
     const copies = Object.keys(data.mirrors);
     ui("Sync").textContent = copies.length ? "接受时同步登记副本 · " + copies.join("、") : "只接回已变化的选定文件。";
-    hairReport(ui("HairReport"), data.hair, task.hair_rebuild?.design);
+    headReport(ui("HairReport"), data.face || data.hair, task.hair_rebuild?.design);
     reductionReport(ui("HairReport"), task.reduction);
     for (const field of [ui("Copy"), ui("Details"), ui("Continue"), ui("Feedback").parentElement]) {
       field.hidden = !!task.reduction;
     }
-    ui("Amend").hidden = !!(task.hair_rebuild || task.reduction);
-    ui("SaveHair").hidden = !(task.hair_rebuild || task.reduction);
+    ui("Amend").hidden = !!(task.hair_rebuild || task.face_topology || task.reduction);
+    ui("SaveHair").hidden = !(task.hair_rebuild || task.face_topology || task.reduction);
     ui("SaveHair").disabled = !data.can_accept || !!task.saved_reduction;
-    ui("Accept").textContent = task.hair_rebuild || task.reduction ? "采用并检查分组" : "接受修改";
-    ui("Discard").textContent = task.hair_rebuild || task.reduction ? "沿用原件" : "放弃返工";
-    if (task.hair_rebuild) ui("Sync").textContent = "仅保存候选会留存当前副本，可继续调整。采用后需复核分组并重新导出。";
+    ui("Accept").textContent = task.hair_rebuild || task.face_topology || task.reduction ? "采用并检查分组" : "接受修改";
+    ui("Discard").textContent = task.hair_rebuild || task.face_topology || task.reduction ? "沿用原件" : "放弃返工";
+    if (task.hair_rebuild || task.face_topology) ui("Sync").textContent = "仅保存候选会留存当前副本，可继续调整。采用后需复核分组并重新导出。";
     if (task.reduction) ui("Sync").textContent = "请对照轮廓、线框和接缝。采用后保留分组与偏移，需重新导出并更新受影响的 UV 和贴图。";
     ui("Static").hidden = !data.static_comparison;
     if (data.static_comparison) ui("Static").href = data.static_comparison.url;
@@ -460,7 +465,7 @@ export function setupRework(getProject) {
       !!data.diff?.counts.unexpected || !!data.diff?.binding_counts.unexpected);
     ui("Text").textContent = data.agent_instruction;
     ui("Accept").disabled = !data.can_accept;
-    if (task.hair_rebuild && !data.changed.length) message("复制任务包交给 Agent，完成后点「刷新检查」。");
+    if ((task.hair_rebuild || task.face_topology) && !data.changed.length) message("复制任务包交给 Agent，完成后点「刷新检查」。");
     else message("接受前请核对变化范围，并通过只读验收逐项复查实际效果。");
   }
 
@@ -493,7 +498,7 @@ export function setupRework(getProject) {
       } else {
         review(data);
         if (openReport) showDiff(data);
-        if (action === "save-hair" || action === "save-reduction") message("已独立留存，可在左侧下载。项目和工作副本不变。");
+        if (action === "save-face" || action === "save-hair" || action === "save-reduction") message("已独立留存，可在左侧下载。项目和工作副本不变。");
         if (action === "repair") message("修复副本已创建。复制任务包交给 Agent，修好后刷新检查。");
         if (action === "continue") {
           ui("Feedback").value = "";
@@ -513,6 +518,7 @@ export function setupRework(getProject) {
   for (const [stage, title] of Object.entries(stages)) ui("Stage").add(new Option(title, stage));
   setupReduction(getProject, request, workspace => openForm(null, workspace));
   ui("Open").onclick = () => openForm();
+  document.addEventListener("face-topology", event => openForm({...event.detail, face:true, path:hairHead}));
   document.addEventListener("hair-rebuild", event => openForm({...event.detail, hair:true, path:hairHead}));
   for (const key of Object.keys(zones)) {
     for (const [value,name] of Object.entries(forms)) zoneField(key).add(new Option(name,value));
@@ -527,11 +533,55 @@ export function setupRework(getProject) {
     if (!goal.value || goal.value === hairGoal) goal.value = ui("HairMode").value === "whole" ? hairGoal : "";
   };
   document.addEventListener("texture-polish", event => openForm(event.detail));
+  const checked = id => [...ui(id).querySelectorAll(":checked")].map(box => box.value);
+  function faceForm(plan, selected) {
+    ui("Generic").hidden = ui("StageRow").hidden = true;
+    const form = ui("FaceForm"), parts = ui("FaceParts"), filter = ui("FaceFilter");
+    form.hidden = false;
+    form.dataset.sha256 = plan.sha256;
+    parts.replaceChildren();
+    filter.value = "";
+    for (const box of ui("FaceRegions").querySelectorAll("input")) box.checked = true;
+    const boxes = [];
+    for (const [name, n] of Object.entries(plan.parts).sort(([a],[b]) => a.localeCompare(b))) {
+      const row = el("label", ""), box = el("input", "");
+      box.type = "checkbox";
+      box.value = name;
+      row.append(box, el("span", name), el("small", n.toLocaleString() + " 面"));
+      parts.append(row);
+      boxes.push(box);
+    }
+    const update = () => {
+      const n = checked("FaceParts").length;
+      ui("FaceCount").textContent = "可编辑零件 · " + n + " / " + boxes.length;
+      ui("Create").disabled = !n || !checked("FaceRegions").length;
+    };
+    filter.oninput = () => {
+      for (const box of boxes) box.parentElement.hidden = !box.value.toLowerCase().includes(filter.value.trim().toLowerCase());
+    };
+    form.onchange = update;
+    ui("FacePick").disabled = !boxes.some(box => selected.includes(box.value));
+    ui("FacePick").onclick = () => {
+      filter.value = "";
+      filter.oninput();
+      for (const box of boxes) box.checked = selected.includes(box.value);
+      update();
+    };
+    ui("FaceClear").onclick = () => {
+      for (const box of boxes) box.checked = false;
+      update();
+    };
+    ui("Goal").value = "按所选区域重排环线，为表情变形留出空间，逐区对照原貌。";
+    ui("Preserve").value = "保持神态、眼线走势、闭唇弧线、鼻尖与下巴轮廓，保护头发和饰品。";
+    update();
+    message("可先在 3D 视窗选件，再用「沿用视窗选件」带入。");
+  }
+
   async function openForm(hint, workspace) {
     session = getProject();
     if (!session.id) return;
     ui("Project").textContent = session.id + " · rev " + session.revision;
-    ui("Stage").value = hint?.hair ? "groups" : hint ? "proportion" : stages[session.tab] ? session.tab : "rig";
+    ui("Stage").value = hint?.hair || hint?.face ? "groups" : hint ? "proportion" : stages[session.tab] ? session.tab : "rig";
     ui("Goal").value = ui("Preserve").value = ui("Feedback").value = "";
     ui("Form").hidden = ui("Review").hidden = true;
     ui("Tasks").replaceChildren();
@@ -547,6 +597,17 @@ export function setupRework(getProject) {
     if (!valid) {
       ui("Create").disabled = true;
       message("项目版本已变或缺少可返工的文件，请更新进度后重新检查。", true);
+      return;
+    }
+    if (hint.face) {
+      ui("Controls").disabled = ui("Close").disabled = ui("Create").disabled = true;
+      try {
+        faceForm(await request(session, "face-plan", {}), hint.parts);
+      } catch (err) {
+        message(err.message, true);
+      } finally {
+        ui("Controls").disabled = ui("Close").disabled = false;
+      }
       return;
     }
     if (hint.hair) {
@@ -595,6 +656,9 @@ export function setupRework(getProject) {
   };
   ui("Create").onclick = () => run("create", {
     stage: ui("Stage").value, goal: ui("Goal").value, preserve: ui("Preserve").value,
+    face_topology: ui("FaceForm").hidden ? undefined : {
+      sha256: ui("FaceForm").dataset.sha256, regions: checked("FaceRegions"), parts: checked("FaceParts"),
+    },
     hair_design: ui("HairForm").hidden ? undefined : hairPlan(),
     hair_rebuild: ui("HairForm").hidden ? undefined : ui("HairMode").value,
     texture_detail: textureDetail, expected: readScope("Expected"),
@@ -607,7 +671,7 @@ export function setupRework(getProject) {
     const cached = current.diff && (!blend || current.diff.sources.every(s => s.groups.length));
     run(cached ? "inspect" : "diff", { ...selected(), blend }, false, true);
   };
-  ui("SaveHair").onclick = () => run(current.task.reduction ? "save-reduction" : "save-hair", selected());
+  ui("SaveHair").onclick = () => run(current.task.reduction ? "save-reduction" : current.task.face_topology ? "save-face" : "save-hair", selected());
   ui("Refresh").onclick = () => run("inspect", selected());
   ui("Continue").onclick = () => {
     const args = { ...selected(), feedback: ui("Feedback").value.trim() };

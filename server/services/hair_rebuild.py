@@ -159,12 +159,21 @@ def _mesh(doc, binary, mesh):
 
 
 def inspect(root, project, task, directory, files):
-    info = task["hair_rebuild"]
+    delta = compare_geometry(root, project, task, directory, files, task["hair_rebuild"])
+    review = hair_design.observation(task, directory, task["origin"]["files"][HEAD], files[HEAD]["sha256"])
+    return dict(observation=review, **delta)
+
+
+def compare_geometry(root, project, task, directory, files, info, *, lock_transforms=False):
     current = inputs(root, project)
     if any(info[k] != v for k, v in current.items()):
         raise InvalidInput("选定头模或参考图已变化，请核对后重新创建。")
     before = inventory(root / HEAD)
     after = before if files[HEAD]["sha256"] == task["origin"]["files"][HEAD] else inventory(directory / "files" / HEAD)
+    if lock_transforms:
+        moved = sorted(k for k in before.keys() & after.keys() if before[k][2] != after[k][2])
+        if moved:
+            raise InvalidInput("请保留原件变换 · " + "、".join(moved))
     kept = sorted(k for k, v in before.items() if after.get(k) == v)
     changed_locks = sorted(set(info.get("design", {}).get("locked", [])) - set(kept))
     if changed_locks:
@@ -176,8 +185,7 @@ def inspect(root, project, task, directory, files):
         return dict(triangles=total, changed_triangles=total - unchanged, parts=len(parts),
                     by_part={k: v[0] for k, v in parts.items()})
 
-    review = hair_design.observation(task, directory, task["origin"]["files"][HEAD], files[HEAD]["sha256"])
-    return dict(observation=review, before=stats(before), after=stats(after), kept=kept,
+    return dict(before=stats(before), after=stats(after), kept=kept,
                 removed=sorted(before.keys() - after.keys()), added=sorted(after.keys() - before.keys()),
                 modified=sorted((before.keys() & after.keys()) - set(kept)))
 
@@ -226,9 +234,9 @@ def stage_groups(root, current, target, kept, staging, sources):
     sources[path] = dest
 
 
-def save(directory, report, files, *, role=None):
-    if (not role and not report.get("hair")) or not report["can_accept"]:
-        raise InvalidInput("请先完成并检查头发重建副本。")
+def save(directory, report, files, *, role=None, kind="hair"):
+    if (not role and not report.get(kind)) or not report["can_accept"]:
+        raise InvalidInput("请先完成并检查对应的重建副本。")
     rel = f"parts/parts_{role}_segmented.glb" if role else HEAD
     key = uuid4().hex
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
@@ -237,12 +245,12 @@ def save(directory, report, files, *, role=None):
         model = folder / f"{role or 'head'}.glb"
         shutil.copyfile(history._path(directory, "files/" + rel), model)
         history._check(model, files[rel]["sha256"])
-        blend = history._path(directory, "scratch/hair.blend")
+        blend = history._path(directory, f"scratch/{kind}.blend")
         blend_digest = None
         if not role and blend.is_file():
             blend_digest = _sha256_file(blend)
-            shutil.copyfile(blend, folder / "hair.blend")
-            history._check(folder / "hair.blend", blend_digest)
+            shutil.copyfile(blend, folder / f"{kind}.blend")
+            history._check(folder / f"{kind}.blend", blend_digest)
         folder.rename(directory / key)
     return dict(key=key, saved_at=_now_iso(), sha256=files[rel]["sha256"], blend=bool(blend_digest),
                 blend_sha256=blend_digest)

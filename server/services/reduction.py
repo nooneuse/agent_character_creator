@@ -39,6 +39,9 @@ def plan(root, project):
             raise InvalidInput("分件与登记不一致，请先重新核对 · " + path.name)
         sources[role] = digest
         counts.update({k: v[0] for k, v in hair_rebuild.inventory(path, role).items()})
+    head_meta = project["assets"].get(hair_rebuild.SLOT, {}).get("source_meta") or {}
+    regions = head_meta.get("face_topology", {}).get("regions", {})
+    face_parts = {key for region in regions.values() for key in region["parts"]}
     rows, used = [], set()
     rigged = {p for name, entry in groups.get("rig_groups", {}).items()
               if name in ("left_hand", "right_hand", "torso") for p in entry["parts"]}
@@ -54,7 +57,7 @@ def plan(root, project):
         used.update(keys)
         roles = {key.split("__", 1)[0] for key in members}
         count = sum(counts[k] for k in members)
-        suggested = [k for k in members if k in rigged or DETAIL.search(k)]
+        suggested = [k for k in members if k in rigged or k in face_parts or DETAIL.search(k)]
         locked = set(suggested)
         minimum = sum(counts[k] if k in locked else min(counts[k], 12) for k in members)
         rows.append(dict(group=group, role=next(iter(roles)) if len(roles) == 1 else None,

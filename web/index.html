@@ -386,6 +386,7 @@
       <div id="grpAcquireStatus" class="save-status" role="status"></div>
       <div id="grpHair" class="card" hidden>
         <button id="grpHairRebuild" class="secondary-btn">Agent 重建头发 · 可选</button>
+        <button id="grpFaceTopology" class="secondary-btn">Agent 面部重拓扑与表情布线</button>
         <p id="grpHairHint" class="vrm-meta-summary"></p>
       </div>
       <div class="card" data-flow="split">
@@ -1368,6 +1369,22 @@
         <section id="rwMain">
           <div id="rwForm">
             <div class="hist-row" id="rwStageRow"><strong>划定修改范围</strong><select id="rwStage" aria-label="返工阶段"></select></div>
+            <section id="rwFaceForm" hidden>
+              <strong>面部重拓扑与表情布线</strong>
+              <p>拆件后、做 UV 前调整静态网格。第 6 阶段再制作和复验表情。</p>
+              <div id="rwFaceRegions">
+                <label><input type="checkbox" value="shell" checked /> 脸壳</label>
+                <label><input type="checkbox" value="eyes" checked /> 眼周</label>
+                <label><input type="checkbox" value="mouth" checked /> 唇口</label>
+              </div>
+              <div class="hist-row"><strong id="rwFaceCount"></strong>
+                <button type="button" id="rwFacePick" class="ghost-btn small-btn">沿用视窗选件</button>
+                <button type="button" id="rwFaceClear" class="ghost-btn small-btn">清空</button>
+              </div>
+              <input type="search" id="rwFaceFilter" placeholder="按零件名筛选" aria-label="筛选头部零件" />
+              <div id="rwFaceParts"></div>
+              <p>只勾选允许修改的零件。未选件锁定几何，连片内的局部范围由 Agent 复核。</p>
+            </section>
             <section id="rwHairForm" hidden>
               <div class="hist-row">
                 <strong>Agent 重建头发</strong>
@@ -1999,6 +2016,10 @@
               <p id="exprHint"></p>
             </div>
             <button id="exprGoRig" type="button" class="primary-btn" hidden>去第 5 阶段查看绑定</button>
+            <details class="step-drawer" id="exprFace" hidden>
+              <summary>第 3 阶段 · 面部布线 <small>待动态复验</small></summary>
+              <p id="exprFaceNotes"></p>
+            </details>
             <div id="exprMake" hidden>
               <button id="exprAgentBundleBtn" type="button" class="primary-btn">准备表情任务包</button>
               <details class="step-drawer" id="exprMethod">

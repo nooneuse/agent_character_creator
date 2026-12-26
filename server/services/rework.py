@@ -14,13 +14,13 @@ from pathlib import Path
 from server.services.materials_and_assembly import ASSEMBLY_SKILL, inspect_texture_groups, texture_preview_status
 from server.services.static_compare import comparison
 from server.project_store import _now_iso, _sha256_file
-from server.services import InvalidInput, attachment_repair, expressions, hair_rebuild, history, impact, notebook, reduction, rework_diff, rigging, skirt_weights
+from server.services import InvalidInput, attachment_repair, expressions, face_topology, hair_rebuild, history, impact, notebook, reduction, rework_diff, rigging, skirt_weights
 
 STAGES = {
     "refs": "参考图", "candidates": "候选模型", "groups": "分件分组",
     "proportion": "贴图与比例", "rig": "绑骨物理", "expressions": "表情制作",
 }
-ACTIONS = ("list", "create", "inspect", "diff", "handoff", "continue", "accept", "discard", "save-hair",
+ACTIONS = ("list", "create", "inspect", "diff", "handoff", "continue", "accept", "discard", "save-hair", "save-face", "face-plan",
            "reduction-plan", "reduce", "save-reduction")
 TEXTURE_DETAIL = {"hair": ("发丝", "hair-strands"), "clothing": ("服饰", "clothing-and-ornaments")}
 PREVIEW = "exports/avatar_preview.vrm"
@@ -112,6 +112,8 @@ def _create(root, base, project, body, *, reduce_options=None, runner=None):
     if "hair_rebuild" in body:
         task["hair_rebuild"] = hair_rebuild.prepare(
             root, project, task, body["hair_rebuild"], body.get("hair_design", {"method": "pieces"}))
+    if "face_topology" in body:
+        task["face_topology"] = face_topology.prepare(root, project, task, body["face_topology"])
     if "texture_detail" in body:
         mode = body["texture_detail"]
         if stage != "proportion" or not isinstance(mode, str) or mode not in TEXTURE_DETAIL:
@@ -216,6 +218,9 @@ def _instruction(task, directory, revision):
     if "repair" in task:
         title = "附件物理精修"
         review = attachment_repair.brief(task["repair"], directory)
+    elif "face_topology" in task:
+        title = "面部重拓扑与表情布线"
+        review = face_topology.brief(task, revision, directory)
     elif "hair_rebuild" in task:
         title = "重建头发"
         review = hair_rebuild.brief(task, revision, directory)
@@ -316,6 +321,12 @@ def _inspect(root, project, task, directory):
                 problems.append("JSON 无法解析 · " + rel)
     if "reduction" in task and files.get(task["paths"][0], {}).get("sha256") != task["reduction"]["sha256"]:
         problems.append("减面副本已变化，请重新生成候选。")
+    face = None
+    if "face_topology" in task and not problems:
+        try:
+            face = face_topology.inspect(root, project, task, directory, files)
+        except (InvalidInput, FileNotFoundError) as exc:
+            problems.append(str(exc))
     hair = None
     if "hair_rebuild" in task and not problems:
         try:
@@ -332,6 +343,10 @@ def _inspect(root, project, task, directory):
     report = dict(changed=changed, mirrors=copies, problems=problems, token=token,
                   can_accept=bool(changed and not problems), directory=str(directory),
                   agent_instruction=_instruction(task, directory, project["revision"]))
+    if task["stage"] == "expressions":
+        report["agent_instruction"] += face_topology.review(root, project)
+    if face:
+        report["face"] = face
     if hair:
         report["hair"] = hair
     if draft:
@@ -356,7 +371,8 @@ def _inspect(root, project, task, directory):
         view = comparison(project, task["stage"], reference, files,
                           workspace=task["workspace"], baseline=bool(repair))
         if view:
-            cameras = hair and hair["observation"].get("cameras")
+            geometry = face or hair
+            cameras = geometry and geometry["observation"].get("cameras")
             observed = task.get("reduction", {}).get("review")
             if observed:
                 cameras = [item["camera"] for item in observed["gaps"] + observed["angles"]][:16]
@@ -390,6 +406,11 @@ def _accept(store, root, project, task, directory, current, files, report):
         if "hair" in report:
             slots.add(hair_rebuild.SLOT)
             meta.update(stage="hair_rebuild", previous_sha256=task["origin"]["files"][dest])
+        if "face" in report:
+            slots.add(hair_rebuild.SLOT)
+            meta.update(stage="face_topology", previous_sha256=task["origin"]["files"][dest])
+        if dest == hair_rebuild.HEAD:
+            face_topology.carry(project, task, report, meta)
         for slot in slots:
             target["assets"][slot] = dict(path=dest, bytes=files[src]["bytes"], sha256=files[src]["sha256"],
                                           registered_at=_now_iso(), source_meta=meta)
@@ -417,8 +438,9 @@ def _accept(store, root, project, task, directory, current, files, report):
 
     with tempfile.TemporaryDirectory(dir=root / ".history") as tmp:
         staged = {p: directory / "files" / src for p, src in sources.items()}
-        if "hair" in report:
-            hair_rebuild.stage_groups(root, current, target, report["hair"]["kept"], Path(tmp), staged)
+        geometry = report.get("hair") or report.get("face")
+        if geometry:
+            hair_rebuild.stage_groups(root, current, target, geometry["kept"], Path(tmp), staged)
         revision = history._apply(store, project, root, history._scope(stage), current, target,
                                   [{"path": p, "action": "replace"} for p in staged], Path(tmp),
                                   sources=staged, verify=verify)
@@ -487,6 +509,8 @@ def execute(store, pid, body, runner=None, *, studio=False):
         if base.is_symlink():
             raise InvalidInput("工作区目录不能是链接。")
         action = body.get("action")
+        if "face_topology" in body and action != "create":
+            raise InvalidInput("请在创建面部布线任务时选择范围。")
         if ("hair_design" in body or "hair_rebuild" in body) and action != "create":
             raise InvalidInput("请在创建头发任务时选择建模方案。")
         if "note" in body and action != "handoff":
@@ -505,6 +529,8 @@ def execute(store, pid, body, runner=None, *, studio=False):
             tasks = [_summary(_read(base, p.name, pid)) for p in base.glob("*") if ID.fullmatch(p.name)]
             tasks.sort(key=lambda t: t["created_at"], reverse=True)
             return dict(revision=revision, tasks=tasks, choices=_choices(state))
+        if action == "face-plan":
+            return dict(revision=revision, **face_topology.plan(root))
         if action == "reduction-plan":
             return dict(revision=revision, **reduction.plan(root, project))
         if action == "reduce":
@@ -541,9 +567,11 @@ def execute(store, pid, body, runner=None, *, studio=False):
                 saved = hair_rebuild.save(directory, report, files, role=task["reduction"]["role"])
                 task = dict(task, saved_reduction=saved)
                 _save(directory, task)
-            if action == "save-hair":
-                saved = hair_rebuild.save(directory, report, files)
-                task = dict(task, saved_hair=[*task.get("saved_hair", []), saved])
+            if action in ("save-hair", "save-face"):
+                kind = action.removeprefix("save-")
+                saved = hair_rebuild.save(directory, report, files, kind=kind)
+                field = "saved_" + kind
+                task = dict(task, **{field: [*task.get(field, []), saved]})
                 _save(directory, task)
             if action == "discard":
                 task = dict(task, status="discarded", closed_at=_now_iso(), changed=report["changed"])

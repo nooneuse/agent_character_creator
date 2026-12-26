@@ -504,7 +504,7 @@ export function createVrmPipelineController({
       try {
         const res = await fetch(`/api/projects/${encodeURIComponent(id)}/${stage}/agent-bundle`, {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ notes: notes.value, ...options }),
+          body: JSON.stringify({ notes: notes.value, ...options, expected_revision: rev }),
         });
         const out = await res.json();
         if (turn !== generation || id !== projectId) return;
@@ -673,6 +673,18 @@ export function createVrmPipelineController({
       stopPolling();
       projectData = data;
       projectId = data.project.id;
+      const head = data.project.assets?.parts_head_segmented;
+      const regions = Object.values(head?.source_meta?.face_topology?.regions || {});
+      const card = document.getElementById("exprFace");
+      if (card) {
+        card.hidden = !regions.length;
+        const exported = data.project.assets?.work_parts_classified_blend?.source_meta?.head_sha256;
+        document.getElementById("exprFaceNotes").textContent = [
+          ...(exported !== head?.sha256 || regions.some(r => r.stale) ? ["分件或导出有变化，请先核对绑骨场景来源。"] : []),
+          ...regions.map(r => r.label + " · " + r.parts.join("、") + " · " + r.preserve),
+          "打开「表情结构检查」，对照原貌、过渡、满幅与回正。复查眼线闭合、嘴角和斜仰视下的唇缘。",
+        ].join("\n");
+      }
       trials.reset();
       if (guide) {
         rigChannelSelect.value = "agent_bundle";

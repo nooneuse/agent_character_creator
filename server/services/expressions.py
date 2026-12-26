@@ -13,7 +13,7 @@ from typing import Any, ContextManager, Dict
 from server.blender_runner import BLENDER_SCRIPTS, BlenderRunner
 from server.project_store import ProjectStore
 from server.services import (
-    BlenderStepError, InvalidInput, ProjectResult, checked_project, publish_outputs, read_project, references,
+    BlenderStepError, InvalidInput, ProjectResult, checked_project, publish_outputs, face_topology, references,
 )
 
 
@@ -33,7 +33,7 @@ EXPRESSION_REVIEW = (
 
 
 def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
-    proj = read_project(store, project_id)
+    proj = checked_project(store, project_id, body)
     pdir = store.project_dir(project_id)
     has_ready = (pdir / "work" / "character_vrm_ready.blend").is_file()
     notes = str(body.get("notes") or "").strip()
@@ -58,6 +58,7 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
         "- 局部返工从最近认可的 Blend 和同版 VRM 开始，跳过全量生成，保留未指定修改的形变和绑定。\n"
         "- 首次制作或要求新增视线时，按眼部结构选择 VRM LookAt 眼骨或方向表情，保留基础 13 项。"
         "未要求修改视线时保留现有视线。\n\n"
+        f"{face_topology.review(pdir, proj)}"
         f"{EXPRESSION_REVIEW}\n"
         "在 Studio 第 6 页逐项看表情，再检查联动。局部返工聚焦受影响的表情。另核对 13 个预设绑定。"
         "有视线时检查四向极限、四个对角极限（横纵同时拉满）和回正。"
