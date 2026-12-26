@@ -72,3 +72,15 @@ node server/hair_review.mjs finish "$r" "$scratch/choice.json"
 `visibleSelection` 按初判 A、B 的顺序报告这个局部里能否看到至少一个选件。为 false 时，画外或完全遮挡的局部要另选机位复查。两次投票和揭晓仍会保留。
 
 图按双面三角形几何渲染，灰模按屏幕深度增强接缝对比。细分密度、投影和遮挡都会影响亮暗。用原材质、邻角和掠射光复核可疑折痕。表情、运动、后续绑定效果另验。
+
+## 两稿会不会漏掉同一个结构？
+
+试改前把[结构检查](hair-structure.md)输出的 `review-fields.json` 中的 structures 放进计划，与 goal、held 同级。也可手填 1～4 项。旧计划省略此项时，画面和选票格式不变。
+
+```json
+{"structures":[{"question":"外束是否盖住内层的起点？","camera":["交界",0,0.31,0.13,0.19,-48,-9]}]}
+```
+
+只写中性的可见关系。问题文字会原样出现在两轮的 brief.questions 中，避免版本、文件名、零件编号或预期赢家。工具在常规画面后按顺序追加整头同机位灰模特写，用结构序号代替机位名。两轮都按当前列分别填写 A.structures 和 B.structures，顺序与问题一致。每项填写 state 和 evidence，例如 `{"state":"unsure","evidence":"夹子遮住交界，需从另一侧看"}`。能看见写 seen，证据支持确实缺少写 missing，出框或被挡住写 unsure。
+
+揭晓后 comparison.structures 的 initial 和 afterSwap 都按初判 A、B 列出。sharedOmission 的两个布尔值分别表示初判和复判是否两列都写了 missing。判断改变会令 stable 为 false。两轮稳定也可能共同漏项。结合局部与切面区分造型缺失、解释有误和证据不足，在取舍理由里交代是保留、局部重建还是回到结构粗稿。工具不按票数自动选稿。

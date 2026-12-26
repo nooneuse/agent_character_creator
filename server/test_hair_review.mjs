@@ -27,7 +27,7 @@ function trace(models) {
   return {png:Buffer.from(models.map(m=>Math.round(100*m.parts[1].points[0]))),
           frames:models.map(()=>({ids:[]}))};
 }
-async function setup(t) {
+async function setup(t,extra={}) {
   const tmp=await mkdtemp(join(tmpdir(),"hair vote "));
   t.after(()=>rm(tmp,{recursive:true,force:true}));
   const dir=join(tmp,"new review");
@@ -40,7 +40,7 @@ async function setup(t) {
   const base=join(tmp,"known-good.glb"),trial=join(tmp,"new-model.glb");
   await writeFile(base,model(.1));
   await writeFile(trial,model(.2));
-  const start=["start",dir,base,await put("plan.json",plan)];
+  const start=["start",dir,base,await put("plan.json",{...plan,...extra})];
   await review(start);
   const run=(command,...files)=>review([command,dir,...files],trace);
   async function vote(round,prefer,ready="yes") {
@@ -139,4 +139,35 @@ test("portrait cameras use the shared face while the full view contains both dra
   assert.deepEqual(cameras(models,plan),cameras([...models].reverse(),plan));
   for (const edit of [{goal:" "},{held:[0,0]},{held:[1,90]},{details:[{camera:[]}]},
     {details:[{camera:held,lines:[["x",0,0]]}]}]) assert.throws(()=>checkPlan({...plan,...edit}));
+});
+
+test("blind close-ups keep private names out and report shared omissions even with a stable preference",async t=>{
+  const camera=["private-part",0,0,0,.25,-39,7];
+  const structures=["分缝层次可见？","外轮廓连续？"].map(question=>({question,camera}));
+  const {trial,run,vote,read,put}=await setup(t,{structures});
+  await run("pair",trial);
+  const brief=await read("pair/blind/brief.json");
+  assert.deepEqual(brief.questions,structures.map(s=>s.question));
+  assert.deepEqual(brief.views.at(-1),["结构 2",-39,7]);
+  assert.doesNotMatch(JSON.stringify(brief),/private-part|Forelock/);
+  await assert.rejects(run("vote",await vote("pair","A")),/结构判断/);
+  for (const round of ["pair","cross"]) {
+    const ballot=await read(round+"/blind/ballot.json");
+    for (const side of ["A","B"]) {
+      assert.equal(ballot[side].structures.length,2);
+      Object.assign(ballot[side],{ready:"unsure",goal:"位置可见",keep:"主面完整",structures:[
+        {state:"missing",evidence:"斜角没有看到内层"},
+        {state:side==="A"?"seen":"unsure",evidence:"耳边高光"}]});
+    }
+    await run("vote",await put(round+"-filled.json",{...ballot,prefer:round==="pair"?"A":"B",evidence:"留白"}));
+  }
+  const {comparison}=await run("reveal");
+  assert.equal(comparison.stable,false);
+  assert.equal(comparison.structures[0].stable,true);
+  assert.deepEqual(comparison.structures[0].sharedOmission,[true,true]);
+  assert.deepEqual(comparison.structures[1].afterSwap,["unsure","seen"]);
+  assert.deepEqual(comparison.structures[1].sharedOmission,[false,false]);
+  for (const bad of [[],[...structures,structures[0]],[{question:"q",camera:[]}]]){
+    assert.throws(()=>checkPlan({...plan,structures:bad}));
+  }
 });

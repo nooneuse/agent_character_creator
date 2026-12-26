@@ -63,7 +63,12 @@ def brief(task, directory, head):
         "尽量接近 · " + (plan["match"] or "按目标与参考判断"),
         "可自由设计 · " + (plan["free"] or "未指定，不扩大修改范围"),
         "必须保留优先，局部任务只处理目标部位。动手前在 scratch 记下目标、要守住的优点、可见证据与推测，"
-        "留一个能暴露副作用的角度。先看低密度主体，暂隐藏细发检查层次。"
+        "留一个能暴露副作用的角度。",
+        "结构优先 · 按 docs/hair-structure.md，先问去掉哪处关系会改变整体造型。"
+        "从发源、分缝到层间遮挡和留白，按影响排序，分开标注所见和推测。"
+        "先存结构计划，最关键的交界有歧义时在同尺度粗稿上试两种解释。"
+        "同机位分层复拍，逐项用局部、邻角或截面核实，再加细发。"
+        "若两稿共同漏项，回到主体重排或局部重建。证据不足写未验证，勿套用示例发型。",
         "可用 blender/hair_modeling.py 放样。两边各有约束时试 strand_from_edges，"
         "双尖可比较 fork_from_edges 共干与独立叠层。保留粗稿与自检后首稿。",
         "已有可用的满意稿时，试改前按 docs/hair-review.md 用 node server/hair_review.mjs start 留底。"
@@ -79,8 +84,24 @@ def brief(task, directory, head):
     inputs = [directory / "files" / head]
     if method != "reference":
         inputs.insert(0, directory.parents[1] / head)
-    inputs += [directory.parents[1] / rel for rel in info["references"]
-               if rel.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))]
+    refs = [directory.parents[1] / rel for rel in info["references"]
+            if rel.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))]
+    inputs += refs
+    intent = scratch / f"intent-{index}.json"
+    structure = scratch / f"structure-{index}"
+    record = structure / "record.json"
+    sample = scratch / f"blockout-{index}.glb"
+    layers = scratch / f"layers-{index}.json"
+    shots = scratch / f"layers-{index}"
+    tool = ["node", "server/hair_structure.mjs"]
+    text.extend([
+        "结构检查 · 先写 intent，再仅用允许的参考图留底。无图按可用证据记录。已有留档请续用或换新编号。",
+        shlex.join(map(str, [*tool, "plan", intent, structure, *refs])),
+        "自行导出不含被隔离旧发的完整低密度头模，再生成选件表。填写分层与机位后运行 run。",
+        f"(set -C; {shlex.join(map(str, [*tool, 'init', record, sample]))} > {shlex.quote(str(layers))})",
+        shlex.join(map(str, [*tool, "run", record, layers, shots, sample])),
+        "自评逐项记录证据。盲评时把 review-fields.json 的 structures 加入计划。换稿重建选件表，保留原问题。"
+    ])
     files = shlex.join([str(p) for p in inputs])
     recipe = shlex.quote(str(scratch / f"views-{index}.json"))
     folder = shlex.quote(str(scratch / f"hair-check-{index}"))

@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="366" viewBox="0 0 960 366" role="img" aria-labelledby="title desc">
+  <!-- SPDX-License-Identifier: Apache-2.0 -->
+  <title id="title">同一条暗线，两种结构解释</title>
+  <desc id="desc">左边的连续发片带有颜色变化，右边上层跨过内层。下方的侧面截线显示一片与两层的区别。</desc>
+  <rect width="960" height="366" rx="20" fill="#152236"/>
+  <path stroke="#496178" stroke-width="2" d="M480 28V338 M40 220H920"/>
+  <g font-family="sans-serif" font-size="22" font-weight="bold" fill="#f5f1e8">
+    <text x="47" y="47">A</text><text x="525" y="47">B</text>
+  </g>
+  <g stroke="#08192c" stroke-width="3" stroke-linejoin="round">
+    <g transform="translate(240 64)">
+      <path d="M-146 96 Q-116 -12 0 6 Q116 -12 146 96 Q98 124 60 106 Q20 120 -26 108 Q-92 130 -146 96Z" fill="#9fdbda"/>
+      <path d="M-142 84 Q-102 8 -34 27 L-11 41 Q61 5 137 73" fill="none" stroke="#438589" stroke-width="12"/>
+      <path d="M-89 111 Q-76 56 -39 37 M-20 106 Q-21 61 -10 41 M66 107 Q62 51 30 31" fill="none" stroke="#657688" stroke-width="2"/>
+    </g>
+    <g transform="translate(720 64)">
+      <path d="M-146 96 Q-116 -12 0 6 Q116 -12 146 96 Q98 124 60 106 Q20 120 -26 108 Q-92 130 -146 96Z" fill="#9fdbda"/>
+      <path d="M-89 111 Q-76 56 -39 37 M-20 106 Q-21 61 -10 41 M66 107 Q62 51 30 31" fill="none" stroke="#657688" stroke-width="2"/>
+      <path d="M-142 84 Q-102 8 -34 27 L-11 41 Q61 5 137 73" fill="none" stroke="#284961" stroke-width="16"/>
+      <path d="M-142 84 Q-102 8 -34 27 L-11 41 Q61 5 137 73 Q100 -19 20 -6 L-12 7 Q-100 -34 -142 84Z" fill="#ffb77b"/>
+    </g>
+  </g>
+  <g fill="none" stroke="#f6f5ed" stroke-width="2" stroke-dasharray="6 6">
+    <path d="M208 52V204 M688 52V204"/>
+  </g>
+  <g fill="none" stroke-width="12" stroke-linecap="round">
+    <path d="M119 311 Q193 208 351 296 M599 311 Q673 208 831 296" stroke="#9fdbda"/>
+    <path d="M183 261 Q200 254 220 253" stroke="#438589"/>
+    <path d="M599 311 Q660 219 754 238" stroke="#ffb77b"/>
+  </g>
+  <g fill="none" stroke="#f6f5ed" stroke-width="2">
+    <circle cx="202" cy="257" r="29"/><circle cx="748" cy="251" r="29"/>
+  </g>
+</svg>
