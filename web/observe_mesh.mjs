@@ -108,9 +108,9 @@ export function axes([,,,,,yaw,pitch]) {
   return [[c,0,-s],[u*s,-v,u*c],[v*s,u,v*c]]; // right, down, toward camera
 }
 
-export function raster(model, camera, hidden, n=size, faces=null) {
+export function raster(model, camera, hidden, n=size, faces=null, depth=new Float64Array(n*n)) {
   const ids=new Uint16Array(n*n), shade=new Uint8Array(n*n);
-  const depth=new Float64Array(n*n).fill(-Infinity);
+  depth.fill(-Infinity);
   const [,cx,cy,cz,span]=camera, scale=n/span, mid=(n-1)/2;
   const basis=axes(camera), skip=new Set(hidden);
   let work=0;

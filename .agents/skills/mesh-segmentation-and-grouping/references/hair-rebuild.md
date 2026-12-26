@@ -22,6 +22,8 @@ Before changing geometry, pick the few relationships that carry identity in this
 - **Evidence and uncertainty.** Trace each important tip back to its root. Follow both edges, the widest point, the turn, who covers whom and where the gap beside it opens. Look at each side separately. Distinguish observed contours from painted lines, hidden roots and inferred depth.
 - **Alternative and test.** Name a plausible competing construction and predict how to tell them apart. Reserve an angle outside the fitting views that could expose the cost. When projections disagree, respect explicit constraints, then protect identity, expression and flow. Try the trade-off in context.
 
+If you have a satisfactory draft available under this route, [start a blind review](../../../../docs/hair-review.md) in scratch **before** trying the change. Preserve its editable scene too. Until the independent draft and assessment are saved, compare only your own internal versions. Never show the old target to the reviewer early.
+
 For example, write “Open the cheek gap earlier while keeping the outer sweep and the gaze. The side drawing shows two tips. A fork and a tucked lock could both explain them. From above, the second should pass behind the first if it is separate. Reject a crease across the lit face of the main lock.” Re-evaluate this choice for the actual style.
 
 ## Decide what to revise before adding detail
@@ -49,7 +51,8 @@ For a disputed opening use [model observation](../../../../docs/model-observatio
 ## Review the draft before delivery
 
 - Restore the full look. First judge the unmarked head from the reserved angle. Then check front, both three-quarter views and profiles, back, top and underside. Reopen your plan and cite visible evidence for each goal and protected strength. Mark uncertain judgments.
-- Compare the same framing and lighting with the last satisfactory version available under the route. What improved, what got worse, what would you keep if you could transfer just one change? If a local gain costs the expression or a major surface, return to the stronger base and try a different construction. If neither works, revisit the blockout. Fix in-scope problems before delivery.
+- Compare the same framing and lighting with the last satisfactory version available under the route. For a blind review use only each round's `blind/` folder. Judge each version on its own merits, record your preference, then repeat with positions swapped. Inspect details before revealing identities. Record unstable choices, any recognition of familiar drafts and reasons for changing your mind. With no compatible pair, review the single draft and state the limitation.
+- What improved, what got worse, what would you keep if you could transfer just one change? If a local gain costs the expression or a major surface, return to the stronger base and try a different construction. If neither works, revisit the blockout. Fix in-scope problems before delivery.
 - In scratch keep the initial blockout, first self-reviewed draft, any post-comparison refinement and later creator edits distinct. Note the decisive views, rejected changes and remaining uncertainties. For an independent route, review the standalone export first. Only after saving that result may you compare with the old style and consult earlier handoffs. Keep any stricter reference limits in the task.
 - Use the supplied commands for the final export of each round. Customize framing, landmarks, selections and scan lines after the first command. A changed GLB needs fresh hashes and verified part IDs. Preserve old shots. If batch rendering is unavailable, inspect manually and report the views actually checked.
 
