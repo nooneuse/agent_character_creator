@@ -46,7 +46,8 @@ function traces(model,edges,cages) {
     check(cage.node && all.length && new Set(all.map(p=>p.id.split("/")[0])).size===1,
       "找不到唯一的放样节点 · "+cage.node);
     const data=analyzeCage(cage);
-    result.push({name:cage.node,source:cage.form,target:all.map(p=>p.id),rows:cage.rows.length,...data});
+    if (cage.region!==undefined) check(["trunk","first","second"].includes(cage.region),"分叉区域名无效。");
+    result.push({name:cage.node,source:cage.form,region:cage.region,target:all.map(p=>p.id),rows:cage.rows.length,...data});
   }
   for (const edge of edges) {
     const {length,hints}=bends(edgePoints(model,edge));

@@ -77,7 +77,7 @@ function contactShade({shade,ids},depth) {
 
 // Render the same full meshes in both columns. Keep the labels outside the
 // image. No filenames, model extents, overlay lines or source metadata.
-export function panel(models,camera,selected) {
+export function panel(models,camera,selected,{allowEmpty=false}={}) {
   let make;
   try { make=createRequire(import.meta.url)("@napi-rs/canvas").createCanvas; }
   catch { throw Error("盲选出图需要 @napi-rs/canvas，安装见 docs/model-observation.md。"); }
@@ -89,7 +89,7 @@ export function panel(models,camera,selected) {
     paint(frame.canvas,frame,model,selected?.[i]??[],!selected);
     return frame;
   });
-  check(frames.every(f=>f.ids.some(Boolean)),"机位没有拍到模型，请调整取景。");
+  if (!allowEmpty) check(frames.every(f=>f.ids.some(Boolean)),"机位没有拍到模型，请调整取景。");
   const bar=68, gutter=6, out=make(size*2+gutter,size+bar), ctx=out.getContext("2d");
   ctx.fillStyle="#111421";
   ctx.fillRect(0,0,out.width,out.height);

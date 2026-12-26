@@ -96,9 +96,15 @@ async function inspect(folder,models,{details},held,render) {
   await mkdir(dir);
   for (const [i,{camera,selected,lines=[]}] of (details?.length ? details : [{camera:held}]).entries()) {
     const chosen=models.map(m=>selectedParts(m,selected));
-    await save(join(dir,(i+1)+"-gray.png"),render(models,camera).png);
-    const {png,frames}=render(models,camera,chosen);
+    // A cropped detail can lose a tip entirely. Preserve both votes and
+    // explicitly mark unobserved selections instead of blocking the reveal.
+    await save(join(dir,(i+1)+"-gray.png"),render(models,camera,undefined,{allowEmpty:true}).png);
+    const {png,frames}=render(models,camera,chosen,{allowEmpty:true});
     await save(join(dir,(i+1)+"-parts.png"),png);
+    const visibleSelection=frames.map((f,j)=>{
+      const selected=new Set(chosen[j]);
+      return f.ids.some(id=>id && selected.has(models[j].parts[id-1].id));
+    });
     const view=newView(camera,2);
     chosen.forEach((ids,j)=>view.parts[j].selected=ids);
     const samples=lines.map(([axis,at,probe])=>{
@@ -109,7 +115,7 @@ async function inspect(folder,models,{details},held,render) {
       const sameNodes=A && B ? owners[0].every((name,j)=>name===owners[1][j]) : null;
       return {axis,at,probe,A,B,owners,sameNodes,secondMinusFirst:sameNodes?secondMinusFirst:null};
     });
-    readings.push({camera,samples});
+    readings.push({camera,visibleSelection,samples});
   }
   await save(join(dir,"readings.json"),json(readings));
 }

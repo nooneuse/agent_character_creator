@@ -64,7 +64,8 @@ def brief(task, directory, head):
         "可自由设计 · " + (plan["free"] or "未指定，不扩大修改范围"),
         "必须保留优先，局部任务只处理目标部位。动手前在 scratch 记下目标、要守住的优点、可见证据与推测，"
         "留一个能暴露副作用的角度。先看低密度主体，暂隐藏细发检查层次。"
-        "可用 blender/hair_modeling.py 放样。保留粗稿与自检后首稿。",
+        "可用 blender/hair_modeling.py 放样。两边各有约束时试 strand_from_edges，"
+        "双尖可比较 fork_from_edges 共干与独立叠层。保留粗稿与自检后首稿。",
         "已有可用的满意稿时，试改前按 docs/hair-review.md 用 node server/hair_review.mjs start 留底。"
         "先匿名看整头，记录初判与换边复判，再查局部、读数和版本。独立首稿完成前只比自己的内部稿。",
         "按 docs/hair-flow.md 留存放样截面，用 node server/hair_flow.mjs 复查可疑转折与换边。"

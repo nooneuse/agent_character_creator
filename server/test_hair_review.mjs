@@ -70,6 +70,7 @@ test("blind, swapped, diagnosis, reveal, then a separate decision, without overw
   await assert.rejects(run("reveal"),/缺少/);
   await run("vote",await vote("cross","B"));
   const [detail]=await read("check/details/readings.json");
+  assert.deepEqual(detail.visibleSelection,[false,false]);
   assert.equal(detail.samples[0].A,null);
   assert.equal(detail.samples[0].sameNodes,null);
   const result=await run("reveal");
@@ -85,6 +86,20 @@ test("blind, swapped, diagnosis, reveal, then a separate decision, without overw
   assert.deepEqual(await readFile(base),await readFile(join(dir,"base.glb")));
   assert.deepEqual(await readFile(trial),await readFile(join(dir,"pair/trial.glb")));
   await assert.rejects(run("reveal"),/已/);
+});
+
+test("a missing selection in a detail view leaves both votes reviewable",async t=>{
+  const {dir,trial,run,vote,read}=await setup(t);
+  await run("pair",trial);
+  await run("vote",await vote("pair","A"));
+  await review(["vote",dir,await vote("cross","B")],(models,camera,selected,options)=>{
+    assert.equal(options.allowEmpty,true);
+    return {png:Buffer.from("detail"),frames:[{ids:[2]},{ids:[1,0]}]};
+  });
+  const [detail]=await read("check/details/readings.json");
+  assert.deepEqual(detail.visibleSelection,[true,false]);
+  assert.equal(detail.samples[0].secondMinusFirst,null);
+  assert.equal((await run("reveal")).comparison.stable,true);
 });
 
 test("switching preference or readiness is recorded even if both votes choose the left column",async t=>{

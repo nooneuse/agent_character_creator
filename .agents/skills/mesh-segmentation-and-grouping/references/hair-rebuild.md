@@ -50,6 +50,8 @@ Use the [hair flow checks](../../../../docs/hair-flow.md) on a suspicious lock, 
 5. For a side braid first bend a single guide in front and profile. Check its departure from the root, the support on the shoulder and the tie position. Recheck with clothing where available. Fix projection, floaters or intersections by adjusting the route and local volume. Preserve the body.
 6. Inspect silhouette, seams, intersections, normals, clipping and floaters with matched materials and grazing light. Distinguish deliberate overlaps from visible penetration. Spend geometry on turns, branches and tips. Sample straight spans more sparsely. Retain the editable high-detail version. Report costs before proposing any separate reduction pass.
 
+For precise control see [paired edges and forks](../../../../blender/README.md#双边界与分叉). Use `strand_from_edges` when the two boundaries have distinct jobs. For lash clearance vary the inner height and remeasure the evaluated outside. Use `fork_from_edges` for a shared stem, or two separate sweeps if the second tip should emerge behind an uninterrupted surface. Inspect the split and roots in grazing light even if the individual paths have no warnings.
+
 ## Review the draft before delivery
 
 - Restore the full look. First judge the unmarked head from the reserved angle. Then check front, both three-quarter views and profiles, back, top and underside. Reopen your plan and cite visible evidence for each goal and protected strength. Mark uncertain judgments.

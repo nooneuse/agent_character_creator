@@ -125,6 +125,19 @@ test("zero selected pixels, a real gap and a change of boundary owner stay disti
   assert.deepEqual(wide.turns,[]);
 });
 
+test("a connected fork keeps separate trunk and tip locations on the same node",()=>{
+  const mesh={parts:[strip("0",-.2,.2,0,1,0)]};
+  const plan={version:1,sha256:"fork",views:[{camera}]};
+  const cages=["trunk","first","second"].map(region=>({node:"node0",region,...sheet((row,t,d)=>{
+    if (region==="second") row[0][0]+=.06*d;
+  })}));
+  const report=analyze(mesh,"fork",plan,{version:1,sha256:"fork",cages});
+  assert.deepEqual(report.traces.map(t=>t.region),["trunk","first","second"]);
+  assert.deepEqual(report.traces.filter(t=>t.hints.length).map(t=>t.region),["second"]);
+  assert.ok(report.traces.every(t=>t.name==="node0" && t.target[0]==="0"));
+  assert.deepEqual(report.views[0].locations.map(p=>p.id),report.traces[2].hints.map(h=>h.id));
+});
+
 test("profile localizes an angular edge and tracks an opening without silently picking the next one",()=>{
   const kink=strip("0",-.12,.1,0);
   kink.points.push(0,0,0);

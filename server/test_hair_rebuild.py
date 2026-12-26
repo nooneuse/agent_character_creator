@@ -227,6 +227,8 @@ class HairRebuildTests(unittest.TestCase):
                 self.assertIn(requirement, brief)
             self.assertIn("hair_review.mjs start", brief)
             self.assertIn("hair_flow.mjs", brief)
+            self.assertIn("strand_from_edges", brief)
+            self.assertIn("fork_from_edges", brief)
             self.assertIn("独立首稿完成前只比自己的内部稿", brief)
             commands = [line for line in brief.splitlines() if "observe.mjs" in line]
             self.assertEqual(len(commands), 2)
