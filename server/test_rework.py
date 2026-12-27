@@ -192,6 +192,9 @@ class ReworkTests(unittest.TestCase):
         for result in (draft, self.inspect(), report, later):
             prompt = result["agent_instruction"]
             self.assertIn(expressions.EXPRESSION_REVIEW, prompt)
+            self.assertIn("独立验收", prompt)
+            self.assertIn("原评审定向复验", prompt)
+            self.assertIn("scratch", prompt)
             self.assertIn(str(self.files), prompt)
             self.assertIn("修复嘴角", prompt)
             self.assertIn("眼妆", prompt)

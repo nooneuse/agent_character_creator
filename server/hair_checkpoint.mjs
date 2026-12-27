@@ -36,7 +36,7 @@ export async function publish(path,build) {
 }
 
 export async function load(folder,parent) {
-  check(await exists(join(folder,"record.json")),"缺少上一轮记录，请依次执行 start、pair、两次 vote、reveal、finish。");
+  check(await exists(join(folder,"record.json")),"缺少上一轮记录，请核对目录与执行顺序。");
   const {record,sha}=await read(join(folder,"record.json"));
   check(sha===await digest(record) && record.parent===parent?.sha,
     "检查记录已改变或不属于本轮，请核对备份。");
