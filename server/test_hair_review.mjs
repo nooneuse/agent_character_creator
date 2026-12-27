@@ -171,3 +171,76 @@ test("blind close-ups keep private names out and report shared omissions even wi
     assert.throws(()=>checkPlan({...plan,structures:bad}));
   }
 });
+
+test("visible but flawed in both drafts, then verify the actual final export",async t=>{
+  const camera=["private",0,0,0,.25,90,0];
+  const structures=[{question:"颊边主面可追踪吗？",camera}];
+  assert.throws(()=>checkPlan({...plan,qualityReview:true}),/structures/);
+  assert.throws(()=>checkPlan({...plan,structures,qualityReview:"yes"}),/qualityReview/);
+  const {base,dir,trial,run,read,put}=await setup(t,{structures,qualityReview:true});
+  const out=join(dir,"final");
+  await run("pair",trial);
+  await assert.rejects(run("recheck",trial,out),/缺少/);
+  for (const round of ["pair","cross"]) {
+    const ballot=await read(round+"/blind/ballot.json");
+    assert.equal(ballot.A.structures[0].quality,"");
+    for (const side of ["A","B"]) {
+      Object.assign(ballot[side],{ready:"no",goal:"见到眼尾",keep:"颊尖可见"});
+      Object.assign(ballot[side].structures[0],{state:"seen",quality:"revise",evidence:"眼尾向后折"});
+    }
+    Object.assign(ballot,{prefer:"neither",evidence:"两侧都绕眼"});
+    const bad=structuredClone(ballot);
+    delete bad.B.structures[0].quality;
+    await assert.rejects(run("vote",await put("bad.json",bad)),/quality/);
+    Object.assign(bad.B.structures[0],{state:"unsure",quality:"pass"});
+    await assert.rejects(run("vote",await put("bad.json",bad)),/quality/);
+    await run("vote",await put("ballot.json",ballot));
+  }
+  const {comparison}=await run("reveal");
+  assert.equal(comparison.stable,true);
+  assert.deepEqual(comparison.structures[0].sharedOmission,[false,false]);
+  assert.deepEqual(comparison.structures[0].quality.sharedRevision,[true,true]);
+  const decision={...await read("reveal/decision.json"),next:"rebuild",gain:"眼神",loss:"发根断口\n侧面急弯",
+    reason:"保留睫尾",transfer:"眼尾层次"};
+  await run("finish",await put("choice.json",decision));
+  const final=join(dir,"revision.glb");
+  await writeFile(final,model(.3,.01));
+  await assert.rejects(run("recheck",final,out),/脸/);
+  await writeFile(final,model(.3));
+  const {shots}=await run("recheck",final,out);
+  assert.deepEqual(shots.at(-2).slice(5),[90,0]);
+  assert.deepEqual(shots.at(-1).slice(5),[75,0]);
+  assert.deepEqual([...await readFile(join(out,"1.png"))],[10,30]);
+  const report=await read("final/report.json");
+  assert.deepEqual(report.items.map(i=>i.question),[plan.risk,"发根断口","侧面急弯",structures[0].question]);
+  assert.equal(report.prior[0].afterSwap[1].evidence,"眼尾向后折");
+  const resolve=(model,file)=>review(["resolve",out,model,file]);
+  await assert.rejects(resolve(final,await put("report.json",report)),/邻角/);
+  for (const [i,item] of report.items.entries())
+    Object.assign(item,{status:["fixed","open","fixed","kept"][i],original:"主面顺下",neighbor:"侧面仍有断口"});
+  const file=await put("report.json",report);
+  await assert.rejects(resolve(base,file),/版本/);
+  const png=join(out,"1.png"),bytes=await readFile(png);
+  await writeFile(png,"changed");
+  await assert.rejects(resolve(final,file),/复拍图/);
+  await writeFile(png,bytes);
+  assert.deepEqual(await resolve(final,file),{open:["发根断口"]});
+  await assert.rejects(resolve(final,file),/留档/);
+});
+
+test("quality changes are compared in the original order independently of visibility",async t=>{
+  const structures=[{question:"颊尖？",camera:["局部",0,0,0,.25,-90,0]}];
+  const {trial,run,read,put}=await setup(t,{structures,qualityReview:true});
+  await run("pair",trial);
+  for (const round of ["pair","cross"]) {
+    const ballot=await read(round+"/blind/ballot.json");
+    for (const side of ["A","B"]) {
+      Object.assign(ballot[side],{ready:"unsure",goal:"见到眼尾",keep:"颊尖可见"});
+      Object.assign(ballot[side].structures[0],{state:"seen",quality:side==="A"?"pass":"revise",evidence:"颊尖附近"});
+    }
+    await run("vote",await put("ballot.json",{...ballot,prefer:"unsure",evidence:"待查"}));
+  }
+  const {comparison}=await run("reveal");
+  assert.deepEqual(comparison.structures[0].quality.afterSwap,["revise","pass"]);
+  assert.equal(comparison.stable,false);
+});

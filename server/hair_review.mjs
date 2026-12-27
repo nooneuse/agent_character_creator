@@ -9,10 +9,11 @@ import {loadModel} from "../web/observe_mesh.mjs";
 import {newView,measure} from "../web/observation.mjs";
 import {requireValue as check} from "../web/part_glb.mjs";
 import {json,digest,save,read,exists,publish,load} from "./hair_checkpoint.mjs";
+import {recheck,resolveReview} from "./hair_recheck.mjs";
 import {checkPlan,checkFace,cameras,selectedParts,panel} from "./hair_panels.mjs";
 
-const usage="node server/hair_review.mjs (start DIR BASE.glb PLAN.json | pair DIR TRIAL.glb | vote DIR BALLOT.json | reveal DIR | finish DIR DECISION.json)";
-const arity={start:4,pair:3,vote:3,reveal:2,finish:3};
+const usage="node server/hair_review.mjs (start DIR BASE.glb PLAN.json | pair DIR TRIAL.glb | vote DIR BALLOT.json | reveal DIR | finish DIR DECISION.json | recheck DIR FINAL.glb OUT | resolve OUT FINAL.glb REPORT.json)";
+const arity={start:4,pair:3,vote:3,reveal:2,finish:3,recheck:4,resolve:4};
 const filled=s=>typeof s==="string" && s.trim() && s.length<=2000;
 
 async function snapshot(path,hash) {
@@ -22,15 +23,16 @@ async function snapshot(path,hash) {
   return {bytes,sha,model:loadModel(bytes)};
 }
 
-const options=structures=>({ready:"",goal:"",keep:"",
-  ...(structures && {structures:structures.map(()=>({state:"",evidence:""}))})});
-async function anonymous(folder,models,views,{goal,keep,risk,structures},render) {
+const options=(structures,qualityReview)=>({ready:"",goal:"",keep:"",
+  ...(structures && {structures:structures.map(()=>({state:"",...(qualityReview && {quality:""}),evidence:""}))})});
+async function anonymous(folder,models,views,{goal,keep,risk,structures,qualityReview},render) {
   const dir=join(folder,"blind"), id=randomUUID(), panels=[];
   await mkdir(dir);
   const brief={goal,keep,risk,views:views.map(c=>[c[0],...c.slice(5)])};
   if (structures) brief.questions=structures.map(s=>s.question);
+  if (qualityReview) brief.qualityReview=true;
   await save(join(dir,"brief.json"),json(brief));
-  await save(join(dir,"ballot.json"),json({id,A:options(structures),B:options(structures),prefer:"",evidence:""}));
+  await save(join(dir,"ballot.json"),json({id,A:options(structures,qualityReview),B:options(structures,qualityReview),prefer:"",evidence:""}));
   for (const [i,camera] of views.entries()) {
     // A structure may be absent or out of frame in just one draft.
     const local=i>=views.length-(structures?.length??0);
@@ -59,7 +61,13 @@ async function ballot(folder,round,input) {
     check(Array.isArray(structures) && structures.length===brief.questions.length &&
       structures.every(s=>["seen","missing","unsure"].includes(s?.state) && filled(s.evidence)),
       "逐稿按问题顺序填写结构判断 seen / missing / unsure 和画面证据。");
-    return {ready,goal,keep,structures:structures.map(({state,evidence})=>({state,evidence}))};
+    if (brief.qualityReview) {
+      check(structures.every(s=>["pass","revise","unsure"].includes(s.quality) &&
+        (s.state==="seen" || s.quality!=="pass")),
+        "请独立填写造型判断 quality（pass / revise / unsure）。缺失或未验证不能判 pass。");
+    }
+    return {ready,goal,keep,structures:structures.map(({state,evidence,quality})=>
+      ({state,evidence,...(brief.qualityReview && {quality})}))};
   }
   return {id,A:entry(A),B:entry(B),prefer,evidence};
 }
@@ -106,9 +114,16 @@ function compare(first,second,structures) {
       const initial=[first.A,first.B].map(v=>v.structures[i].state);
       const afterSwap=[second.B,second.A].map(v=>v.structures[i].state);
       const bothMissing=states=>states.every(s=>s==="missing");
-      const stable=initial.every((state,j)=>state===afterSwap[j]);
-      return {question,initial,afterSwap,stable,
+      const item={question,initial,afterSwap,stable:initial.every((state,j)=>state===afterSwap[j]),
         sharedOmission:[bothMissing(initial),bothMissing(afterSwap)]};
+      if (first.A.structures[i].quality) {
+        const before=[first.A,first.B].map(v=>v.structures[i].quality);
+        const after=[second.B,second.A].map(v=>v.structures[i].quality);
+        item.quality={initial:before,afterSwap:after,
+          sharedRevision:[before,after].map(row=>row.every(q=>q==="revise"))};
+        if (before.some((q,j)=>q!==after[j])) item.stable=false;
+      }
+      return item;
     });
     if (result.structures.some(s=>!s.stable)) result.stable=false;
   }
@@ -118,6 +133,7 @@ function compare(first,second,structures) {
 export async function review(args,render=panel) {
   const [cmd,dir,input,planFile]=args;
   check(args.length===arity[cmd] && args.every(Boolean),usage);
+  if (cmd==="resolve") return resolveReview(dir,input,planFile);
   if (cmd==="start") {
     const plan=await read(planFile);
     check(json(plan).length<=65536,"评审计划过长，请精简目标和局部机位。");
@@ -180,11 +196,18 @@ export async function review(args,render=panel) {
       next:"详见 reveal/record.json。另存填好的 reveal/decision.json，用 finish 留下取舍。"};
   }
   const result=await load(reveal,s);
+  if (cmd==="recheck") {
+    const decision=await load(join(dir,"finish"),result);
+    const final=await snapshot(input);
+    checkFace([base.model,final.model],plan.face);
+    return recheck(planFile,decision,result,base,final,render);
+  }
   const {id,next,gain,loss,transfer,reason}=await read(input);
   check(id===s.second.id,"取舍和本轮评审不匹配，请使用本次揭晓的模板。");
   check(["base","trial","mix","rebuild","unsure"].includes(next) &&
     [gain,loss,transfer,reason].every(filled),"请填写 next（base / trial / mix / rebuild / unsure）、收益、损失、移植项和理由。");
   await publish(join(dir,"finish"),async()=>({parent:result.sha,next,gain,loss,transfer,reason}));
+  if (plan.qualityReview) return "取舍已保存。请用 recheck 复拍最终导出件，逐项说明遗留问题。未替换或采用。";
   return "取舍已保存。满意稿在 base.glb，试做稿在 pair/trial.glb。仅供下一轮试做，未替换或采用。";
 }
 

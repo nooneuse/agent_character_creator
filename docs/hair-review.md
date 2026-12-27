@@ -84,3 +84,34 @@ node server/hair_review.mjs finish "$r" "$scratch/choice.json"
 只写中性的可见关系。问题文字会原样出现在两轮的 brief.questions 中，避免版本、文件名、零件编号或预期赢家。工具在常规画面后按顺序追加整头同机位灰模特写，用结构序号代替机位名。两轮都按当前列分别填写 A.structures 和 B.structures，顺序与问题一致。每项填写 state 和 evidence，例如 `{"state":"unsure","evidence":"夹子遮住交界，需从另一侧看"}`。能看见写 seen，证据支持确实缺少写 missing，出框或被挡住写 unsure。
 
 揭晓后 comparison.structures 的 initial 和 afterSwap 都按初判 A、B 列出。sharedOmission 的两个布尔值分别表示初判和复判是否两列都写了 missing。判断改变会令 stable 为 false。两轮稳定也可能共同漏项。结合局部与切面区分造型缺失、解释有误和证据不足，在取舍理由里交代是保留、局部重建还是回到结构粗稿。工具不按票数自动选稿。
+
+## 能看见的结构，造型也合适吗？
+
+新生成的 `review-fields.json` 带有 `qualityReview: true`。把它和 `structures` 一起合入计划。手写计划也可开启，省略开关时兼容旧选票。试改前先写出两稿都可能有的问题，例如“遮住发尖后，眼高的主面有没有向耳侧凹进去”。在 `risk` 中每行写一项，评审时独立看每一列。
+
+开启后，两轮逐项填写 `state`、`quality` 和 `evidence`。例如下方的发束可以追到根部，仍需调整中段。
+
+```json
+{"state":"seen","quality":"revise","evidence":"右侧内缘可追到额角，外缘在眼高向后折，斜侧看不到支撑点。"}
+```
+
+- `pass` 表示有证据支持保留，限 `seen`。需要调整写 `revise`，证据不足写 `unsure`。说明决定判断的角度和局部。整稿的 `ready` 另判。
+- 揭晓后，`comparison.structures[i].quality` 的 `initial` 和 `afterSwap` 都按初判列序排列。两轮的 `sharedRevision` 分别标出两列均需修改的情况。即使 `stable` 为 true 且没有共同缺项，两稿也可能在同一处都有问题。逐项看双方的证据，确认具体缺点是否相同。
+- 在取舍的 `loss` 中把已知退步、诊断新发现的问题逐行写明。疑似弯折先查遮挡是否换件，再看两条边与主脊。额角、颊前、耳前的细束分别追到第一次露出的位置。把允许保留的造型和理由记下来。
+
+## 复查最终导出件
+
+`finish` 只记录试做取舍。修过的整头要重新打开检查。下面两步也可用于已有的完整旧评审。每次换模型用新的复拍目录。
+
+```sh
+out="$scratch/cheek-final-01"
+node server/hair_review.mjs recheck "$r" "$scratch/final.glb" "$out"
+# 另存并填写 $out/report.json
+node server/hair_review.mjs resolve "$out" "$scratch/final.glb" "$scratch/filled.json"
+```
+
+`recheck` 核对脸部锚点，按原顺序复拍，左列 A 为底稿，右列 B 为最终导出。每个结构问题另加水平转动 15° 的邻角，锚点与画幅不变。看不清时补拍或记为未决。原始两票的逐项证据在 `prior`，按初判列序阅读，`initial` 标出原列身份。复拍无法代替完整的保护检查、网格相交检查或动态验收。
+
+保留摘要和问题顺序。风险、退步各按非空行列出，随后是原结构问题。逐项填写 `original` 原角度证据、`neighbor` 邻角证据和 `status`。已修写 `fixed`，决定保留或核实风险未发生写 `kept` 并说明依据，未解决或证据不足写 `open`。例如“左侧第 8 图可见外睫，主弧顺下”和“第 12 图转向正面后眼睛渐露，发根无断头”。
+
+`resolve` 核对模型、记录和复拍图，另存 `resolution/record.json`，列出仍为 `open` 的问题。由审阅者决定是否继续修订，工具不自动通过或接回。
