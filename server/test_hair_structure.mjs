@@ -135,6 +135,8 @@ test("drawing to blockout to shared blind camera, without rewriting any inputs",
   assert.equal(assessment.plan,recipe.plan);
   assert.equal(assessment.assessment[0].question,item.question);
   const fields=JSON.parse(await readFile(join(out,"review-fields.json")));
+  assert.equal(assessment.assessment[0].quality,"");
+  assert.equal(fields.qualityReview,true);
   checkPlan({...fields,goal:"a",keep:"b",risk:"c",face:"anchor",held:[38,-5]});
   assert.deepEqual(await readFile(png),image);
   assert.deepEqual(await readFile(glb),Buffer.from(head()));

@@ -27,6 +27,8 @@ export function checkPlan(plan) {
   const string=s=>typeof s==="string" && s.trim() && s.length<=1200;
   check([plan?.goal,plan?.keep,plan?.risk,plan?.face].every(string),"需要目标 goal、保护项 keep、风险 risk、脸部节点名 face。");
   const {held,details=[],structures}=plan;
+  check(plan.qualityReview===undefined || typeof plan.qualityReview==="boolean","qualityReview 请填布尔值。");
+  check(!plan.qualityReview || structures!==undefined,"逐项造型评审需要 structures。");
   if (structures!==undefined) {
     check(Array.isArray(structures) && structures.length>=1 && structures.length<=4 &&
       structures.every(s=>string(s?.question)) &&

@@ -211,8 +211,8 @@ export async function structure(args) {
     const result=await analyze(record,spec,model,hash,renderer(stage,model));
     await save(join(stage,"report.json"),json(result));
     const structures=result.results.map(({question,views})=>({question,camera:views[0].camera}));
-    await save(join(stage,"review-fields.json"),json({structures}));
-    const assessment=structures.map(({question})=>({question,full:"",diagnostic:"",state:"",action:""}));
+    await save(join(stage,"review-fields.json"),json({structures,qualityReview:true}));
+    const assessment=structures.map(({question})=>({question,full:"",diagnostic:"",state:"",quality:"",action:""}));
     await save(join(stage,"assessment.json"),json({plan:sha,sha256:hash,assessment}));
     const checks=result.results.map(({question,unseen,sections})=>
       ({question,unseen,emptyCuts:sections.filter(s=>!s.segments).map(s=>[s.axis,s.at])}));
