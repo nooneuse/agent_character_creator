@@ -1556,6 +1556,8 @@ class TestWebServerRelease(unittest.TestCase):
             "projects/demo/work/character_vrm_ready.blend", "projects/demo/exports/avatar_preview.vrm",
             ".agents/skills/vrm-facial-expressions/SKILL.md", "Gold visor", "微笑自然一点",
             "首次制作", "局部返工", "同版 VRM", "跳过全量生成", "13 个预设绑定",
+            "独立验收", "docs/expression-review.md", "expression_review.mjs start", "不继承上下文",
+            "封存第一印象", "不得转发本任务包", "原评审定向复验", "关键项未验证", "审美偏差",
             "expression-style.md", "眼窝线", "刘海", "嘴角", "眨眼滑杆", "结构性错误", "原有缺陷", "复验", "验收通过后登记",
             "表情结构检查", "面部参照", "鼻尖", "分件着色", "原材质", "眼线测量", "采样落点", "原件对照", "同位分层", "侧脸轮廓", "原貌轮廓", "闭眼与眼角", "睁眼对照", "眼线走势", "肤色连续性",
             "睁眼、眨眼和笑眼", "自问", "静止唇缝", "口腔明暗", "远侧下眼睑", "眼睑截断眼线",

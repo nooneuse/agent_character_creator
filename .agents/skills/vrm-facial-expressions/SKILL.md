@@ -18,6 +18,14 @@ When a [Stage 3 topology handoff](../mesh-segmentation-and-grouping/references/f
 - **Check natural motion.** At normal viewing size, watch the transition from neutral to full weight and back. Refine abrupt changes, unintended tension or an emotion that only reads at partial weight.
 - **Leave room for style.** For a first build or full redesign, open all PNGs in the [illustrated guide](references/expression-style.md) before choosing shapes, lash weight and mouth shading. For a local design change, view just the relevant images. The user's direction and approved design take priority over the examples.
 
+## Independent review before handoff
+
+For Stage 6 production and local polish, use the [independent review workflow](../../../docs/expression-review.md). The maker checks the export and prepares unmarked full-face views. Delegate the first look to one new reviewer without inherited conversation. Share only the numbered images and neutral brief. Seal their first impression before sharing scope, approved design, references and the matching VRM. Never forward the maker’s prompt, repair history or verdict. If isolated delegation is unavailable, prepare the same packet for a separate session and report independent review as pending.
+
+The reviewer uses **Gaze** and **Verify the exported result** below, scoped to the actual work. Reuse matching evidence and the illustrated guide. Record technical findings, style differences and minor observations separately, each with confidence and evidence. Include any unverified critical checks. A reviewer checks only, never edits, registers, accepts or delegates again.
+
+Send fixes back to the same reviewer for targeted retests. Check the final VRM against the latest review with `status` before registration or rework handoff. Resolve in-scope defects and critical unknowns first. Present meaningful design choices together. Leave minor observations in the report.
+
 ## Choose the starting version
 
 Back up the current scene, matching preview and any textures, reports or QA images at risk under a unique project work directory. Edit a copy, preserving relative texture paths. Check the contents of backups before restoring them.
@@ -66,7 +74,7 @@ Keep `work/vrm_preview_check.json` and `work/expressions_13_grid.png` in sync wi
 
 For the affected features, compare neutral, intermediate and full weights at a fixed camera with physics, auto-blink and auto-talk off. Inspect the whole face and close-ups with hair and accessories restored.
 
-Open **表情结构检查** in the expression panel. Match the SHA to the candidate. Use the change map to locate motion at fixed strokes and hair tips. In 五元音, inspect the front mouth view at 1× with 分件着色 for detached patches, then check the same points in 原材质. Review 情绪 + 眨眼 and relevant speech combinations. Trace suspect lid or lip color seams in [肤色连续性](../../../docs/expression-inspection.md#肤色连续性). Treat markers and unchanged pixels as leads only. Restore all parts and verify the actual transition before judging the result.
+Open **表情结构检查** in the expression panel. Match the SHA to the candidate. Use the change map to locate motion at fixed strokes and hair tips. In 五元音, inspect the front mouth view at 1× with 分件着色 for detached patches, then check the same points in 原材质. Review 情绪 + 眨眼 and relevant speech combinations. For lid or lip work, check the skin transition even when the first look raised no concern. Use [肤色连续性](../../../docs/expression-inspection.md#肤色连续性). Treat markers and unchanged pixels as leads only. Restore all parts and verify the actual transition before judging the result.
 
 - **Eyes.** Use 眼线测量 to compare [lash weight](references/expression-style.md#lash-weight) through blinks and smiles. Separate [placement](references/expression-style.md#closed-eye-placement) in 面部参照 from arc and crease in 眼线走势. Verify marks against the unmarked images. Zoom in on each lash tip in 原件对照, alternate originals and previews, then use 同位分层 to check occlusion. Follow the [motion checks](references/eye-makeup-transfer.md#verify-the-export-in-motion). Reject displaced socket lines, hair tips clipped by moving skin, lashes cut off by a lid or exposed iris at intended closure. Deliver paired neutral views and representative transition frames.
 - **Face contour.** After reshaping lids or skin, check both face selections in 原貌轮廓 and review highlighted changes in the full design. Without a reference use 侧脸轮廓. Turn slowly both ways in neutral and affected poses, watching the far lower lid meet the cheek. A sharp step or spike from a bad join is a structural defect even if it appears only briefly. Recheck the offending angle after repair.

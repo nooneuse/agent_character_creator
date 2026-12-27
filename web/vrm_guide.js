@@ -176,7 +176,7 @@ export function createVrmGuide(navigate, syncJob, clearBundles) {
       describe("expr", hasExpressions ? label : "已绑骨 · 可制作表情",
         hasExpressions ? "重新制作表情" : "让角色有自己的表情",
         hasExpressions ? "重做可能覆盖已有表情。只改眼线、嘴角或眼神时，建议使用局部精修。"
-          : "让 Agent 制作眨眼、情绪、口型和视线。完成后回来更新进度，试一试表情叠加。");
+          : "Agent 制作后交给独立评审先看成品，再查证问题。技术问题先修，造型取舍由你决定。");
     } else if (review) {
       describe("expr", label, "检查表情与口型",
         "试试眨眼、微笑和说话，再从侧面看眼角和嘴角。绑定数量只能说明进度，仍需检查实际效果。");
