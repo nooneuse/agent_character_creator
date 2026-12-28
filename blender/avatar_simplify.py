@@ -22,6 +22,11 @@ def world_key(point):
     return tuple(round(v, 7) for v in point)
 
 
+def uv_area(chart, face):
+    a, b, c = (chart[k] for k in face)
+    return (b-a).cross(c-a)
+
+
 def contacts(objects):
     """Coincident vertices across different meshes cannot move or disappear."""
     owners = {}
@@ -39,10 +44,14 @@ def unsupported(obj):
     mesh = obj.data
     if mesh.users != 1 or any(m.type != 'ARMATURE' for m in obj.modifiers):
         return "共享网格或未支持的修改器"
-    if len(mesh.materials) > 1 or mesh.color_attributes or mesh.has_custom_normals and not mesh.loops:
+    if len(mesh.materials) > 1 or mesh.color_attributes:
         return "多材质或顶点色"
     if any(len(f.vertices) != 3 for f in mesh.polygons) or any(e.is_loose for e in mesh.edges):
         return "非三角面或游离边"
+    known = {"position", "sharp_edge", "sharp_face", "material_index", "custom_normal"}
+    if any(not a.name.startswith(".") and a.name not in known and a.name not in mesh.uv_layers
+           for a in mesh.attributes):
+        return "自定义属性"
     if mesh.shape_keys:
         return "形态键"
     return ""
@@ -58,7 +67,8 @@ class Surface:
         self.pins = set(pins)
         if any(not 0 <= i < len(self.points) for i in self.pins):
             raise ValueError("保护顶点越界 · " + obj.name)
-        self.pins.update(i for i, p in enumerate(self.points) if world_key(obj.matrix_world @ p) in shared)
+        self.contact = {i for i, p in enumerate(self.points) if world_key(obj.matrix_world @ p) in shared}
+        self.pins.update(self.contact)
         self.ring = defaultdict(set)
         for fid, face in self.faces.items():
             for i in face:
@@ -108,6 +118,23 @@ class Surface:
             self.schedule(i)
 
     def check(self, i, j, updates):
+        # A new shared edge requires two coincident endpoints. Do not create
+        # one even when each piece separately remains manifold.
+        if j in self.contact:
+            return "contact"
+        # A continuous UV fan with a fixed boundary and consistent triangle
+        # orientation covers exactly the same region after retriangulation.
+        # Reject folded charts and bound local area distortion separately.
+        for chart in self.uv:
+            if self.adjacent(i) & self.split:
+                return "seam"
+            areas = [uv_area(chart, self.faces[fid]) for fid in self.ring[i]]
+            if min(areas) <= 1e-14 and max(areas) >= -1e-14:
+                return "uv-fold"
+            for fid, face in updates.items():
+                ratio = uv_area(chart, face) / uv_area(chart, self.faces[fid])
+                if not .125 <= ratio <= 8:
+                    return "uv-coverage"
         for fid, face in updates.items():
             before = normal(self.points, self.faces[fid])
             after = normal(self.points, face)

@@ -30,6 +30,21 @@ def grid(n=9):
 
 
 class Tests(unittest.TestCase):
+    def test_cross_piece_and_folded_uv(self):
+        from blender.avatar_simplify import world_key
+        obj = grid()
+        mesh = obj.data
+        shared = {world_key(mesh.vertices[i].co) for i in (41, 49, 50)}
+        s = Surface(obj, shared, [])
+        self.assertEqual(s.collapse(40, 41), "contact")
+        self.assertEqual(len(s.faces), 128)
+        for loop in mesh.loops:
+            if loop.vertex_index == 40:
+                mesh.uv_layers[0].data[loop.index].uv = (1, 1)
+        s = Surface(obj, set(), [])
+        self.assertEqual(s.collapse(40, 41), "uv-fold")
+        self.assertEqual(len(s.faces), 128)
+
     def test_reduce_and_donate(self):
         from blender.reduce_avatar import simplify
         obj, other = grid(), grid()
