@@ -185,13 +185,26 @@ class ReworkTests(unittest.TestCase):
         self.assertNotIn("深蹲起身", other["agent_instruction"])
         self.assertNotIn("crouch", self.call("diff", workspace=self.key)["diff"]["checks"])
 
+    def test_review_mode_is_frozen_and_legacy_expression_workspace_keeps_protocol(self):
+        draft = self.start(stage="expressions", review_mode="quick")
+        self.assertEqual("self", draft["review"]["method"])
+        self.assertEqual(draft["review"], self.inspect()["review"])
+        self.assertNotIn("独立验收", self.inspect()["agent_instruction"])
+        directory = self.root / ".rework" / self.key
+        task = rework._read(directory.parent, self.key, "demo")
+        del task["review"]
+        rework._save(directory, task)
+        old = self.inspect()
+        self.assertNotIn("review", old)
+        self.assertIn("expression_review.mjs start", old["agent_instruction"])
+
     def test_expression_review_stays_scoped_to_the_workspace(self):
         draft = self.start(stage="expressions", goal="修复嘴角", preserve="眼妆")
         report = self.call("diff", workspace=self.key)
         later = self.call("continue", workspace=self.key, token=report["token"], feedback="复查半开口")
         for result in (draft, self.inspect(), report, later):
             prompt = result["agent_instruction"]
-            self.assertIn(expressions.EXPRESSION_REVIEW, prompt)
+            self.assertIn(expressions.EXPRESSION_CHECKS, prompt)
             self.assertIn("独立验收", prompt)
             self.assertIn("原评审定向复验", prompt)
             self.assertIn("scratch", prompt)

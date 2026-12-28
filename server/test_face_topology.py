@@ -30,6 +30,8 @@ class FaceTopologyTests(unittest.TestCase):
 
     def start(self):
         result = self.call("create", face_topology=self.plan, **self.options)
+        self.assertEqual(result["review"]["task"], "face_topology")
+        self.assertEqual(result["review"]["method"], "independent")
         self.key = result["task"]["workspace"]
         self.directory = Path(result["directory"])
         self.copy = self.directory / "files" / head.HEAD
