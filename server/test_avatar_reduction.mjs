@@ -50,3 +50,10 @@ test("agent handoff binds template and source, preserves the read-only workflow"
     plan:{target:701},views:[],warning:"无采样"},"请保护发饰");
   for (const item of ["expected_revision 9","abc","701","无采样","不改母版","不派审","请保护发饰"]) assert.ok(text.includes(item));
 });
+
+test("automatic head locks reserve triangles even when marked priority", () => {
+  const parts = {face:{protected:"面部",triangles:100}, hair:{protected:"头发",triangles:110}, bow:{triangles:40}};
+  const plan = allocation({total:250,parts}, new Map([["face","priority"],["hair","auto"]]), "limit", 220);
+  assert.equal(plan.minimum,222);
+  assert.match(plan.reason,/222/);
+});

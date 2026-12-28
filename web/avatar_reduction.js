@@ -61,6 +61,7 @@ export function agentTask(session, data, notes) {
     "分配要求 · " + (notes.trim() || "结合角色造型安排预算，复查受益和让面区域。"),
     "读取 " + directory + " 内的 parts.json 和 template.json。"
       + (data.views.length ? "对照 shape.png 与 ids.png。" : data.warning),
+    "面部和头发不参加通用减面。只有预算中明确启用的形态键件可按多姿态试减。",
     "核对当前原材质、动作和同预算前稿。遵循 docs/avatar-reduction.md，复制模板，只修改 edits。保留 token、brief 和 previous。给出分件选择与理由，其余自动补齐。",
     "本次模板 " + template.token + " · 目标 " + fmt(data.plan.target) + " 面",
     "通过 rework 的 avatar-reduce 传完整 avatar 对象和 expected_revision " + session.revision + "。只生成候选，不改母版、不发布、不派审。",
@@ -77,7 +78,7 @@ function link(host, label, url) {
   host.append(a);
 }
 
-export function setupAvatarReduction(getProject, request, openTrial, chooseRelease) {
+export function setupAvatarReduction(getProject, request, openTrial, chooseRelease, onCandidates) {
   const panel = el("Panel"), choice = el("Choice"), mode = el("Mode"), target = el("Target");
   let session, info, prepared, trial, previous, choices, epoch = 0;
   const current = () => session && session.id === getProject().id && session.revision === getProject().revision;
@@ -122,6 +123,7 @@ export function setupAvatarReduction(getProject, request, openTrial, chooseRelea
       const state = choices.get(key) || (disabled ? "keep" : last?.focus?.includes(key) ? "priority" :
         part.morph && !last ? "keep" : "auto");
       const hints = [part.optimized ? "第六页已优化" : part.protected, fmt(count)];
+      if (!trial && part.eligible) hints.push("多姿态减面");
       if (r) {
         hints.push("计划 " + fmt(r.planned), "实得 " + fmt(r.actual));
         if (r.delta != null) hints.push("较前稿 " + signed(r.delta));
@@ -224,6 +226,7 @@ export function setupAvatarReduction(getProject, request, openTrial, chooseRelea
     const result = await run("正在核对已登记场景、预览和历史试减稿…", () => request(session,"avatar-list"));
     if (!result) return;
     info = result;
+    onCandidates?.(info.candidates);
     el("Info").textContent = "母版 " + fmt(info.total) + " 面 · " + fmt(Object.keys(info.parts).length) +
       " 件 · " + fmt(Object.values(info.parts).reduce((n,p) => n+p.vertices,0)) + " 个导出顶点 · VRM " +
       (info.size/1048576).toFixed(1) + " MiB（内嵌贴图 " + (info.textures/1048576).toFixed(1) + " MiB）";
@@ -242,7 +245,8 @@ export function setupAvatarReduction(getProject, request, openTrial, chooseRelea
     const avatar = {brief:budget().brief};
     if (previous) {
       avatar.previous = choice.value;
-      avatar.edits = el("Carry").checked ? previous.plan.edits.filter(r => !avatar.brief.locked?.includes(r.part)) : [];
+      avatar.edits = el("Carry").checked ? previous.plan.edits.filter(r =>
+        !avatar.brief.locked?.includes(r.part) && (!info.parts[r.part].protected || avatar.brief.morphs?.includes(r.part))) : [];
     }
     const result = await run("正在采样视角并分配面数…", () => request(session,"avatar-plan",{avatar}));
     if (!result) return;

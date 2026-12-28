@@ -20,6 +20,56 @@ class Inventory(unittest.TestCase):
         self.assertEqual(two["triangles"], 2 * one["triangles"])
         self.assertEqual(two["primitives"], 2)
 
+    def test_head_roles_do_not_depend_on_morphs_or_atlas(self):
+        def inventory(role=None, material="silk", **extras):
+            def edit(doc, blob):
+                doc["nodes"][5].update(name="head__part", extras=extras)
+                if role:
+                    extras["acc_material_group"] = role
+                doc["materials"][0]["name"] = material
+                doc["meshes"][0]["primitives"][0].pop("targets")
+                doc["extensions"]["VRMC_vrm"].pop("expressions")
+            return avatar.with_roles(Model(model(edit)))["head__part"]
+        self.assertEqual(inventory("head")["protected"], "面部")
+        self.assertEqual(inventory("hair")["protected"], "头发")
+        self.assertEqual(inventory(material="acc_mat_hair__hair.001")["protected"], "头发")
+        self.assertEqual(inventory()["protected"], "面部")
+        self.assertEqual(inventory("accessories", acc_texture_group="hair",
+                                   acc_physics_group="swing_hair")["protected"], "小件")
+        self.assertEqual(inventory(material="acc_mat_hair__accessories.004")["protected"], "小件")
+
+    def test_mapped_face_requires_opt_in_and_hair_never_uses_pose_solver(self):
+        for role in ("hair", "head"):
+            source = Model(model())
+            source.nodes[5]["extras"] = dict(acc_material_group=role)
+            source.groups["mesh"]["cloth"]["primitives"][0]["triangles"] = 100
+            parts = avatar.with_roles(source)
+            self.assertEqual(parts["cloth"]["eligible"], role == "head")
+            snapshot = dict(parts=parts, total=100, source={}, token="test")
+            with self.assertRaises(InvalidInput):
+                avatar.resolve(snapshot, dict(brief=dict(target=80)))
+            request = dict(brief=dict(target=80, morphs=["cloth"]))
+            if role == "head":
+                self.assertEqual(avatar.resolve(snapshot, request)["budgets"], {"cloth": 80})
+            else:
+                with self.assertRaises(InvalidInput):
+                    avatar.resolve(snapshot, request)
+
+    def test_surface_locks_cover_auto_and_manual_quota(self):
+        parts = {key: dict(protected=reason, triangles=100, morph=False, vertices=60)
+                 for key, reason in [("face", "面部"), ("strand", "头发"), ("flower", "")]}
+        snapshot = dict(parts=parts, total=300, source={}, token="test")
+        brief = dict(target=250, focus=["face"], editable=list(parts))
+        plan = avatar.resolve(snapshot, dict(brief=brief))
+        self.assertEqual(plan["budgets"], {"face": 100, "strand": 100, "flower": 50})
+        for name in ("face", "strand"):
+            with self.assertRaises(InvalidInput):
+                avatar.resolve(snapshot, dict(brief=brief, edits=[dict(part=name, quota=80)]))
+            with self.assertRaises(InvalidInput):
+                avatar.resolve(snapshot, dict(brief=dict(brief, morphs=[name])))
+        with self.assertRaises(InvalidInput):
+            avatar.resolve(snapshot, dict(brief=dict(target=200)))
+
     def test_stale_pair_and_revision(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -149,10 +199,13 @@ class Workspace(unittest.TestCase):
             self.assertFalse(trial["can_accept"])
             self.assertFalse(trial["problems"])
             key = trial["task"]["workspace"]
+            self.assertEqual(rework.preview_candidate(root, project, key), f".rework/{key}/files/{avatar.VRM}")
             with self.assertRaises(InvalidInput):
                 run("accept", workspace=key, token=trial["token"])
             (Path(trial["directory"]) / "files" / avatar.BLEND).write_bytes(b"BLENDER edited")
             self.assertTrue(run("inspect", workspace=key)["problems"])
+            with self.assertRaises(InvalidInput):
+                rework.preview_candidate(root, project, key)
             self.assertEqual(avatar.source(root, project), source)
 
 
