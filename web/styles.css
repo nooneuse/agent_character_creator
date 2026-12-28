@@ -1063,6 +1063,11 @@ dialog #lightPanel {
 }
 
 #candidatesWorkspace [hidden] { display: none !important; }
+#vrmVersions[hidden] { display: none; }
+#vrmVersions { font-size: 13px; column-gap: 12px; }
+#vrmVersions select { width: auto; max-width: min(275px, 48vw); padding: 5px 8px; }
+#vrmTriangles { font-variant-numeric: tabular-nums; }
+#vrmVersionHint { color: var(--muted); }
 .preview-tools { gap: 6px; position: relative; }
 .preview-tools .btn-group { flex-wrap: wrap; }
 .preview-tools [hidden], #groupsFlow [hidden] { display: none !important; }

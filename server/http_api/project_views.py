@@ -11,7 +11,7 @@ from server.services import review_policy
 from server.services.materials_and_assembly import inspect_texture_groups, load_material_styles, texture_preview_status
 from server.services.references import REF_SLOTS_ORDER, find_image_rel, load_character_profile, load_view_prefs
 from server.services.rigging import inspection_summary, resolve_rig_fbx_path
-from server.services.skirt_weights import preview_path
+from server.services.skirt_weights import master_path, preview_path
 from server.settings_store import SettingsStore
 
 
@@ -92,6 +92,7 @@ def build_files_payload(pdir: Path, project_id: str, assets: Dict[str, Any]) -> 
                 break
 
     vrm_rel = preview_path(pdir, assets)
+    master = master_path(pdir, assets)
 
     def _opt_url(rel: str) -> Optional[str]:
         return f"/api/projects/{project_id}/files/{rel}" if (pdir / rel).is_file() else None
@@ -103,6 +104,7 @@ def build_files_payload(pdir: Path, project_id: str, assets: Dict[str, Any]) -> 
         "parts_body_glb": _opt_url("parts/parts_body_segmented.glb"),
         "three_view": f"/api/projects/{project_id}/files/{three_view_rel}" if three_view_rel else None,
         "vrm_preview": f"/api/projects/{project_id}/files/{vrm_rel}" if vrm_rel else None,
+        "vrm_master": _opt_url(master) if master else None,
         "vrm_filename": Path(vrm_rel).name if vrm_rel else None,
         "springs_json": _opt_url("work/springs.json"),
         "release_vrm": _opt_url("exports/avatar.vrm"),

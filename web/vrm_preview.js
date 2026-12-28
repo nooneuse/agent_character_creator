@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { checkedPreview, previewVersions, previewTriangles } from "./vrm_guide.js";
 import { setupReleaseTextures } from "./release_textures.js";
 import { setupAvatarReduction } from "./avatar_reduction.js";
 import { createFlow, releaseProgress } from "./flow_guide.js";
@@ -100,7 +101,13 @@ export function createVrmPreviewController(els) {
   let rafId = null;
   let currentVrm = null;
   let currentVrmUrl = null;
-  let latestStage56 = null;
+  let versionFiles, versions = [], activeSource, pending = 0, trialUrl;
+  const bar = document.getElementById("vrmVersions");
+  const picker = document.getElementById("vrmVersion");
+  const count = document.getElementById("vrmTriangles");
+  const refresh = document.getElementById("vrmTrials");
+  const hint = document.getElementById("vrmVersionHint");
+  const previewProject = () => ({...els.getProject(), previewSource:activeSource});
   let vrmaMixer = null;
   let vrmaAction = null;
   let activeProjectId = null;
@@ -129,8 +136,8 @@ export function createVrmPreviewController(els) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
   container.appendChild(renderer.domElement);
-  const dynamics = createSkirtDynamics(renderer, scene, els.getProject);
-  const skirtInspection = createSkirtInspection(renderer, els.getProject);
+  const dynamics = createSkirtDynamics(renderer, scene, previewProject);
+  const skirtInspection = createSkirtInspection(renderer, previewProject);
   const gaze = createGazePanel(document.getElementById("gazePanel"), renderer.domElement);
 
   try {
@@ -161,7 +168,7 @@ export function createVrmPreviewController(els) {
     textures.choose(workspace, count, viewer);
     visitRelease("publish");
     document.getElementById("relTextureSource").scrollIntoView({block:"nearest"});
-  });
+  }, updateVersions);
   const partNames = new WeakMap();
   scene.add(vrmRoot);
 
@@ -413,6 +420,8 @@ export function createVrmPreviewController(els) {
   }
 
   function disposeCurrentVrm() {
+    if (trialUrl) URL.revokeObjectURL(trialUrl);
+    trialUrl = currentVrmUrl = activeSource = null;
     gaze.load(null);
     playMotion = null;
     stopExternalVrma();
@@ -543,9 +552,49 @@ export function createVrmPreviewController(els) {
     }
   }
 
+  function updateVersions(candidates = []) {
+    const selected = picker.disabled ? picker.value : activeSource;
+    versions = previewVersions(versionFiles, candidates);
+    picker.replaceChildren(...versions.map(v => new Option(v.label, v.key)));
+    picker.value = selected || "";
+    if (selected && !picker.value) {
+      // The viewed trial was discarded. Leave no stale model under another label.
+      loadVersion(versions.find(v => v.url === versionFiles.vrm_preview), true);
+    }
+    hint.textContent = "仅切换预览，不改变发布选择";
+  }
+
+  refresh.onclick = async () => {
+    const files = versionFiles, session = els.getProject();
+    refresh.disabled = true;
+    hint.textContent = "正在核对同版候选…";
+    try {
+      const result = await els.requestRework(session, "avatar-list");
+      if (files !== versionFiles || session.revision !== els.getProject().revision) return;
+      updateVersions(result.candidates);
+      if (!versions.some(v => !v.url)) hint.textContent = "当前版本没有可查看的减面候选";
+    } catch (err) {
+      if (files === versionFiles) hint.textContent = err.message;
+    } finally {
+      if (files === versionFiles) refresh.disabled = false;
+    }
+  };
+  picker.onchange = () => loadVersion(versions.find(v => v.key === picker.value), true, true);
+
+  async function candidateUrl(workspace) {
+    const session = els.getProject();
+    const data = await els.requestRework(session, "inspect", {workspace});
+    if (!data.task.avatar || !data.preview || data.problems.length || data.task.status !== "open")
+      throw Error("候选已变化，请刷新候选。");
+    const blob = await checkedPreview("/api/projects/" + encodeURIComponent(session.id) +
+      "/files/.rework/" + workspace + "/files/exports/avatar_preview.vrm", data.preview);
+    if (session.revision !== els.getProject().revision) throw Error("项目版本已变化，请刷新。");
+    return URL.createObjectURL(blob);
+  }
+
   async function loadProjectData(data, forceReload = false) {
     trials.reset();
-    showError("");
+    forceReload ||= picker.disabled || activeProjectRevision !== data.project?.revision;
     if (data?.project?.id) {
       if (activeProjectId !== data.project.id) {
         // Never carry another creator's identity or permissions to a new project.
@@ -561,20 +610,34 @@ export function createVrmPreviewController(els) {
     if (data?.project?.revision !== undefined) {
       activeProjectRevision = data.project.revision;
     }
-    if (data?.stage56_vrm) {
-      latestStage56 = data.stage56_vrm;
-    }
     syncReleaseUi(data);
+    versionFiles = data.files || {};
+    const url = versionFiles.vrm_preview;
+    const review = url?.startsWith("blob:");
+    bar.hidden = !url || review;
+    refresh.hidden = !versionFiles.vrm_master;
+    refresh.disabled = false;
+    activeSource = null;
+    picker.disabled = false;
+    updateVersions();
+    const version = versions.find(v => v.url === url);
+    return loadVersion(review ? {url} : version, forceReload, review && !!currentVrm);
+  }
 
+  async function loadVersion(version, forceReload, keepCamera = false) {
+    const seq = ++pending;
+    showError("");
+    picker.value = version?.key || "";
     structure.disabled = contour.disabled = visualButton.disabled = true;
-    const vrmUrl = data?.files?.vrm_preview;
-    skirtInspection.setSource(vrmUrl);
-    dynamics.setSource(vrmUrl);
-    if (!vrmUrl) {
+    skirtInspection.setSource(null);
+    dynamics.setSource(null);
+    if (downloadLink) downloadLink.classList.add("hidden");
+    if (!version) {
+      count.textContent = "";
+      picker.disabled = false;
       disposeCurrentVrm();
       syncMotion();
       metaSummary.textContent = "尚未生成预览 VRM，请先在第 5 页「绑骨物理」完成装配导出。";
-      if (downloadLink) downloadLink.classList.add("hidden");
       loadingBanner.textContent =
         viewMode === "expressions"
           ? "尚未生成 VRM 预览：请先在第 5 页完成绑骨物理装配后再进入第 6 页制作表情。"
@@ -585,23 +648,25 @@ export function createVrmPreviewController(els) {
       return;
     }
 
-    const keepCamera = vrmUrl.startsWith("blob:") && !!currentVrm;
-    const source = vrmUrl.startsWith("blob:") ? vrmUrl : `${vrmUrl}?t=${Date.now()}`;
-    if (downloadLink) {
-      downloadLink.href = source;
-      downloadLink.download = data.files.vrm_filename || "avatar_preview.vrm";
-      downloadLink.classList.remove("hidden");
-    }
-
-    if (!forceReload && currentVrmUrl === vrmUrl && currentVrm) {
-      structure.disabled = contour.disabled = visualButton.disabled = false;
+    if (!forceReload && !picker.disabled && currentVrmUrl === version.url && currentVrm) {
+      activeSource = version.key;
+      structure.disabled = contour.disabled = visualButton.disabled = picker.disabled = false;
+      skirtInspection.setSource(currentVrmUrl);
+      dynamics.setSource(currentVrmUrl);
+      downloadLink?.classList.remove("hidden");
       loadingBanner.classList.add("hidden");
       return;
     }
 
+    picker.disabled = true;
+    count.textContent = "载入中…";
+    loadingBanner.textContent = "正在载入" + (version.label || "验收模型") + "…";
     loadingBanner.classList.remove("hidden");
-    if (vrmUrl.startsWith("blob:")) disposeCurrentVrm();
+    let objectUrl;
     try {
+      const vrmUrl = version.url || (objectUrl = await candidateUrl(version.key));
+      if (seq !== pending) return;
+      const source = vrmUrl.startsWith("blob:") ? vrmUrl : vrmUrl + "?t=" + Date.now();
       const banks = await loadMotions().catch(() => null);
       const nextHelperRoot = new THREE.Group();
       const loader = new GLTFLoader();
@@ -611,6 +676,11 @@ export function createVrmPreviewController(els) {
         loader.load(source, resolve, undefined, reject);
       });
 
+      if (seq !== pending) {
+        VRMUtils.deepDispose(gltf.scene);
+        return;
+      }
+      const triangles = previewTriangles(gltf.parser.json);
       const vrm = gltf.userData.vrm;
       if (!vrm) {
         throw new Error("未能从文件解析出 VRM 1.0 数据");
@@ -631,6 +701,16 @@ export function createVrmPreviewController(els) {
       currentVrm = vrm;
       gaze.load(vrm, gltf.parser.json.extensions?.VRMC_vrm?.lookAt);
       currentVrmUrl = vrmUrl;
+      activeSource = version.key;
+      trialUrl = objectUrl;
+      count.textContent = triangles.toLocaleString("en-US") + " 面";
+      skirtInspection.setSource(vrmUrl);
+      dynamics.setSource(vrmUrl);
+      if (downloadLink) {
+        downloadLink.href = source;
+        downloadLink.download = trialUrl ? "trial-" + version.key.slice(0,8) + ".vrm" : vrmUrl.split("/").pop();
+        downloadLink.classList.remove("hidden");
+      }
       vrmRoot.add(vrm.scene);
 
       while (nextHelperRoot.children.length > 0) {
@@ -678,7 +758,7 @@ export function createVrmPreviewController(els) {
         return !["neutral", "lookUp", "lookDown", "lookLeft", "lookRight"].includes(k);
       }).length;
 
-      const chk = (data.files?.vrm_filename === "avatar.vrm" ? data.release_check : latestStage56?.vrm_check) || {};
+
       let mtoonMatCount = 0;
       let totalMatSet = new Set();
       vrm.scene.traverse((obj) => {
@@ -692,26 +772,32 @@ export function createVrmPreviewController(els) {
           }
         });
       });
-      const shownMtoon = chk.mtoon_material_count ?? mtoonMatCount;
-      const totalMats = chk.material_count ?? totalMatSet.size;
-      const shownPbr = Math.max(0, totalMats - shownMtoon);
+      const shownPbr = Math.max(0, totalMatSet.size - mtoonMatCount);
 
       metaSummary.innerHTML =
-        `<div><strong>名称：</strong>${meta.name || data.project?.name || "VRM Avatar"}</div>` +
+        `<div><strong>名称：</strong>${meta.name || "VRM Avatar"}</div>` +
         `<div><strong>规范：</strong>VRM ${meta.metaVersion || "1.0"} · ` +
         `<strong>人形骨：</strong>${boneCount} · ` +
         `<strong>表情：</strong>${exprCount}</div>` +
         `<div><strong>物理链：</strong>${springCount} · ` +
         `<strong>碰撞体：</strong>${colliderCount} · ` +
-        `<strong>MToon：</strong>${shownMtoon} · ` +
+        `<strong>MToon：</strong>${mtoonMatCount} · ` +
         `<strong>PBR：</strong>${shownPbr}</div>`;
 
       structure.disabled = contour.disabled = visualButton.disabled = false;
       if (!keepCamera) focusCamera(viewMode === "expressions" ? "head" : "front");
     } catch (err) {
+      if (seq !== pending) return;
+      disposeCurrentVrm();
+      metaSummary.textContent = count.textContent = "未载入";
+      picker.value = "";
       showError(`VRM 加载失败：${err.message || err}`);
     } finally {
-      loadingBanner.classList.add("hidden");
+      if (objectUrl && objectUrl !== trialUrl) URL.revokeObjectURL(objectUrl);
+      if (seq === pending) {
+        picker.disabled = false;
+        loadingBanner.classList.add("hidden");
+      }
     }
   }
 
@@ -1159,7 +1245,7 @@ export function createVrmPreviewController(els) {
         currentVrm.springBoneManager?.reset();
       }
       focusCamera(defaultFocus);
-    } else {
+    } else if (!picker.disabled) {
       loadingBanner.textContent =
         viewMode === "expressions"
           ? "尚未生成 VRM 预览：请先在第 5 页完成绑骨物理装配后再进入第 6 页制作表情。"

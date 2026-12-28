@@ -15,10 +15,15 @@ from server.project_store import ProjectStore, _sha256_file
 from server.services import InvalidInput, checked_project, decode_base64_bytes
 
 
+def master_path(pdir: Path, assets: dict):
+    paths = ("exports/avatar_preview.vrm", assets.get("export_avatar_preview", {}).get("path"))
+    return max((rel for rel in paths if rel and (pdir / rel).is_file()),
+               key=lambda rel: (pdir / rel).stat().st_mtime_ns, default=None)
+
+
 def preview_path(pdir: Path, assets: dict):
     # Registered copies preserve mtime. Prefer the standard filename on a tie.
-    candidates = ("exports/avatar.vrm", "exports/avatar_preview.vrm",
-                  assets.get("export_avatar_preview", {}).get("path"))
+    candidates = ("exports/avatar.vrm", master_path(pdir, assets))
     return max((rel for rel in candidates if rel and (pdir / rel).is_file()),
                key=lambda rel: (pdir / rel).stat().st_mtime_ns, default=None)
 
@@ -226,7 +231,18 @@ def _inspection_source(store, project_id, body):
         raise InvalidInput("请提供 expected_revision。")
     project = checked_project(store, project_id, body)
     pdir = store.project_dir(project_id)
-    source = preview_path(pdir, project["assets"])
+    def selected():
+        key = body.get("preview_source")
+        if key is None:
+            return preview_path(pdir, project["assets"])
+        if key == "master":
+            return master_path(pdir, project["assets"])
+        if key == "release":
+            return "exports/avatar.vrm" if (pdir / "exports/avatar.vrm").is_file() else None
+        from server.services.rework import preview_candidate
+        return preview_candidate(pdir, project, key)
+
+    source = selected()
     if not source:
         raise InvalidInput("请先导出 VRM。")
     path = pdir / source
@@ -235,7 +251,7 @@ def _inspection_source(store, project_id, body):
 
     def verify_source(digest):
         checked_project(store, project_id, body)
-        if (preview_path(pdir, project["assets"]) != source or not path.is_file()
+        if (selected() != source or not path.is_file()
                 or _sha256_file(path) != digest):
             raise InvalidInput("检查期间 VRM 已变化，请重新检查。")
 

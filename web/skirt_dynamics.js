@@ -408,7 +408,7 @@ export function createSkirtDynamics(renderer, lighting, getProject) {
       const base = "/api/projects/" + encodeURIComponent(session.id);
       const response = await fetch(base + "/rig/skirt-dynamics", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expected_revision: session.revision, report: { ...take.report, view: view(),
+        body: JSON.stringify({ expected_revision: session.revision, preview_source: session.previewSource, report: { ...take.report, view: view(),
           strain: heat ? { ...local.report, zoom: Number(el("Zoom").value), marker: el("Marker").checked } : undefined,
           attachment: following ? { ...panel.report(), local: local && { side: local.report.side,
             focus: local.report.focus, zoom: Number(el("Zoom").value) } } : undefined },
