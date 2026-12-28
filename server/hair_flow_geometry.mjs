@@ -120,27 +120,60 @@ function roll(a,b,x,y) {
   return angle(moved,y);
 }
 
-export function analyzeCage({form,rows,profile}) {
-  const lock=form==="lock", bevel=profile==="bevel";
-  const count=bevel?10:lock?6:5;
-  check((lock || form==="sheet" && !bevel) && Array.isArray(rows) && rows.length>=3 && rows.length<=4096 &&
+const profileSizes=new Map([["fan",12],["offset",10],["dart",7],["slim",4],["fine",3]]);
+
+function layout({form,profile,perimeter,transition}) {
+  const lock=form==="lock";
+  if (perimeter!==undefined) {
+    const {count,left,right,ridge,back}=perimeter??{};
+    const base=count/(transition?2:1);
+    check(lock && typeof transition==="boolean" && Number.isInteger(count) &&
+      (profile==="custom"?Number.isInteger(base) && base>=3 && base<=64:profileSizes.get(profile)===base) &&
+      [left,right,ridge,back].every(i=>Number.isInteger(i) && i>=0 && i<count) &&
+      left!==right && ridge!==back,"请核对完整截面点数、过渡面和标记纵边。");
+    return {count,left,right,ridge,back,strips:count};
+  }
+  check((lock || form==="sheet") && transition===undefined &&
+    (profile===undefined || profile==="standard" || lock && ["bevel","triangle"].includes(profile)),
+  "请核对截面类型和周长记录。");
+  if (profile==="bevel") return {count:10,left:0,ridge:3,right:6,back:8,strips:10};
+  return {count:lock?6:5,left:0,ridge:2,right:4,back:5,strips:4};
+}
+
+// A tilted custom loop can have the same two extrema for width and depth.
+// Measure the full span normal to the width chord in the actual ring plane.
+function ringDepth(row,origin,width) {
+  let height=[0,0,0];
+  for (const p of row) {
+    const v=sub(p,origin), h=sub(v,mul(width,dot(v,width)));
+    if (len(h)>len(height)) height=h;
+  }
+  const axis=unit(height), values=row.map(p=>dot(sub(p,origin),axis));
+  return Math.max(...values)-Math.min(...values);
+}
+
+export function analyzeCage(cage) {
+  const {form,rows}=cage, lock=form==="lock";
+  const {count,left:leftEdge,right:rightEdge,ridge,back,strips}=layout(cage);
+  check(Array.isArray(rows) && rows.length>=3 && rows.length<=4096 &&
     rows.every(row=>Array.isArray(row) && row.length===count &&
       row.every(p=>Array.isArray(p) && p.length===3 && p.every(Number.isFinite))),
-  "请提供 3～4096 排放样截面，发片每排 5 点，普通发束 6 点，bevel 发束 10 点。");
-  const ridge=bevel?3:2, rightEdge=bevel?6:4, back=bevel?8:5;
-  const center=rows.map(r=>mul(add(r[0],r[rightEdge]),.5)), line=path(center);
-  const widths=rows.map(r=>sub(r[rightEdge],r[0]));
+  "请提供 3～4096 排放样截面，每排应有 "+count+" 个有效点。");
+  const center=rows.map(r=>mul(add(r[leftEdge],r[rightEdge]),.5)), line=path(center);
+  const widths=rows.map(r=>sub(r[rightEdge],r[leftEdge]));
+  check(widths.every(w=>len(w)>0),"有截面左右边重合。");
   const depth=rows.map((r,i)=>{
-    const d=sub(r[ridge],lock?r[back]:center[i]), width=unit(widths[i]);
+    const width=unit(widths[i]);
+    if (cage.perimeter) return [ringDepth(r,r[leftEdge],width)];
+    const d=sub(r[ridge],lock?r[back]:center[i]);
     return [len(sub(d,mul(width,dot(width,d))))];
   });
-  check(widths.every(w=>len(w)>0),"有截面左右边重合。");
   const hints=[];
   function collect(channel,events) {
     for (const e of events) hints.push({channel,...e});
   }
   collect("center",bends(center).hints);
-  for (const [index,channel] of [[0,"left"],[rightEdge,"right"],[ridge,"ridge"]]) {
+  for (const [index,channel] of [[leftEdge,"left"],[rightEdge,"right"],[ridge,"ridge"]]) {
     collect(channel,bends(rows.map(row=>row[index])).hints);
   }
   collect("width",sizeChanges(line,widths.map(w=>[len(w)])));
@@ -161,8 +194,8 @@ export function analyzeCage({form,rows,profile}) {
 
   // Look across the surface too. A pinched interior control row may leave
   // both edges, the ridge and even the total thickness unchanged.
-  // Bevel rows follow the closed perimeter, including the last strip back to 0.
-  for (let j=0;j<(bevel?count:rightEdge);j++) {
+  // Complete rings include the last strip back to 0. Legacy rows are samples.
+  for (let j=0;j<strips;j++) {
     const left=rows.map(r=>r[j]),right=rows.map(r=>r[(j+1)%count]);
     const steady=uniformArc(left.map((l,i)=>mul(add(l,right[i]),.5)),line);
     collect("strip"+(j+1),peaks(line,(u,h)=>{

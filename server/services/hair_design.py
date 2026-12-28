@@ -70,9 +70,13 @@ def brief(task, directory, head):
         "同机位分层复拍，逐项用局部、邻角或截面核实，再加细发。"
         "若两稿共同漏项，回到主体重排或局部重建。证据不足写未验证，勿套用示例发型。",
         "首稿造型 · 按 docs/hair-form.md 先试最难的主束与邻束。逐束从根、初露、最宽、转折追到梢，"
-        "分控路径、宽厚、滚转和脊线。主束先试带转面的偏脊，细束可试三角，纯椭圆说明依据。"
+        "分控路径、宽厚、滚转和脊线，纯椭圆说明依据。"
         "先让主体独立成立，再加有来路的碎发。连续发片与保留件按方案处理。",
-        "可用 blender/hair_modeling.py 的 strand 试 profile='bevel' 或 'triangle'，levels=0 配合 smooth_passes 只沿纵向平滑。"
+        "截面选型 · 先看 docs/hair-sections.md 受光对照，按视觉作用选。宽主面试 fan，偏脊试 offset，"
+        "尖叶分梢试 dart，细菱试 slim，极细挑丝试 fine。宽面折光生硬时比较 transition=True。"
+        "可用 blender/hair_modeling.py 的 strand('Arch', guide, profile='offset', levels=0) 放样，"
+        "profile 也可传自定义点列。smooth_passes 控制纵向平滑。"
+        "有疑问时同路径换截面看两侧光，再装回邻束。将选择和证据记在自评 sectionChoices。"
         "两边各有约束时试 strand_from_edges，"
         "双尖可比较 fork_from_edges 共干与独立叠层。保留粗稿与自检后首稿。",
         "已有可用的满意稿时，试改前按 docs/hair-review.md 用 node server/hair_review.mjs start 留底。"

@@ -11,6 +11,8 @@ import math
 import bpy
 from mathutils import Quaternion, Vector
 
+from .hair_sections import profile_points
+
 
 def _unit(v):
     if len(v) != 3 or not all(map(math.isfinite, v)) or v.length < 1e-8:
@@ -81,7 +83,11 @@ def _cage(path, axis, form, ridge, section="standard", smooth_passes=0):
         raise ValueError("Keep the ridge offset in [-0.6, 0.6].")
     if type(smooth_passes) is not int or not 0 <= smooth_passes <= 16:
         raise ValueError("Choose 0 to 16 longitudinal smoothing passes.")
-    if form == "lock" and section == "bevel":
+    if isinstance(section, tuple):
+        # Library rings are expressed in full extents. Older profiles below
+        # use half extents and keep their original rail order.
+        profile = [(2*u, 2*v) for u, v in section]
+    elif form == "lock" and section == "bevel":
         # Keep the back quiet. Two shoulders on either side let the lit
         # surface turn into an offset crest without a hard triangular edge.
         def shoulder(edge, t, h):
@@ -138,11 +144,29 @@ def _objects(cages, collection, material, levels):
 
 
 def strand(name, sections, *, axis=(1, 0, 0), form="lock", ridge=0, levels=1, collection=None, material=None,
-           profile="standard", smooth_passes=0):
-    """Create a lock or sheet. Use levels=0 to retain the authored section after smoothing."""
-    cage = _cage(_path(sections), axis, form, ridge, profile, smooth_passes)
+           profile="standard", smooth_passes=0, transition=False):
+    """Create a lock or sheet. Use levels=0 to retain the authored section.
+
+    Closed locks also accept a named hair_sections profile or an ordered
+    polygon of unit spans. These profiles define their own ridge location.
+    """
+    authored = not isinstance(profile, str) or profile not in ("standard", "triangle", "bevel")
+    if authored:
+        if form != "lock" or ridge != 0:
+            raise ValueError("Library and custom sections require form='lock' and define their own ridge.")
+        section = profile_points(profile, transition=transition)
+    else:
+        if transition is not False:
+            raise ValueError("Use transition with a library or custom section.")
+        section = profile
+    cage = _cage(_path(sections), axis, form, ridge, section, smooth_passes)
     obj = _objects({name: cage}, collection, material, levels)[0]
-    if profile != "standard":
+    if authored:
+        obj.data["acc_hair_profile"] = profile if isinstance(profile, str) else "custom"
+        obj.data["acc_hair_transition"] = transition
+        if not isinstance(profile, str):
+            obj.data["acc_hair_points"] = [float(c) for point in profile for c in point]
+    elif profile != "standard":
         obj.data["acc_hair_profile"] = profile
     return obj
 
