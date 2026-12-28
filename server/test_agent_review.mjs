@@ -64,6 +64,20 @@ test("all delivery types use the actual files, self-check never signs independen
     await assert.rejects(run("status"));
   }
 });
+test("hair group guidance follows the blind impression, including at recheck", async t=>{
+  for (const task of ["hair_rebuild","groups"]) {
+    const {run,self,input} = await setup(t,task);
+    await self();
+    const start = await run("start");
+    assert.doesNotMatch(start.next + await readFile(join(start.blind,"brief.txt"),"utf8"),/hair-form|整组审视/);
+    const first = await input("first","再看顶面");
+    const form = JSON.parse(await readFile(first.form));
+    await input("submit",{...form,coverage:"侧面",styleComparison:"待看顶面",criticalGaps:["顶面"]});
+    for (const step of [first,await run("recheck")])
+      assert.equal(step.next.includes("docs/hair-form.md"),task==="hair_rebuild");
+  }
+});
+
 test("blind packet, evidence-only update, changed model and retest", async t=>{
   const {run,plan,self,asset,out,form,work,input} = await setup(t);
   await self();

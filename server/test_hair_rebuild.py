@@ -233,13 +233,22 @@ class HairRebuildTests(unittest.TestCase):
             self.assertIn("共同漏项", brief)
             self.assertIn("review-fields.json", brief)
             commands = [line for line in brief.splitlines() if "hair_structure.mjs" in line]
-            self.assertEqual(len(commands), 3)
+            self.assertEqual(len(commands), 5)
             self.assertEqual(shlex.split(commands[0])[-1], str(ref))
             self.assertNotIn(".glb", commands[0])
-            for line in commands[1:]:
+            for line in commands[1:3]:
                 self.assertIn("blockout-", line)
                 self.assertNotIn(str(self.head), line)
                 self.assertNotIn(str(self.copy), line)
+            for line in commands[3:]:
+                self.assertIn("fitted-", line)
+                self.assertNotIn(str(self.head), line)
+                self.assertEqual(shlex.split(line.split(" > ")[0])[-1], str(self.copy))
+            self.assertIn("仅在副本已换成本轮新稿后使用", brief)
+            self.assertIn("structures 与 qualityReview", brief)
+            self.assertIn("group-*.png", brief)
+            self.assertIn("docs/hair-form.md", brief)
+            self.assertIn("smooth_passes", brief)
             self.assertIn("strand_from_edges", brief)
             self.assertIn("fork_from_edges", brief)
             self.assertIn("独立首稿完成前只比自己的内部稿", brief)
@@ -257,6 +266,8 @@ class HairRebuildTests(unittest.TestCase):
         for method in ("pieces", "hybrid"):
             self.options["hair_design"] = dict(method=method)
             brief = self.start()["agent_instruction"]
+            self.assertIn("整组审视", brief)
+            self.assertIn("assessment.json", brief)
             for hint in (slot, repair, note, "compare-parts", "head__curl"):
                 self.assertIn(hint, brief)
 

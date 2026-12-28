@@ -28,6 +28,8 @@ For example, write â€œOpen the cheek gap earlier while keeping the outer sweep a
 
 ## Decide what to revise before adding detail
 
+Use [section design and whole-group review](../../../../docs/hair-form.md). Shape a representative lock with its neighbors. Control the path, width, depth and roll separately. Try a softened offset crest on a broad sculpted lock and a triangular profile on a fine accent. Give a visual reason for an elliptical section. Keep continuous sheets continuous where appropriate. Preserve the transverse ridge when smoothing along the length.
+
 Test the highest-impact uncertainty first. Compare two coarse constructions at the same scale if the drawings support both. For example, check whether a dark wedge below a parting is a painted change on a continuous sheet or the underside of an overhang. Select an angle that distinguishes them. A smooth sheet may be the right answer.
 
 Keep a low-density blockout using the [Blender guide](../../../../blender/README.md#hair_modelingpy) or local geometry tools. Fit in the full head. Use the structure plan to capture each junction in layers, including a full-look view at the same angle. Inspect a local cross-section when depth is ambiguous. If a check fails, revise the earliest affected layer and repeat the downstream checks. Rebuild locally if moving tips cannot recover the intended order.
@@ -56,6 +58,7 @@ For precise control see [paired edges and forks](../../../../blender/README.md#å
 
 ## Review the draft before delivery
 
+- Run the group pass on the blockout before accents and repeat on the reopened first export. Read the unmarked `group-*.png` first. Save an independent observation outside the planned questions, then use the opening overlays and layers. Record the group findings in a copy of `assessment.json`. Trace the visible seam across locks even when each rail is smooth. Repeat after corrections. This is production self-check at every review level. Keep the [delivery review](../../../../docs/agent-review.md) blind until the reviewer has recorded a first impression.
 - Restore the full look. First judge the unmarked head from the reserved angle. Then check front, both three-quarter views and profiles, back, top and underside. Reopen your plan and cite visible evidence for each goal and protected strength. Mark uncertain judgments.
 - Compare the same framing and lighting with the last satisfactory version available under the route. For a blind review use only each round's `blind/` folder. Judge each version on its own merits, record your preference, then repeat with positions swapped. Inspect details before revealing identities. Record unstable choices, any recognition of familiar drafts and reasons for changing your mind. With no compatible pair, review the single draft and state the limitation.
 - Include both `structures` and `qualityReview` from `review-fields.json` in the blind plan. Name a failure both drafts could share in `risk`. Judge visibility and quality separately. After both votes, check shared omissions, shared revisions and uncertain items even when the preference is stable. For each question, cite a full-look view and a diagnostic view, or flag it as unverified. If an important relationship is missing, distinguish interpretation, construction and review errors.

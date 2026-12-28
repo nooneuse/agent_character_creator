@@ -138,6 +138,10 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   const result = await runRounds(cmd, session, {key:"version", fingerprint:async()=>version,
     binding:basename(dir), expectedImages:last.views.map(v=>v.sha),
     subject:"这组角色作品，请逐稿判断", guide:"agent-review", views, impression:input, report:input});
+  if (ctx.plan.task === "hair_rebuild" && (cmd === "first" || cmd === "recheck")) {
+    result.next += " 同一评审按 docs/hair-form.md 做整组审视，独立追查跨束明暗、主次、发根、梢端与体量。" +
+      "在 coverage 记录机位和证据，关键缺证写入 criticalGaps，造型取舍与技术问题分开报。";
+  }
   if (cmd === "status" || cmd === "submit") {
     if (last.criticalGaps.length) result.technicalClear = false;
     return {...result, self};

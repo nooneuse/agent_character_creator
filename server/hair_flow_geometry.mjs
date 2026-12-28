@@ -120,16 +120,18 @@ function roll(a,b,x,y) {
   return angle(moved,y);
 }
 
-export function analyzeCage({form,rows}) {
-  const lock=form==="lock";
-  check((lock || form==="sheet") && Array.isArray(rows) && rows.length>=3 && rows.length<=4096 &&
-    rows.every(row=>Array.isArray(row) && row.length===(lock?6:5) &&
+export function analyzeCage({form,rows,profile}) {
+  const lock=form==="lock", bevel=profile==="bevel";
+  const count=bevel?10:lock?6:5;
+  check((lock || form==="sheet" && !bevel) && Array.isArray(rows) && rows.length>=3 && rows.length<=4096 &&
+    rows.every(row=>Array.isArray(row) && row.length===count &&
       row.every(p=>Array.isArray(p) && p.length===3 && p.every(Number.isFinite))),
-  "请提供 3～4096 排放样截面，发片每排 5 点，发束另附背面脊点。");
-  const center=rows.map(r=>mul(add(r[0],r[4]),.5)), line=path(center);
-  const widths=rows.map(r=>sub(r[4],r[0]));
+  "请提供 3～4096 排放样截面，发片每排 5 点，普通发束 6 点，bevel 发束 10 点。");
+  const ridge=bevel?3:2, rightEdge=bevel?6:4, back=bevel?8:5;
+  const center=rows.map(r=>mul(add(r[0],r[rightEdge]),.5)), line=path(center);
+  const widths=rows.map(r=>sub(r[rightEdge],r[0]));
   const depth=rows.map((r,i)=>{
-    const d=sub(r[2],lock?r[5]:center[i]), width=unit(widths[i]);
+    const d=sub(r[ridge],lock?r[back]:center[i]), width=unit(widths[i]);
     return [len(sub(d,mul(width,dot(width,d))))];
   });
   check(widths.every(w=>len(w)>0),"有截面左右边重合。");
@@ -138,7 +140,7 @@ export function analyzeCage({form,rows}) {
     for (const e of events) hints.push({channel,...e});
   }
   collect("center",bends(center).hints);
-  for (const [index,channel] of [[0,"left"],[4,"right"],[2,"ridge"]]) {
+  for (const [index,channel] of [[0,"left"],[rightEdge,"right"],[ridge,"ridge"]]) {
     collect(channel,bends(rows.map(row=>row[index])).hints);
   }
   collect("width",sizeChanges(line,widths.map(w=>[len(w)])));
@@ -159,8 +161,9 @@ export function analyzeCage({form,rows}) {
 
   // Look across the surface too. A pinched interior control row may leave
   // both edges, the ridge and even the total thickness unchanged.
-  for (let j=0;j<4;j++) {
-    const left=rows.map(r=>r[j]),right=rows.map(r=>r[j+1]);
+  // Bevel rows follow the closed perimeter, including the last strip back to 0.
+  for (let j=0;j<(bevel?count:rightEdge);j++) {
+    const left=rows.map(r=>r[j]),right=rows.map(r=>r[(j+1)%count]);
     const steady=uniformArc(left.map((l,i)=>mul(add(l,right[i]),.5)),line);
     collect("strip"+(j+1),peaks(line,(u,h)=>{
       const p=t=>mul(add(line.at(t,left),line.at(t,right)),.5);

@@ -30,9 +30,9 @@ def _path(sections):
     return path
 
 
-def _frames(path, axis):
+def _frames(path, axis, *, initial_tangent=None):
     segments = [_unit(b[0]-a[0]) for a, b in zip(path, path[1:])]
-    tangent = segments[0]
+    tangent = segments[0] if initial_tangent is None else initial_tangent
     side = _unit(Vector(axis))
     side = _unit(side - tangent * side.dot(tangent))
     for i, (point, width, depth, roll) in enumerate(path):
@@ -44,6 +44,29 @@ def _frames(path, axis):
         yield point, x, tangent.cross(x), width, depth
 
 
+def _smooth_frames(path, axis, passes):
+    # Averaging world vertices contracts even a constant-width twisted lock.
+    # Filter the guide before lofting. Keep the original frames at both ends.
+    if not passes or len(path) == 2:
+        return _frames(path, axis)
+    original = list(_frames(path, axis))
+    root_tangent = _unit(path[1][0]-path[0][0])
+    for _ in range(passes):
+        updated = [path[0]]
+        for a, b, c in zip(path, path[1:], path[2:]):
+            center, width, depth = (b[j]*.5 + (a[j]+c[j])*.25 for j in range(3))
+            # Take angular differences in the local branch, including at ±180°.
+            roll = b[3] + .25*(math.remainder(a[3]-b[3], 360) + math.remainder(c[3]-b[3], 360))
+            updated.append((center, width, depth, roll))
+        path = [*updated, path[-1]]
+
+    # Transport the original width direction onto the new root tangent.
+    # Reprojecting the user axis here could flip it or make it parallel.
+    frames = list(_frames(path, axis, initial_tangent=root_tangent))
+    frames[0], frames[-1] = original[0], original[-1]
+    return frames
+
+
 def _bridge(faces, previous, current, closed):
     """Join equal-size rows. Open rows traverse the front in reverse order."""
     n = len(current)
@@ -53,10 +76,24 @@ def _bridge(faces, previous, current, closed):
         faces.append(face if closed else face[::-1])
 
 
-def _cage(path, axis, form, ridge):
+def _cage(path, axis, form, ridge, section="standard", smooth_passes=0):
     if not math.isfinite(ridge) or abs(ridge) > .6:
         raise ValueError("Keep the ridge offset in [-0.6, 0.6].")
-    if form == "sheet":
+    if type(smooth_passes) is not int or not 0 <= smooth_passes <= 16:
+        raise ValueError("Choose 0 to 16 longitudinal smoothing passes.")
+    if form == "lock" and section == "bevel":
+        # Keep the back quiet. Two shoulders on either side let the lit
+        # surface turn into an offset crest without a hard triangular edge.
+        def shoulder(edge, t, h):
+            return edge + t*(ridge-edge), h
+        profile = [(-1, -.18), (-.76, -.72), (0, -.96), (.76, -.72), (1, -.18),
+                   shoulder(1, .25, .33), shoulder(1, .77, .92), (ridge, 1.04),
+                   shoulder(-1, .77, .92), shoulder(-1, .25, .33)]
+    elif form == "lock" and section == "triangle":
+        profile = [(-1, -2/3), (1, -2/3), (ridge, 4/3)]
+    elif section != "standard":
+        raise ValueError("Use bevel or triangle only on a closed lock, or use standard.")
+    elif form == "sheet":
         profile = [(-1, 0), ((ridge-1)/2, .68), (ridge, 1), ((ridge+1)/2, .68), (1, 0)]
     elif form == "lock":
         profile = [(-1, 0), (-.78, -.58), (0, -.85), (.78, -.58), (1, 0),
@@ -65,7 +102,7 @@ def _cage(path, axis, form, ridge):
         raise ValueError("Choose lock or sheet.")
     verts, faces = [], []
     n = len(profile)
-    for point, x, y, width, depth in _frames(path, axis):
+    for point, x, y, width, depth in _smooth_frames(path, axis, smooth_passes):
         start = len(verts)
         height = depth if form == "sheet" else depth/2
         verts.extend(point + x*(u*width/2) + y*(v*height) for u, v in profile)
@@ -100,10 +137,14 @@ def _objects(cages, collection, material, levels):
     return result
 
 
-def strand(name, sections, *, axis=(1, 0, 0), form="lock", ridge=0, levels=1, collection=None, material=None):
-    """Create one closed lock or open sheet, with a movable longitudinal ridge."""
-    cage = _cage(_path(sections), axis, form, ridge)
-    return _objects({name: cage}, collection, material, levels)[0]
+def strand(name, sections, *, axis=(1, 0, 0), form="lock", ridge=0, levels=1, collection=None, material=None,
+           profile="standard", smooth_passes=0):
+    """Create a lock or sheet. Use levels=0 to retain the authored section after smoothing."""
+    cage = _cage(_path(sections), axis, form, ridge, profile, smooth_passes)
+    obj = _objects({name: cage}, collection, material, levels)[0]
+    if profile != "standard":
+        obj.data["acc_hair_profile"] = profile
+    return obj
 
 
 def _edge_rows(sections, form, origin=None):
