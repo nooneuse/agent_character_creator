@@ -215,6 +215,8 @@ def optimize(source: Path, target: Path, options: dict, encode):
         report["resized"] += int(dims != new_dims)
         report["images"].append(dict(indices=indices, regions=regions, protected=reason,
                                      before=dims, after=new_dims, mime=new_mime,
+                                     source_sha256=hashlib.sha256(data).hexdigest(),
+                                     sha256=hashlib.sha256(output).hexdigest(),
                                      before_bytes=len(data) * len(indices), after_bytes=len(output)))
         for image in images:
             image["mimeType"] = new_mime

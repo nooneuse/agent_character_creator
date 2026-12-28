@@ -108,3 +108,71 @@ class ReleaseGeometry(unittest.TestCase):
             self.plan()
         with self.assertRaisesRegex(InvalidInput, "版本"):
             rework.release_candidate(self.root, dict(self.project, revision=4), self.b)
+
+    def export(self, worker):
+        with patch("server.release_service._export", side_effect=worker):
+            return run_release_export(self.store, "demo", self.options, expected_revision=3, blender_bin=__file__)
+
+    def stage(self, blender, src, meta, vrm, blend, thumb, check, manifest, bundle):
+        self.assertEqual(src, self.base / self.a / "files" / avatar.BLEND)
+        def edit(doc, blob):
+            doc["nodes"][5].update(translation=[10,0,0])
+            doc["extensions"]["VRMC_vrm"]["meta"] = dict(name="Test", authors=["test"])
+            if self.fault == "physics":
+                doc["extensions"]["VRMC_springBone"]["springs"][0]["center"] = 1
+            if self.fault == "binding":
+                doc["extensions"]["VRMC_vrm"]["expressions"]["preset"]["blink"]["morphTargetBinds"][0]["weight"] = 0.3
+        vrm.write_bytes(model(edit))
+        blend.write_bytes(src.read_bytes())
+        thumb.write_bytes(b"thumbnail")
+        def record(path):
+            return dict(sha256=_sha256_file(path), bytes=path.stat().st_size)
+        data = dict(geometry=json.loads(meta.read_text())["release_source"],
+                    texture_compression=dict(options=dict(mode="quality" if self.fault == "policy" else "original"),
+                                             images=[], after_bytes=vrm.stat().st_size))
+        check.write_text(json.dumps(dict(data, thumbnail_embedded=True, triangles=1)))
+        artifacts = {p.name:record(p) for p in (vrm, blend, thumb)}
+        report = dict(data, artifacts=artifacts, verification=dict(triangles=1))
+        manifest.write_text(json.dumps(report))
+        with ZipFile(bundle, "w") as z:
+            for p in (vrm, blend, thumb, manifest, check):
+                z.writestr(p.name, b"wrong" if self.fault == "zip" and p == blend else p.read_bytes())
+        artifacts[bundle.name] = record(bundle)
+        manifest.write_text(json.dumps(report))
+        if self.fault == "digest":
+            vrm.write_bytes(b"wrong")
+        if self.fault == "interrupt":
+            raise RuntimeError("interrupted")
+
+    def test_source_replaced_during_export(self):
+        def swap(*args):
+            self.stage(*args)
+            (self.base / self.a / "files" / avatar.BLEND).write_bytes(b"changed")
+        self.fault = None
+        with self.assertRaisesRegex(InvalidInput, "候选文件已变化"):
+            self.export(swap)
+        self.assertEqual(self.old.read_bytes(), b"old")
+        self.assertEqual(self.store.get_project("demo"), self.project)
+
+    def test_failures_leave_previous_release_intact_then_retry(self):
+        for self.fault in ("interrupt", "digest", "physics", "binding", "policy", "zip"):
+            with self.subTest(self.fault), self.assertRaises((RuntimeError, InvalidInput)):
+                self.export(self.stage)
+            self.assertEqual(self.old.read_bytes(), b"old")
+            self.assertEqual(self.store.get_project("demo"), self.project)
+        self.fault = None
+        replace = Path.replace
+        def fail_late(path, dest):
+            if dest == self.root / "exports/bundle.zip":
+                raise OSError("disk full")
+            return replace(path, dest)
+        with patch.object(Path, "replace", fail_late), self.assertRaises(OSError):
+            self.export(self.stage)
+        self.assertEqual(self.old.read_bytes(), b"old")
+        self.assertFalse((self.root / "exports/avatar.blend").exists())
+        result = self.export(self.stage)
+        self.assertEqual(result["release_check"]["geometry"]["workspace"], self.a)
+        self.assertNotEqual(self.old.read_bytes(), (self.base / self.a / "files" / avatar.VRM).read_bytes())
+        self.assertEqual((self.root / avatar.BLEND).read_bytes(), b"BLENDER-master")
+        self.assertEqual(json.loads((self.root / "work/release_meta.json").read_text()), result["release_meta"])
+        self.assertNotIn("geometry", result["release_meta"])

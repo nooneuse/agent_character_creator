@@ -157,6 +157,8 @@ def run_release_export(
             if artifact["bytes"] != path.stat().st_size or artifact["sha256"] != _sha256_file(path):
                 raise RuntimeError(f"发布清单与 {path.name} 不匹配。")
         store._assert_revision(store.get_project(project_id), proj["revision"])
+        release_geometry.verify_release(directory, source, meta.get("texture_compression", {"mode": "original"}),
+                                        files, check_data, manifest_data)
         # Geometry is a single-release choice. Never persist it in the next draft.
         meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
         info = {"stage": "release", "version": meta["version"], "name": meta["name"],
