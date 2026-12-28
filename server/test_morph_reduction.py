@@ -20,3 +20,35 @@ class Poses(unittest.TestCase):
         self.assertIn((0, .5, .5, 0, 0), poses["weights"])
         self.assertIn((.25, 0, 0, 0, 0), poses["weights"])
         self.assertEqual(len(poses["labels"]), len(set(poses["weights"])))
+
+
+class GuardTests(unittest.TestCase):
+    def test_rejects_changed_vertex_and_bind_weight(self):
+        import struct
+        from server.services.morph_reduction import verify
+        source = Model(model())
+        self.assertEqual(verify(source, Model(model()), {"cloth"}), {"cloth/blink"})
+
+        def moved(doc, data):
+            view = doc["accessors"][doc["meshes"][0]["primitives"][0]["targets"][0]["POSITION"]]
+            struct.pack_into("<f", data, doc["bufferViews"][view["bufferView"]]["byteOffset"], .7)
+
+        def rebound(doc, data):
+            doc["extensions"]["VRMC_vrm"]["expressions"]["preset"]["blink"]["morphTargetBinds"][0]["weight"] = .9
+
+        from server.services import InvalidInput
+        for change in (moved, rebound):
+            with self.assertRaises(InvalidInput):
+                verify(source, Model(model(change)), {"cloth"})
+
+    def test_opt_in_respects_explicit_protection(self):
+        from server.services import avatar_reduction, InvalidInput
+        snapshot = dict(token="x", total=100, source={}, parts={
+            "lid": dict(eligible=True, protected="形态键", triangles=100)})
+        with self.assertRaises(InvalidInput):
+            avatar_reduction.resolve(snapshot, dict(brief=dict(target=80)))
+        brief = dict(target=80, morphs=["lid"])
+        self.assertEqual(avatar_reduction.resolve(snapshot, dict(brief=brief))["budgets"], {"lid": 80})
+        for limits in [dict(locked=["lid"]), dict(editable=[]), dict(morphs=["lid", "lid"])]:
+            with self.assertRaises(InvalidInput):
+                avatar_reduction.resolve(snapshot, dict(brief=dict(brief, **limits)))

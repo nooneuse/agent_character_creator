@@ -4,6 +4,7 @@ from itertools import product
 
 from server.services import InvalidInput
 from server.services.vrm_diff import FACE, LOOK
+from server.services.skirt_weights import _accessor
 
 
 def bindings(model, node_index):
@@ -62,3 +63,43 @@ def samples(mapping):
     if len(poses) > 1024:
         raise InvalidInput("形变采样过大，请保留该分件。")
     return dict(names=names, labels=list(poses.values()), weights=list(poses))
+
+
+def vertices(model, name):
+    """Pair the exported position and all morph deltas, independent of index order."""
+    node = next(n for n in model.nodes if n["name"] == name)
+    mesh = model.doc["meshes"][node["mesh"]]
+    prim, = mesh["primitives"]
+    indices = [prim["attributes"]["POSITION"]] + [t["POSITION"] for t in prim["targets"]]
+    arrays = [_accessor(model.doc, model.binary, i, "VEC3", (5126,)) for i in indices]
+    if len({len(a) for a in arrays}) != 1:
+        raise InvalidInput("形态键顶点数不符 · " + name)
+    return set(zip(*arrays))
+
+
+def verify(original, candidate, changed):
+    """Permit new topology hashes only for proven submeshes of the original morphs."""
+    def mapping(model, name):
+        return bindings(model, next(i for i in model.active if model.nodes[i]["name"] == name))
+
+    allowed = set()
+    for name in changed:
+        before, after = mapping(original, name), mapping(candidate, name)
+        if not before or before != after or not vertices(candidate, name) <= vertices(original, name):
+            raise InvalidInput("表情绑定或形态键顶点来源改变 · " + name)
+        for key in before["names"]:
+            target = name + "/" + key
+            a, = original.groups["expression"][target]
+            b, = candidate.groups["expression"][target]
+            if a["default"] != b["default"] or bool(a["moved"]) != bool(b["moved"]):
+                raise InvalidInput("形态键失效或默认值变化 · " + target)
+            allowed.add(target)
+    return allowed
+
+
+def binding_signature(item, allowed):
+    if not isinstance(item, dict) or "morphTargetBinds" not in item:
+        return item
+    return dict(item, morphTargetBinds=[
+        dict(bind, delta=None) if bind["target"] in allowed else bind
+        for bind in item["morphTargetBinds"]])

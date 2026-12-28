@@ -20,7 +20,7 @@ async function read(dir) {
 }
 
 export function checkPair(a,b) {
-  const settings=t=>[t.plan.source,t.plan.brief.locked??[],t.plan.brief.editable??null,t.plan.pins];
+  const settings=t=>[t.plan.source,t.plan.brief.locked??[],t.plan.brief.editable??null,t.plan.brief.morphs??[],t.plan.pins];
   if (!a.met || !b.met || a.actual!==b.actual || !isDeepStrictEqual(settings(a),settings(b)))
     throw Error("请使用母版、保护范围和实际面数一致的达标候选");
 }
