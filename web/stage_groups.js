@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { issued, reviewOptions } from "./agent_review.js";
 import { createFlow, groupProgress, roleName, unfinishedJob } from "./flow_guide.js";
 import { isSegmentApi, segmentChannels, segmentRoute } from "./candidate_channels.js";
 import { setupSegmentComparison } from "./segment_comparison.js";
@@ -1577,10 +1578,11 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/parts/group-bundle`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notes: groupNotesInput?.value?.trim() || "" }),
+        body: JSON.stringify({ ...reviewOptions("groups"), notes: groupNotesInput?.value?.trim() || "" }),
       });
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      issued("groups", out);
       if (groupAgentOutput) {
         groupAgentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
       }
@@ -1873,9 +1875,10 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
     copyAgentBtn.classList.add("hidden");
     try {
       const payload = buildSegmentPayload();
-      const out = await requestSegment(payload, "agent-bundle");
+      const out = await requestSegment({...payload, ...reviewOptions("segment")}, "agent-bundle");
       if (version !== inputVersion) return;
       if (out.revision !== getRevision()) throw new Error("项目版本已变化，请重新生成。");
+      issued("segment", out);
       agentOutput.textContent = out.agent_instruction;
       copyAgentBtn.classList.remove("hidden");
       try {

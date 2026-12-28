@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { issued, reviewOptions, setupAgentReview, loadReview, resetChoices } from "./agent_review.js";
 import { applyMaterialStylesLive, previewParams, transformPreview } from "./assembly_preview.js";
 import { connectLights, setupLightingControls } from "/preview_lighting.js";
 import { guardedFetch, setupImpact } from "./impact.js";
@@ -417,10 +418,11 @@ async function generatePropAgentBundle(endpoint, title, loadingMsg, doneMsg) {
     const res = await fetch(`/api/projects/${encodeURIComponent(currentProjectId)}/${endpoint}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ notes: propAgentNotesInput?.value || "" }),
+      body: JSON.stringify({ ...(endpoint === "proportion/agent-bundle" ? reviewOptions("proportion") : {}), notes: propAgentNotesInput?.value || "" }),
     });
     const out = await res.json();
     if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+    issued("proportion", out);
     if (propAgentOutput) propAgentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
     saveStatus.textContent = doneMsg;
     saveStatus.className = "save-status ok";
@@ -582,6 +584,7 @@ async function loadProject(projectId, workspace) {
     if (currentProjectId !== projectId) return;
     currentProjectData = data;
     currentRevision = data.project.revision;
+    loadReview(data);
     revisionBadge.textContent = `rev ${currentRevision}`;
     propState = data.proportion_state;
 
@@ -837,6 +840,7 @@ const vrmPipelineController = createVrmPipelineController({
 
 const openWorkspace = setupRework(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
 const historyContext = () => ({ id: currentProjectId, revision: currentRevision, tab: activeTab });
+setupAgentReview(historyContext);
 const openHistory = setupHistory(historyContext);
 setupImpact(historyContext, openHistory);
 setupApprovals(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }),
@@ -910,6 +914,7 @@ async function bootstrap() {
 
 function setActiveTab(tab, pushUrl = true) {
   closeLighting();
+  if (activeTab !== tab) resetChoices();
   activeTab = VALID_TABS.has(tab) ? tab : "proportion";
   syncApprovalButton(activeTab);
   const activeWsEl = workspaces[activeTab];

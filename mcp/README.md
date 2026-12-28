@@ -38,3 +38,7 @@
 ### 按观察结果减面
 
 通过 `rework` 的 `reduction-plan` 获取最新分组、活动件、建议锁定件和令牌。`reduce` 的 `reduction` 可选 `strategy="adaptive"`，用 `priority` 列出重点件全名，`observation` 传入当前分件的观察 JSON 对象。省略策略时保留基础分配。试减后检查 `task.reduction.review` 的机位、开口和变化比例，核对实际面数与静态对照。见[智能减面](../docs/rework.md#智能减面)。
+
+## Agent 验收
+
+[通用验收](../docs/agent-review.md)的 review 工具支持 get、save、plan、status。rework create 和只读验收 plan 可传 review_mode 单次覆盖。保存项目偏好需要创作者明确要求、当前 expected_revision 和 preference_version。不代签验收。

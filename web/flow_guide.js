@@ -91,6 +91,11 @@ export function createFlow(root, label, steps, select) {
     if (promoted && promoted.element.id !== action) {
       const { element, marker, original } = promoted;
       marker.replaceWith(element);
+      if (promoted.control) {
+        promoted.anchor.replaceWith(promoted.control);
+        promoted.control.querySelector("select").value = "";
+        promoted.control.querySelector("select").dispatchEvent(new Event("change"));
+      }
       const hidden = element.classList.contains("hidden");
       element.className = original;
       element.classList.toggle("hidden", hidden);
@@ -102,6 +107,13 @@ export function createFlow(root, label, steps, select) {
         const element = document.getElementById(action);
         const marker = document.createComment(action);
         promoted = { element, marker, original: element.className };
+        const control = root.querySelector('[data-for="' + action + '"]');
+        if (control) {
+          promoted.control = control;
+          promoted.anchor = document.createComment("review");
+          control.replaceWith(promoted.anchor);
+          slot.append(control);
+        }
         element.replaceWith(marker);
         element.className = element.classList.contains("hidden") ? "primary-btn hidden" : "primary-btn";
         slot.append(element);

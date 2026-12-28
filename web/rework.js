@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { resetReview, reviewOptions, workspaceReport } from "./agent_review.js";
 import { setupReduction, reductionReport } from "./reduction.js";
 import { showHandoff } from "./notebook.js";
 import { attachmentActions } from "./attachment_motion.js";
@@ -375,6 +376,7 @@ export function setupRework(getProject) {
 
   const placeholder = ui("Goal").placeholder;
   function form(choices) {
+    resetReview("workspace", ui("Stage").value);
     ui("FaceForm").hidden = ui("HairForm").hidden = ui("HairIntent").hidden = true;
     ui("Generic").hidden = ui("StageRow").hidden = false;
     ui("Goal").placeholder = placeholder;
@@ -408,6 +410,8 @@ export function setupRework(getProject) {
   }
 
   function review(data) {
+    workspaceReport(data);
+    resetReview("workspace");
     if (data.task.workspace !== current?.task.workspace) {
       ui("Details").open = false;
       ui("Blend").checked = false;
@@ -599,6 +603,7 @@ export function setupRework(getProject) {
       message("项目版本已变或缺少可返工的文件，请更新进度后重新检查。", true);
       return;
     }
+    if (hint.face || hint.hair) resetReview("workspace", hint.face ? "face_topology" : "hair_rebuild");
     if (hint.face) {
       ui("Controls").disabled = ui("Close").disabled = ui("Create").disabled = true;
       try {
@@ -655,6 +660,7 @@ export function setupRework(getProject) {
     return run("list", { stage: ui("Stage").value });
   };
   ui("Create").onclick = () => run("create", {
+    ...reviewOptions("workspace"),
     stage: ui("Stage").value, goal: ui("Goal").value, preserve: ui("Preserve").value,
     face_topology: ui("FaceForm").hidden ? undefined : {
       sha256: ui("FaceForm").dataset.sha256, regions: checked("FaceRegions"), parts: checked("FaceParts"),

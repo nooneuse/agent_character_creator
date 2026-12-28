@@ -42,3 +42,19 @@
 .flow .step-focus p { margin-bottom: 14px; }
 .flow .step-focus .step-links:empty, .flow .actions-row-tight:empty { display: none; }
 .flow .step-focus p:last-child { overflow-wrap: anywhere; }
+
+/* Review choices belong to their task, even when a project default changes. */
+.ar-line { display:flex; flex-wrap:wrap; align-items:center; gap:5px 10px; margin:7px 0; color:var(--secondary); font-size:13px; }
+.ar-line label { display:flex; align-items:center; gap:6px; margin:0; }
+.ar-line small { font-size:12px; color:var(--muted); }
+.ar-line select, #arSettings select { width:auto; min-width:0; max-width:100%; padding:5px 8px; font-size:13px; margin:0; }
+.ar-line button { width:auto; margin:0; }
+.ar-report:not(:empty) { background:var(--subtle); border:1px solid var(--border); border-radius:9px; padding:4px 10px 8px; margin:6px 0; }
+.ar-report summary, #arSettings summary { color:var(--accent); cursor:pointer; font-size:13px; }
+.ar-report p, #arSettings p { white-space:pre-line; overflow-wrap:anywhere; font-size:13px; line-height:1.6; color:var(--secondary); }
+#arProject { color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+#rigPrepare:has(#rigAgentBundleBtn[hidden], #rigTrialMode:checked) [data-review="rig"],
+#exprMake:has(#exprAgentBundleBtn[hidden]) [data-review="expressions"],
+#matPrepare:has(#matAgentBundleBtn.hidden) [data-review="materials"] > .ar-line,
+#refGenModal:not(:has(#refGenProviderSelect option[value="manual_web"]:checked)) [data-review="refs"],
+#groupsFlow:has(#grpAutoModeSelect option:not([value="agent"]):checked) [data-review="groups"] {display:none}

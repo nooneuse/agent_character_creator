@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { issued, reviewOptions } from "./agent_review.js";
 
 import { createVrmGuide } from "./vrm_guide.js";
 import { setupRigTrials } from "./rig_trials.js";
@@ -504,12 +505,13 @@ export function createVrmPipelineController({
       try {
         const res = await fetch(`/api/projects/${encodeURIComponent(id)}/${stage}/agent-bundle`, {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ notes: notes.value, ...options, expected_revision: rev }),
+          body: JSON.stringify({ ...(!options.trial && !options.inspection_only ? reviewOptions(stage) : {}), notes: notes.value, ...options, expected_revision: rev }),
         });
         const out = await res.json();
         if (turn !== generation || id !== projectId) return;
         if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
         if (rev !== getRevision() || rev !== out.revision) throw new Error("项目版本已变化，请更新进度再生成。");
+        issued(stage, out);
         version = rev;
         output.textContent = out.agent_instruction;
         copy.disabled = false;
