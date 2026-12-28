@@ -75,6 +75,18 @@ def allocate(counts, target, factors=None):
     if target < sum(floor.values()) or not counts:
         raise InvalidInput("目标不足以容纳保护件和每件的基础面数，请提高目标或调整保护。")
     weights = {k: n ** .9 * (factors[k] if factors else 1) for k, n in counts.items()}
+    return bounded(counts, floor, weights, target)
+
+
+def bounded(counts, floor, weights, target):
+    """Weighted water filling. Equal remainders follow caller order (Stage 3 compatibility)."""
+    if (type(target) is not int or counts.keys() != floor.keys() or counts.keys() != weights.keys()
+            or any(type(n) is not int or type(floor[k]) is not int or not 0 <= floor[k] <= n
+                   or not 0 < weights[k] < float("inf") for k, n in counts.items())
+            or not sum(floor.values()) <= target <= sum(counts.values())):
+        raise InvalidInput("目标超出分件预算范围，请核对保护件和指定配额。")
+    if target == sum(counts.values()):
+        return counts.copy()
     lo, hi = 0, max(n / weights[k] for k, n in counts.items())
     for _ in range(48):
         scale = (lo + hi) / 2

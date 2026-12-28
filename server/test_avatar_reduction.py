@@ -35,3 +35,20 @@ class Inventory(unittest.TestCase):
             (root / avatar.BLEND).write_bytes(b"other")
             with self.assertRaises(InvalidInput):
                 avatar.inspect(root, project)
+
+
+class Bounds(unittest.TestCase):
+    def test_caps_floors_and_remainders(self):
+        from server.services.reduction import bounded
+        count = dict(a=10, b=10, c=5)
+        floor = dict(a=3, b=2, c=5)
+        weight = dict(a=1, b=1, c=8)
+        self.assertEqual(bounded(count, floor, weight, 16), dict(a=6, b=5, c=5))
+        for n in range(10, 26):
+            out = bounded(count, floor, weight, n)
+            self.assertEqual(sum(out.values()), n)
+            self.assertTrue(all(floor[k] <= out[k] <= count[k] for k in out))
+        for n in [9, 26, 14.0]:
+            with self.assertRaises(InvalidInput):
+                bounded(count, floor, weight, n)
+        self.assertEqual(bounded({}, {}, {}, 0), {})
