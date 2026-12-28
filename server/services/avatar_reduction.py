@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Budget the visible, exported avatar. No bpy or project writes here."""
-from server.services import InvalidInput, history
+from server.services import InvalidInput, history, morph_reduction
 from server.services.vrm_diff import Model
 
 BLEND = "work/character_vrm_ready.blend"
 VRM = "exports/avatar_preview.vrm"
-VERSION = 1
+VERSION = 2
 
 
 def inventory(model):
@@ -25,7 +25,8 @@ def inventory(model):
         morph = any(p.get("targets") for p in mesh["primitives"])
         reason = ("多图元" if len(primitives) != 1 else "形态键" if morph else
                   "小件" if count <= 12 else "")
-        parts[name] = dict(triangles=count, vertices=sum(p["vertices"] for p in primitives),
+        eligible = morph and count > 12 and bool(morph_reduction.bindings(model, i))
+        parts[name] = dict(eligible=eligible, triangles=count, vertices=sum(p["vertices"] for p in primitives),
                            primitives=len(primitives), skin="skin" in node, morph=morph,
                            protected=reason, physics=node.get("extras", {}).get("acc_physics_group"))
     if not parts:
@@ -64,7 +65,7 @@ def resolve(snapshot, request):
     if not isinstance(request, dict) or request.keys() - {"token", "brief", "edits", "previous"}:
         raise InvalidInput("请使用当前的整身减面模板。")
     brief = request.get("brief")
-    if not isinstance(brief, dict) or brief.keys() - {"mode", "target", "locked", "editable", "focus"}:
+    if not isinstance(brief, dict) or brief.keys() - {"mode", "target", "locked", "editable", "focus", "morphs"}:
         raise InvalidInput("请检查预算和可编辑范围。")
     parts, total = snapshot["parts"], snapshot["total"]
     mode, target = brief.get("mode", "exact"), brief.get("target")
@@ -75,7 +76,10 @@ def resolve(snapshot, request):
         target = max(1, (target * total + 50) // 100)
     locked = _names(brief.get("locked", []), parts)
     allowed = _names(brief.get("editable", list(parts)), parts)
-    movable = {k for k in allowed - locked if not parts[k]["protected"]}
+    morphs = _names(brief.get("morphs", []), allowed - locked)
+    if any(not parts[k].get("eligible") for k in morphs):
+        raise InvalidInput("请只选择全部形态键可映射到已知 VRM 预设的分件。")
+    movable = {k for k in allowed - locked if not parts[k]["protected"]} | morphs
     focus = _names(brief.get("focus", []), parts)
     token = history._hash([snapshot["token"], brief, request.get("previous")])
     if "token" in request and request["token"] != token:
@@ -148,6 +152,8 @@ def verify(original, candidate, plan, report):
         raise InvalidInput("没有可安全移除的面。")
     if original.bindings != candidate.bindings:
         raise InvalidInput("蒙皮骨架或逆绑定矩阵变化。")
+    morphs = changed.intersection(plan["brief"].get("morphs", []))
+    allowed = morph_reduction.verify(original, candidate, morphs)
     for group, old in original.groups.items():
         new = candidate.groups[group]
         if old.keys() != new.keys():
@@ -155,14 +161,20 @@ def verify(original, candidate, plan, report):
         for key in old:
             if new[key] == old[key]:
                 continue
+            if group == "expression" and key in allowed:
+                continue
+            if group in ("expression", "gaze") and allowed:
+                signature = morph_reduction.binding_signature
+                if signature(old[key], allowed) == signature(new[key], allowed):
+                    continue
             if group == "skin" and key in changed:
                 continue
             if group == "mesh" and key in changed and old[key]["transform"] == new[key]["transform"]:
                 continue
             if group == "material" and key.startswith("slots/") and key[6:] in changed:
-                def signature(items):
+                def slot_signature(items):
                     return [(s["material"], sorted(s["uv"])) for s in items]
-                if signature(old[key]) == signature(new[key]):
+                if slot_signature(old[key]) == slot_signature(new[key]):
                     continue
             raise InvalidInput(f"试减意外改变 {group} · {key}")
     actual = sum(r["actual"] for r in report.values())
@@ -185,7 +197,10 @@ def build(directory, plan, runner):
         history._check(files / rel, digest)
     original = Model((files / VRM).read_bytes())
     plan = dict(plan, counts={k: p["triangles"] for k, p in inventory(original).items()})
-    (scratch / "request.json").write_text(json.dumps(plan), encoding="utf-8")
+    requested = plan["brief"].get("morphs", [])
+    recipes = {original.nodes[i]["name"]: morph_reduction.samples(morph_reduction.bindings(original, i))
+               for i in original.active if original.nodes[i]["name"] in requested}
+    (scratch / "request.json").write_text(json.dumps(dict(plan, morphs=recipes)), encoding="utf-8")
     try:
         proc = runner.run(BLENDER_SCRIPTS / "reduce_avatar.py", [str(directory)], factory_startup=True, timeout=900)
     except (OSError, subprocess.TimeoutExpired) as exc:
