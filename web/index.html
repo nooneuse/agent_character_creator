@@ -2246,6 +2246,7 @@
               <strong id="avActual"></strong>
               <div id="avReason"></div>
               <div id="avReview"></div>
+              <button id="avUse" type="button" class="primary-btn">选作本次发布</button>
               <button id="avDiff" type="button" class="ghost-btn small-btn">配对差异与候选管理</button>
               <button id="avRetry" type="button" class="secondary-btn">保持总面数，重新优化</button>
             </section>
@@ -2283,7 +2284,7 @@
             </section>
           </fieldset>
           <div role="status" id="avStatus"></div>
-          <p>试减不替换母版。当前正式导出和贴图试压仍使用母版。</p>
+          <p>查看候选不会改变发布选择。验收达标稿后可选作本次发布，母版保持不变。</p>
         </details>
         <details class="step-drawer" data-flow="check">
           <summary>同步材质修改 <small>可选</small></summary>
@@ -2294,6 +2295,12 @@
         </details>
         <div class="card" id="vrmReleaseCard" data-flow="publish">
           <div class="card-title">署名与使用许可</div>
+          <section class="release-textures">
+            <strong id="relTextureSource"></strong>
+            <div>试压与导出共用此版本。主视窗保持原预览，刷新页面后需重新选稿。</div>
+            <a id="relTextureViewer" hidden target="_blank" rel="noopener">查看选稿 ↗</a>
+            <button id="relTextureMaster" hidden type="button" class="ghost-btn small-btn">改回母版</button>
+          </section>
           <div class="release-form">
             <div class="release-two-col">
               <label class="release-field">
@@ -2403,6 +2410,7 @@
         <div id="vrmExportStatus" class="save-status" role="status"></div>
         <div class="card" data-flow="download">
             <div id="vrmReleaseDownloads" class="release-downloads hidden">
+              <strong id="relTextureDelivered"></strong>
               <div id="relTextureFinal" class="release-textures"></div>
               <div class="release-thumb-row">
                 <img id="vrmRelThumbPreview" class="release-thumb hidden" alt="512x512 角色缩略图" />

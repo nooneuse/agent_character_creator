@@ -261,7 +261,17 @@ def _inspect_release_vrm(vrm_path: str) -> dict:
     )
     uv_normal_mismatch, missing_uv = audit_vrm_gltf_uv_normals(gltf)
 
+    triangles = 0
+    for node in gltf.get("nodes", []):
+        if "mesh" not in node:
+            continue
+        for primitive in gltf["meshes"][node["mesh"]]["primitives"]:
+            if primitive.get("mode", 4) != 4:
+                raise RuntimeError("Unexpected non-triangle primitive in release")
+            index = primitive.get("indices", primitive["attributes"]["POSITION"])
+            triangles += gltf["accessors"][index]["count"] // 3
     return {
+        "triangles": triangles,
         "vrm_path": vrm_path,
         "vrm_spec_version": vrm_ext.get("specVersion"),
         "spring_spec_version": sb_ext.get("specVersion"),
@@ -303,8 +313,10 @@ def _write_bundle(
         "schema_version": 1,
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "release_meta": meta,
+        "geometry": check_data["geometry"],
         "texture_compression": check_data["texture_compression"],
         "verification": {
+            "triangles": check_data["triangles"],
             "vrm_spec_version": check_data["vrm_spec_version"],
             "humanoid_bone_count": check_data["humanoid_bone_count"],
             "bound_expression_count": check_data["bound_expression_count"],
@@ -421,6 +433,9 @@ def main() -> None:
     check_data = _inspect_release_vrm(out_vrm)
     check_data["vrm_path"] = "exports/avatar.vrm"
     check_data["texture_compression"] = report
+    check_data["geometry"] = raw.get("release_source", {"kind": "master"})
+    if check_data["geometry"].get("actual", check_data["triangles"]) != check_data["triangles"]:
+        raise RuntimeError("Exported triangle count differs from the selected trial")
     os.makedirs(os.path.dirname(out_check), exist_ok=True)
     with open(out_check, "w", encoding="utf-8") as f:
         json.dump(check_data, f, indent=2, ensure_ascii=False)

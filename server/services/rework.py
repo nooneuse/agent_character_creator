@@ -497,15 +497,39 @@ def _summary(task):
 
 def _avatar_candidate(base, key, pid, identity):
     task = _read(base, key, pid)
+    return _checked_avatar(base / key, task, identity)
+
+
+def _checked_avatar(directory, task, identity):
     if "avatar" not in task or task["status"] != "open":
         raise InvalidInput("请选择未丢弃的整身减面稿。")
     result = task["avatar"]
     if result["plan"]["source"] != identity:
-        raise InvalidInput("前稿和当前母版或项目版本不同，请重新试算。")
-    files, problems = _scan(base / key, sorted(PAIR))
-    if problems or any(files[p]["sha256"] != result["files"][p] for p in PAIR):
-        raise InvalidInput("前稿文件已变化，请核对后再试。")
+        raise InvalidInput("候选和当前母版或项目版本不同，请重新试算。")
+    files, problems = _scan(directory, sorted(PAIR))
+    if problems:
+        raise InvalidInput("候选副本不完整 · " + "、".join(problems))
+    if any(files[p]["sha256"] != result["files"][p] for p in PAIR):
+        raise InvalidInput("候选文件已变化，请核对后再试。")
     return result
+
+
+def release_candidate(root, project, key):
+    """Resolve only a complete, still-current Stage 7 trial under the project lock."""
+    base = root / ".rework"
+    if base.is_symlink():
+        raise InvalidInput("工作区目录不能是链接。")
+    task = _read(base, key, project["id"])
+    result = _checked_avatar(base / key, task, avatar_reduction.source(root, project))
+    plan, count = result["plan"], result["actual"]
+    if (not result["met"] or result["missed"] or count > plan["target"]
+            or (plan["mode"] != "limit" and count != plan["target"])
+            or count != sum(row["actual"] for row in result["parts"].values())):
+        raise InvalidInput("所选整身候选未达标，请调整预算或改选母版。")
+    if task["stage"] != "rig" or task["origin"] != _origin(root, project, "rig")[1]:
+        raise InvalidInput("候选依赖的附件、输入或登记已变化，请重新试减。")
+    return dict(workspace=key, plan=plan["token"], source=plan["source"],
+                files=result["files"], mode=plan["mode"], target=plan["target"], actual=count)
 
 
 def _avatar_list(root, project, base):

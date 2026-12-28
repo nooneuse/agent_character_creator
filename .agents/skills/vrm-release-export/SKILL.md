@@ -42,7 +42,9 @@ Both the CLI (`python3 -m server.cli export-release`) and Web Studio endpoint (`
 
 Use [Stage 7 whole-avatar trials](../../../docs/avatar-reduction.md#第七页整身试减) before filling metadata. With an Agent allocation brief, preserve the supplied token, budget, protected parts and previous workspace. Only edit the allocation rows in a copy. For another pass at the same total, use the actual previous count and rebuild from the master. Compare the candidate against both the master and the previous trial. Inspect the parts donating triangles too. Reuse paired evidence and check changed facial poses and gaze. For skirts include walking, foot recovery, stationary lateral dragging and sudden stops.
 
-Trials are local read-only alternatives. Do not dispatch separate reviews for estimates, promote trials to the master, or claim a trial will be packaged. Texture previews and formal export still use the master.
+Estimates need no separate review. Keep the master intact. Only use a trial the creator selected for this release. Inspect its open workspace, current revision, registered inputs, attachments, paired files and achieved budget. Stop on missing, stale or unmet inputs. Never substitute the master silently.
+
+For a selected trial, pass the full `task.workspace` ID as `geometry` in texture preview, inspection and export requests, or `--geometry <id>` for CLI export. Omit it for the master. Studio resets the choice after reload or export. Recheck the selected workspace and texture settings before proceeding. Use [impact preview](../../../docs/stage-impact.md) with the same metadata, geometry and texture settings, then submit the current revision and matching impact token after confirming any overwrite.
 
 ### Release texture policy
 
@@ -64,5 +66,5 @@ Or fill the **「正式 VRM 1.0 发布与打包导出」** form directly in Web 
 ## 4. Verification Checklist
 
 1. **Visual check (`exports/thumbnail.png`)**: Clean square framing, neutral lighting, gentle expression, no clipping.
-2. **Binary & ZIP integrity**: Compare `base_expression_count` and `gaze` with the approved version. Gaze is optional. Test supported directions on the release model. Read `exports/release_check.json` and `exports/release_manifest.json`, plus verify `python3 -m zipfile -t exports/bundle.zip` passes cleanly.
+2. **Binary & ZIP integrity**: Check `geometry`, actual `triangles` and texture policy against the approved combination. The release has new metadata and a thumbnail, so compare model content to the preview and file hashes to the release manifest. Compare `base_expression_count` and `gaze` with the approved version. Gaze is optional. Test supported directions on the release model. Read `exports/release_check.json` and `exports/release_manifest.json`, plus verify `python3 -m zipfile -t exports/bundle.zip` passes cleanly.
 3. **Live Web Studio reload**: Reload `?project=<id>&tab=vrm` and verify `#vrmMetaSummary` displays the formal model name (without `(Preview)`), the expected bone, expression, spring and collider counts for this character, and working download links (`avatar.vrm`, `avatar.blend`, `bundle.zip`).

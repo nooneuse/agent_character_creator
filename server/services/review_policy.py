@@ -25,7 +25,8 @@ CHECKS = {
     "rig": "先查完整人体轮廓和活动幅度，沿整条肢体追到修改两端及邻帧，衣物穿插单列。"
            "按范围看半蹲、深蹲、跑、俯身与物理开关。裙摆查行走、静止横拖和回落。抽帧不能证明连续运动通过。",
     "expressions": "按 docs/expression-review.md 的专项检查核对同版 VRM、原貌与过渡，按范围复验眼神、口型和联动。",
-    "release": "只读核对实际 exports/avatar.vrm、元信息和同版发布包，实机看压缩后关键材质、表情、动作及物理。",
+    "release": "只读核对实际 exports/avatar.vrm、元信息和同版发布包。按发布清单复核几何来源、三角面、贴图策略和高清 Blend。"
+               "实机看压缩后关键材质、表情、动作及物理。",
 }
 BUNDLES = {
     "_handle_generate_image": "refs", "_handle_candidate_agent_bundle": "candidates",

@@ -157,7 +157,11 @@ export function createVrmPreviewController(els) {
   scene.add(grid);
 
   const vrmRoot = new THREE.Group();
-  const trials = setupAvatarReduction(els.getProject, els.requestRework, els.openTrial);
+  const trials = setupAvatarReduction(els.getProject, els.requestRework, els.openTrial, (workspace, count, viewer) => {
+    textures.choose(workspace, count, viewer);
+    visitRelease("publish");
+    document.getElementById("relTextureSource").scrollIntoView({block:"nearest"});
+  });
   const partNames = new WeakMap();
   scene.add(vrmRoot);
 
@@ -1043,6 +1047,7 @@ export function createVrmPreviewController(els) {
       const payload = {
         expected_revision: activeProjectRevision,
         ...metaForm,
+        ...textures.selection(),
       };
 
       const res = await guardedFetch(`/api/projects/${encodeURIComponent(activeProjectId)}/export-release`, {

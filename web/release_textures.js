@@ -36,6 +36,11 @@ function showReport(container, report) {
   container.append(details);
 }
 
+export function geometryLabel(workspace, count) {
+  const name = workspace ? "候选 " + workspace.slice(0, 8) : "母版";
+  return count ? name + " · " + count.toLocaleString("en-US") + " 面" : name;
+}
+
 export function setupReleaseTextures(project) {
   const get = id => document.getElementById("relTexture" + id);
   const mode = get("Mode"), grid = get("Grid"), preview = get("Preview"), result = get("Result");
@@ -64,7 +69,17 @@ export function setupReleaseTextures(project) {
     }
     return options;
   }
-  let generation = 0;
+  let generation = 0, geometry;
+  const selection = () => geometry ? { geometry } : {};
+  function choose(workspace, count, viewer) {
+    geometry = workspace;
+    get("Source").textContent = "本次发布 · " + geometryLabel(geometry, count);
+    get("Viewer").hidden = get("Master").hidden = !geometry;
+    if (viewer) get("Viewer").href = viewer;
+    else get("Viewer").removeAttribute("href");
+    refresh();
+  }
+  get("Master").onclick = () => choose();
   function refresh() {
     generation++;
     get("Hint").textContent = profiles[mode.value][1];
@@ -85,7 +100,7 @@ export function setupReleaseTextures(project) {
     try {
       const response = await fetch("/api/projects/" + encodeURIComponent(id) + "/release-textures", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "preview", expected_revision: revision, texture_compression: collect() }),
+        body: JSON.stringify({ action: "preview", expected_revision: revision, ...selection(), texture_compression: collect() }),
       });
       const data = await response.json();
       if (!active()) return;
@@ -110,8 +125,11 @@ export function setupReleaseTextures(project) {
       if (![...jpeg.options].some(o => Number(o.value) === quality)) jpeg.add(new Option("JPEG " + quality, quality));
       jpeg.value = quality;
     }
-    refresh();
-    showReport(get("Final"), data?.release_check?.texture_compression);
+    choose();
+    const check = data?.release_check;
+    get("Delivered").textContent = check?.geometry ? "已导出 · " +
+      geometryLabel(check.geometry.workspace, check.triangles) : "";
+    showReport(get("Final"), check?.texture_compression);
   }
-  return { sync, collect };
+  return { sync, collect, choose, selection };
 }

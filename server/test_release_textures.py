@@ -150,7 +150,8 @@ class TextureTests(unittest.TestCase):
         self.assertEqual(check["static_comparison"], trial["static_comparison"])
         self.assertEqual(self.store.get_project("demo")["revision"], 1)
         self.src.write_bytes(b"new preview")
-        self.assertNotEqual(check, preview_textures(self.store, "demo", inspect))
+        with self.assertRaisesRegex(InvalidInput, "重新试压"):
+            preview_textures(self.store, "demo", inspect)
         with self.assertRaises(InvalidInput):
             preview_textures(self.store, "demo", dict(inspect, profile="../escape"))
 

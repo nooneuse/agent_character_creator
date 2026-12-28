@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 import os
 import shutil
 import subprocess
@@ -14,8 +14,9 @@ from typing import Any, Dict, List, Optional
 
 from server.project_access import project_access
 from server.project_store import ProjectStore, RevisionConflictError, _sha256_file
-from server.services import InvalidInput, checked_project, read_project, publish_outputs
-from server.release_textures import validate_options
+from server.services import InvalidInput, checked_project, read_project, publish_outputs, release_geometry
+from server.release_textures import preview_key, validate_options
+from server.services.avatar_reduction import BLEND, VRM
 from server.settings_store import SettingsStore
 
 
@@ -127,17 +128,22 @@ def run_release_export(
 
     meta = validate_release_meta(raw_meta)
     pdir = store.project_dir(project_id)
-    src_blend = pdir / "work" / "character_vrm_ready.blend"
+    if "geometry" in raw_meta and type(expected_revision) is not int:
+        raise InvalidInput("选择整身候选时请提供当前项目版本。")
+    directory, source = release_geometry.resolve(pdir, proj, raw_meta)
+    src_blend = directory / BLEND
     if not src_blend.is_file():
         raise FileNotFoundError(
             f"Source rigged Blend not found: {src_blend}. Run Stages 5–6 before release export."
         )
 
+    if source["kind"] == "master":
+        source.update(revision=proj["revision"], files={BLEND: _sha256_file(src_blend)})
     blender = find_blender_bin(blender_bin)
     with tempfile.TemporaryDirectory(dir=pdir) as tmp:
         staging = Path(tmp)
         meta_path = staging / "release_meta.json"
-        meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+        meta_path.write_text(json.dumps(dict(meta, release_source=source), ensure_ascii=False), encoding="utf-8")
         exports = pdir / "exports"
         exports.mkdir(exist_ok=True)
         names = ("avatar.vrm", "avatar.blend", "thumbnail.png", "release_check.json",
@@ -150,7 +156,13 @@ def run_release_export(
             artifact = manifest_data["artifacts"][path.name]
             if artifact["bytes"] != path.stat().st_size or artifact["sha256"] != _sha256_file(path):
                 raise RuntimeError(f"发布清单与 {path.name} 不匹配。")
-        info = {"stage": "release", "version": meta["version"], "name": meta["name"]}
+        store._assert_revision(store.get_project(project_id), proj["revision"])
+        release_geometry.verify_release(directory, source, meta.get("texture_compression", {"mode": "original"}),
+                                        files, check_data, manifest_data)
+        # Geometry is a single-release choice. Never persist it in the next draft.
+        meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+        info = {"stage": "release", "version": meta["version"], "name": meta["name"],
+                "geometry": source, "triangles": check_data["triangles"]}
         registrations = [
             ("export_avatar_vrm", files[0], info),
             ("export_avatar_blend", files[1], info),
@@ -160,7 +172,8 @@ def run_release_export(
         outputs = {exports / path.name: path for path in files}
         outputs[pdir / "work/release_meta.json"] = meta_path
         # The outer impact transaction already holds the project lock.
-        updated = publish_outputs(store, proj, staging, outputs, registrations, nullcontext())
+        guard = release_geometry.unchanged(pdir, proj, raw_meta, source)
+        updated = publish_outputs(store, proj, staging, outputs, registrations, guard)
 
     return {
         "ok": True,
@@ -222,7 +235,7 @@ def _preview_access(store, project_id, body):
 
 
 def preview_textures(store, project_id, body, blender_bin=None):
-    """One scratch preview per profile. Re-read both hashes when opening a comparison."""
+    """Isolate trials by geometry, HD preview and normalized texture settings. Re-read both hashes when opening a comparison."""
     from server.services.static_compare import pair_links
 
     with _preview_access(store, project_id, body) as (root, project):
@@ -231,20 +244,25 @@ def preview_textures(store, project_id, body, blender_bin=None):
             raise ValueError("请选择试压或查看对照。")
         if (root / "work").is_symlink() or (root / "exports").is_symlink():
             raise ValueError("试压目录不能使用符号链接。")
-        source = root / "exports/avatar_preview.vrm"
-        if not source.is_file():
+        directory, geometry = release_geometry.resolve(root, project, body)
+        source = directory / VRM
+        if geometry["kind"] == "master" and not source.is_file():
             source = root / "exports/export_avatar_preview.vrm"
         if not source.is_file() or source.is_symlink():
             raise ValueError("请先在绑骨或表情阶段生成高清 VRM 预览。")
         original = _sha256_file(source)
-        if action == "preview":
-            options = validate_options(body.get("texture_compression"))
-            mode = options["mode"]
-        else:
-            mode = body.get("profile")
-        if mode not in ("lossless", "quality", "compact", "custom"):
-            raise ValueError("请选择需要试压的模式。")
-        target = root / "work" / f"texture-preview-{mode}.vrm"
+        default = {"mode": body.get("profile")} if action == "inspect" else None
+        options = validate_options(body.get("texture_compression", default))
+        mode = options["mode"]
+        params = {"profile": mode}
+        if mode == "custom":
+            params["regions"] = json.dumps(options["regions"], sort_keys=True, separators=(",", ":"))
+        if "geometry" in body:
+            params["geometry"] = body["geometry"]
+        if mode == "original" or body.get("profile", mode) != mode:
+            raise ValueError("请选择与试压设置相符的压缩模式。")
+        key = preview_key(geometry, original, options)
+        target = root / "work" / f"texture-preview-{mode}-{key}.vrm"
         if target.is_symlink():
             raise ValueError("试压文件不能使用符号链接。")
         result = {}
@@ -259,7 +277,8 @@ def preview_textures(store, project_id, body, blender_bin=None):
                     raise RuntimeError("贴图试压失败，原件未改动。" + (proc.stderr or proc.stdout)[-800:])
                 result["texture_compression"] = json.loads(report.read_text(encoding="utf-8"))
                 store._assert_revision(store.get_project(project_id), project["revision"])
-                if _sha256_file(source) != original:
+                if (_sha256_file(source) != original
+                        or release_geometry.resolve(root, project, body)[1] != geometry):
                     raise ValueError("高清预览已变化，请重新试压。")
                 candidate.replace(target)
         if not target.is_file():
@@ -268,5 +287,5 @@ def preview_textures(store, project_id, body, blender_bin=None):
         pair = dict(label="贴图试压", changed=original != after,
                     before=dict(model=dict(path=source.relative_to(root).as_posix(), sha256=original)),
                     after=dict(model=dict(path=target.relative_to(root).as_posix(), sha256=after)))
-        result["static_comparison"] = pair_links(project, "vrm", [pair], profile=mode)
+        result["static_comparison"] = pair_links(project, "vrm", [pair], **params)
         return result
