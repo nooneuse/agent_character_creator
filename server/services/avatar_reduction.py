@@ -123,3 +123,71 @@ def resolve(snapshot, request):
     return dict(token=token, target=target, mode=mode, before=total, planned=sum(budgets.values()),
                 budgets=budgets, auto=sorted(auto), fixed=fixed, pins=pins, reasons=notes,
                 source=snapshot["source"], brief=brief, edits=edits)
+
+
+def verify(original, candidate, plan, report):
+    parts = inventory(candidate)
+    if (parts.keys() != plan["budgets"].keys() or parts.keys() != report.keys()
+            or parts.keys() != inventory(original).keys()):
+        raise InvalidInput("试减后分件对应关系变化。")
+    changed = set()
+    for name, row in report.items():
+        before = plan["counts"][name]
+        n = parts[name]["triangles"]
+        if (row["before"] != before or row["actual"] != n or n > before or
+                (n < before and name not in plan["auto"] and name not in plan["fixed"])):
+            raise InvalidInput("回读与试减报告不符 · " + name)
+        if n < before:
+            changed.add(name)
+    if not changed:
+        raise InvalidInput("没有可安全移除的面。")
+    if original.bindings != candidate.bindings:
+        raise InvalidInput("蒙皮骨架或逆绑定矩阵变化。")
+    for group, old in original.groups.items():
+        new = candidate.groups[group]
+        if old.keys() != new.keys():
+            raise InvalidInput("试减前后清单不符 · " + group)
+        for key in old:
+            if new[key] == old[key]:
+                continue
+            if group == "skin" and key in changed:
+                continue
+            if group == "mesh" and key in changed and old[key]["transform"] == new[key]["transform"]:
+                continue
+            if group == "material" and key.startswith("slots/") and key[6:] in changed:
+                def signature(items):
+                    return [(s["material"], sorted(s["uv"])) for s in items]
+                if signature(old[key]) == signature(new[key]):
+                    continue
+            raise InvalidInput(f"试减意外改变 {group} · {key}")
+    actual = sum(r["actual"] for r in report.values())
+    missed = [k for k, q in plan["fixed"].items() if report[k]["actual"] != q]
+    met = actual <= plan["target"] if plan["mode"] == "limit" else actual == plan["target"]
+    return dict(actual=actual, difference=actual-plan["target"], missed=missed,
+                met=met and not missed, parts=report)
+
+
+def build(directory, plan, runner):
+    import json
+    import subprocess
+    from server.blender_runner import BLENDER_SCRIPTS
+    from server.project_store import _sha256_file
+
+    if runner is None:
+        raise InvalidInput("试减需要本机 Blender。")
+    files, scratch = directory / "files", directory / "scratch"
+    for rel, digest in plan["source"]["files"].items():
+        history._check(files / rel, digest)
+    original = Model((files / VRM).read_bytes())
+    plan = dict(plan, counts={k: p["triangles"] for k, p in inventory(original).items()})
+    (scratch / "request.json").write_text(json.dumps(plan), encoding="utf-8")
+    try:
+        proc = runner.run(BLENDER_SCRIPTS / "reduce_avatar.py", [str(directory)], factory_startup=True, timeout=900)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise InvalidInput("Blender 未完成试减，母版保留。") from exc
+    if proc.returncode or not (scratch / "result.json").is_file():
+        raise InvalidInput("试减中止，请检查场景、VRM 插件及保护范围。" + proc.stdout[-320:])
+    report = json.loads((scratch / "result.json").read_bytes())
+    result = verify(original, Model((files / VRM).read_bytes()), plan, report)
+    digests = {k: _sha256_file(files / k) for k in (BLEND, VRM)}
+    return dict(plan=plan, files=digests, **result)

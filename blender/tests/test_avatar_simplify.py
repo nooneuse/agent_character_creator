@@ -30,6 +30,23 @@ def grid(n=9):
 
 
 class Tests(unittest.TestCase):
+    def test_reduce_and_donate(self):
+        from blender.reduce_avatar import simplify
+        obj, other = grid(), grid()
+        other.location.x = 3
+        bpy.context.view_layer.update()
+        names = [obj.name, other.name]
+        plan = dict(counts=dict.fromkeys(names, 128), budgets=dict.fromkeys(names, 110),
+                    planned=220, auto=names, pins={other.name: list(range(81))})
+        rows = simplify({o.name: o for o in (obj, other)}, plan)
+        self.assertEqual(rows[obj.name]["actual"], 92)
+        self.assertEqual(len(obj.data.polygons), 92)
+        self.assertEqual(len(other.data.polygons), 128)
+        for loop in obj.data.loops:
+            v = obj.data.vertices[loop.vertex_index]
+            self.assertEqual(tuple(obj.data.uv_layers[0].data[loop.index].uv), v.co[:2])
+            self.assertEqual(v.groups[0].weight, 1)
+
     def test_boundaries_contacts_and_weights(self):
         obj = grid()
         self.assertFalse(unsupported(obj))

@@ -106,3 +106,93 @@ class Surface:
     def initialize(self):
         for i in self.ring:
             self.schedule(i)
+
+    def check(self, i, j, updates):
+        for fid, face in updates.items():
+            before = normal(self.points, self.faces[fid])
+            after = normal(self.points, face)
+            if (after.length_squared < 1e-24 or before.length_squared < 1e-24 or
+                    before.normalized().dot(after.normalized()) < .88):
+                return "normal"
+        return ""
+
+    def collapse(self, i, j):
+        common = self.ring[i] & self.ring[j]
+        if len(common) != 2 or len(self.adjacent(i) & self.adjacent(j)) != 2:
+            return "link"
+        updates = {fid: tuple(j if k == i else k for k in self.faces[fid])
+                   for fid in self.ring[i] - common}
+        occupied = {frozenset(self.faces[fid]) for fid in self.ring[j] - common}
+        if not updates or any(frozenset(f) in occupied for f in updates.values()):
+            return "duplicate"
+        reason = self.check(i, j, updates)
+        if reason:
+            return reason
+        affected = self.adjacent(i)
+        for fid in common:
+            for v in self.faces.pop(fid):
+                self.ring[v].remove(fid)
+        self.faces.update(updates)
+        self.ring[j].update(updates)
+        self.ring[i].clear()
+        self.versions[i] += 1
+        for v in affected:
+            self.schedule(v)
+        return ""
+
+    def reduce(self, target):
+        while self.queue and len(self.faces) >= target + 2:
+            _, i, j, version = heappop(self.queue)
+            if self.versions[i] != version:
+                continue
+            reason = self.collapse(i, j)
+            if reason:
+                self.rejected[reason] += 1
+        return len(self.faces)
+
+    def apply(self, obj):
+        """Keep original BMVerts (including deform and shape layers) and loop provenance."""
+        import bmesh
+        mesh = obj.data
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(mesh)
+            bm.verts.ensure_lookup_table()
+            verts = list(bm.verts)
+            mapping = {v: i for i, v in enumerate(verts)}
+            old_faces = list(bm.faces)
+            normals = {}
+            for fid, f in enumerate(old_faces):
+                if self.faces.get(fid) == self.original[fid]:
+                    normals[f] = self.loop_normals[3*fid:3*fid+3]
+                else:
+                    bm.faces.remove(f)
+            for fid, tri in self.faces.items():
+                if self.original[fid] == tri:
+                    continue
+                f = bm.faces.new([verts[v] for v in tri])
+                f.smooth = mesh.polygons[fid].use_smooth
+                for loop, v in zip(f.loops, tri):
+                    for chart, layer in zip(self.uv, mesh.uv_layers):
+                        loop[bm.loops.layers.uv[layer.name]].uv = chart[v]
+                normals[f] = [self.normals[v] for v in tri]
+            for e in list(bm.edges):
+                if not e.link_faces:
+                    bm.edges.remove(e)
+            for i, v in enumerate(verts):
+                if not self.ring[i]:
+                    bm.verts.remove(v)
+            indices = [mapping[v] for v in bm.verts]
+            custom = [n for f in bm.faces for n in normals[f]]
+            bm.to_mesh(mesh)
+            mesh.update()
+            if len(mesh.polygons) != len(self.faces) or len(indices) != len(mesh.vertices):
+                raise ValueError("网格回读不符")
+            mesh.normals_split_custom_set(custom)
+            for v, i in zip(mesh.vertices, indices):
+                if (v.co != self.points[i] or
+                        {g.group: g.weight for g in v.groups} != self.weights[i]):
+                    raise ValueError("顶点或蒙皮来源不符")
+            return indices
+        finally:
+            bm.free()
