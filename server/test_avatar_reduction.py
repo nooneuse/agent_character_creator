@@ -1,0 +1,156 @@
+# SPDX-License-Identifier: Apache-2.0
+import unittest
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from server.services import InvalidInput, avatar_reduction as avatar
+from server.services.vrm_diff import Model
+from server.test_rework_diff import model
+
+
+class Inventory(unittest.TestCase):
+    def test_primitives_and_shapes(self):
+        def twice(doc, data):
+            parts = doc["meshes"][0]["primitives"]
+            parts.append(parts[0])
+        one = avatar.inventory(Model(model()))["cloth"]
+        two = avatar.inventory(Model(model(twice)))["cloth"]
+        self.assertTrue(one["skin"] and one["morph"] and one["protected"])
+        self.assertEqual(two["triangles"], 2 * one["triangles"])
+        self.assertEqual(two["primitives"], 2)
+
+    def test_stale_pair_and_revision(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            project = dict(id="demo", revision=1, assets={})
+            for path, slot, data in [(avatar.BLEND, "work_character_vrm_ready", b"scene"),
+                                     (avatar.VRM, "export_avatar_preview", model())]:
+                (root / path).parent.mkdir()
+                (root / path).write_bytes(data)
+                project["assets"][slot] = dict(sha256=sha256(data).hexdigest())
+            first = avatar.inspect(root, project)
+            project["revision"] += 1
+            self.assertNotEqual(avatar.inspect(root, project)["token"], first["token"])
+            (root / avatar.BLEND).write_bytes(b"other")
+            with self.assertRaises(InvalidInput):
+                avatar.inspect(root, project)
+
+
+class Bounds(unittest.TestCase):
+    def test_caps_floors_and_remainders(self):
+        from server.services.reduction import bounded
+        count = dict(a=10, b=10, c=5)
+        floor = dict(a=3, b=2, c=5)
+        weight = dict(a=1, b=1, c=8)
+        self.assertEqual(bounded(count, floor, weight, 16), dict(a=6, b=5, c=5))
+        for n in range(10, 26):
+            out = bounded(count, floor, weight, n)
+            self.assertEqual(sum(out.values()), n)
+            self.assertTrue(all(floor[k] <= out[k] <= count[k] for k in out))
+        for n in [9, 26, 14.0]:
+            with self.assertRaises(InvalidInput):
+                bounded(count, floor, weight, n)
+        self.assertEqual(bounded({}, {}, {}, 0), {})
+
+
+class Plan(unittest.TestCase):
+    def setUp(self):
+        self.data = dict(token="source", total=301, source={}, parts={
+            k: dict(triangles=n, protected=k == "c", vertices=80)
+            for k, n in zip("abc", [100, 101, 100])})
+
+    def plan(self, edits=None, **brief):
+        return avatar.resolve(self.data, dict(brief=dict({"target": 201}, **brief), edits=edits or []))
+
+    def test_exact_limit_and_full_table(self):
+        edits = [dict(part="a", quota=60)]
+        p = self.plan(edits)
+        self.assertEqual(p["budgets"], dict(a=60, b=41, c=100))
+        self.assertEqual(self.plan(edits + [dict(part="b", quota=41)])["budgets"], p["budgets"])
+        self.assertEqual(self.plan(target=202, mode="limit")["planned"], 201)
+        self.assertEqual(self.plan(target=100, mode="percent")["planned"], 301)
+        self.assertEqual(self.plan(target=301, editable=[])["planned"], 301)
+
+    def test_rejects_ambiguous_and_unsafe_changes(self):
+        row = dict(part="a", quota=60)
+        for edits in [[row, row], [dict(part="c")], [dict(part="a", path="x")],
+                      [dict(part="a", quota=True)], [dict(part="a", quota=61)],
+                      [dict(part="b", pins=[3, 3])], [dict(part="unknown")]]:
+            with self.assertRaises(InvalidInput):
+                self.plan(edits)
+        for options in [dict(locked=["a"]), dict(target=200), dict(target=12), dict(editable=[])]:
+            with self.assertRaises(InvalidInput):
+                self.plan(**options)
+        with self.assertRaises(InvalidInput):
+            avatar.resolve(self.data, dict(token=self.plan()["token"], brief={"target": 299}))
+
+
+class Template(unittest.TestCase):
+    def test_template_roundtrip(self):
+        from unittest.mock import patch
+        data = model()
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            project = dict(id="demo", revision=1, assets={})
+            for path, slot in [(avatar.BLEND, "work_character_vrm_ready"), (avatar.VRM, "export_avatar_preview")]:
+                (root / path).parent.mkdir()
+                (root / path).write_bytes(data)
+                project["assets"][slot] = dict(sha256=sha256(data).hexdigest())
+            with patch.object(avatar, "observe", return_value="no views"):
+                brief = dict(target=avatar.inspect(root, project)["total"])
+                result = avatar.prepare(root, project, dict(brief=brief), preview=True)
+                self.assertEqual(result["views"], [])
+                self.assertEqual(avatar.prepare(root, project, result["template"], preview=False), result["plan"])
+                with self.assertRaises(InvalidInput):
+                    avatar.prepare(root, project, dict(brief=brief), preview=False)
+
+
+class Retry(unittest.TestCase):
+    def test_uses_measured_count_and_preserves_locks(self):
+        prior = dict(plan=dict(source="x", brief=dict(target=100, mode="limit", locked=["a"]), edits=[]),
+                     actual=98)
+        request = avatar.retry({"previous": "old"}, prior, "x")
+        self.assertEqual(request["brief"], dict(mode="exact", target=98, locked=["a"]))
+        with self.assertRaises(InvalidInput):
+            avatar.retry(dict(request, brief={"target": 98}), prior, "x")
+        with self.assertRaises(InvalidInput):
+            avatar.retry(request, prior, "y")
+
+
+class Workspace(unittest.TestCase):
+    def test_preview_cannot_replace_master_even_with_token(self):
+        from unittest.mock import patch
+        from server.services import rework
+        from server.project_store import ProjectStore, _sha256_file
+
+        with TemporaryDirectory() as tmp:
+            store = ProjectStore(tmp)
+            project = store.create_project("demo")
+            root = store.project_dir("demo")
+            for path, slot, data in [(avatar.BLEND, "work_character_vrm_ready", b"BLENDER original"),
+                                     (avatar.VRM, "export_avatar_preview", model())]:
+                (root / path).write_bytes(data)
+                project = store.register_asset("demo", slot, root / path, expected_revision=project["revision"])
+            source = avatar.source(root, project)
+
+            def run(action, **kw):
+                return rework.execute(store, "demo", dict(action=action, expected_revision=project["revision"], **kw))
+
+            def build(directory, plan, runner):
+                files = directory / "files"
+                (files / avatar.BLEND).write_bytes(b"BLENDER trial")
+                (files / avatar.VRM).write_bytes(model(lambda d, b: d.update(extras={"trial": True})))
+                return dict(plan=plan, files={p: _sha256_file(files / p) for p in rework.PAIR})
+
+            with patch.object(avatar, "prepare", return_value=dict(source=source, target=50)), patch.object(
+                    avatar, "build", side_effect=build):
+                trial = run("avatar-reduce", avatar={})
+            self.assertFalse(trial["can_accept"])
+            self.assertFalse(trial["problems"])
+            key = trial["task"]["workspace"]
+            with self.assertRaises(InvalidInput):
+                run("accept", workspace=key, token=trial["token"])
+            (Path(trial["directory"]) / "files" / avatar.BLEND).write_bytes(b"BLENDER edited")
+            self.assertTrue(run("inspect", workspace=key)["problems"])
+            self.assertEqual(avatar.source(root, project), source)

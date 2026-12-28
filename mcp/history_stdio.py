@@ -109,6 +109,10 @@ REWORK = {
                                 "regions": {"type": "object", "additionalProperties": False,
                                             "properties": {k: {"enum": list(hair_design.FORMS)}
                                                            for k in hair_design.ZONES}}}},
+            "avatar": {"type": "object", "description": "avatar-plan / avatar-reduce. Use the returned template.",
+                       "properties": {"token": {"type": "string"}, "brief": {"type": "object"},
+                                      "edits": {"type": "array", "items": {"type": "object"}},
+                                      "previous": {"type": "string"}}, "additionalProperties": False},
             "reduction": {"type": "object", "description": "reduce only, using a fresh reduction-plan",
                           "properties": {"token": {"type": "string"}, "group": {"type": "string"},
                                          "mode": {"enum": ["uv", "target", "ratio"]},
@@ -165,7 +169,7 @@ def dispatch(store, request):
         return {"error": {"code": -32602, "message": "Invalid tool call"}}
     try:
         service = SERVICES[params["name"]]
-        if service is rework and args.get("action") == "reduce":
+        if service is rework and args.get("action") in ("reduce", "avatar-reduce"):
             data = service.execute(store, args["id"], args, BlenderRunner(lambda: find_blender_bin(None)))
         else:
             data = service.execute(store, args["id"], args)
