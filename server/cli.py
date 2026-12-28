@@ -314,7 +314,7 @@ def cmd_review(store: ProjectStore, args: argparse.Namespace) -> None:
 
 def cmd_rework(store: ProjectStore, args: argparse.Namespace) -> None:
     try:
-        runner = BlenderRunner(lambda: find_blender_bin(None)) if args.action == "reduce" else None
+        runner = BlenderRunner(lambda: find_blender_bin(None)) if args.action in ("reduce", "avatar-reduce") else None
         _print_json(rework.execute(store, args.id, vars(args), runner))
     except (InvalidInput, RevisionConflictError, FileNotFoundError) as exc:
         raise SystemExit(str(exc)) from exc

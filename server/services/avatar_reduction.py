@@ -77,7 +77,7 @@ def resolve(snapshot, request):
     allowed = _names(brief.get("editable", list(parts)), parts)
     movable = {k for k in allowed - locked if not parts[k]["protected"]}
     focus = _names(brief.get("focus", []), parts)
-    token = history._hash([snapshot["token"], brief])
+    token = history._hash([snapshot["token"], brief, request.get("previous")])
     if "token" in request and request["token"] != token:
         raise InvalidInput("来源或预算限制已变化，请重新试算。")
     edits = request.get("edits", [])
@@ -194,6 +194,9 @@ def build(directory, plan, runner):
         raise InvalidInput("试减中止，请检查场景、VRM 插件及保护范围。" + proc.stdout[-320:])
     report = json.loads((scratch / "result.json").read_bytes())
     result = verify(original, Model((files / VRM).read_bytes()), plan, report)
+    if "prior_counts" in plan:
+        for k, row in report.items():
+            row["delta"] = row["actual"] - plan["prior_counts"][k]
     digests = {k: _sha256_file(files / k) for k in (BLEND, VRM)}
     return dict(plan=plan, files=digests, **result)
 
@@ -238,6 +241,8 @@ def prepare(root, project, request, *, preview):
                 raise InvalidInput("请先获取 avatar-plan 模板。")
             return plan
         template = dict(token=plan["token"], brief=plan["brief"], edits=plan["edits"])
+        if "previous" in request:
+            template["previous"] = request["previous"]
         (directory / "template.json").write_bytes(history._encode(template))
         (directory / "parts.json").write_bytes(history._encode(snapshot["parts"]))
         output = base / ("avatar-plan-" + history._hash([template, snapshot["token"]]))
@@ -250,3 +255,13 @@ def prepare(root, project, request, *, preview):
         return dict(plan=plan, template=template, directory=str(output), warning=warning,
                     views=[] if warning else ["shape.png", "ids.png"],
                     agent_instruction="查看分件表、原材质与动作，再填 edits。仅试算，未验证实际几何。")
+
+
+def retry(request, prior, identity):
+    last = prior["plan"]
+    if last["source"] != identity:
+        raise InvalidInput("前稿和当前母版不同，请重新试算。")
+    brief = dict(last["brief"], mode="exact", target=prior["actual"])
+    if request.get("brief", brief) != brief:
+        raise InvalidInput("同预算重试应继承前稿实得面数和用户限制。")
+    return dict(request, brief=brief, edits=request.get("edits", last["edits"]))

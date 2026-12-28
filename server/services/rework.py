@@ -21,7 +21,7 @@ STAGES = {
     "proportion": "贴图与比例", "rig": "绑骨物理", "expressions": "表情制作",
 }
 ACTIONS = ("list", "create", "inspect", "diff", "handoff", "continue", "accept", "discard", "save-hair", "save-face", "face-plan",
-           "reduction-plan", "reduce", "save-reduction", "avatar-plan")
+           "reduction-plan", "reduce", "save-reduction", "avatar-plan", "avatar-reduce")
 TEXTURE_DETAIL = {"hair": ("发丝", "hair-strands"), "clothing": ("服饰", "clothing-and-ornaments")}
 PREVIEW = "exports/avatar_preview.vrm"
 PAIR = {impact.READY, PREVIEW}
@@ -93,7 +93,7 @@ def _origin(root, project, stage):
                        assets={k: a["path"] for k, a in state["assets"].items()})
 
 
-def _create(root, base, project, body, *, reduce_options=None, runner=None):
+def _create(root, base, project, body, *, reduce_options=None, avatar_plan=None, runner=None):
     stage = body["stage"]
     state, origin = _origin(root, project, stage)
     paths = body.get("paths")
@@ -136,7 +136,11 @@ def _create(root, base, project, body, *, reduce_options=None, runner=None):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(history._path(root, rel), dest)
             history._check(dest, origin["files"][rel])
-        if reduce_options:
+        if avatar_plan:
+            task["avatar"] = avatar_reduction.build(pending, avatar_plan, runner)
+            if avatar_reduction.source(root, project) != avatar_plan["source"]:
+                raise InvalidInput("减面期间母版变化，请重新核对。")
+        elif reduce_options:
             task["reduction"] = reduction.build(pending, reduce_options, runner)
         else:
             review_policy.freeze(root, pending, task, body)
@@ -210,6 +214,8 @@ def _scope_notes(task):
 
 
 def _instruction(task, directory, revision):
+    if "avatar" in task:
+        return "只读试减稿。请复核让面件、接缝、动作和实际面数。使用 previous 从同一母版重新分配。"
     if "reduction" in task:
         return "只读减面候选。请检查多角度轮廓、接缝和线框，核对实际面数。需调整时从原件重新试减。"
     baseline = task.get("repair", task["origin"])["files"]
@@ -324,6 +330,9 @@ def _inspect(root, project, task, directory):
                 problems.append("JSON 无法解析 · " + rel)
     if "reduction" in task and files.get(task["paths"][0], {}).get("sha256") != task["reduction"]["sha256"]:
         problems.append("减面副本已变化，请重新生成候选。")
+    if "avatar" in task:
+        if any(files.get(path, {}).get("sha256") != digest for path, digest in task["avatar"]["files"].items()):
+            problems.append("整身候选已变化，请重新生成。")
     face = None
     if "face_topology" in task and not problems:
         try:
@@ -346,6 +355,8 @@ def _inspect(root, project, task, directory):
     report = dict(changed=changed, mirrors=copies, problems=problems, token=token,
                   can_accept=bool(changed and not problems), directory=str(directory),
                   agent_instruction=_instruction(task, directory, project["revision"]))
+    if "avatar" in task:
+        report["can_accept"] = False
     if task["stage"] == "expressions":
         report["agent_instruction"] += face_topology.review(root, project)
     if face:
@@ -538,11 +549,31 @@ def execute(store, pid, body, runner=None, *, studio=False):
             return dict(revision=revision, tasks=tasks, choices=_choices(state))
         if action == "face-plan":
             return dict(revision=revision, **face_topology.plan(root))
-        if action == "avatar-plan":
-            return dict(revision=revision, **avatar_reduction.prepare(root, project, body.get("avatar"), preview=True))
-        if action == "reduction-plan":
+        if action in ("avatar-plan", "avatar-reduce"):
+            request = body.get("avatar")
+            if not isinstance(request, dict):
+                raise InvalidInput("请提供整身预算。")
+            previous = None
+            if "previous" in request:
+                previous = _read(base, request["previous"], pid)
+                if "avatar" not in previous or previous["status"] != "open":
+                    raise InvalidInput("请选择未丢弃的整身减面稿。")
+                prior = previous["avatar"]
+                for path, digest in prior["files"].items():
+                    history._check(history._path(base / previous["workspace"] / "files", path), digest)
+                request = avatar_reduction.retry(request, prior, avatar_reduction.source(root, project))
+            if action == "avatar-plan":
+                return dict(revision=revision, **avatar_reduction.prepare(root, project, request, preview=True))
+            plan = avatar_reduction.prepare(root, project, request, preview=False)
+            if previous:
+                plan["previous"] = previous["workspace"]
+                plan["prior_counts"] = {k: v["actual"] for k, v in previous["avatar"]["parts"].items()}
+            trial = dict(stage="rig", paths=sorted(PAIR), goal=f"整身试减 · {plan['target']:,} 面",
+                         preserve="保留母版、蒙皮、物理、表情和视线")
+            task = _create(root, base, project, trial, avatar_plan=plan, runner=runner)
+        elif action == "reduction-plan":
             return dict(revision=revision, **reduction.plan(root, project))
-        if action == "reduce":
+        elif action == "reduce":
             options = reduction.prepare(root, project, body.get("reduction"))
             request = dict(stage="groups", paths=[reduction.path_for(options["role"])],
                            goal=f"智能减面 · {options['group']} · 目标 {options['target']:,} 面",
@@ -554,11 +585,13 @@ def execute(store, pid, body, runner=None, *, studio=False):
             task = _read(base, body.get("workspace"), pid)
             if task["status"] != "open":
                 raise InvalidInput("此返工已经结束。")
+        if "avatar" in task and action not in ("avatar-reduce", "inspect", "diff", "discard"):
+            raise InvalidInput("整身试减稿只供对照，不可直接覆盖母版。")
         directory = base / task["workspace"]
         state, files, report = _inspect(root, project, task, directory)
         if action == "diff":
             _comparison(root, project, task, directory, report, body, runner)
-        elif action not in ("create", "inspect", "reduce"):
+        elif action not in ("create", "inspect", "reduce", "avatar-reduce"):
             if body.get("token") != report["token"]:
                 raise InvalidInput("工作区或原件已变化，请刷新并重新检查。")
             if action == "repair":
@@ -606,6 +639,8 @@ def execute(store, pid, body, runner=None, *, studio=False):
                 _save(directory, task)
             _, _, report = _inspect(root, project, task, directory)
         _attach_diff(directory, task, report)
+        if "avatar" in task:
+            return dict(revision=revision, task=_summary(task), **report)
         report["agent_instruction"] += ("\n有后续阶段要复查的细节时，用 rework handoff 留下交接草稿，"
                                         "接回后才进入制作记录。见 docs/character-notebook.md。")
         if report.get("stale_handoff"):

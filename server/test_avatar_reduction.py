@@ -104,3 +104,53 @@ class Template(unittest.TestCase):
                 self.assertEqual(avatar.prepare(root, project, result["template"], preview=False), result["plan"])
                 with self.assertRaises(InvalidInput):
                     avatar.prepare(root, project, dict(brief=brief), preview=False)
+
+
+class Retry(unittest.TestCase):
+    def test_uses_measured_count_and_preserves_locks(self):
+        prior = dict(plan=dict(source="x", brief=dict(target=100, mode="limit", locked=["a"]), edits=[]),
+                     actual=98)
+        request = avatar.retry({"previous": "old"}, prior, "x")
+        self.assertEqual(request["brief"], dict(mode="exact", target=98, locked=["a"]))
+        with self.assertRaises(InvalidInput):
+            avatar.retry(dict(request, brief={"target": 98}), prior, "x")
+        with self.assertRaises(InvalidInput):
+            avatar.retry(request, prior, "y")
+
+
+class Workspace(unittest.TestCase):
+    def test_preview_cannot_replace_master_even_with_token(self):
+        from unittest.mock import patch
+        from server.services import rework
+        from server.project_store import ProjectStore, _sha256_file
+
+        with TemporaryDirectory() as tmp:
+            store = ProjectStore(tmp)
+            project = store.create_project("demo")
+            root = store.project_dir("demo")
+            for path, slot, data in [(avatar.BLEND, "work_character_vrm_ready", b"BLENDER original"),
+                                     (avatar.VRM, "export_avatar_preview", model())]:
+                (root / path).write_bytes(data)
+                project = store.register_asset("demo", slot, root / path, expected_revision=project["revision"])
+            source = avatar.source(root, project)
+
+            def run(action, **kw):
+                return rework.execute(store, "demo", dict(action=action, expected_revision=project["revision"], **kw))
+
+            def build(directory, plan, runner):
+                files = directory / "files"
+                (files / avatar.BLEND).write_bytes(b"BLENDER trial")
+                (files / avatar.VRM).write_bytes(model(lambda d, b: d.update(extras={"trial": True})))
+                return dict(plan=plan, files={p: _sha256_file(files / p) for p in rework.PAIR})
+
+            with patch.object(avatar, "prepare", return_value=dict(source=source, target=50)), patch.object(
+                    avatar, "build", side_effect=build):
+                trial = run("avatar-reduce", avatar={})
+            self.assertFalse(trial["can_accept"])
+            self.assertFalse(trial["problems"])
+            key = trial["task"]["workspace"]
+            with self.assertRaises(InvalidInput):
+                run("accept", workspace=key, token=trial["token"])
+            (Path(trial["directory"]) / "files" / avatar.BLEND).write_bytes(b"BLENDER edited")
+            self.assertTrue(run("inspect", workspace=key)["problems"])
+            self.assertEqual(avatar.source(root, project), source)

@@ -169,7 +169,7 @@ def dispatch(store, request):
         return {"error": {"code": -32602, "message": "Invalid tool call"}}
     try:
         service = SERVICES[params["name"]]
-        if service is rework and args.get("action") == "reduce":
+        if service is rework and args.get("action") in ("reduce", "avatar-reduce"):
             data = service.execute(store, args["id"], args, BlenderRunner(lambda: find_blender_bin(None)))
         else:
             data = service.execute(store, args["id"], args)
