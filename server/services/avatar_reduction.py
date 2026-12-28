@@ -46,9 +46,46 @@ def source(root, project):
 
 def inspect(root, project):
     identity = source(root, project)
-    parts = inventory(Model(history._path(root, VRM).read_bytes()))
-    return dict(source=identity, token=history._hash(identity), parts=parts,
+    raw = history._path(root, VRM).read_bytes()
+    model = Model(raw)
+    parts = with_roles(model)
+    meta = project["assets"]["export_avatar_preview"].get("source_meta") or {}
+    previous = meta.get("expression_reduction") or {}
+    optimized = set(previous["parts"]) if previous.get("files") == identity["files"] else set()
+    for name, part in parts.items():
+        part["optimized"] = name in optimized
+    images = {image["bufferView"] for image in model.doc.get("images", []) if "bufferView" in image}
+    return dict(source=identity, token=history._hash(identity), parts=parts, size=len(raw),
+                textures=sum(model.doc["bufferViews"][i]["byteLength"] for i in images),
                 total=sum(p["triangles"] for p in parts.values()))
+
+
+def with_roles(model):
+    parts = inventory(model)
+    human = {name: role for role, name in model.groups["skeleton"].get("humanoid", {}).items()}
+    for name, part in parts.items():
+        part["bones"] = sorted({human[j] for row in model.weights.get(name, [])
+                                for j, weight in row if j in human and weight > 0})
+    return parts
+
+
+def checks(parts, rows):
+    # Compare with both the master and the last trial, including restored parts.
+    touched = [parts[k] for k, r in rows.items() if r["before"] != r["actual"] or r.get("delta")]
+    bones = {bone.lower() for p in touched for bone in p["bones"]}
+    actions = []
+    if "head" in bones or any(p["morph"] for p in touched):
+        actions += ["face", "gaze"]
+    if any(b in ("head", "neck") for b in bones):
+        actions += ["head"]
+    if any(word in b for b in bones for word in ("arm", "hand", "shoulder", "chest", "thumb", "index", "little", "middle", "ring")):
+        actions += ["raise", "grasp", "hands"]
+    if any(b == "hips" or b.endswith(("leg", "foot", "toes")) for b in bones):
+        actions += ["squat", "crouch", "run", "pickup"]
+    if any(p["physics"] == "swing_skirt" for p in touched):
+        actions += ["recover"]
+    # Older exporters may omit the physics group even on skirt meshes.
+    return actions + ["walk", "drag", "brake", "stop"]
 
 
 def _names(values, choices):
@@ -196,7 +233,8 @@ def build(directory, plan, runner):
     for rel, digest in plan["source"]["files"].items():
         history._check(files / rel, digest)
     original = Model((files / VRM).read_bytes())
-    plan = dict(plan, counts={k: p["triangles"] for k, p in inventory(original).items()})
+    source_parts = with_roles(original)
+    plan = dict(plan, counts={k: p["triangles"] for k, p in source_parts.items()})
     requested = plan["brief"].get("morphs", [])
     recipes = {original.nodes[i]["name"]: morph_reduction.samples(morph_reduction.bindings(original, i))
                for i in original.active if original.nodes[i]["name"] in requested}
@@ -213,7 +251,7 @@ def build(directory, plan, runner):
         for k, row in report.items():
             row["delta"] = row["actual"] - plan["prior_counts"][k]
     digests = {k: _sha256_file(files / k) for k in (BLEND, VRM)}
-    return dict(plan=plan, files=digests, **result)
+    return dict(plan=plan, files=digests, checks=checks(source_parts, report), **result)
 
 
 def observe(root, snapshot, directory):
@@ -277,6 +315,18 @@ def retry(request, prior, identity):
     if last["source"] != identity:
         raise InvalidInput("前稿和当前母版不同，请重新试算。")
     brief = dict(last["brief"], mode="exact", target=prior["actual"])
-    if request.get("brief", brief) != brief:
+    # A new trial may add protection or focus, never expand the editable set.
+    proposed = request.get("brief", brief)
+    if not isinstance(proposed, dict):
+        raise InvalidInput("同预算重试需要有效预算。")
+    for key in ("locked", "focus"):
+        values = proposed.get(key, [])
+        if not isinstance(values, list) or not all(k in values for k in brief.get(key, [])):
+            raise InvalidInput("同预算重试须保留原有保护与重点。")
+        if key in proposed:
+            brief[key] = values
+    if "morphs" in brief:
+        brief["morphs"] = [k for k in brief["morphs"] if k not in brief.get("locked", [])]
+    if proposed != brief:
         raise InvalidInput("同预算重试应继承前稿实得面数和用户限制。")
     return dict(request, brief=brief, edits=request.get("edits", last["edits"]))
