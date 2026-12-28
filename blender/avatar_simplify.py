@@ -40,19 +40,19 @@ def contacts(objects):
     return shared
 
 
-def unsupported(obj):
+def unsupported(obj, *, morph=False):
     mesh = obj.data
     if mesh.users != 1 or any(m.type != 'ARMATURE' for m in obj.modifiers):
         return "共享网格或未支持的修改器"
     if len(mesh.materials) > 1 or mesh.color_attributes:
         return "多材质或顶点色"
-    if any(len(f.vertices) != 3 for f in mesh.polygons) or any(e.is_loose for e in mesh.edges):
+    if (not morph and any(len(f.vertices) != 3 for f in mesh.polygons)) or any(e.is_loose for e in mesh.edges):
         return "非三角面或游离边"
     known = {"position", "sharp_edge", "sharp_face", "material_index", "custom_normal"}
     if any(not a.name.startswith(".") and a.name not in known and a.name not in mesh.uv_layers
            for a in mesh.attributes):
         return "自定义属性"
-    if mesh.shape_keys:
+    if mesh.shape_keys and not morph:
         return "形态键"
     return ""
 

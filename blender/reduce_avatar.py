@@ -9,25 +9,37 @@ import bpy
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from blender import assemble
 from blender.avatar_simplify import Surface, contacts, unsupported
+from blender.morph_simplify import MorphSurface, compatible
 
 
 def simplify(objects, plan):
     shared = contacts(objects.values())
     report = {}
     active = {}
+    originals = {}
     for name, target in plan["budgets"].items():
         obj = objects[name]
-        before = len(obj.data.polygons)
+        before = len(obj.data.loop_triangles)
         if before != plan["counts"][name]:
             raise ValueError("场景与导出面数不匹配 · " + name)
         row = report[name] = dict(before=before, planned=target, actual=before)
         if before == target and name not in plan["auto"]:
             continue
-        reason = unsupported(obj)
+        recipe = plan.get("morphs", {}).get(name)
+        reason = unsupported(obj, morph=bool(recipe))
+        if recipe and not compatible(obj, recipe):
+            reason = "形态键顺序、驱动、相对关系或采样规模不支持"
         if reason:
             row["locked"] = reason
             continue
-        surface = Surface(obj, shared, plan["pins"].get(name, []))
+        pins = plan["pins"].get(name, [])
+        if recipe:
+            originals[name] = obj.data
+            obj.data = obj.data.copy()
+            surface = MorphSurface(obj, shared, pins, recipe)
+            row["poses"] = len(recipe["weights"])
+        else:
+            surface = Surface(obj, shared, pins)
         surface.initialize()
         active[name] = surface
         row["actual"] = surface.reduce(target)
@@ -48,6 +60,18 @@ def simplify(objects, plan):
         row["rejected"] = dict(s.rejected)
         if row["actual"] != row["before"]:
             s.apply(objects[name])
+            if name in originals:
+                row["peak_error"], index = s.peak
+                row["peak_pose"] = s.labels[index]
+                row["error_limit"] = float(s.limit)
+                old = originals[name]
+                old_name = old.name
+                bpy.data.meshes.remove(old)
+                objects[name].data.name = old_name
+        elif name in originals:
+            copy = objects[name].data
+            objects[name].data = originals[name]
+            bpy.data.meshes.remove(copy)
     return report
 
 
