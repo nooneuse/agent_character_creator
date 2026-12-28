@@ -34,8 +34,9 @@ class TestProjectViews(unittest.TestCase):
             "project", "assembly_params", "proportion_state", "release_meta", "release_check",
             "ref_review", "ref_prompts", "character_profile", "view_prefs", "material_styles",
             "stage4_textures", "stage56_vrm", "groups", "reference_images", "candidates",
-            "provider_status", "settings_defaults", "part_groups_exported", "files",
+            "provider_status", "settings_defaults", "part_groups_exported", "files", "review_preferences",
         })
+        self.assertEqual(detail["review_preferences"]["mode"], "standard")
         self.assertEqual(detail["project"], self.project)
         self.assertEqual(detail["ref_review"], {"slots": {}, "defects": [], "updated_at": None})
         self.assertEqual(detail["view_prefs"], {"model_yaw_deg": -90})

@@ -14,7 +14,7 @@ from pathlib import Path
 from server.services.materials_and_assembly import ASSEMBLY_SKILL, inspect_texture_groups, texture_preview_status
 from server.services.static_compare import comparison
 from server.project_store import _now_iso, _sha256_file
-from server.services import InvalidInput, attachment_repair, expressions, face_topology, hair_rebuild, history, impact, notebook, reduction, rework_diff, rigging, skirt_weights
+from server.services import InvalidInput, attachment_repair, expressions, face_topology, hair_rebuild, history, impact, notebook, reduction, review_policy, rework_diff, rigging, skirt_weights
 
 STAGES = {
     "refs": "参考图", "candidates": "候选模型", "groups": "分件分组",
@@ -138,6 +138,8 @@ def _create(root, base, project, body, *, reduce_options=None, runner=None):
             history._check(dest, origin["files"][rel])
         if reduce_options:
             task["reduction"] = reduction.build(pending, reduce_options, runner)
+        else:
+            review_policy.freeze(root, pending, task, body)
         _save(pending, task)
         pending.rename(base / key)
     return task
@@ -163,6 +165,7 @@ def _repair(directory, source, files, report, body, revision):
                 shutil.copy2(src, dest)
                 history._check(dest, digest)
                 src = dest
+        review_policy.freeze(directory.parent.parent, pending, task, body)
         _save(pending, task)
         pending.rename(directory.parent / key)
     return task
@@ -236,7 +239,7 @@ def _instruction(task, directory, revision):
                   "先独立看完整造型与连续动作，再结合目标、实际变化和邻接关系复查。清单不限定检查或修复范围，空清单不代表合格。"
                   "范围内的明确缺陷一并处理并复测，范围外问题记录交接。\n")
     elif task["stage"] == "expressions":
-        review = "按局部返工范围复查目标和受影响的联动。目录和交付以本返工任务为准。\n" + expressions.EXPRESSION_REVIEW + "\n"
+        review = "按局部返工范围复查目标和受影响的联动。目录和交付以本返工任务为准。\n" + (expressions.EXPRESSION_CHECKS if "review" in task else expressions.EXPRESSION_REVIEW) + "\n"
     return (f"# 局部返工 · {title} · {task['project']} · 基线 rev {task['base_revision']}\n"
             f"工作区 {task['workspace']} · 当前项目 rev {revision}\n"
             f"修改目标 · {task['goal']}\n必须保留 · {task['preserve']}\n"
@@ -594,6 +597,10 @@ def execute(store, pid, body, runner=None, *, studio=False):
                 if "reduction" in task:
                     raise InvalidInput("请从原件重新试减。")
                 task = _next_round(task, body, studio)
+                if "review" in task and "scope_change" in body:
+                    plan = dict(task["review"], expected=task["expected"])
+                    del plan["key"]
+                    task["review"] = review_policy.save_plan(directory / "scratch", plan)
                 _save(directory, task)
             _, _, report = _inspect(root, project, task, directory)
         _attach_diff(directory, task, report)
@@ -603,4 +610,7 @@ def execute(store, pid, body, runner=None, *, studio=False):
             report["agent_instruction"] += "旧草稿已失效，需按最新副本重新核验。"
         if not hair_rebuild.independent(task):
             report["agent_instruction"] += notebook.brief(store, pid, task["stage"])
+        if "review" in task:
+            report["review"] = task["review"]
+            report["agent_instruction"] += review_policy.brief(root, task["review"])
         return dict(revision=revision, task=_summary(task), **report)

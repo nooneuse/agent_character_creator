@@ -17,12 +17,9 @@ from server.services import (
 )
 
 
-EXPRESSION_REVIEW = (
+EXPRESSION_CHECKS = (
     "按 `.agents/skills/vrm-facial-expressions/SKILL.md` 制作和验收。设计表情时先打开该 Skill 的 "
     "`references/expression-style.md` 中相关的 PNG，结合角色原貌和用户要求决定幅度、眼线粗细和口腔明暗。\n"
-    "按 docs/expression-review.md 组织独立验收。首次送验用 node server/expression_review.mjs start 准备首看图，"
-    "请一位不继承上下文的新评审只看 blind 目录，封存第一印象后再给范围、设定和同版预览。不得转发本任务包或修复记录。"
-    "由评审复用下列检查，已有同版证据按需复核。返修交原评审定向复验。不能独立评审时明确标为待验。\n"
     "在导出的 VRM 上打开「表情结构检查」，按改动范围对照原貌、过渡、满幅和变化图。用「面部参照」核对原貌眼位、鼻尖和唇缝，分开看眼缝落点与弧度，口型分档看开口位置并从斜侧复查嘴角。\n"
     "- 用「眼线测量」比较睁眼、眨眼和笑眼，在「眼线走势」看高低、弧度和细线，核对采样落点，测不准时看原图。粗细变化明显时，先自问「角色设计需要这样的变化吗？」"
     "无意的变化就调整再看。检查眼窝线是否固定、刘海是否被面部遮断。放大眼尾，切换原件与当前，疑似遮挡时用「同位分层」定位。"
@@ -33,6 +30,14 @@ EXPRESSION_REVIEW = (
     "本次范围内发现任何结构性错误都要在副本上修复并复验，包括原有缺陷。"
     "交付前用 status 核对 VRM。仍有错误或关键项未验证时，保留副本并说明问题，不能判定通过。"
     "重要审美偏差集中给用户选择，低影响观察留在报告。"
+)
+
+
+# Unversioned workspaces keep their original PR106 protocol.
+EXPRESSION_REVIEW = EXPRESSION_CHECKS + "\n" + (
+    "按 docs/expression-review.md 组织独立验收。首次送验用 node server/expression_review.mjs start 准备首看图，"
+    "请一位不继承上下文的新评审只看 blind 目录，封存第一印象后再给范围、设定和同版预览。不得转发本任务包或修复记录。"
+    "由评审复用下列检查，已有同版证据按需复核。返修交原评审定向复验。不能独立评审时明确标为待验。\n"
 )
 
 
@@ -63,7 +68,7 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
         "- 首次制作或要求新增视线时，按眼部结构选择 VRM LookAt 眼骨或方向表情，保留基础 13 项。"
         "未要求修改视线时保留现有视线。\n\n"
         f"{face_topology.review(pdir, proj)}"
-        f"{EXPRESSION_REVIEW}\n"
+        f"{EXPRESSION_CHECKS}\n"
         "在 Studio 第 6 页逐项看表情，再检查联动。局部返工聚焦受影响的表情。另核对 13 个预设绑定。"
         "有视线时检查四向极限、四个对角极限（横纵同时拉满）和回正。"
         "在完全睁眼及半眨眼、微笑等不同开合状态下复查对角视线。正面和斜侧面看双眼，"

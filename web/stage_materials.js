@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { issued, reviewOptions } from "./agent_review.js";
 import { createStepNav, textureProgress } from "./stage_guide.js";
 import { openBatches } from "./texture_batches.js";
 import { createTextureCheck } from "./texture_check.js";
@@ -755,13 +756,14 @@ export function createMaterialsController({
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/textures/agent-bundle`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notes: agentNotesInput?.value || "", uv_provider: agentUvProviderSelect.value }),
+        body: JSON.stringify({ ...reviewOptions("materials"), notes: agentNotesInput?.value || "", uv_provider: agentUvProviderSelect.value }),
       });
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       if (requestedProject !== projectId || agentBox.classList.contains("hidden")) return;
       if (out.revision !== getRevision())
         throw new Error("项目或版本已变化，请更新进度后重新生成。");
+      issued("materials", out);
       if (agentOutput) agentOutput.textContent = out.agent_instruction || JSON.stringify(out, null, 2);
       if (copyAgentBtn) copyAgentBtn.disabled = false;
       texStatus.textContent = "已生成 Agent 贴图任务包！制作后点「更新进度」查看结果。";

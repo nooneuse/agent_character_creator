@@ -25,7 +25,7 @@ class TestRouteTable(unittest.TestCase):
             "api/projects", "api/settings", "api/settings/import-key-file", "api/settings/clear-key",
         })
         self.assertEqual(set(routes.PROJECT_POST_ROUTES), {
-            "approvals", "history", "notebook", "impact", "rework", "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
+            "approvals", "history", "notebook", "review", "impact", "rework", "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
             "release-meta", "release-textures", "ref-review", "ref-prompts", "profile/extract-bundle", "profile",
             "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
             "candidates/inspect", "candidates/agent-bundle", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
@@ -92,6 +92,26 @@ class TestHTTPBoundary(unittest.TestCase):
             return response.status, response.headers, response.read()
         finally:
             conn.close()
+
+    def test_review_preferences_and_expression_handoff(self):
+        def post(route, **fields):
+            status, _, raw = self.request("POST", "/api/projects/demo/" + route,
+                                          json.dumps(dict(expected_revision=1, **fields)).encode())
+            self.assertEqual(status, 200, raw)
+            return json.loads(raw)
+
+        post("review", action="save", preference_version=0, mode="quick")
+        route = "expressions/agent-bundle"
+        result = post(route, method="independent")
+        self.assertEqual(result["review"]["method"], "self")
+        self.assertNotIn("独立验收", result["agent_instruction"])
+        self.assertIn("眼线测量", result["agent_instruction"])
+        once = post(route, review_mode="standard")
+        self.assertIn("独立验收", once["agent_instruction"])
+        self.assertEqual(once["review"]["source"], "once")
+        self.assertEqual(result["review"], post(route)["review"])
+        self.assertEqual(post("review", action="get")["preference_version"], 1)
+        self.assertNotIn("review", post("rig/agent-bundle", inspection_only=True))
 
     def test_segment_handoff_only_includes_cloud_approval_on_cloud_routes(self):
         store = self.server.store
@@ -263,6 +283,7 @@ class TestHTTPBoundary(unittest.TestCase):
         status, _, raw = self.request("POST", "/api/projects/demo/rig/agent-bundle", b'{"trial": true}')
         self.assertEqual(status, 200)
         instruction = json.loads(raw)["agent_instruction"]
+        self.assertNotIn("review", json.loads(raw))
         self.assertIn("/api/projects/demo/rig/plan", instruction)
         self.assertNotIn("复查后继续 `rig/build-vrm`", instruction)
         status, _, raw = self.request("POST", "/api/projects/demo/rig/plan", b'{"action":"list"}')

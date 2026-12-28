@@ -17,7 +17,7 @@ from server.providers.tokenhub import TokenHubClient
 from server.providers.tripo_v3 import TripoV3Client
 from server.blender_runner import BlenderRunner
 from server.release_service import find_blender_bin, run_release_export
-from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, history, impact, notebook, parts, rework, rigging, skirt_weights, texture_check
+from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, history, impact, notebook, parts, review_policy, rework, rigging, skirt_weights, texture_check
 from server.services.pricing import lookup_enabled
 from server.services.approvals import check_direct, check_job
 from server.settings_store import SettingsStore
@@ -305,6 +305,13 @@ def cmd_notebook(store: ProjectStore, args: argparse.Namespace) -> None:
         raise SystemExit(str(exc)) from exc
 
 
+def cmd_review(store: ProjectStore, args: argparse.Namespace) -> None:
+    try:
+        _print_json(review_policy.execute(store, args.id, vars(args)))
+    except (InvalidInput, RevisionConflictError, FileNotFoundError) as exc:
+        raise SystemExit(str(exc)) from exc
+
+
 def cmd_rework(store: ProjectStore, args: argparse.Namespace) -> None:
     try:
         runner = BlenderRunner(lambda: find_blender_bin(None)) if args.action == "reduce" else None
@@ -354,10 +361,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_notebook.add_argument("--entry")
     p_notebook.set_defaults(func=cmd_notebook)
 
+    policy = sub.add_parser("review", help="Project review preferences, read-only tasks and status")
+    policy.add_argument("action", choices=review_policy.ACTIONS)
+    policy.add_argument("--id", required=True)
+    policy.add_argument("--expected-revision", type=int, required=True)
+    policy.add_argument("--mode", choices=review_policy.MODES)
+    policy.add_argument("--preference-version", type=int)
+    policy.add_argument("--task", choices=review_policy.CHECKS)
+    policy.add_argument("--key")
+    policy.add_argument("--workspace")
+    policy.add_argument("--review-mode", choices=review_policy.MODES, default=argparse.SUPPRESS)
+    policy.set_defaults(func=cmd_review)
+
     p_rework = sub.add_parser("rework", help="Isolated edits and reviewed promotion")
     p_rework.add_argument("action", choices=rework.ACTIONS)
     p_rework.add_argument("--id", required=True)
     p_rework.add_argument("--expected-revision", type=int, required=True)
+    p_rework.add_argument("--review-mode", choices=review_policy.MODES, default=argparse.SUPPRESS)
     p_rework.add_argument("--stage", choices=rework.STAGES)
     p_rework.add_argument("--path", dest="paths", action="append", help="Repeat for each editable relative path")
     for name in ("goal", "preserve", "workspace", "token", "feedback"):
@@ -511,7 +531,7 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
     store = ProjectStore(args.projects_root)
-    project_id = None if args.func in (cmd_history, cmd_impact, cmd_notebook, cmd_rework, cmd_export_release) else getattr(args, "id", None)
+    project_id = None if args.func in (cmd_history, cmd_impact, cmd_notebook, cmd_review, cmd_rework, cmd_export_release) else getattr(args, "id", None)
     with project_access(store, project_id):
         args.func(store, args)
 

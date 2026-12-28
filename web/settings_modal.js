@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { reviewSettings } from "./agent_review.js";
 
 const CONFIGURABLE_PROVIDERS = ["tokenhub", "tripo_cn", "tripo_global", "gemini", "openai"];
 
@@ -258,6 +259,7 @@ export function createSettingsController({ onUpdated }) {
 
   return {
     async open() {
+      reviewSettings();
       saveStatus.textContent = "";
       modal.classList.remove("hidden");
       try {

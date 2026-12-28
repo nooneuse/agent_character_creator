@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: Apache-2.0
+import test from "node:test";
+import assert from "node:assert/strict";
+import {mkdir, mkdtemp, realpath, rm, writeFile, readFile, symlink, readdir} from "node:fs/promises";
+import {join} from "node:path";
+import {tmpdir} from "node:os";
+import {Output} from "../web/part_glb.mjs";
+import {sha256} from "../web/part_fit.mjs";
+import {agentReview} from "./agent_review.mjs";
+import {summary} from "../web/agent_review.js";
+
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+const issue = {kind:"technical", confidence:"confirmed", evidence:"侧面", impact:"缺口"};
+async function setup(t, task="expressions", method="independent", workspace=null) {
+  const tmp = await realpath(await mkdtemp(join(tmpdir(),"review ")));
+  t.after(()=>rm(tmp,{recursive:true, force:true}));
+  const project = join(tmp,"demo"), owner = workspace ? join(project,".rework",workspace) : project;
+  const root = workspace ? join(owner,"files") : owner;
+  const work = workspace ? join(owner,"scratch") : join(root,"work");
+  const files = {
+    refs:["images/front.png"], candidates:["candidates/a.glb"], groups:["parts/a.glb","parts/groups.json"],
+    hair_rebuild:["parts/hair.glb"], face_topology:["parts/head.glb"], reduction:["parts/a.glb"],
+    proportion:["textures/body.glb"], rig:["exports/avatar_preview.vrm"], expressions:["exports/avatar_preview.vrm"],
+    release:["exports/avatar.vrm","exports/avatar.blend","exports/bundle.zip"]
+  }[task];
+  const plan = {project:"demo", task, method, workspace, paths:workspace ? files : undefined};
+  const bytes = Buffer.from(JSON.stringify(plan)), key = await sha256(bytes);
+  const dir = join(work,"agent-reviews",key);
+  await mkdir(dir,{recursive:true});
+  await writeFile(join(dir,"plan.json"),bytes);
+  const out = new Output();
+  out.doc.extensions = {VRMC_vrm:{specVersion:"1.0"}};
+  for (const f of files) {
+    await mkdir(join(root,f,".."),{recursive:true});
+    const data = {png, blend:"BLENDER sample",zip:"PK\x03\x04archive",json:"{}"}[f.split(".").pop()];
+    await writeFile(join(root,f),data || out.bytes());
+  }
+  const asset = join(root,files[0]);
+  await writeFile(join(work,"1.png"),png);
+  const run = (cmd,...args)=>agentReview([cmd,dir,...args]);
+  const input = async (cmd, data) => {
+    const path = join(tmp,cmd+".txt");
+    await writeFile(path,typeof data === "string" ? data : JSON.stringify(data));
+    return run(cmd,path);
+  };
+  const self = (changes={}) => input("self", {files:files.map((path,i)=>({path,role:"asset"+i})),
+    coverage:"正面与侧面",criticalGaps:[],evidence:[{path:"1.png",conditions:"正面 原材质 帧 1"}],...changes});
+  const form = async (first=false) => {
+    const f = first ? await input("first","待查侧面") : await run("recheck");
+    return {...JSON.parse(await readFile(f.form)), coverage:"正面、侧面",styleComparison:"符合设定",criticalGaps:[]};
+  };
+  return {run,plan,self,asset,form,work,dir,out,input};
+}
+
+test("all delivery types use the actual files, self-check never signs independent clearance", async t=>{
+  for (const task of ["refs","candidates","groups","hair_rebuild","face_topology","reduction","proportion","rig","expressions","release"]) {
+    const {run,plan,self,asset} = await setup(t,task,"self",task==="hair_rebuild"?"a".repeat(32):null);
+    await self();
+    const report = await run("status");
+    assert.equal(summary(plan,report),"自查完成");
+    assert.equal(report.technicalClear,undefined);
+    await assert.rejects(run("start"));
+    await rm(asset);
+    await assert.rejects(run("status"));
+  }
+});
+test("blind packet, evidence-only update, changed model and retest", async t=>{
+  const {run,plan,self,asset,out,form,work,input} = await setup(t);
+  await self();
+  assert.match(summary(plan,await run("status")),/独立验收待完成/);
+  const {blind} = await run("start");
+  assert.deepEqual((await readdir(blind)).sort(),["1.png","brief.txt"]);
+  assert.equal((await run("status")).state,"blind");
+  const first = await form(true);
+  assert.equal((await run("status")).state,"pending");
+  const a = await input("submit",{...first,findings:[issue],criticalGaps:["缺后侧"]});
+  assert.equal(a.open.length,2);
+  assert.equal(a.technicalClear,false);
+  await assert.rejects(input("submit",first));
+  await writeFile(join(work,"1.png"), Buffer.concat([png,png]));
+  await self();
+  const next = await form();
+  for (const f of next.followUp) Object.assign(f,{result:"fixed",check:"只增加角度"});
+  await assert.rejects(input("submit",next),/未变化/);
+  for (const f of next.followUp) f.result="open";
+  await input("submit",next);
+  const third = await form();
+  for (const f of third.followUp) Object.assign(f,{result:"open",check:"仍在"});
+  assert.equal((await input("submit",third)).reconsider.length,2);
+  out.doc.nodes[0].name = "edited";
+  await writeFile(asset,out.bytes());
+  assert.equal((await run("status")).state,"stale");
+  await self();
+  const last = await form();
+  for (const f of last.followUp) Object.assign(f,{result:"fixed",check:"已补齐"});
+  last.findings = [{...issue,kind:"style"}];
+  assert.equal((await input("submit",last)).technicalClear,true);
+  assert.match(summary(plan,await run("status")),/1 项造型/);
+});
+test("reject swapped forms, foreign paths, links and invalid VRM", async t=>{
+  const {run,work,self,asset,form,input} = await setup(t);
+  await symlink(join(work,"1.png"),join(work,"link.png"));
+  for (const path of ["link.png","../work/1.png",asset]) {
+    await assert.rejects(self({evidence:[{path,conditions:"正面"}]}));
+  }
+  await self();
+  await run("start");
+  await form(true);
+  const other = await setup(t);
+  await other.self();
+  await other.run("start");
+  await assert.rejects(input("submit",await other.form(true)),/模板/);
+  await writeFile(asset,new Output().bytes());
+  await assert.rejects(run("status"),/VRM/);
+});
+test("a pending form cannot survive a change of deliverable", async t=>{
+  const {run,self,asset,out,form,input} = await setup(t);
+  await self();
+  await run("start");
+  const old = await form(true);
+  out.doc.nodes[0].name = "updated";
+  await writeFile(asset,out.bytes());
+  await self();
+  await assert.rejects(input("submit",old));
+  const fresh = await form();
+  await assert.rejects(input("submit",old));
+  const result = await input("submit",fresh);
+  assert.equal(result.history[0].interrupted,true);
+  assert.equal(result.history[0].impression,"待查侧面");
+});

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from server.services import review_policy
 from server.services.materials_and_assembly import inspect_texture_groups, load_material_styles, texture_preview_status
 from server.services.references import REF_SLOTS_ORDER, find_image_rel, load_character_profile, load_view_prefs
 from server.services.rigging import inspection_summary, resolve_rig_fbx_path
@@ -54,6 +55,7 @@ def build_project_detail(
     files = build_files_payload(pdir, project_id, assets)
     return {
         "project": proj,
+        "review_preferences": dict(standard=sorted(review_policy.STANDARD), **review_policy.preferences(pdir)),
         "assembly_params": asm,
         "proportion_state": prop_state,
         "release_meta": rel_meta,

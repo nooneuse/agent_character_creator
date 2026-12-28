@@ -53,6 +53,8 @@ class HairRebuildTests(unittest.TestCase):
 
     def start(self):
         info = self.call("create", **self.options)
+        self.assertEqual(info["review"]["task"], "hair_rebuild")
+        self.assertEqual(info["review"]["method"], "independent")
         self.key = info["task"]["workspace"]
         self.directory = Path(info["directory"])
         self.copy = self.directory / "files" / hair.HEAD

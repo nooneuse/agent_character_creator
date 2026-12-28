@@ -48,7 +48,7 @@
       <button id="apOpen" class="ghost-btn small-btn" type="button">阶段预授权</button>
       <button id="histOpen" class="ghost-btn small-btn" title="保存、比较或恢复已写入磁盘的阶段成果">定稿与历史</button>
       <select class="theme-picker" aria-label="界面主题"></select>
-      <button id="settingsBtn" class="ghost-btn small-btn" title="全局 API 密钥文件与本地工具设置"><span id="settingsDot" class="status-dot"></span>⚙ 设置</button>
+      <button id="settingsBtn" class="ghost-btn small-btn" title="项目验收、全局 API 密钥文件与本地工具设置"><span id="settingsDot" class="status-dot"></span>⚙ 设置</button>
       <button id="impactOpen" class="badge" title="检查输入变化与重建范围">制作状态 · <span id="revisionBadge">rev -</span></button>
     </div>
   </header>
@@ -255,6 +255,7 @@
       </div>
       <div data-flow="make" id="candAcquire">
         <div id="candAgentPanel">
+          <div data-review="candidates" data-for="candAgentBundleBtn"></div>
           <button id="candAgentBundleBtn" type="button" class="secondary-btn">生成 Agent 任务包</button>
           <button id="candCopyAgentBtn" type="button" class="secondary-btn hidden">复制任务包</button>
           <pre id="candAgentOutput" class="code-preview hidden"></pre>
@@ -466,6 +467,7 @@
             </div>
 
             <div id="grpAgentPanel" class="sub-box hidden">
+              <div data-review="segment" data-for="grpAgentBundleBtn"></div>
               <p id="grpAgentHint" class="vrm-meta-summary"></p>
               <div class="preset-chips-row">
                 <a id="grpTripoWebLink" class="ghost-btn small-btn" href="https://studio.tripo3d.com" target="_blank" rel="noopener" style="text-decoration:none;">打开 Tripo 网页端 ↗</a>
@@ -496,6 +498,7 @@
         <div id="grpCountsSummary" class="vrm-meta-summary">加载中…</div>
         <div id="grpValidationWarn" class="grp-warn-box hidden"></div>
         <div class="sub-box" data-flow="group" style="margin-top:8px;">
+          <div data-review="groups" data-for="grpAutoGroupBtn"></div>
           <div class="release-two-col">
             <select aria-label="分组方式" id="grpAutoModeSelect">
               <option value="agent">✨ Agent 视觉分组任务包（推荐）</option>
@@ -739,6 +742,7 @@
         <button id="matHistory" type="button" class="primary-btn hidden">查看定稿与历史</button>
         <button id="matBackGroups" type="button" class="primary-btn hidden">去第 3 阶段分件分组</button>
         <div id="matPrepare" class="hidden">
+          <div data-review="materials"></div>
           <button id="matAgentBundleBtn" type="button" class="primary-btn">准备贴图任务包</button>
           <div id="matAgentBox" class="hidden">
             <button id="matCopyAgentBtn" type="button" class="primary-btn">复制任务包，交给 Agent</button>
@@ -984,6 +988,7 @@
           </div>
         </div>
 
+        <div data-review="proportion"></div>
         <div class="preset-actions">
           <button id="propAgentBundleBtn" type="button" class="secondary-btn">✨ Agent 视觉调比例任务包</button>
           <button id="resetBtn" type="button" class="ghost-btn">重置全部为 1.00</button>
@@ -1427,6 +1432,7 @@
                 <div id="rwExpected"></div>
               </details>
             </div>
+            <div data-review="workspace"></div>
             <div class="rw-actions"><button id="rwCreate" class="primary-btn">创建副本与 Agent 任务包</button></div>
           </div>
           <div id="rwReview" hidden>
@@ -1443,6 +1449,7 @@
             <div id="rwRepair" class="attachment-repair" hidden></div>
             <div id="rwChanges"></div>
             <section id="rwHairReport" hidden></section>
+            <div id="rwAgentReport" class="ar-report"></div>
             <p id="rwSync"></p>
             <div id="rwDiffActions">
               <button id="rwDiff" class="secondary-btn">模型差异</button>
@@ -1830,6 +1837,7 @@
             </div>
             <button id="rigGoAssemble" type="button" class="primary-btn" hidden>去第 4 阶段组装模型</button>
             <div id="rigPrepare" hidden>
+              <div data-review="rig"></div>
               <button id="rigAgentBundleBtn" type="button" class="primary-btn">准备绑骨与物理任务包</button>
               <button id="rigSync" type="button" class="primary-btn" hidden>同步已有绑骨任务</button>
               <details id="rigMethod" class="step-drawer">
@@ -2021,6 +2029,7 @@
               <p id="exprFaceNotes"></p>
             </details>
             <div id="exprMake" hidden>
+              <div data-review="expressions"></div>
               <button id="exprAgentBundleBtn" type="button" class="primary-btn">准备表情任务包</button>
               <details class="step-drawer" id="exprMethod">
                 <summary>制作方式 <small id="exprMethodName">Agent 要求 / 本地生成</small></summary>
@@ -2192,6 +2201,11 @@
       </div>
 
       <div id="vrmReleasePanel" class="vrm-stage-panel hidden">
+        <details class="step-drawer">
+          <summary>发布包实机验收 · 可选</summary>
+          <div data-review="release"></div>
+          <button id="arRelease" type="button" class="secondary-btn small-btn">复制验收任务</button>
+        </details>
         <button id="releaseReloadBtn" data-refresh type="button">↻ 更新进度</button>
         <div class="card" data-flow="check">
           <div class="card-title">当前预览</div>
@@ -2369,7 +2383,7 @@
   <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card settings-modal-card">
       <div class="sub-box-head">
-        <strong>全局设置中心</strong>
+        <strong>设置中心</strong>
         <button id="settingsCloseBtn" class="defect-del-btn" aria-label="关闭">✕</button>
       </div>
       <p class="hint-text" style="margin:0;">
@@ -2408,6 +2422,27 @@
           <div id="setBlenderStatus" class="settings-path-preview">正在检测 Blender…</div>
         </div>
 
+        <div class="sub-box" id="arSettings" hidden>
+          <div class="sub-box-head"><strong>本项目 · Agent 验收</strong><span id="arProject"></span></div>
+          <div class="ar-line">
+            <label>默认方式
+              <select id="arMode"><option value="quick">快速</option><option value="standard">标准</option><option value="fine">精细</option></select>
+            </label>
+            <button type="button" id="arSave" class="secondary-btn small-btn">保存项目默认</button>
+            <span id="arMessage" role="status"></span>
+          </div>
+          <p>快速由制作方自查。标准对头发重建、面部布线和表情另请 Agent 复核。精细覆盖各阶段交付稿。每次生成任务前可单独调整。</p>
+          <details>
+            <summary>验收已有成果与查看记录</summary>
+            <p>只检查本地成果。复制后交给宿主执行，Studio 不会启动 Agent。返工记录在对应副本中查看。</p>
+            <select id="arTask" aria-label="选择已有成果"></select>
+            <div data-review="only"></div>
+            <button type="button" id="arCopy" class="secondary-btn small-btn">复制验收任务</button>
+            <select id="arHistory" aria-label="查看验收记录"></select>
+            <div id="arLast" class="ar-report"></div>
+          </details>
+        </div>
+
         <div class="sub-box settings-pricing">
           <label for="setAgentPriceLookup">
             <strong>允许 Agent 主动查价</strong>
@@ -2423,7 +2458,7 @@
       <div id="setSaveStatus" class="save-status" style="margin-top:0;"></div>
       <div class="actions-row-tight">
         <button id="settingsCancelBtn" class="ghost-btn">关闭</button>
-        <button id="settingsSaveBtn" class="primary-btn">保存全部路径与默认设置</button>
+        <button id="settingsSaveBtn" class="primary-btn">保存全局设置与路径</button>
       </div>
     </div>
   </div>
@@ -2491,6 +2526,7 @@
           <textarea id="refGenPromptInput" rows="4" placeholder="输入生图或返修指令…"></textarea>
         </div>
 
+        <div data-review="refs"></div>
         <div id="refGenStatus" class="save-status" style="margin-top:0;"></div>
         <pre id="refGenPreviewOutput" class="code-preview hidden"></pre>
       </div>

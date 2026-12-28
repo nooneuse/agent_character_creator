@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT))
 from server.project_store import ProjectStore, RevisionConflictError
 from server.blender_runner import BlenderRunner
 from server.release_service import find_blender_bin
-from server.services import InvalidInput, hair_design, history, impact, notebook, rework
+from server.services import InvalidInput, hair_design, history, impact, notebook, review_policy, rework
 
 
 TOOL = {
@@ -91,6 +91,7 @@ REWORK = {
             "id": {"type": "string"},
             "action": {"type": "string", "enum": list(rework.ACTIONS)},
             "expected_revision": {"type": "integer"},
+            "review_mode": {"type": "string", "enum": list(review_policy.MODES)},
             "stage": {"type": "string", "enum": list(rework.STAGES)},
             "paths": {"type": "array", "items": {"type": "string"}},
             "note": NOTE,
@@ -126,7 +127,25 @@ REWORK = {
         "additionalProperties": False,
     },
 }
-SERVICES = {"history": history, "impact": impact, "rework": rework, "notebook": notebook}
+REVIEW = {
+    "name": "review",
+    "description": "Inspect local review status or prepare a read-only task. Change preferences only by user request.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"}, "expected_revision": {"type": "integer"},
+            "action": {"type": "string", "enum": list(review_policy.ACTIONS)},
+            "task": {"type": "string", "enum": list(review_policy.CHECKS)},
+            "key": {"type": "string"}, "workspace": {"type": "string"},
+            "mode": {"type": "string", "enum": list(review_policy.MODES)},
+            "review_mode": {"type": "string", "enum": list(review_policy.MODES)},
+            "preference_version": {"type": "integer"},
+        },
+        "required": ["id", "action", "expected_revision"],
+        "additionalProperties": False,
+    },
+}
+SERVICES = {"review": review_policy, "history": history, "impact": impact, "rework": rework, "notebook": notebook}
 
 
 def dispatch(store, request):
@@ -137,7 +156,7 @@ def dispatch(store, request):
     if method == "ping":
         return {"result": {}}
     if method == "tools/list":
-        return {"result": {"tools": [TOOL, IMPACT, REWORK, NOTEBOOK]}}
+        return {"result": {"tools": [TOOL, IMPACT, REWORK, NOTEBOOK, REVIEW]}}
     if method != "tools/call":
         return {"error": {"code": -32601, "message": "Method not found"}}
     params = request.get("params")

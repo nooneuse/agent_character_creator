@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { issued, reviewOptions } from "./agent_review.js";
 import { candidateLabel, comparisonSlots, comparisonGroups, chooseSlot } from "./candidate_comparison.js";
 import { createFlow, candidateProgress, roleName, unfinishedJob } from "./flow_guide.js";
 import { setupVisualInspection } from "/visual_inspection.js";
@@ -1069,6 +1070,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
     const button = agent ? agentBundleBtn : dryRunBtn;
     const output = agent ? agentOutput : dryRunOutput;
     const payload = generationPayload();
+    if (agent) Object.assign(payload, reviewOptions("candidates"));
     button.disabled = true;
     output.classList.remove("hidden");
     output.textContent = agent ? "正在准备任务包…" : "正在预检参数…";
@@ -1083,6 +1085,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
       if (!res.ok) throw new Error(out.error || "HTTP " + res.status);
       if (out.revision !== getRevision()) throw new Error("项目版本有变化，请重新准备。");
       if (agent) {
+        issued("candidates", out);
         output.textContent = out.agent_instruction;
         copyAgentBtn.classList.remove("hidden");
         return;

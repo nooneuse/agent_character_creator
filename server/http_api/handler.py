@@ -23,7 +23,7 @@ from server.project_store import ProjectNotFoundError, ProjectStore, RevisionCon
 from server.release_service import save_release_meta, preview_textures
 from server.services import (
     SAFE_SLOT_RE, BlenderStepError, ImageProviderError, InvalidInput, MissingAsset, ProjectResult, StaleRevision,
-    approvals, candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, notebook, part_assembly, parts, references, rework, rigging, skirt_weights, texture_advice, texture_batches, texture_check,
+    approvals, candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, notebook, part_assembly, parts, references, review_policy, rework, rigging, skirt_weights, texture_advice, texture_batches, texture_check,
 )
 from server.services.pricing import lookup_enabled
 from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
@@ -132,6 +132,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/stage_materials.js": ("stage_materials.js", "application/javascript; charset=utf-8"),
     "/stage_vrm_pipeline.js": ("stage_vrm_pipeline.js", "application/javascript; charset=utf-8"),
     "/approvals.js": ("approvals.js", "application/javascript; charset=utf-8"),
+    "/agent_review.js": ("agent_review.js", "application/javascript; charset=utf-8"),
     "/settings_modal.js": ("settings_modal.js", "application/javascript; charset=utf-8"),
 }
 
@@ -197,6 +198,9 @@ def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
                     # Generic jobs resolve the operation inside submit_job.
                     if PAID_STEPS[name] and (not web or name in ("_handle_run_texture_api", "_handle_rig_run_api")):
                         approvals.check_direct(self.store.project_dir(project_id), PAID_STEPS[name])
+                kind = review_policy.BUNDLES.get(name)
+                if kind and "review_mode" in body:
+                    review_policy.mode(body["review_mode"])
                 route = BUILD_ROUTES.get(operation.__name__)
                 if route in impact.OPERATIONS:
                     fields = impact.run(self.store, project_id, body, route, lambda: operation(self, project_id, body))
@@ -211,6 +215,9 @@ def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
                 if (stage and "agent_instruction" in fields and not body.get("inspection_only")
                         and fields.get("provider") != "agent_local"):
                     fields["agent_instruction"] = approvals.agent_note(self.store.project_dir(project_id), stage) + fields["agent_instruction"]
+                if kind and "agent_instruction" in fields and not (
+                        name == "_handle_rig_agent_bundle" and (body.get("inspection_only") or body.get("trial"))):
+                    review_policy.attach(self.store.project_dir(project_id), project_id, kind, body, fields)
             except InvalidInput as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc), **exc.fields})
             except ImageProviderError as exc:
@@ -280,7 +287,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         # Checkpoint and build services hold an exclusive lock through publication.
         route = "/".join(parts[3:])
         if (parts[:2] == ("api", "projects") and len(parts) >= 4
-                and route not in ("history", "impact", "notebook", "rework", "parts/prepare", "approvals", "textures/batches", "release-textures") and route not in impact.OPERATIONS):
+                and route not in ("history", "impact", "notebook", "review", "rework", "parts/prepare", "approvals", "textures/batches", "release-textures") and route not in impact.OPERATIONS):
             with project_access(getattr(self, "store", None), parts[2]):
                 routes.dispatch_post(self, path, parts)
         else:
@@ -874,6 +881,10 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         if body.get("action") == "grant" and self.headers.get("X-Studio-Approval") != "confirm":
             raise InvalidInput("请由用户在 Studio 预授权窗口确认。")
         return approvals.execute(self, project_id, body)
+
+    @local_endpoint()
+    def _handle_review(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return review_policy.execute(self.store, project_id, body)
 
     @local_endpoint()
     def _handle_notebook(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

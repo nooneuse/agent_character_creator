@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { issued, reviewOptions } from "./agent_review.js";
 
 import { approvableSlots, createFlow, referenceProgress, roleName } from "./flow_guide.js";
 
@@ -915,11 +916,12 @@ export function createRefsController({ navigate, getRevision, onMutated, openSet
         }
         genStatus.textContent = "正在调用 OpenAI GPT Image 生图并同步入库（请稍候）…";
       }
-      const out = await requestImageGeneration(id, { ...payload, confirmed: true });
+      const out = await requestImageGeneration(id, { ...payload, ...(prov === "manual_web" ? reviewOptions("refs") : {}), confirmed: true });
       if (id !== projectId) return;
 
       if (out.agent_workflow) {
         genPreviewOutput.classList.remove("hidden");
+        issued("refs", out);
         genPreviewOutput.textContent = out.agent_instruction || "";
         genCopyBtn.classList.remove("hidden");
         genStatus.textContent = "已生成 Agent 生图指令包，可一键复制给 Codex / Antigravity 或外部工具执行。";

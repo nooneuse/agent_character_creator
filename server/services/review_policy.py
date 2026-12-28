@@ -1,0 +1,197 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Delivery review policy. No reviewer, provider or asset promotion runs here."""
+import json
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+from server.project_access import project_access
+from server.services import InvalidInput, checked_project, history, impact
+
+MODES = {"quick": "快速", "standard": "标准", "fine": "精细"}
+STANDARD = {"hair_rebuild", "face_topology", "expressions"}
+CHECKS = {
+    "refs": "整组核对方向、比例、标志配件和遮挡，单张草稿只自查。",
+    "candidates": "逐稿独立看正侧后与被遮面，再比较同组偏好，缺失视角列待查。",
+    "groups": "复装查缺件、断口、分组归属和活动边界，保留分组清单。",
+    "reduction": "对照原材质、轮廓、高曲率、接缝、线框和保护件，核对实际面数。",
+    "hair_rebuild": "正面、左右斜侧和背面沿两缘从发根追到发尖，分清同束分叉与独立叠束，"
+                    "核对耳前遮挡、侧面体量及去除游丝后的主体宽窄。回完整造型确认，偏好票不算技术结论。",
+    "face_topology": "同姿态对照原貌、眼线、唇缝、斜下方接缝与保护区环线。静态结论移交第六阶段，"
+                     "用实际眨眼、笑眼、元音和斜角复验。",
+    "proportion": "先看全身原材质，再同位切换底色、灰模、分件查串色。遮挡区移交第五阶段换姿复看，"
+                  "未绑定不得声称动态通过。",
+    "rig": "先查完整人体轮廓和活动幅度，沿整条肢体追到修改两端及邻帧，衣物穿插单列。"
+           "按范围看半蹲、深蹲、跑、俯身与物理开关。裙摆查行走、静止横拖和回落。抽帧不能证明连续运动通过。",
+    "expressions": "按 docs/expression-review.md 的专项检查核对同版 VRM、原貌与过渡，按范围复验眼神、口型和联动。",
+    "release": "只读核对实际 exports/avatar.vrm、元信息和同版发布包，实机看压缩后关键材质、表情、动作及物理。",
+}
+BUNDLES = {
+    "_handle_generate_image": "refs", "_handle_candidate_agent_bundle": "candidates",
+    "_handle_generate_candidate": "candidates", "_handle_parts_group_bundle": "groups",
+    "_handle_segment_agent_bundle": "groups", "_handle_texture_agent_bundle": "proportion",
+    "_handle_proportion_agent_bundle": "proportion", "_handle_rig_agent_bundle": "rig",
+    "_handle_expressions_agent_bundle": "expressions",
+}
+ACTIONS = ("get", "save", "plan", "status")
+
+
+def mode(value):
+    if not isinstance(value, str) or value not in MODES:
+        raise InvalidInput("请选择快速、标准或精细验收。")
+    return value
+
+
+def preferences(root):
+    path = history._path(root, ".review/preferences.json")
+    if not path.exists():
+        return dict(mode="standard", preference_version=0)
+    try:
+        data = json.loads(path.read_bytes())
+        version = data["preference_version"]
+        if type(version) is int and version > 0:
+            return dict(mode=mode(data["mode"]), preference_version=version)
+    except (KeyError, TypeError, ValueError):
+        pass
+    raise InvalidInput("项目验收偏好损坏，请核对备份。")
+
+
+def resolve(root, kind, body):
+    if not isinstance(kind, str) or kind not in CHECKS:
+        raise InvalidInput("请选择待验收的交付成果。")
+    override = "review_mode" in body
+    choice = mode(body["review_mode"]) if override else preferences(root)["mode"]
+    separate = choice == "fine" or (choice == "standard" and kind in STANDARD)
+    return dict(schema=1, task=kind, mode=choice, source="once" if override else "project",
+                method="independent" if separate else "self",
+                profile={"hair_rebuild": "hair", "face_topology": "face"}.get(kind, kind))
+
+
+def location(root, workspace):
+    if workspace is None:
+        return root / "work"
+    if not isinstance(workspace, str) or not re.fullmatch("[0-9a-f]{32}", workspace):
+        raise InvalidInput("请核对验收工作区。")
+    return root / ".rework" / workspace / "scratch"
+
+
+def save_plan(folder, plan):
+    key = history._hash(plan)
+    path = history._path(folder, f"agent-reviews/{key}/plan.json")
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            pending = Path(tmp) / "plan"
+            pending.write_bytes(history._encode(plan))
+            pending.replace(path)
+    if path.read_bytes() != history._encode(plan):
+        raise InvalidInput("验收任务记录不一致。")
+    return dict(plan, key=key)
+
+
+def freeze(root, pending, task, body):
+    kind = next((k for k in ("hair_rebuild", "face_topology") if k in task), task["stage"])
+    plan = dict(resolve(root, kind, body), project=task["project"], workspace=task["workspace"],
+                revision=task["base_revision"], scope=body.get("hair_rebuild", kind),
+                goal=task["goal"], preserve=task["preserve"], paths=task["paths"], expected=task.get("expected", {}))
+    if kind == "face_topology":
+        plan["regions"] = task[kind]["regions"]
+        plan["parts"] = task[kind]["parts"]
+    if kind == "hair_rebuild":
+        plan["design_digest"] = history._hash(task[kind]["design"])
+    task["review"] = save_plan(pending / "scratch", plan)
+
+
+def brief(root, plan):
+    directory = location(root, plan.get("workspace")) / "agent-reviews" / plan["key"]
+    independent = plan["method"] == "independent"
+    text = (f"\n## 本次验收 · {MODES[plan['mode']]} · " + ("独立验收" if independent else "制作方自查") +
+            "\n仅在完整交付时执行一次，草稿、试算、准备与报价不派审。先逐稿看完整造型，原有缺陷也记录。"
+            + CHECKS[plan["task"]] + "\n按 docs/agent-review.md 在本地记录同版成果与证据。"
+            f"\n任务目录 {directory}\n用 node server/agent_review.mjs self 记录实际覆盖和未验项。")
+    if independent:
+        text += ("先用 start 准备编号图。宿主允许委派时只给一位不继承上下文的新评审 blind 目录与中性说明。"
+                 "不得转发本任务包或修复史。first 封存第一印象后再给目标、保护项、授权参考和同版证据。"
+                 "评审只读，submit 交报告，原评审定向复验用 recheck。无法独审时标明独立验收待完成。")
+    return text + "交付前用 status 核对版本。验收不授权降档、上传、付费或自动接回。\n"
+
+
+def attach(root, pid, kind, body, fields, *, readonly=False):
+    plan = dict(resolve(root, kind, body), project=pid, revision=fields["revision"],
+                scope=kind, readonly=readonly, brief_digest=history._hash(fields["agent_instruction"]))
+    fields["review"] = save_plan(root / "work", plan)
+    fields["agent_instruction"] += brief(root, fields["review"])
+    return fields
+
+
+def status(root, pid, body):
+    key = body.get("key")
+    if not isinstance(key, str) or not history.DIGEST.fullmatch(key):
+        raise InvalidInput("请核对验收编号。")
+    folder = location(root, body.get("workspace"))
+    path = history._path(folder, f"agent-reviews/{key}/plan.json")
+    plan = json.loads(path.read_bytes())
+    if history._hash(plan) != key or plan["project"] != pid or plan.get("workspace") != body.get("workspace"):
+        raise InvalidInput("验收任务与角色或工作区不符。")
+    if not (path.parent / "self-1").exists():
+        return dict(review=dict(plan, key=key), report=dict(state="new"))
+    try:
+        result = subprocess.run(["node", str(Path(__file__).parents[1] / "agent_review.mjs"), "status",
+                                 str(path.parent)], capture_output=True, timeout=45)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise InvalidInput("无法运行本地验收检查，请确认 Node 环境和文件大小。") from exc
+    if result.returncode:
+        raise InvalidInput("验收记录或成果不可用，请检查文件、版本和轮次。")
+    return dict(review=dict(plan, key=key), report=json.loads(result.stdout))
+
+
+def recent(root, pid):
+    base = root / "work/agent-reviews"
+    if base.resolve() != base:
+        raise InvalidInput("验收目录不能使用链接。")
+    result = []
+    for path in base.glob("*/plan.json"):
+        key = path.parent.name
+        if history.DIGEST.fullmatch(key) and path.resolve() == path and path.is_file():
+            plan = json.loads(path.read_bytes())
+            if history._hash(plan) == key and plan.get("project") == pid:
+                result.append((path.stat().st_mtime, dict(key=key, project=pid, task=plan["task"], revision=plan["revision"])))
+    return [p for _, p in sorted(result, key=lambda row: row[0], reverse=True)[:40]]
+
+
+def execute(store, pid, body):
+    action = body.get("action")
+    if type(body.get("expected_revision")) is not int:
+        raise InvalidInput("请提供当前项目的 expected_revision。")
+    if action in ("get", "status"):
+        with project_access(store, pid):
+            root = history.checked_root(store, pid)
+            revision = checked_project(store, pid, body)["revision"]
+            try:
+                if action == "get":
+                    return dict(revision=revision, standard=sorted(STANDARD), recent=recent(root, pid), **preferences(root))
+                return dict(revision=revision, **status(root, pid, body))
+            except (OSError, KeyError, ValueError, TypeError) as exc:
+                raise InvalidInput("无法读取验收记录，请核对项目、工作区和文件。") from exc
+    with impact._locked(store, pid, body) as (root, project):
+        fields = dict(revision=project["revision"], standard=sorted(STANDARD))
+        if action == "plan":
+            fields["agent_instruction"] = (f"只读验收 · {pid} · rev {project['revision']} · {body.get('task')}\n"
+                                           "只检查现有成果，停在报告。不得改模、登记、接回或发布。")
+            return attach(root, pid, body.get("task"), body, fields, readonly=True)
+        prefs = preferences(root)
+        if action == "save":
+            version = body.get("preference_version")
+            if type(version) is not int or version != prefs["preference_version"]:
+                raise InvalidInput("验收设置已变化，请重新打开设置后再保存。")
+            prefs = dict(mode=mode(body.get("mode")), preference_version=version + 1)
+            path = history._path(root, ".review/preferences.json")
+            path.parent.mkdir(exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+                pending = Path(tmp) / "prefs"
+                pending.write_bytes(history._encode(prefs))
+                pending.replace(path)
+        else:
+            raise InvalidInput("未知验收操作。")
+        return dict(fields, **prefs)
