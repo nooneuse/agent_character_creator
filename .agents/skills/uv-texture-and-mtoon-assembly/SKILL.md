@@ -26,7 +26,7 @@ Compare front, side, back and total height with the approved design. After assem
 
 - Only when the creator requests painted detail on an existing texture, see [hair strands](references/texture-detail.md#hair-strands) or [clothing and ornaments](references/texture-detail.md#clothing-and-ornaments). Skip this during ordinary texturing, assembly and rigging.
 - For bleed, eye edges, mouth shadows or shader changes, see [surface review](references/surface-review.md).
-- For silhouettes, gaps or visible cavities, see [hair and neck](references/hair-and-neck.md).
+- For silhouettes, gaps or visible cavities, see [hair and neck](references/hair-and-neck.md). Check neck contact and the curve of the nape separately on the first pass.
 - For slider changes or making a repair survive the next save, see [proportions and rework](references/proportions.md).
 
 For visible changes, proactively share the [interactive static comparison](../../../docs/static-compare.md) from rework inspection or checkpoint comparison. Choose the relevant pair with `changed=true` and include useful close-up cameras. If previews are missing or identical, check the export and explain what can be verified. Provide matching views when a pair is unavailable.

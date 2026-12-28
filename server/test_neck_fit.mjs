@@ -37,6 +37,24 @@ test("GLB seam duplicates don't break the neck loop or promote a lower collar", 
   assert.equal(JSON.stringify(body), original);
 });
 
+test("identical open-rim readings can hide a step in the nape below the rim", () => {
+  const straight = neck();
+  // Insert a row just below the rim, then indent only the two rear vertices.
+  straight.points.splice(4, 0, ...square(0.98, 0.03));
+  straight.triangles.push(...straight.triangles.map(i => i + 4));
+  const stepped = structuredClone(straight);
+  for (const i of [4, 5]) stepped.points[i][2] += 0.015;
+  const readings = [straight, stepped].map(body => {
+    const [rim] = candidates([body], [], pivot, 0.2).rims;
+    assert.equal(rim.section, false);
+    return measure(rim.points, plane(0.99));
+  });
+  assert.ok(readings[0].total > 0);
+  assert.equal(readings[0].hits, readings[0].total);
+  assert.equal(readings[0].gaps, 0);
+  assert.deepEqual(readings[0], readings[1]);
+});
+
 test("capped neck uses the top of the mesh, not the lower sampling section", () => {
   const body = neck(1, true);
   const [rim] = candidates([body], [], pivot, 0.2).rims;

@@ -307,6 +307,9 @@ class TestLocalServices(unittest.TestCase):
         self.assertIn(first["directory"] + "/views.png", first["agent_instruction"])
         self.assertIn("settings.neck", first["agent_instruction"])
         self.assertIn("未命中", first["agent_instruction"])
+        self.assertIn("分别判断贴合与侧面曲线", first["agent_instruction"])
+        self.assertIn("恢复完整造型", first["agent_instruction"])
+        self.assertNotIn("后颈", second["agent_instruction"])
         self.assertNotIn("settings.neck", second["agent_instruction"])
         for sheet in (first, second):
             self.assertIn(materials.ASSEMBLY_SKILL, sheet["agent_instruction"])
@@ -628,9 +631,16 @@ class TestLocalServices(unittest.TestCase):
         encoded = next(line.split("`")[1] for line in prop.splitlines() if "已保存参数" in line)
         self.assertEqual(json.loads(encoded), saved)
         self.assertEqual(len(saved), 12)
+        self.assertIn("两侧后颈曲线", prop)
         neck = materials.neck_fix_agent_bundle(self.store, "demo", {})["agent_instruction"]
         self.assertIn("[0, 0, 1.21]", neck)
         self.assertIn("自主试修", neck)
+        self.assertIn("分别判断贴合与侧面曲线", neck)
+        self.assertIn("即使测线全部命中", neck)
+        self.assertIn("首轮先画出目标侧影", neck)
+        self.assertIn("左右侧同机位前后对照", neck)
+        self.assertIn("docs/assembly-inspection.md", neck)
+        self.assertIn("只要求检查时", neck)
         self.assertIn("static_comparison.url", neck)
         self.assertNotIn("未确认修法", neck)
         for prompt in (prop, neck):
