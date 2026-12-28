@@ -14,14 +14,14 @@ from pathlib import Path
 from server.services.materials_and_assembly import ASSEMBLY_SKILL, inspect_texture_groups, texture_preview_status
 from server.services.static_compare import comparison
 from server.project_store import _now_iso, _sha256_file
-from server.services import InvalidInput, attachment_repair, expressions, face_topology, hair_rebuild, history, impact, notebook, reduction, review_policy, rework_diff, rigging, skirt_weights
+from server.services import InvalidInput, attachment_repair, avatar_reduction, expressions, face_topology, hair_rebuild, history, impact, notebook, reduction, review_policy, rework_diff, rigging, skirt_weights
 
 STAGES = {
     "refs": "参考图", "candidates": "候选模型", "groups": "分件分组",
     "proportion": "贴图与比例", "rig": "绑骨物理", "expressions": "表情制作",
 }
 ACTIONS = ("list", "create", "inspect", "diff", "handoff", "continue", "accept", "discard", "save-hair", "save-face", "face-plan",
-           "reduction-plan", "reduce", "save-reduction")
+           "reduction-plan", "reduce", "save-reduction", "avatar-plan")
 TEXTURE_DETAIL = {"hair": ("发丝", "hair-strands"), "clothing": ("服饰", "clothing-and-ornaments")}
 PREVIEW = "exports/avatar_preview.vrm"
 PAIR = {impact.READY, PREVIEW}
@@ -538,6 +538,8 @@ def execute(store, pid, body, runner=None, *, studio=False):
             return dict(revision=revision, tasks=tasks, choices=_choices(state))
         if action == "face-plan":
             return dict(revision=revision, **face_topology.plan(root))
+        if action == "avatar-plan":
+            return dict(revision=revision, **avatar_reduction.prepare(root, project, body.get("avatar"), preview=True))
         if action == "reduction-plan":
             return dict(revision=revision, **reduction.plan(root, project))
         if action == "reduce":

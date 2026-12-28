@@ -382,6 +382,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rework.add_argument("--path", dest="paths", action="append", help="Repeat for each editable relative path")
     for name in ("goal", "preserve", "workspace", "token", "feedback"):
         p_rework.add_argument("--" + name)
+    p_rework.add_argument("--avatar", type=json.loads, default=argparse.SUPPRESS)
     p_rework.add_argument("--reduction", type=json.loads, default=argparse.SUPPRESS)
     p_rework.add_argument("--face-topology", type=json.loads, default=argparse.SUPPRESS)
     p_rework.add_argument("--hair-design", type=json.loads, default=argparse.SUPPRESS)

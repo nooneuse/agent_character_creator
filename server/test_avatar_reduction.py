@@ -84,3 +84,23 @@ class Plan(unittest.TestCase):
                 self.plan(**options)
         with self.assertRaises(InvalidInput):
             avatar.resolve(self.data, dict(token=self.plan()["token"], brief={"target": 299}))
+
+
+class Template(unittest.TestCase):
+    def test_template_roundtrip(self):
+        from unittest.mock import patch
+        data = model()
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            project = dict(id="demo", revision=1, assets={})
+            for path, slot in [(avatar.BLEND, "work_character_vrm_ready"), (avatar.VRM, "export_avatar_preview")]:
+                (root / path).parent.mkdir()
+                (root / path).write_bytes(data)
+                project["assets"][slot] = dict(sha256=sha256(data).hexdigest())
+            with patch.object(avatar, "observe", return_value="no views"):
+                brief = dict(target=avatar.inspect(root, project)["total"])
+                result = avatar.prepare(root, project, dict(brief=brief), preview=True)
+                self.assertEqual(result["views"], [])
+                self.assertEqual(avatar.prepare(root, project, result["template"], preview=False), result["plan"])
+                with self.assertRaises(InvalidInput):
+                    avatar.prepare(root, project, dict(brief=brief), preview=False)

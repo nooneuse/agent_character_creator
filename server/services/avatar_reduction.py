@@ -117,7 +117,12 @@ def resolve(snapshot, request):
         raise InvalidInput("精确预算与已指定配额或边界保护冲突。")
     pairs = {k: (n - 12) // 2 for k, n in auto.items()}
     remove = (max(0, deficit) + 1) // 2
-    weights = {k: n ** .9 * (2.8 if k in focus else 1) for k, n in auto.items()}
+    def importance(k):
+        views = parts[k].get("views", [])
+        signal = max((.6 + v["outline"] + .4*v["visible"] + .5*v["bend"] for v in views), default=1)
+        return signal * (2.8 if k in focus else 1)
+
+    weights = {k: n ** .9 * importance(k) for k, n in auto.items()}
     retained = bounded(pairs, dict.fromkeys(auto, 0), weights, sum(pairs.values()) - remove)
     budgets = dict(reserved, **{k: n - 2*(pairs[k] - retained[k]) for k, n in auto.items()})
     return dict(token=token, target=target, mode=mode, before=total, planned=sum(budgets.values()),
@@ -191,3 +196,57 @@ def build(directory, plan, runner):
     result = verify(original, Model((files / VRM).read_bytes()), plan, report)
     digests = {k: _sha256_file(files / k) for k in (BLEND, VRM)}
     return dict(plan=plan, files=digests, **result)
+
+
+def observe(root, snapshot, directory):
+    import json
+    import shutil
+    import subprocess
+    from server.blender_runner import REPO_ROOT
+
+    node = shutil.which("node")
+    if not node:
+        return "未安装 Node，按基础面数分配。"
+    try:
+        proc = subprocess.run([node, str(REPO_ROOT / "server/avatar_views.mjs"),
+                               str(root / VRM), str(directory)], capture_output=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return "观察超时或不可用，按基础面数分配。"
+    if proc.returncode:
+        return "当前模型不支持静态采样或 Node 版本过低，按基础面数分配。"
+    for row in json.loads((directory / "views.json").read_bytes()):
+        part = snapshot["parts"][row.pop("name")]
+        part.setdefault("views", []).append(row)
+    return ""
+
+
+def prepare(root, project, request, *, preview):
+    import tempfile
+    from pathlib import Path
+
+    snapshot = inspect(root, project)
+    base = root / "work"
+    with tempfile.TemporaryDirectory(dir=base) as tmp:
+        directory = Path(tmp)
+        warning = observe(root, snapshot, directory)
+        snapshot["token"] = history._hash([snapshot["source"], snapshot["parts"]])
+        plan = resolve(snapshot, request)
+        if source(root, project) != snapshot["source"]:
+            raise InvalidInput("观察期间来源变化。")
+        if not preview:
+            if request.get("token") != plan["token"]:
+                raise InvalidInput("请先获取 avatar-plan 模板。")
+            return plan
+        template = dict(token=plan["token"], brief=plan["brief"], edits=plan["edits"])
+        (directory / "template.json").write_bytes(history._encode(template))
+        (directory / "parts.json").write_bytes(history._encode(snapshot["parts"]))
+        output = base / ("avatar-plan-" + history._hash([template, snapshot["token"]]))
+        if not output.exists():
+            directory.rename(output)
+        if output.resolve() != output:
+            raise InvalidInput("试算文件夹路径异常。")
+        history._check(output / "template.json", history._hash(template))
+        history._check(output / "parts.json", history._hash(snapshot["parts"]))
+        return dict(plan=plan, template=template, directory=str(output), warning=warning,
+                    views=[] if warning else ["shape.png", "ids.png"],
+                    agent_instruction="查看分件表、原材质与动作，再填 edits。仅试算，未验证实际几何。")
