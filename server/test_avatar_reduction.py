@@ -52,3 +52,35 @@ class Bounds(unittest.TestCase):
             with self.assertRaises(InvalidInput):
                 bounded(count, floor, weight, n)
         self.assertEqual(bounded({}, {}, {}, 0), {})
+
+
+class Plan(unittest.TestCase):
+    def setUp(self):
+        self.data = dict(token="source", total=301, source={}, parts={
+            k: dict(triangles=n, protected=k == "c", vertices=80)
+            for k, n in zip("abc", [100, 101, 100])})
+
+    def plan(self, edits=None, **brief):
+        return avatar.resolve(self.data, dict(brief=dict({"target": 201}, **brief), edits=edits or []))
+
+    def test_exact_limit_and_full_table(self):
+        edits = [dict(part="a", quota=60)]
+        p = self.plan(edits)
+        self.assertEqual(p["budgets"], dict(a=60, b=41, c=100))
+        self.assertEqual(self.plan(edits + [dict(part="b", quota=41)])["budgets"], p["budgets"])
+        self.assertEqual(self.plan(target=202, mode="limit")["planned"], 201)
+        self.assertEqual(self.plan(target=100, mode="percent")["planned"], 301)
+        self.assertEqual(self.plan(target=301, editable=[])["planned"], 301)
+
+    def test_rejects_ambiguous_and_unsafe_changes(self):
+        row = dict(part="a", quota=60)
+        for edits in [[row, row], [dict(part="c")], [dict(part="a", path="x")],
+                      [dict(part="a", quota=True)], [dict(part="a", quota=61)],
+                      [dict(part="b", pins=[3, 3])], [dict(part="unknown")]]:
+            with self.assertRaises(InvalidInput):
+                self.plan(edits)
+        for options in [dict(locked=["a"]), dict(target=200), dict(target=12), dict(editable=[])]:
+            with self.assertRaises(InvalidInput):
+                self.plan(**options)
+        with self.assertRaises(InvalidInput):
+            avatar.resolve(self.data, dict(token=self.plan()["token"], brief={"target": 299}))

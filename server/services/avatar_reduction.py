@@ -48,3 +48,78 @@ def inspect(root, project):
     parts = inventory(Model(history._path(root, VRM).read_bytes()))
     return dict(source=identity, token=history._hash(identity), parts=parts,
                 total=sum(p["triangles"] for p in parts.values()))
+
+
+def _names(values, choices):
+    if (not isinstance(values, list) or any(not isinstance(k, str) or k not in choices for k in values)
+            or len(set(values)) != len(values)):
+        raise InvalidInput("请核对分件编号，不能重复或选择范围外的零件。")
+    return set(values)
+
+
+def resolve(snapshot, request):
+    """Resolve an immutable brief and a sparse, editable allocation separately."""
+    from server.services.reduction import bounded
+
+    if not isinstance(request, dict) or request.keys() - {"token", "brief", "edits", "previous"}:
+        raise InvalidInput("请使用当前的整身减面模板。")
+    brief = request.get("brief")
+    if not isinstance(brief, dict) or brief.keys() - {"mode", "target", "locked", "editable", "focus"}:
+        raise InvalidInput("请检查预算和可编辑范围。")
+    parts, total = snapshot["parts"], snapshot["total"]
+    mode, target = brief.get("mode", "exact"), brief.get("target")
+    if (mode not in ("exact", "limit", "percent") or type(target) is not int or
+            not 0 < target <= (100 if mode == "percent" else total)):
+        raise InvalidInput("请指定有效的整数面数或保留百分比。")
+    if mode == "percent":
+        target = max(1, (target * total + 50) // 100)
+    locked = _names(brief.get("locked", []), parts)
+    allowed = _names(brief.get("editable", list(parts)), parts)
+    movable = {k for k in allowed - locked if not parts[k]["protected"]}
+    focus = _names(brief.get("focus", []), parts)
+    token = history._hash([snapshot["token"], brief])
+    if "token" in request and request["token"] != token:
+        raise InvalidInput("来源或预算限制已变化，请重新试算。")
+    edits = request.get("edits", [])
+    if not isinstance(edits, list) or any(not isinstance(r, dict) for r in edits):
+        raise InvalidInput("需要提供分件调整列表。")
+    _names([r.get("part") for r in edits], movable)
+    pins, fixed, notes = {}, {}, {}
+    for r in edits:
+        k = r["part"]
+        if (r.keys() - {"part", "quota", "focus", "pins", "reason"} or type(r.get("focus", False)) is not bool
+                or not isinstance(r.get("reason", ""), str) or len(r.get("reason", "")) > 800):
+            raise InvalidInput("请只填写配额、重点、保护顶点和原因。")
+        if "quota" in r:
+            q = r["quota"]
+            if type(q) is not int or not 12 <= q <= parts[k]["triangles"]:
+                raise InvalidInput("指定配额越界 · " + k)
+            fixed[k] = q
+        if r.get("focus"):
+            focus.add(k)
+        ids = r.get("pins", [])
+        if (not isinstance(ids, list) or any(type(i) is not int or i < 0 for i in ids)
+                or len(ids) != len(set(ids)) or len(ids) > parts[k]["vertices"]):
+            raise InvalidInput("请核对保护顶点编号。")
+        if ids:
+            pins[k] = sorted(ids)
+        notes[k] = r.get("reason", "")
+
+    # Interior collapses remove two triangles. Never round a hard quota.
+    counts = {k: p["triangles"] for k, p in sorted(parts.items())}
+    reserved = {k: n for k, n in counts.items() if k not in movable}
+    reserved.update(fixed)
+    auto = {k: n for k, n in counts.items() if k not in reserved}
+    deficit = sum(auto.values()) + sum(reserved.values()) - target
+    if any((counts[k] - q) % 2 for k, q in fixed.items()):
+        raise InvalidInput("保护边界时每次移除两面，指定配额与原件奇偶性不同。")
+    if mode != "limit" and (deficit < 0 or deficit % 2):
+        raise InvalidInput("精确预算与已指定配额或边界保护冲突。")
+    pairs = {k: (n - 12) // 2 for k, n in auto.items()}
+    remove = (max(0, deficit) + 1) // 2
+    weights = {k: n ** .9 * (2.8 if k in focus else 1) for k, n in auto.items()}
+    retained = bounded(pairs, dict.fromkeys(auto, 0), weights, sum(pairs.values()) - remove)
+    budgets = dict(reserved, **{k: n - 2*(pairs[k] - retained[k]) for k, n in auto.items()})
+    return dict(token=token, target=target, mode=mode, before=total, planned=sum(budgets.values()),
+                budgets=budgets, auto=sorted(auto), fixed=fixed, pins=pins, reasons=notes,
+                source=snapshot["source"], brief=brief, edits=edits)
