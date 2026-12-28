@@ -167,6 +167,7 @@ export function createVrmGuide(navigate, syncJob, clearBundles) {
     el("exprGoRelease").hidden = state.partial;
     el("exprPolish").hidden = !editable;
     el("exprRepair").hidden = exprStep !== "polish";
+    el("frOpen").hidden = make || !editable || !preview;
     if (make && backupOnly) {
       describe("expr", "仅找到表情前备份", "从备份重新生成表情",
         "请先检查备份是否适合当前模型。本地生成会从表情前备份重建可编辑模型与预览。");

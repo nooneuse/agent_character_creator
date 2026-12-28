@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { resetReview, reviewOptions, workspaceReport } from "./agent_review.js";
+import { setupExpressionReduction, renderTrial } from "./expression_reduction.js";
 import { setupReduction, reductionReport } from "./reduction.js";
 import { showHandoff } from "./notebook.js";
 import { attachmentActions } from "./attachment_motion.js";
@@ -10,7 +11,7 @@ import { requestPlan } from "./rig_trials.js";
 
 const stages = { refs: "参考图", candidates: "候选模型", groups: "分件分组",
   proportion: "贴图与比例", rig: "绑骨物理", expressions: "表情制作" };
-const stageName = task => task.face_topology ? "面部布线" : task.hair_rebuild ? "重建头发" : task.repair || task.assembly ? "部件组装" : stages[task.stage];
+const stageName = task => task.expression_reduction ? "面部试减" : task.face_topology ? "面部布线" : task.hair_rebuild ? "重建头发" : task.repair || task.assembly ? "部件组装" : stages[task.stage];
 const pair = ["work/character_vrm_ready.blend", "exports/avatar_preview.vrm"];
 const assemblyFiles = ["work/character_assembly_base.blend", "work/character.blend",
   "work/assembly_params.json", "work/proportion_state.json", "work/preview_head.glb", "work/preview_body.glb"];
@@ -443,6 +444,7 @@ export function setupRework(getProject) {
     }
     const copies = Object.keys(data.mirrors);
     ui("Sync").textContent = copies.length ? "接受时同步登记副本 · " + copies.join("、") : "只接回已变化的选定文件。";
+    renderTrial(ui("FaceTrial"), task.expression_reduction);
     headReport(ui("HairReport"), data.face || data.hair, task.hair_rebuild?.design);
     reductionReport(ui("HairReport"), task.reduction);
     for (const field of [ui("Copy"), ui("Details"), ui("Continue"), ui("Feedback").parentElement]) {
@@ -455,6 +457,11 @@ export function setupRework(getProject) {
     ui("Discard").textContent = task.hair_rebuild || task.face_topology || task.reduction ? "沿用原件" : "放弃返工";
     if (task.hair_rebuild || task.face_topology) ui("Sync").textContent = "仅保存候选会留存当前副本，可继续调整。采用后需复核分组并重新导出。";
     if (task.reduction) ui("Sync").textContent = "请对照轮廓、线框和接缝。采用后保留分组与偏移，需重新导出并更新受影响的 UV 和贴图。";
+    if (task.expression_reduction) {
+      ui("Amend").hidden = ui("Continue").hidden = ui("Feedback").parentElement.hidden = true;
+      ui("Accept").textContent = "采用面部减面版";
+      ui("Discard").textContent = "沿用未减版";
+    }
     ui("Static").hidden = !data.static_comparison;
     if (data.static_comparison) ui("Static").href = data.static_comparison.url;
     else ui("Static").removeAttribute("href");
@@ -520,6 +527,8 @@ export function setupRework(getProject) {
   }
 
   for (const [stage, title] of Object.entries(stages)) ui("Stage").add(new Option(title, stage));
+  const openWorkspace = workspace => openForm(null, workspace);
+  const reduceExpressions = setupExpressionReduction(getProject, request, openWorkspace);
   setupReduction(getProject, request, workspace => openForm(null, workspace));
   ui("Open").onclick = () => openForm();
   document.addEventListener("face-topology", event => openForm({...event.detail, face:true, path:hairHead}));
@@ -704,7 +713,7 @@ export function setupRework(getProject) {
   }
   ui("Copy").onclick = () => copy(current.agent_instruction);
   ui("Path").onclick = () => copy(current.directory);
-  return workspace => openForm(null, workspace);
+  return {openWorkspace, reduceExpressions};
 }
 
 // A separate tab never bootstraps production controllers or a writable project.

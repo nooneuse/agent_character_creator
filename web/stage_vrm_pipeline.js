@@ -57,6 +57,7 @@ export function createVrmPipelineController({
   onMutated,
   openSettings,
   onVrmUpdated,
+  reduceExpressions,
 }) {
   const rigStatusPills = document.getElementById("rigStatusPills");
   const rigReloadBtn = document.getElementById("rigReloadBtn");
@@ -636,6 +637,8 @@ export function createVrmPipelineController({
   exprBuildLocalBtn?.addEventListener("click", async () => {
     if (!projectId) return;
     exprBuildLocalBtn.disabled = true;
+    const optimize = document.getElementById("frFirst").checked;
+    const review = reviewOptions("expressions");
     exprStatus.textContent = "正在备份并调用 Blender 生成 13 套 VRM 1.0 面部表情（约 10~20 秒）…";
     exprStatus.className = "save-status";
     const id = projectId;
@@ -660,6 +663,9 @@ export function createVrmPipelineController({
       if (id !== projectId) return;
       exprStatus.textContent = `本地生成完成（rev ${out.revision}），请试演表情和口型。`;
       exprStatus.className = "save-status ok";
+      if (optimize && getRevision() === out.revision) {
+        await reduceExpressions({id, revision:out.revision, review});
+      }
     } catch (err) {
       if (id !== projectId) return;
       exprStatus.textContent = `生成失败：${err.message || err}`;
@@ -691,6 +697,7 @@ export function createVrmPipelineController({
       if (guide) {
         rigChannelSelect.value = "agent_bundle";
         rigTrialMode.checked = false;
+        document.getElementById("frFirst").checked = false;
         rigAgentNotesInput.value = exprAgentNotesInput.value = "";
         document.getElementById("rigMethod").open = document.getElementById("exprMethod").open = false;
       }
