@@ -216,3 +216,43 @@ export function createVrmGuide(navigate, syncJob, clearBundles) {
     selectRig,
   };
 }
+
+// A viewport choice never selects geometry for release. Count serialized primitives
+// in the active scene, before Three.js makes extra passes for outlines.
+export function previewTriangles(doc) {
+  const scene = doc.scenes[doc.scene ?? 0];
+  let total = 0;
+  function visit(i) {
+    const node = doc.nodes[i];
+    if (node.mesh != null) for (const p of doc.meshes[node.mesh].primitives) {
+      const count = doc.accessors[p.indices ?? p.attributes.POSITION].count;
+      if ((p.mode ?? 4) === 4) total += Math.floor(count / 3);
+      else if (p.mode === 5 || p.mode === 6) total += Math.max(0, count - 2);
+    }
+    node.children?.forEach(visit);
+  }
+  scene.nodes?.forEach(visit);
+  return total;
+}
+
+export function previewVersions(files, candidates = []) {
+  const versions = [];
+  const master = files.vrm_master || (files.vrm_preview !== files.release_vrm && files.vrm_preview);
+  if (master) versions.push({key:"master", label:"制作母版", url:master});
+  if (files.release_vrm) versions.push({key:"release", label:"当前发布版", url:files.release_vrm});
+  for (const row of candidates) {
+    if (!row.stale) versions.push({key:row.workspace,
+      label:"减面候选 " + row.workspace.slice(0,8) + " · " + row.actual.toLocaleString("en-US") + (row.met ? "" : "（未达标）")});
+  }
+  return versions;
+}
+
+export async function checkedPreview(url, expected) {
+  const response = await fetch(url, { cache: "no-store" });
+  if (!response.ok) throw new Error("无法读取验收文件");
+  const blob = await response.blob();
+  const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+  const sha = [...new Uint8Array(digest)].map(n => n.toString(16).padStart(2, "0")).join("");
+  if (sha !== expected) throw new Error("验收文件已变化，请刷新检查后重新打开。");
+  return blob;
+}

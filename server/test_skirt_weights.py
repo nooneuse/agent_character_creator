@@ -123,6 +123,18 @@ class TestSkirtWeights(unittest.TestCase):
         with self.assertRaises(InvalidInput):
             self.check()
 
+    def test_explicit_preview_does_not_fall_back_to_latest(self):
+        from server.http_api.project_views import build_files_payload
+        with self.assertRaises(InvalidInput):
+            self.check(preview_source="release")
+        self.file.with_name("avatar.vrm").write_bytes(fixture(chain="Cape"))
+        files = build_files_payload(self.root, "demo", {})
+        for key, field in [("release", "release_vrm"), ("master", "vrm_master")]:
+            report = self.check(preview_source=key)["report"]
+            self.assertEqual(files[field], "/api/projects/demo/files/" + report["source"])
+        with self.assertRaises(InvalidInput):
+            self.check(preview_source="../other")
+
     def test_bundle_binds_to_bytes_and_never_overwrites(self):
         png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
         args = dict(png=png, sha256=self.check()["report"]["sha256"], view={"mode": "legs"})

@@ -514,20 +514,31 @@ def _checked_avatar(directory, task, identity):
     return result
 
 
-def release_candidate(root, project, key):
-    """Resolve only a complete, still-current Stage 7 trial under the project lock."""
+def _current_avatar(root, project, key):
     base = root / ".rework"
     if base.is_symlink():
         raise InvalidInput("工作区目录不能是链接。")
     task = _read(base, key, project["id"])
     result = _checked_avatar(base / key, task, avatar_reduction.source(root, project))
+    if task["stage"] != "rig" or task["origin"] != _origin(root, project, "rig")[1]:
+        raise InvalidInput("候选依赖的附件、输入或登记已变化，请重新试减。")
+    return result
+
+
+def preview_candidate(root, project, key):
+    """Unmet budgets may still be inspected. Never accept a client-supplied path."""
+    _current_avatar(root, project, key)
+    return f".rework/{key}/files/{avatar_reduction.VRM}"
+
+
+def release_candidate(root, project, key):
+    """Resolve only a complete, still-current Stage 7 trial under the project lock."""
+    result = _current_avatar(root, project, key)
     plan, count = result["plan"], result["actual"]
     if (not result["met"] or result["missed"] or count > plan["target"]
             or (plan["mode"] != "limit" and count != plan["target"])
             or count != sum(row["actual"] for row in result["parts"].values())):
         raise InvalidInput("所选整身候选未达标，请调整预算或改选母版。")
-    if task["stage"] != "rig" or task["origin"] != _origin(root, project, "rig")[1]:
-        raise InvalidInput("候选依赖的附件、输入或登记已变化，请重新试减。")
     return dict(workspace=key, plan=plan["token"], source=plan["source"],
                 files=result["files"], mode=plan["mode"], target=plan["target"], actual=count)
 

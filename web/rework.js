@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { checkedPreview } from "./vrm_guide.js";
 import { resetReview, reviewOptions, workspaceReport } from "./agent_review.js";
 import { setupExpressionReduction, renderTrial } from "./expression_reduction.js";
 import { setupReduction, reductionReport } from "./reduction.js";
@@ -784,14 +785,9 @@ export async function viewRework(params, controller, setTab, setSource) {
       else labels.push("项目原件", "返工副本");
     }
     const links = await Promise.all(files.map(async (url, index) => {
-      const response = await fetch(url, { cache: "no-store" });
-      if (!response.ok) throw new Error("无法读取验收文件");
-      const blob = await response.blob();
-      const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
-      const sha = [...new Uint8Array(digest)].map(n => n.toString(16).padStart(2, "0")).join("");
       const expected = prior && index === 1 ? prior.sha : params.get(index === files.length - 1 ? "sha" : "original");
-      if (sha !== expected) throw new Error("验收文件已变化，请刷新检查后重新打开。");
-      return { url: URL.createObjectURL(blob), sha, label: labels[index], attachmentNames };
+      const blob = await checkedPreview(url, expected);
+      return { url: URL.createObjectURL(blob), sha: expected, label: labels[index], attachmentNames };
     }));
     const title = el("strong", "只读验收 · " + session.id + " · " + workspace.slice(0, 8));
     const hash = el("small", "");

@@ -1827,6 +1827,12 @@
         <button id="vrmVisual" class="ghost-btn" disabled>同帧诊断</button>
       </div>
 
+      <div id="vrmVersions" class="view-toolbar preview-tools" hidden>
+        <label>查看版本 <select id="vrmVersion" aria-label="查看版本"></select></label>
+        <strong id="vrmTriangles" aria-live="polite"></strong>
+        <button id="vrmTrials" class="ghost-btn small-btn" type="button">刷新候选</button>
+        <small id="vrmVersionHint" role="status">仅切换预览，不改变发布选择</small>
+      </div>
       <div id="vrmStageContainer" class="stage-container">
         <div id="vrmLoadingBanner" class="loading-banner">正在加载 VRM 1.0 模型与 SpringBone 物理引擎…</div>
         <div id="vrmErrorBanner" class="error-banner hidden"></div>
@@ -2241,7 +2247,7 @@
           <div id="avInfo"></div>
           <button id="avReload" class="ghost-btn small-btn" type="button">刷新清单与候选</button>
           <fieldset id="avFields" hidden>
-            <label class="release-field">查看版本<select id="avChoice"></select></label>
+            <label class="release-field">试减方案<select id="avChoice"></select></label>
             <section id="avResult" hidden>
               <strong id="avActual"></strong>
               <div id="avReason"></div>
@@ -2267,7 +2273,7 @@
             </section>
             <details id="avDetails">
               <summary id="avCount">分件与保护</summary>
-              <p id="avHint">点模型或搜索分件。形态键默认锁定，选择自动或重点会按多个姿态重新评估。</p>
+              <p id="avHint">点模型或搜索分件。面部和头发不参与通用减面。可映射的形态键默认锁定，选择自动或重点会按多个姿态重新评估。</p>
               <input type="search" id="avSearch" placeholder="按名称筛选分件" aria-label="按名称筛选分件">
               <div id="avParts"></div>
             </details>

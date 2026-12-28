@@ -8,6 +8,30 @@ VRM = "exports/avatar_preview.vrm"
 VERSION = 2
 
 
+def _surface_protection(node, slots):
+    """Use the material role before the atlas. Hair atlases also carry bows and flowers."""
+    extras = node.get("extras", {})
+    role = extras.get("acc_material_group")
+    atlas = extras.get("acc_texture_group")
+    if not role and len(slots) == 1:
+        material = slots[0]["material"] or ""
+        if material.startswith("acc_mat_"):
+            group, _, suffix = material.removeprefix("acc_mat_").partition("__")
+            atlas = atlas or group
+            role = suffix.split(".")[0]
+    if role == "hair":
+        return "头发"
+    if role in ("head", "face"):
+        return "面部"
+    if role in ("accessories", "head_accessories"):
+        return ""
+    if atlas == "hair" or extras.get("acc_physics_group") == "swing_hair":
+        return "头发"
+    if atlas == "head" or extras.get("acc_source") == "head" or node["name"].startswith("head__"):
+        return "面部"
+    return ""
+
+
 def inventory(model):
     if model.unreadable:
         raise InvalidInput("无法完整核对 VRM · " + "、".join(sorted(model.unreadable)))
@@ -75,8 +99,14 @@ def inspect(root, project):
 
 def with_roles(model):
     parts = inventory(model)
+    nodes = {n["name"]: n for n in model.nodes}
     human = {name: role for role, name in model.groups["skeleton"].get("humanoid", {}).items()}
     for name, part in parts.items():
+        surface = _surface_protection(nodes[name], model.groups["material"]["slots/" + name])
+        if surface:
+            part["protected"] = surface
+            if surface == "头发":
+                part["eligible"] = False
         part["bones"] = sorted({human[j] for row in model.weights.get(name, [])
                                 for j, weight in row if j in human and weight > 0})
     return parts

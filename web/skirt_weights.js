@@ -251,7 +251,7 @@ export function createSkirtInspection(renderer, getProject) {
   async function request(fields) {
     const res = await fetch("/api/projects/" + encodeURIComponent(session.id) + "/rig/skirt-weights", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ expected_revision: session.revision, node: extra.value ? Number(extra.value) : null, ...fields }),
+      body: JSON.stringify({ expected_revision: session.revision, preview_source: session.previewSource, node: extra.value ? Number(extra.value) : null, ...fields }),
     });
     const out = await res.json();
     if (!res.ok) throw new Error(out.error || "请刷新项目后再试。");

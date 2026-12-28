@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { vrmProgress } from "../web/vrm_guide.js";
+import { checkedPreview, vrmProgress, previewVersions, previewTriangles } from "../web/vrm_guide.js";
 
 const skeleton = { character_blend_exists: true, rig_input_meta_exists: true, rig_fbx_exists: true };
 const bound = { ...skeleton, vrm_ready_blend_exists: true, preview_vrm_exists: true };
@@ -62,4 +62,31 @@ test("keep partial, legacy and preview-only results available for inspection", (
   assert.equal(legacy.expr, "review");
   assert.equal(legacy.editable, false);
   assert.equal(legacy.label, "表情数量未确认");
+});
+
+test("master, release and current trials are independent viewport sources", () => {
+  const files = {vrm_preview:"published", vrm_master:"working", release_vrm:"published"};
+  const rows = previewVersions(files, [{workspace:"trial",actual:80,met:true},
+    {workspace:"miss",actual:84,met:false}, {workspace:"old",stale:true}]);
+  assert.deepEqual(rows.map(r => r.key), ["master","release","trial","miss"]);
+  assert.match(rows[3].label, /未达标/);
+  assert.equal(rows[0].url, "working");
+  assert.equal(files.vrm_preview, "published");
+  assert.deepEqual(previewVersions({vrm_preview:"old"}).map(r => r.key), ["master"]);
+  assert.deepEqual(previewVersions({}), []);
+});
+
+test("triangle count follows active scene instances and primitives, ignoring lines and orphan meshes", () => {
+  const doc = {scene:1, scenes:[{nodes:[3]}, {nodes:[0]}],
+    nodes:[{children:[1,2]}, {mesh:0}, {mesh:0}, {mesh:1}],
+    meshes:[{primitives:[{indices:0},{attributes:{POSITION:1}},{mode:1,indices:0},{mode:5,indices:0}]}],
+    accessors:[{count:6},{count:9}]};
+  assert.equal(previewTriangles(doc), (2+3+4)*2);
+});
+
+test("inspection bytes must match the candidate that was checked", async () => {
+  const url = "data:application/octet-stream,abc";
+  const hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+  assert.equal(await (await checkedPreview(url,hash)).text(), "abc");
+  await assert.rejects(checkedPreview(url,"other"), /已变化/);
 });
