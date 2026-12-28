@@ -2,6 +2,16 @@
 const fmt = n => n.toLocaleString("en-US");
 const ui = name => document.getElementById("reduce" + name);
 
+export function partSelector(value, priority, change) {
+  const select = document.createElement("select");
+  select.add(new Option("自动", "auto"));
+  if (priority) select.add(new Option("重点", "priority"));
+  select.add(new Option("锁定", "keep"));
+  select.value = value;
+  select.onchange = () => change(select.value);
+  return select;
+}
+
 export function estimate(plan, row, mode, value, protectedKeys) {
   const n = row.triangles;
   const target = mode === "uv" ? plan.uv_target : mode === "ratio" ? Math.round(n * value / 100) : value;
@@ -51,18 +61,15 @@ export function setupReduction(getProject, request, openReview) {
     list.replaceChildren();
     for (const [key, count] of Object.entries(row.parts)) {
       if (!matches(key)) continue;
-      const label = document.createElement("label"), select = document.createElement("select");
-      select.add(new Option("自动", "auto"));
-      if (adaptive()) select.add(new Option("重点", "priority"));
-      select.add(new Option("锁定", "keep"));
-      select.value = keep.has(key) ? "keep" : adaptive() && priority.has(key) ? "priority" : "auto";
-      select.onchange = () => {
+      const label = document.createElement("label");
+      const state = keep.has(key) ? "keep" : adaptive() && priority.has(key) ? "priority" : "auto";
+      const select = partSelector(state, adaptive(), value => {
         keep.delete(key);
         priority.delete(key);
-        if (select.value === "keep") keep.add(key);
-        if (select.value === "priority") priority.add(key);
+        if (value === "keep") keep.add(key);
+        if (value === "priority") priority.add(key);
         update();
-      };
+      });
       label.append(key + " · " + fmt(count) + (row.moving?.includes(key) ? " · 活动" : ""), select);
       list.append(label);
     }

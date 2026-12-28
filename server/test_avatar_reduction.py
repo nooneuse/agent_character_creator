@@ -154,3 +154,91 @@ class Workspace(unittest.TestCase):
             (Path(trial["directory"]) / "files" / avatar.BLEND).write_bytes(b"BLENDER edited")
             self.assertTrue(run("inspect", workspace=key)["problems"])
             self.assertEqual(avatar.source(root, project), source)
+
+
+class StageSeven(unittest.TestCase):
+    def test_review_covers_donor_and_restored_cloth(self):
+        parts = dict(lid=dict(morph=True, physics=None, bones=["head"]),
+                     skirt=dict(morph=False, physics="swing_skirt", bones=["hips"]),
+                     hand=dict(morph=False, physics=None, bones=["rightHand"]))
+        rows = dict(lid=dict(before=20, actual=18, delta=-2), skirt=dict(before=20, actual=20, delta=2),
+                    hand=dict(before=20, actual=20, delta=0))
+        checks = avatar.checks(parts, rows)
+        self.assertTrue({"face", "gaze", "walk", "recover", "drag", "brake", "stop", "crouch"} <= set(checks))
+        self.assertNotIn("hands", checks)
+
+    def test_retry_may_lock_more_but_cannot_relax_constraints(self):
+        prior = dict(plan=dict(source="a", brief=dict(mode="limit", target=81, locked=["b"],
+                     focus=["f"], morphs=["lip"]), edits=[]), actual=80)
+        valid = dict(mode="exact", target=80, locked=["b", "lip"], focus=["f", "r"], morphs=[])
+        self.assertEqual(avatar.retry(dict(brief=valid), prior, "a")["brief"], valid)
+        for change in [dict(target=81), dict(locked=[]), dict(morphs=["eye"]), dict(focus=[]), dict(mode="limit")]:
+            with self.assertRaises(InvalidInput):
+                avatar.retry(dict(brief=dict(valid, **change)), prior, "a")
+
+    def test_inventory_previous_tamper_and_stale_revision(self):
+        from unittest.mock import patch
+        from server.project_store import ProjectStore, _sha256_file
+        from server.services import rework
+        from server.test_expression_reduction import WorkspaceTests
+        with TemporaryDirectory() as tmp:
+            store = ProjectStore(tmp)
+            project = store.create_project("demo")
+            root = store.project_dir("demo")
+            files = {avatar.BLEND: b"BLENDER original", avatar.VRM: WorkspaceTests.preview(1500)}
+            for name, data in files.items():
+                (root / name).write_bytes(data)
+                slot = Path(rework.MIRRORS[name]).stem
+                project = store.register_asset("demo", slot, root / name, expected_revision=project["revision"])
+            package = root / "exports/bundle.zip"
+            package.write_bytes(b"previous release")
+            rev = project["revision"]
+
+            def run(action, **args):
+                return rework.execute(store, "demo", dict(action=action, expected_revision=rev, **args), studio=True)
+
+            def worker(directory, plan, runner):
+                dest = directory / "files"
+                for rel, data in files.items():
+                    self.assertEqual((dest / rel).read_bytes(), data)
+                (dest / avatar.BLEND).write_bytes(b"BLENDER changed")
+                (dest / avatar.VRM).write_bytes(WorkspaceTests.preview(plan["planned"]))
+                return dict(plan=plan, actual=plan["planned"], met=True, missed=[],
+                            parts=dict(cloth=dict(actual=plan["planned"], before=1500)),
+                            files={path: _sha256_file(dest / path) for path in rework.PAIR})
+
+            def trial(request):
+                template = run("avatar-plan", avatar=request)["template"]
+                return run("avatar-reduce", avatar=template)
+
+            self.assertEqual(run("avatar-list")["candidates"], [])
+            with patch.object(avatar, "observe", return_value=""), patch.object(avatar, "build", side_effect=worker):
+                first = trial(dict(brief=dict(mode="limit", target=1201, morphs=["cloth"])))
+                key = first["task"]["workspace"]
+                second = trial(dict(previous=key))
+                latest = second["task"]["workspace"]
+                plan = second["task"]["avatar"]["plan"]
+                self.assertEqual(plan["target"], 1200)
+                self.assertEqual(plan["original_brief"]["target"], 1201)
+                self.assertEqual(plan["prior_counts"], {"cloth": 1200})
+                self.assertEqual(second["task"]["expected"]["mesh"], ["cloth"])
+                self.assertIn("preset/blink", second["task"]["expected"]["expression"])
+                self.assertNotIn("review", second["task"])
+                self.assertEqual(second["previous"]["sha"], first["preview"])
+                self.assertEqual(len(run("avatar-list")["candidates"]), 2)
+                self.assertEqual(run("inspect", workspace=key)["preview"], first["preview"])
+                (Path(first["directory"]) / "files" / avatar.BLEND).write_bytes(b"BLENDER edited")
+                with self.assertRaises(InvalidInput):
+                    trial(dict(previous=key))
+                self.assertNotIn("viewer", run("inspect", workspace=key))
+                checked = run("inspect", workspace=latest)
+                self.assertIn("previous_warning", checked)
+                self.assertIn("viewer", checked)
+            self.assertEqual(store.get_project("demo"), project)
+            self.assertEqual(package.read_bytes(), b"previous release")
+            for rel, data in files.items():
+                self.assertEqual((root / rel).read_bytes(), data)
+            store.set_default_provider("demo", "manual_web", expected_revision=rev)
+            rev += 1
+            self.assertTrue(all(row["stale"] for row in run("avatar-list")["candidates"]))
+            self.assertNotIn("viewer", run("inspect", workspace=latest))

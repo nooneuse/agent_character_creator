@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Budget the visible, exported avatar. No bpy or project writes here."""
 from server.services import InvalidInput, history, morph_reduction
-from server.services.vrm_diff import Model
+from server.services.vrm_diff import LOOK, Model
 
 BLEND = "work/character_vrm_ready.blend"
 VRM = "exports/avatar_preview.vrm"
@@ -25,13 +25,26 @@ def inventory(model):
         morph = any(p.get("targets") for p in mesh["primitives"])
         reason = ("多图元" if len(primitives) != 1 else "形态键" if morph else
                   "小件" if count <= 12 else "")
-        eligible = morph and count > 12 and bool(morph_reduction.bindings(model, i))
-        parts[name] = dict(eligible=eligible, triangles=count, vertices=sum(p["vertices"] for p in primitives),
+        mapping = morph_reduction.bindings(model, i) if morph and count >= 14 else {}
+        parts[name] = dict(eligible=bool(mapping), keys=mapping.get("names", []),
+                           roles=sorted(mapping.get("presets", {})),
+                           triangles=count, vertices=sum(p["vertices"] for p in primitives),
                            primitives=len(primitives), skin="skin" in node, morph=morph,
                            protected=reason, physics=node.get("extras", {}).get("acc_physics_group"))
     if not parts:
         raise InvalidInput("没有可计数的网格。")
     return parts
+
+
+def expected_changes(selection, parts):
+    expected = dict(mesh=selection, skin=selection, material=["slots/" + k for k in selection])
+    roles = sorted({role for k in selection for role in parts[k]["roles"]})
+    if roles:
+        expected["expression"] = ([k + "/" + key for k in selection for key in parts[k]["keys"]]
+                                  + ["preset/" + role for role in roles])
+    if set(roles).intersection(LOOK):
+        expected["gaze"] = sorted(set(roles).intersection(LOOK))
+    return expected
 
 
 def source(root, project):
@@ -46,9 +59,46 @@ def source(root, project):
 
 def inspect(root, project):
     identity = source(root, project)
-    parts = inventory(Model(history._path(root, VRM).read_bytes()))
-    return dict(source=identity, token=history._hash(identity), parts=parts,
+    raw = history._path(root, VRM).read_bytes()
+    model = Model(raw)
+    parts = with_roles(model)
+    meta = project["assets"]["export_avatar_preview"].get("source_meta") or {}
+    previous = meta.get("expression_reduction") or {}
+    optimized = set(previous["parts"]) if previous.get("files") == identity["files"] else set()
+    for name, part in parts.items():
+        part["optimized"] = name in optimized
+    images = {image["bufferView"] for image in model.doc.get("images", []) if "bufferView" in image}
+    return dict(source=identity, token=history._hash(identity), parts=parts, size=len(raw),
+                textures=sum(model.doc["bufferViews"][i]["byteLength"] for i in images),
                 total=sum(p["triangles"] for p in parts.values()))
+
+
+def with_roles(model):
+    parts = inventory(model)
+    human = {name: role for role, name in model.groups["skeleton"].get("humanoid", {}).items()}
+    for name, part in parts.items():
+        part["bones"] = sorted({human[j] for row in model.weights.get(name, [])
+                                for j, weight in row if j in human and weight > 0})
+    return parts
+
+
+def checks(parts, rows):
+    # Compare with both the master and the last trial, including restored parts.
+    touched = [parts[k] for k, r in rows.items() if r["before"] != r["actual"] or r.get("delta")]
+    bones = {bone.lower() for p in touched for bone in p["bones"]}
+    actions = []
+    if "head" in bones or any(p["morph"] for p in touched):
+        actions += ["face", "gaze"]
+    if any(b in ("head", "neck") for b in bones):
+        actions += ["head"]
+    if any(word in b for b in bones for word in ("arm", "hand", "shoulder", "chest", "thumb", "index", "little", "middle", "ring")):
+        actions += ["raise", "grasp", "hands"]
+    if any(b == "hips" or b.endswith(("leg", "foot", "toes")) for b in bones):
+        actions += ["squat", "crouch", "run", "pickup"]
+    if any(p["physics"] == "swing_skirt" for p in touched):
+        actions += ["recover"]
+    # Older exporters may omit the physics group even on skirt meshes.
+    return actions + ["walk", "drag", "brake", "stop"]
 
 
 def _names(values, choices):
@@ -196,7 +246,8 @@ def build(directory, plan, runner):
     for rel, digest in plan["source"]["files"].items():
         history._check(files / rel, digest)
     original = Model((files / VRM).read_bytes())
-    plan = dict(plan, counts={k: p["triangles"] for k, p in inventory(original).items()})
+    source_parts = with_roles(original)
+    plan = dict(plan, counts={k: p["triangles"] for k, p in source_parts.items()})
     requested = plan["brief"].get("morphs", [])
     recipes = {original.nodes[i]["name"]: morph_reduction.samples(morph_reduction.bindings(original, i))
                for i in original.active if original.nodes[i]["name"] in requested}
@@ -213,7 +264,7 @@ def build(directory, plan, runner):
         for k, row in report.items():
             row["delta"] = row["actual"] - plan["prior_counts"][k]
     digests = {k: _sha256_file(files / k) for k in (BLEND, VRM)}
-    return dict(plan=plan, files=digests, **result)
+    return dict(plan=plan, files=digests, checks=checks(source_parts, report), **result)
 
 
 def observe(root, snapshot, directory):
@@ -249,6 +300,10 @@ def prepare(root, project, request, *, preview):
         warning = observe(root, snapshot, directory)
         snapshot["token"] = history._hash([snapshot["source"], snapshot["parts"]])
         plan = resolve(snapshot, request)
+        editable = sorted(set(plan["auto"]) | {k for k, n in plan["fixed"].items()
+                                                if n < snapshot["parts"][k]["triangles"]})
+        if editable:
+            plan["expected"] = expected_changes(editable, snapshot["parts"])
         if source(root, project) != snapshot["source"]:
             raise InvalidInput("观察期间来源变化。")
         if not preview:
@@ -277,6 +332,18 @@ def retry(request, prior, identity):
     if last["source"] != identity:
         raise InvalidInput("前稿和当前母版不同，请重新试算。")
     brief = dict(last["brief"], mode="exact", target=prior["actual"])
-    if request.get("brief", brief) != brief:
+    # A new trial may add protection or focus, never expand the editable set.
+    proposed = request.get("brief", brief)
+    if not isinstance(proposed, dict):
+        raise InvalidInput("同预算重试需要有效预算。")
+    for key in ("locked", "focus"):
+        values = proposed.get(key, [])
+        if not isinstance(values, list) or not all(k in values for k in brief.get(key, [])):
+            raise InvalidInput("同预算重试须保留原有保护与重点。")
+        if key in proposed:
+            brief[key] = values
+    if "morphs" in brief:
+        brief["morphs"] = [k for k in brief["morphs"] if k not in brief.get("locked", [])]
+    if proposed != brief:
         raise InvalidInput("同预算重试应继承前稿实得面数和用户限制。")
     return dict(request, brief=brief, edits=request.get("edits", last["edits"]))

@@ -114,7 +114,7 @@ REWORK = {
                                "properties": {"token": {"type": "string"}, "parts": {"type": "array", "items": {"type": "string"}},
                                               "target": {"type": "integer"}, "automatic": {"const": True}},
                                "additionalProperties": False},
-            "avatar": {"type": "object", "description": "avatar-plan / avatar-reduce. Use the returned template.",
+            "avatar": {"type": "object", "description": "Stage 7 avatar-list needs no payload. For avatar-plan / avatar-reduce use the returned template. Keep previous for same-count retries.",
                        "properties": {"token": {"type": "string"}, "brief": {"type": "object"},
                                       "edits": {"type": "array", "items": {"type": "object"}},
                                       "previous": {"type": "string"}}, "additionalProperties": False},

@@ -9,7 +9,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { setupRework, viewRework } from "./rework.js";
+import { setupRework, viewRework, request as requestRework } from "./rework.js";
 import { setupApprovals, syncApprovalButton } from "/approvals.js";
 import { setupHistory } from "/history.js";
 import { createVrmPreviewController } from "/vrm_preview.js";
@@ -145,6 +145,8 @@ for (const id of ["partsLink","fitLink","releaseFit"]) document.getElementById(i
   event.currentTarget.href = currentProjectId && !reviewSource ? path+"?"+params : path;
 });
 const vrmController = createVrmPreviewController({
+  requestRework,
+  openTrial: workspace => openWorkspace(workspace),
   navigate: setActiveTab,
   getProject: () => reviewSource || { id: currentProjectId, revision: currentRevision },
   container: document.getElementById("vrmStageContainer"),

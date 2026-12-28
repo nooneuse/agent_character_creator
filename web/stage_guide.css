@@ -76,3 +76,20 @@
 #frRun { flex: none; }
 #rwFaceTrial { margin: 12px 0; padding: 12px; background: var(--accent-panel); border-radius: 8px; overflow-wrap: anywhere; }
 #rwFaceTrial summary { cursor: pointer; margin-top: 8px; }
+
+/* Stage 7 · geometry trials never change the release form. */
+#avPanel [hidden] { display:none !important; }
+#avPanel { font-size:13px; overflow-wrap:anywhere; }
+#avPanel fieldset { min-width:0; border:0; margin:0; padding:0; }
+#avPanel p, #avInfo, #avForecast, #avReason, #avStatus, #avEstimate {
+  margin:8px 0; font-size:12px; line-height:1.6; color:var(--muted);
+}
+#avPanel label, #avPanel section, #avDetails { margin:10px 0; }
+#avPanel summary { cursor:pointer; }
+#avPanel textarea, #avSearch { width:100%; margin:6px 0; font-size:12px; box-sizing:border-box; }
+#avParts { max-height: min(35vh,320px); overflow:auto; }
+#avParts label { display:flex; gap:6px; align-items:center; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--border); }
+#avParts small { display:block; font-size:11px; color:var(--muted); margin-top:4px; }
+#avParts select { flex:none; width:76px; }
+#avReview { display:flex; flex-wrap:wrap; gap:6px 10px; margin:10px 0; font-size:12px; }
+#avReview a { color:var(--accent); text-underline-offset:3px; }

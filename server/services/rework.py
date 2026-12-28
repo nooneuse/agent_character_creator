@@ -22,7 +22,7 @@ STAGES = {
 }
 ACTIONS = ("list", "create", "inspect", "diff", "handoff", "continue", "accept", "discard", "save-hair", "save-face", "face-plan",
            "reduction-plan", "reduce", "save-reduction", "avatar-plan", "avatar-reduce",
-           "expression-plan", "expression-reduce")
+           "expression-plan", "expression-reduce", "avatar-list")
 TEXTURE_DETAIL = {"hair": ("发丝", "hair-strands"), "clothing": ("服饰", "clothing-and-ornaments")}
 PREVIEW = "exports/avatar_preview.vrm"
 PAIR = {impact.READY, PREVIEW}
@@ -345,6 +345,8 @@ def _inspect(root, project, task, directory):
     if "reduction" in task and files.get(task["paths"][0], {}).get("sha256") != task["reduction"]["sha256"]:
         problems.append("减面副本已变化，请重新生成候选。")
     if "avatar" in task:
+        if task["avatar"]["plan"]["source"]["revision"] != project["revision"]:
+            problems.append("项目版本变化，请从当前母版重新试减。")
         if any(files.get(path, {}).get("sha256") != digest for path, digest in task["avatar"]["files"].items()):
             problems.append("整身候选已变化，请重新生成。")
     trial = task.get("expression_reduction")
@@ -392,7 +394,7 @@ def _inspect(root, project, task, directory):
         options = attachment_repair.options(task, directory, root / PREVIEW, assembled)
         if options:
             report["attachment_options"] = options
-    if PREVIEW in files and PREVIEW in reference and not (repair and problems):
+    if PREVIEW in files and PREVIEW in reference and not ((repair or "avatar" in task) and problems):
         report["preview"] = files[PREVIEW]["sha256"]
         report["original"] = reference[PREVIEW]["sha256"]
         report["viewer"] = "/?" + urlencode(dict(project=project["id"], rework=task["workspace"],
@@ -493,6 +495,37 @@ def _summary(task):
     return summary
 
 
+def _avatar_candidate(base, key, pid, identity):
+    task = _read(base, key, pid)
+    if "avatar" not in task or task["status"] != "open":
+        raise InvalidInput("请选择未丢弃的整身减面稿。")
+    result = task["avatar"]
+    if result["plan"]["source"] != identity:
+        raise InvalidInput("前稿和当前母版或项目版本不同，请重新试算。")
+    files, problems = _scan(base / key, sorted(PAIR))
+    if problems or any(files[p]["sha256"] != result["files"][p] for p in PAIR):
+        raise InvalidInput("前稿文件已变化，请核对后再试。")
+    return result
+
+
+def _avatar_list(root, project, base):
+    snapshot = avatar_reduction.inspect(root, project)
+    candidates = []
+    for path in base.glob("*"):
+        if not ID.fullmatch(path.name):
+            continue
+        task = _read(base, path.name, project["id"])
+        if "avatar" not in task or task["status"] != "open":
+            continue
+        result = task["avatar"]
+        plan = result["plan"]
+        candidates.append(dict(workspace=task["workspace"], created=task["created_at"],
+                               target=plan["target"], actual=result["actual"], met=result["met"],
+                               stale=plan["source"] != snapshot["source"]))
+    return dict(revision=project["revision"], **snapshot,
+                candidates=sorted(candidates, key=lambda c: c["created"], reverse=True))
+
+
 def _comparison(root, project, task, directory, report, body, runner):
     if report["problems"]:
         raise InvalidInput("请先处理文件检查问题，再比较模型。")
@@ -571,6 +604,8 @@ def execute(store, pid, body, runner=None, *, studio=False):
             tasks = [_summary(_read(base, p.name, pid)) for p in base.glob("*") if ID.fullmatch(p.name)]
             tasks.sort(key=lambda t: t["created_at"], reverse=True)
             return dict(revision=revision, tasks=tasks, choices=_choices(state))
+        if action == "avatar-list":
+            return _avatar_list(root, project, base)
         if action == "face-plan":
             return dict(revision=revision, **face_topology.plan(root))
         if action == "expression-plan":
@@ -592,20 +627,19 @@ def execute(store, pid, body, runner=None, *, studio=False):
                 raise InvalidInput("请提供整身预算。")
             previous = None
             if "previous" in request:
-                previous = _read(base, request["previous"], pid)
-                if "avatar" not in previous or previous["status"] != "open":
-                    raise InvalidInput("请选择未丢弃的整身减面稿。")
-                prior = previous["avatar"]
-                for path, digest in prior["files"].items():
-                    history._check(history._path(base / previous["workspace"] / "files", path), digest)
-                request = avatar_reduction.retry(request, prior, avatar_reduction.source(root, project))
+                identity = avatar_reduction.source(root, project)
+                previous = request["previous"]
+                prior = _avatar_candidate(base, previous, pid, identity)
+                request = avatar_reduction.retry(request, prior, identity)
             if action == "avatar-plan":
                 return dict(revision=revision, **avatar_reduction.prepare(root, project, request, preview=True))
             plan = avatar_reduction.prepare(root, project, request, preview=False)
             if previous:
-                plan["previous"] = previous["workspace"]
-                plan["prior_counts"] = {k: v["actual"] for k, v in previous["avatar"]["parts"].items()}
-            trial = dict(stage="rig", paths=sorted(PAIR), goal=f"整身试减 · {plan['target']:,} 面",
+                plan["previous"] = previous
+                plan["original_brief"] = prior["plan"].get("original_brief", prior["plan"]["brief"])
+                plan["prior_counts"] = {k: v["actual"] for k, v in prior["parts"].items()}
+            trial = dict(stage="rig", paths=sorted(PAIR), expected=plan.get("expected", {}),
+                         goal=f"整身试减 · {plan['target']:,} 面",
                          preserve="保留母版、蒙皮、物理、表情和视线")
             task = _create(root, base, project, trial, avatar_plan=plan, runner=runner)
         elif action == "reduction-plan":
@@ -682,6 +716,14 @@ def execute(store, pid, body, runner=None, *, studio=False):
             _, _, report = _inspect(root, project, task, directory)
         _attach_diff(directory, task, report)
         if "avatar" in task:
+            plan = task["avatar"]["plan"]
+            if not report["problems"] and "previous" in plan:
+                try:
+                    prior = _avatar_candidate(base, plan["previous"], pid, plan["source"])
+                    report["previous"] = dict(workspace=plan["previous"], sha=prior["files"][PREVIEW],
+                                              actual=prior["actual"])
+                except (InvalidInput, FileNotFoundError):
+                    report["previous_warning"] = "前稿已变化或不可用，仅与母版对照。"
             return dict(revision=revision, task=_summary(task), **report)
         report["agent_instruction"] += ("\n有后续阶段要复查的细节时，用 rework handoff 留下交接草稿，"
                                         "接回后才进入制作记录。见 docs/character-notebook.md。")

@@ -122,6 +122,13 @@ class WorkspaceTests(unittest.TestCase):
         row = self.call("expression-plan")["parts"]["cloth"]
         self.assertTrue(row["optimized"])
         self.assertFalse(row["suggested"])
+        snapshot = self.call("avatar-list")
+        self.assertTrue(snapshot["parts"]["cloth"]["optimized"])
+        self.assertEqual(snapshot["total"], 1200)
+        with self.assertRaises(InvalidInput):
+            face.avatar.resolve(snapshot, dict(brief=dict(target=1100)))
+        plan = face.avatar.resolve(snapshot, dict(brief=dict(target=1100, morphs=["cloth"])))
+        self.assertEqual(plan["before"] - plan["planned"], 100)
         args = dict(expected_revision=self.rev, stage="expressions", snapshot=result["backup"]["id"])
         diff = history.execute(self.store, "demo", dict(args, action="compare"))
         history.execute(self.store, "demo", dict(args, action="restore", token=diff["token"]))
