@@ -962,6 +962,13 @@ def apply_proportion(
     }
 
 
+_NECK_PROFILE_CHECK = (
+    "分别判断贴合与侧面曲线。命中只代表找到了交点。即使测线全部命中，也要关掉测线看左右侧影。"
+    "对照设定，从领口内的颈根沿皮肤描到耳后、后脑下缘，检查有无突然内缩、台阶或尖凸。"
+    "临时隐藏遮挡定位，再恢复完整造型复查。看不清的部位标为未验证。"
+)
+
+
 def inspection_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
     """Keep each browser-rendered sheet with its own preview settings, outside the asset ledger."""
     if body.get("expected_revision") is None:
@@ -973,7 +980,7 @@ def inspection_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]
         "hair": "对照参考图检查发根、弧线、发尖和侧面遮挡。黑边可用「同帧诊断」对照底色与法线偏离，先核实是否影响实际观感。",
         "neck": "对照耳下、后颈和领口，区分真实开缝和临时隐藏导致的露底。"
                 "如有 settings.neck，核对所选边界与下颌表面、命中覆盖和比例变化。竖直距离以毫米计，正为间隔，负为重叠。"
-                "截面估测和未命中处请结合完整造型仰视复核。",
+                "截面估测和未命中处请结合完整造型仰视复核。" + _NECK_PROFILE_CHECK,
     }
     if not isinstance(settings, dict) or str(settings.get("area")) not in prompts:
         raise InvalidInput("请选择面部、发型或头颈检查。")
@@ -1052,7 +1059,7 @@ def proportion_agent_bundle(store: ProjectStore, project_id: str, body: Dict[str
         + (f"\n{prof_block}" if prof_block else "")
         + "\n## 对照与交付\n"
         "对照正、侧、背面和原画，说明目标部位与应保留的特征。用第 4 页「局部视觉检查」对比已保存与当前比例，"
-        "复查面部、发型、耳下、后颈和领口。用「头颈接合」对照调整前后的间隔与重叠，再看仰视遮挡。只请求评估时停在建议。\n"
+        "复查面部、发型、耳下、后颈和领口。用「头颈接合」对照调整前后的间隔与重叠，再关掉测线看两侧后颈曲线和仰视遮挡。只请求评估时停在建议。\n"
         "保存会从基准重建当前场景。先核实基准、比例状态和未回写的局部修补。基准或状态缺失时停止保存。"
         "将改动合入最新保存的全部 12 个参数，漏项会恢复默认值。按 `docs/stage-impact.md` 预览影响。"
         f"范围已获准时向 `POST /api/projects/{project_id}/proportion` 提交相同的顶层参数、当前 `expected_revision` 和 `impact_token`。"
@@ -1106,11 +1113,17 @@ def neck_fix_agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, 
         f"- 核对 `projects/{project_id}/work/character.blend`、`work/character_assembly_base.blend` 与 `work/proportion_state.json`。\n"
         f"{pivot_line}{ref_line}{notes_block}{profile}\n"
         "\n## 诊断与局部返工\n"
-        "先用第 4 页「局部视觉检查」对照两侧耳下、下颌、后颈和领口。核对比例和隐藏项，用「头颈接合」核对颈顶边界、下颌表面和未命中区域，恢复遮挡后再判断是否真有开缝。"
+        "先看 `docs/assembly-inspection.md` 的头颈案例。用第 4 页「局部视觉检查」核对比例和隐藏项，"
+        "在「头颈接合」确认颈顶边界与下颌表面，仰视复核间隔、重叠和未命中处。\n"
+        f"{_NECK_PROFILE_CHECK}"
         "只要求检查时给出观察和建议。\n"
         "要求修复时按 `docs/rework.md` 在 `proportion` 返工副本中自主试修、复验，保留已验收的比例、发丝轮廓、材质和分组。"
+        "首轮先画出目标侧影。若仅颈顶过短，局部延展颈顶。若后颈突折，沿多层网格逐渐过渡到后脑。"
+        "保留发丝和颈部之间的合理留白。复查下颌、衣领穿插及 UV、法线。"
         "核对基准与当前场景的差异，避免下次保存丢失修补。未经同意不重设基准或重置滑杆。\n"
-        "完成后 rework inspect，主动给出 Studio 地址加 static_comparison.url 的可旋转对照链接，按 docs/static-compare.md 附上耳下与后颈机位。无可用预览时说明原因。在 `scratch/` 交付同机位前后对照，复查预览、重复应用比例后的接缝与变化文件，等待用户验收。"
+        "在 `scratch/` 交付左右侧同机位前后对照，补看两侧微仰（方位 ±90°、仰角 -10°）及邻近角度。"
+        "复查预览、重复应用比例后的接缝与变化文件，分别说明贴合和轮廓。\n"
+        "完成后 rework inspect，主动给出 Studio 地址加 static_comparison.url 的可旋转对照链接，按 docs/static-compare.md 附上耳下、两侧微仰与后颈机位。无可用预览时说明原因。等待用户验收。"
         "重新组装可能覆盖本次修复，转头和抬头时的表现留待实机复查。"
     )
     return {

@@ -1,0 +1,51 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="330" viewBox="0 0 960 330">
+  <title>从耳下到领口的三种侧影</title>
+  <desc>从左到右依次为颈顶露缝、颈顶贴合但后颈突折、后颈曲线连贯。</desc>
+  <defs>
+    <g id="head">
+      <path fill="#f8d6bd" d="M54 0H264Q259 102 231 121L207 136H142L78 165Q55 174 54 151L51 125Q38 123 42 112L38 93Q18 93 27 80L49 45Z"/>
+      <path fill="#484867" d="M42 0H282Q309 85 267 153Q257 172 269 200Q230 185 235 139Q249 108 215 84Q197 39 145 52L123 117L115 56Q73 51 52 28L34 53Z"/>
+      <path fill="#f8d6bd" d="M165 70C204 22 234 58 211 92S170 122 165 108"/>
+      <path stroke="#c38b76" stroke-width="4" fill="none" d="M177 79C193 54 217 61 200 84L187 97"/>
+      <path fill="#484867" d="M59 62L87 67Q75 77 59 62"/>
+    </g>
+    <g id="collar">
+      <path fill="#e7edf7" d="M110 218Q162 200 221 212Q229 256 302 276H79L111 252Z"/>
+      <path stroke="#efbd50" stroke-width="12" stroke-linecap="round" fill="none" d="M110 218Q162 200 221 212"/>
+    </g>
+    <path id="step" d="M206 208Q202 175 192 136L207 136L231 121"/>
+    <path id="arc" d="M206 208C203 177 202 143 231 121"/>
+  </defs>
+  <rect width="960" height="330" rx="14" fill="#1b2337"/>
+  <g fill="#334562">
+    <rect x="10" y="10" width="306" height="276"/>
+    <rect x="327" y="10" width="306" height="276"/>
+    <rect x="644" y="10" width="306" height="276"/>
+  </g>
+  <g fill="#f8d6bd">
+    <g transform="translate(10 10)">
+      <path d="M122 230Q140 183 126 167L195 159L206 223Z"/>
+      <use href="#head"/>
+      <use href="#collar"/>
+      <ellipse cx="164" cy="149" rx="47" ry="22" fill="none" stroke="#ef6353" stroke-width="5"/>
+    </g>
+    <g transform="translate(327 10)">
+      <path d="M122 230Q140 183 118 115L190 125L206 208L206 223Z"/>
+      <use href="#head"/>
+      <use href="#collar"/>
+      <use href="#step" fill="none" stroke="#ef6353" stroke-linejoin="round" stroke-width="5"/>
+    </g>
+    <g transform="translate(644 10)">
+      <path d="M122 230Q140 183 118 115L231 121C202 143 203 177 206 208L206 223Z"/>
+      <use href="#head"/>
+      <use href="#collar"/>
+      <use href="#arc" fill="none" stroke="#15b994" stroke-width="5"/>
+    </g>
+  </g>
+  <g text-anchor="middle" font-family="sans-serif" font-size="20" font-weight="600" fill="#ffffff">
+    <text x="163" y="316">耳下露缝</text>
+    <text x="480" y="316">已接触，后颈突折</text>
+    <text x="797" y="316">沿后颈自然过渡</text>
+  </g>
+</svg>

@@ -25,7 +25,7 @@ const views = {
 const hints = {
   face: "观察仰视眼缘、嘴鼻阴影与半身观感。",
   hair: "对照原画检查发根、发尖和两侧轮廓。可切换灰模查看几何走向。",
-  neck: "测量阶段 4 预览，后续修补可能未同步。临时隐藏头发后，请恢复造型复查仰视遮挡。",
+  neck: "测量阶段 4 预览，后续修补可能未同步。测线只看竖直贴合。关掉测线，恢复完整造型，复查两侧后颈曲线和仰视遮挡。",
 };
 
 export function inspectionVariants(compare, current, saved) {
