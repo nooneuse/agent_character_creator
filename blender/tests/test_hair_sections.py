@@ -10,7 +10,7 @@ import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from blender.hair_modeling import strand
-from blender.hair_sections import profile_points
+from blender.hair_sections import PROFILES, landmarks, profile_points
 from blender.hair_traces import trace
 
 
@@ -60,8 +60,45 @@ class Sections(unittest.TestCase):
         self.assertLess(max(u for u, v in expanded), .5)
         self.assertEqual(profile_points([ring[0], *ring[:0:-1]]), ring)
 
+    def test_flat_landmarks_are_independent_of_start_and_winding(self):
+        rectangle = [(1, -1), (1, 1), (-1, 1), (-1, -1)]
+        for shape in (rectangle, rectangle[::-1]):
+            for i in range(4):
+                ring = profile_points(shape[i:] + shape[:i])
+                ids = landmarks(ring)
+                for key, expected in [("left", (-.5, 0)), ("right", (.5, 0)),
+                                      ("ridge", (0, .5)), ("back", (0, -.5))]:
+                    a, b = ring[ids[key]], ring[ids["ties"][key]]
+                    self.assertEqual(tuple((x+y)/2 for x, y in zip(a, b)), expected)
+
+    def test_mirror_reflects_finished_ring_and_preserves_outward_winding(self):
+        for i, profile in enumerate([*PROFILES, self.custom]):
+            for cut in (False, True):
+                original = profile_points(profile, transition=cut)
+                reflected = profile_points(profile, transition=cut, mirror=True)
+                self.assertEqual(reflected, tuple((-original[-j][0], original[-j][1])
+                                                  for j in range(len(original))))
+                obj = strand(f"Mirror{i}_{cut}", self.guide, profile=profile,
+                             transition=cut, mirror=True, levels=0)
+                t = trace(obj, "lock")
+                self.assertTrue(t["mirror"])
+                self.assertEqual(t["perimeter"], landmarks(reflected))
+                for (x, _, z), (u, v) in zip(t["rows"][0], reflected, strict=True):
+                    self.assertAlmostEqual(x, .04*u)
+                    self.assertAlmostEqual(z, .016*v)
+                bm = bmesh.new()
+                bm.from_mesh(obj.data)
+                self.assertGreater(bm.calc_volume(signed=True), 0)
+                bm.free()
+
+    def test_old_sections_without_mirror_flag_keep_their_orientation(self):
+        obj = strand("Old", self.guide, profile="offset", transition=True)
+        before = trace(obj, "lock")
+        del obj.data["acc_hair_mirror"]
+        self.assertEqual(trace(obj, "lock"), before)
+
     def test_custom_survives_save_and_traces_edits(self):
-        obj = strand("Accent", self.guide, profile=self.custom, transition=True, levels=0)
+        obj = strand("Accent", self.guide, profile=self.custom, transition=True, mirror=True, levels=0)
         before = trace(obj, "lock")
         with tempfile.TemporaryDirectory() as folder:
             path = str(Path(folder)/"sample.blend")
@@ -85,7 +122,8 @@ class Sections(unittest.TestCase):
             with self.assertRaises(ValueError):
                 strand("Invalid", self.guide, profile=invalid)
         for args in (dict(profile="fan", form="sheet"), dict(profile="fine", ridge=.1),
-                     dict(profile="offset", transition=2), dict(profile="bevel", transition=True)):
+                     dict(profile="offset", transition=2), dict(profile="bevel", transition=True),
+                     dict(profile="offset", mirror=1), dict(profile="bevel", mirror=True)):
             with self.assertRaises(ValueError):
                 strand("Invalid", self.guide, **args)
         self.assertEqual(len(bpy.data.objects), 0)

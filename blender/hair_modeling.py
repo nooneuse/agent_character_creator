@@ -144,26 +144,28 @@ def _objects(cages, collection, material, levels):
 
 
 def strand(name, sections, *, axis=(1, 0, 0), form="lock", ridge=0, levels=1, collection=None, material=None,
-           profile="standard", smooth_passes=0, transition=False):
+           profile="standard", smooth_passes=0, transition=False, mirror=False):
     """Create a lock or sheet. Use levels=0 to retain the authored section.
 
     Closed locks also accept a named hair_sections profile or an ordered
     polygon normalized to unit spans. These profiles define their own ridge location.
+    Mirror reflects the finished section across its local depth axis.
     """
     authored = not isinstance(profile, str) or profile not in ("standard", "triangle", "bevel")
     if authored:
         if form != "lock" or ridge != 0:
             raise ValueError("Library and custom sections require form='lock' and define their own ridge.")
-        section = profile_points(profile, transition=transition)
+        section = profile_points(profile, transition=transition, mirror=mirror)
     else:
-        if transition is not False:
-            raise ValueError("Use transition with a library or custom section.")
+        if transition is not False or mirror is not False:
+            raise ValueError("Use transition and mirror with a library or custom section.")
         section = profile
     cage = _cage(_path(sections), axis, form, ridge, section, smooth_passes)
     obj = _objects({name: cage}, collection, material, levels)[0]
     if authored:
         obj.data["acc_hair_profile"] = profile if isinstance(profile, str) else "custom"
         obj.data["acc_hair_transition"] = transition
+        obj.data["acc_hair_mirror"] = mirror
         if not isinstance(profile, str):
             obj.data["acc_hair_points"] = [float(c) for point in profile for c in point]
     elif profile != "standard":

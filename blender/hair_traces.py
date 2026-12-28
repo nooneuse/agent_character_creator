@@ -70,7 +70,8 @@ def trace(obj, form):
                 raise ValueError("Incomplete custom hair section")
             source = list(zip(coords[::2], coords[1::2]))
         transition = obj.data.get("acc_hair_transition")
-        ring = profile_points(source, transition=transition)
+        mirror = obj.data.get("acc_hair_mirror", False)
+        ring = profile_points(source, transition=transition, mirror=mirror)
         count = len(ring)
     elif profile in ("standard", "triangle", "bevel"):
         count = {"standard": 8, "triangle": 3, "bevel": 10}[profile] if form == "lock" else 5
@@ -82,7 +83,7 @@ def trace(obj, form):
     block = _rings(0, count, size//count)
     _check_topology(obj.data, [block], form == "lock")
     if ring:
-        return dict(node=obj.name, form=form, profile=profile, transition=transition,
+        return dict(node=obj.name, form=form, profile=profile, transition=transition, mirror=mirror,
                     perimeter=landmarks(ring), rows=[_row(obj, row) for row in block])
     if profile == "bevel":
         return _read(obj, block, form, profile=profile)

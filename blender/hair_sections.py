@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Closed strand sections. Offsets are fractions of full width and depth.
 
-The order is significant: start on the right and travel over the lit face.
+The library starts on the right and travels over the lit face before mirroring.
 Do not recenter asymmetric backs or rescale the result of a transition.
 """
 from types import MappingProxyType
@@ -62,18 +62,28 @@ def _custom(points):
     return ring
 
 
-def profile_points(profile, *, transition=False):
+def profile_points(profile, *, transition=False, mirror=False):
     """Get an authored profile or validate a custom loop. Return immutable CCW points."""
-    if type(transition) is not bool:
-        raise ValueError("Use True or False for transition.")
+    if type(transition) is not bool or type(mirror) is not bool:
+        raise ValueError("Use True or False for transition and mirror.")
     if isinstance(profile, str):
         if profile not in PROFILES:
             raise ValueError("Choose " + ", ".join(PROFILES) + " or pass a custom section.")
         points = PROFILES[profile]
     else:
         points = _custom(profile)
-    if not transition:
-        return points
+    if transition:
+        points = _transition(points)
+        if not isinstance(profile, str):
+            _simple(points)
+    if mirror:
+        # Reflection reverses winding. Keep vertex zero paired and restore CCW.
+        # The asymmetric cut must precede reflection, without renormalizing it.
+        points = tuple((-u, v) for u, v in (points[0], *reversed(points[1:])))
+    return points
+
+
+def _transition(points):
     # One asymmetric pass around the ring. Move each corner toward its
     # predecessor, then take the midpoint of the ORIGINAL outgoing edge.
     result = []
@@ -81,13 +91,19 @@ def profile_points(profile, *, transition=False):
         prev, nxt = points[i-1], points[(i+1) % len(points)]
         result.append(tuple(.15*a+.85*b for a, b in zip(prev, point)))
         result.append(tuple(.5*(a+b) for a, b in zip(point, nxt)))
-    return _simple(tuple(result)) if not isinstance(profile, str) else tuple(result)
+    return tuple(result)
 
 
 def landmarks(points):
-    """Select rails once in section space, before the guide bends or twists."""
-    indices = range(len(points))
-    return dict(count=len(points), left=min(indices, key=lambda i: points[i][0]),
-                right=max(indices, key=lambda i: points[i][0]),
-                ridge=max(indices, key=lambda i: points[i][1]),
-                back=min(indices, key=lambda i: points[i][1]))
+    """Fix landmarks in section space. A flat extreme spans two bounding rails."""
+    result = dict(count=len(points))
+    for name, axis, extreme in (("left", 0, min), ("right", 0, max),
+                                ("ridge", 1, max), ("back", 1, min)):
+        value = extreme(p[axis] for p in points)
+        # Order ties by position, independent of which corner starts the loop.
+        edges = sorted((i for i, p in enumerate(points) if p[axis] == value),
+                       key=lambda i: points[i][1-axis])
+        result[name] = edges[0]
+        if len(edges) > 1:
+            result.setdefault("ties", {})[name] = edges[-1]
+    return result

@@ -48,7 +48,8 @@ function traces(model,edges,cages) {
     const data=analyzeCage(cage);
     if (cage.region!==undefined) check(["trunk","first","second"].includes(cage.region),"分叉区域名无效。");
     result.push({name:cage.node,source:cage.form,region:cage.region,profile:cage.profile,
-      transition:cage.transition,perimeter:cage.perimeter,target:all.map(p=>p.id),rows:cage.rows.length,...data});
+      transition:cage.transition,mirror:cage.mirror,perimeter:cage.perimeter,
+      target:all.map(p=>p.id),rows:cage.rows.length,...data});
   }
   for (const edge of edges) {
     const {length,hints}=bends(edgePoints(model,edge));

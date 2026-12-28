@@ -74,6 +74,23 @@ test("full perimeters follow the authored rails, shoulders, back and closing sea
   }
 });
 
+test("reindexing a rectangular section cannot turn a depth pinch into a width alert",()=>{
+  for (let start=0;start<4;start++) {
+    const at=i=>(i+4-start)%4;
+    const perimeter={count:4,left:at(3),right:at(0),ridge:at(2),back:at(3),
+      ties:{left:at(2),right:at(1),ridge:at(1),back:at(0)}};
+    const rows=sample(20,t=>{
+      const d=t===.5?.003:.008;
+      const row=[[.01,t,-d],[.01,t,d],[-.01,t,d],[-.01,t,-d]];
+      return row.slice(start).concat(row.slice(0,start));
+    });
+    const {hints}=analyzeCage({form:"lock",profile:"custom",transition:false,perimeter,rows});
+    assert.ok(!hints.some(h=>["width","center","twist"].includes(h.channel)));
+    const pinch=hints.find(h=>h.channel==="depth" && Math.abs(h.u-.5)<1e-6);
+    assert.ok(pinch && Math.abs(pinch.before-.016)<1e-8 && Math.abs(pinch.at-.006)<1e-8);
+  }
+});
+
 test("slanted custom loops can share width and depth extrema without hiding a pinch",()=>{
   const perimeter={count:4,left:2,right:0,ridge:0,back:2};
   const rows=sample(32,t=>{
@@ -91,7 +108,8 @@ test("bad perimeter metadata cannot fall back to a legacy sample",()=>{
     rows:sample(5,t=>[[1,t,0],[0,t,1],[-1,t,0]])};
   for (const change of [{transition:true},{form:"sheet"},{profile:"bevel"},{perimeter:null},
     {perimeter:undefined},{perimeter:{...perimeter,ridge:3}},{perimeter:{...perimeter,left:0}},
-    {perimeter:{...perimeter,back:1}},{perimeter:{...perimeter,count:4}}])
+    {perimeter:{...perimeter,back:1}},{perimeter:{...perimeter,count:4}},{mirror:"yes"},
+    {perimeter:{...perimeter,ties:{left:0}}},{perimeter:{...perimeter,ties:{ridge:3}}}])
     assert.throws(()=>analyzeCage({...cage,...change}),/截面/);
 });
 

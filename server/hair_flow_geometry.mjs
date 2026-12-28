@@ -122,18 +122,26 @@ function roll(a,b,x,y) {
 
 const profileSizes=new Map([["fan",12],["offset",10],["dart",7],["slim",4],["fine",3]]);
 
-function layout({form,profile,perimeter,transition}) {
+function layout({form,profile,perimeter,transition,mirror}) {
   const lock=form==="lock";
   if (perimeter!==undefined) {
-    const {count,left,right,ridge,back}=perimeter??{};
+    const {count,left,right,ridge,back,ties={}}=perimeter??{};
     const base=count/(transition?2:1);
-    check(lock && typeof transition==="boolean" && Number.isInteger(count) &&
+    const valid=i=>Number.isInteger(i) && i>=0 && i<count;
+    function distinct(...indices) {
+      const rails=indices.filter(i=>i!==undefined);
+      return new Set(rails).size===rails.length;
+    }
+    check(lock && typeof transition==="boolean" && (mirror===undefined || typeof mirror==="boolean") &&
+      Number.isInteger(count) &&
       (profile==="custom"?Number.isInteger(base) && base>=3 && base<=64:profileSizes.get(profile)===base) &&
-      [left,right,ridge,back].every(i=>Number.isInteger(i) && i>=0 && i<count) &&
-      left!==right && ridge!==back,"请核对完整截面点数、过渡面和标记纵边。");
-    return {count,left,right,ridge,back,strips:count};
+      [left,right,ridge,back].every(valid) && ties && typeof ties==="object" && !Array.isArray(ties) &&
+      Object.entries(ties).every(([key,i])=>["left","right","ridge","back"].includes(key) && valid(i)) &&
+      distinct(left,right,ties.left,ties.right) && distinct(ridge,back,ties.ridge,ties.back),
+    "请核对完整截面点数、过渡面和标记纵边。");
+    return {count,left,right,ridge,back,strips:count,ties};
   }
-  check((lock || form==="sheet") && transition===undefined &&
+  check((lock || form==="sheet") && transition===undefined && mirror===undefined &&
     (profile===undefined || profile==="standard" || lock && ["bevel","triangle"].includes(profile)),
   "请核对截面类型和周长记录。");
   if (profile==="bevel") return {count:10,left:0,ridge:3,right:6,back:8,strips:10};
@@ -154,17 +162,23 @@ function ringDepth(row,origin,width) {
 
 export function analyzeCage(cage) {
   const {form,rows}=cage, lock=form==="lock";
-  const {count,left:leftEdge,right:rightEdge,ridge,back,strips}=layout(cage);
+  const {count,left:leftEdge,right:rightEdge,ridge,back,strips,ties={}}=layout(cage);
   check(Array.isArray(rows) && rows.length>=3 && rows.length<=4096 &&
     rows.every(row=>Array.isArray(row) && row.length===count &&
       row.every(p=>Array.isArray(p) && p.length===3 && p.every(Number.isFinite))),
   "请提供 3～4096 排放样截面，每排应有 "+count+" 个有效点。");
-  const center=rows.map(r=>mul(add(r[leftEdge],r[rightEdge]),.5)), line=path(center);
-  const widths=rows.map(r=>sub(r[rightEdge],r[leftEdge]));
+  // A flat side has two extremal rails. Its midpoint avoids a diagonal
+  // width chord and keeps a change in thickness from moving the centerline.
+  function rail(index,end) {
+    return rows.map(r=>end===undefined?r[index]:mul(add(r[index],r[end]),.5));
+  }
+  const left=rail(leftEdge,ties.left),right=rail(rightEdge,ties.right);
+  const center=left.map((p,i)=>mul(add(p,right[i]),.5)), line=path(center);
+  const widths=right.map((p,i)=>sub(p,left[i]));
   check(widths.every(w=>len(w)>0),"有截面左右边重合。");
   const depth=rows.map((r,i)=>{
     const width=unit(widths[i]);
-    if (cage.perimeter) return [ringDepth(r,r[leftEdge],width)];
+    if (cage.perimeter) return [ringDepth(r,left[i],width)];
     const d=sub(r[ridge],lock?r[back]:center[i]);
     return [len(sub(d,mul(width,dot(width,d))))];
   });
@@ -173,9 +187,9 @@ export function analyzeCage(cage) {
     for (const e of events) hints.push({channel,...e});
   }
   collect("center",bends(center).hints);
-  for (const [index,channel] of [[leftEdge,"left"],[rightEdge,"right"],[ridge,"ridge"]]) {
-    collect(channel,bends(rows.map(row=>row[index])).hints);
-  }
+  collect("left",bends(left).hints);
+  collect("right",bends(right).hints);
+  collect("ridge",bends(rail(ridge,ties.ridge)).hints);
   collect("width",sizeChanges(line,widths.map(w=>[len(w)])));
   collect("depth",sizeChanges(line,depth));
 
