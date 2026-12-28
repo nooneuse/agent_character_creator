@@ -3,8 +3,8 @@
 import json
 
 from server.project_store import _sha256_file
-from server.services import InvalidInput, avatar_reduction as avatar, history, morph_reduction
-from server.services.vrm_diff import FACE, LOOK, Model
+from server.services import InvalidInput, avatar_reduction as avatar, history
+from server.services.vrm_diff import FACE, Model
 
 CHECK = "work/vrm_preview_check.json"
 
@@ -24,16 +24,15 @@ def inventory(root, project):
             continue
         item = parts[name]
         count = item["triangles"]
-        mapping = morph_reduction.bindings(model, i) if item["eligible"] and count >= 14 else {}
-        roles = sorted(mapping.get("presets", {}))
+        roles = item["roles"]
         # Interior edge collapse removes pairs. Don't recommend small ornaments
         # or pieces driven solely by gaze. Explicit re-evaluation is allowed.
         dense = count >= 1500 if surfaces is None else name in surfaces and count >= 500
         rows[name] = dict(before=count, minimum=12 + count % 2, roles=roles,
-                          keys=mapping.get("names", []), optimized=name in protected,
+                          keys=item["keys"], optimized=name in protected,
                           suggested=name not in protected and dense and
                           bool(set(roles).intersection(("blink", "aa", "ih", "ee", "ou", "oh"))),
-                          reason="" if mapping else ("小件" if count < 14 else "无法完整对应材质区与预设"))
+                          reason="" if item["eligible"] else ("小件" if count < 14 else "无法完整对应材质区与预设"))
     total = sum(p["triangles"] for p in parts.values())
     token = history._hash([identity, rows])
     info = dict(total=total, token=token, parts=rows, missing=sorted(set(FACE) - model.effective))
@@ -68,11 +67,7 @@ def prepare(root, project, options):
     brief = dict(mode="exact", target=info["total"]-before+target, editable=selection, morphs=selection)
     plan = avatar.resolve(snapshot, dict(brief=brief))
     roles = sorted({role for k in selection for role in rows[k]["roles"]})
-    expected = dict(mesh=selection, skin=selection, material=["slots/" + k for k in selection],
-                    expression=[k + "/" + key for k in selection for key in rows[k]["keys"]]
-                    + ["preset/" + role for role in roles])
-    if set(roles).intersection(LOOK):
-        expected["gaze"] = sorted(set(roles).intersection(LOOK))
+    expected = avatar.expected_changes(selection, rows)
     return dict(plan=plan, before=before, target=target, roles=roles, expected=expected,
                 missing=info["missing"], prior=[k for k, v in rows.items() if v["optimized"]])
 

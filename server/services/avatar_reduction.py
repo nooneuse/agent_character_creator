@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Budget the visible, exported avatar. No bpy or project writes here."""
 from server.services import InvalidInput, history, morph_reduction
-from server.services.vrm_diff import Model
+from server.services.vrm_diff import LOOK, Model
 
 BLEND = "work/character_vrm_ready.blend"
 VRM = "exports/avatar_preview.vrm"
@@ -25,13 +25,26 @@ def inventory(model):
         morph = any(p.get("targets") for p in mesh["primitives"])
         reason = ("多图元" if len(primitives) != 1 else "形态键" if morph else
                   "小件" if count <= 12 else "")
-        eligible = morph and count > 12 and bool(morph_reduction.bindings(model, i))
-        parts[name] = dict(eligible=eligible, triangles=count, vertices=sum(p["vertices"] for p in primitives),
+        mapping = morph_reduction.bindings(model, i) if morph and count >= 14 else {}
+        parts[name] = dict(eligible=bool(mapping), keys=mapping.get("names", []),
+                           roles=sorted(mapping.get("presets", {})),
+                           triangles=count, vertices=sum(p["vertices"] for p in primitives),
                            primitives=len(primitives), skin="skin" in node, morph=morph,
                            protected=reason, physics=node.get("extras", {}).get("acc_physics_group"))
     if not parts:
         raise InvalidInput("没有可计数的网格。")
     return parts
+
+
+def expected_changes(selection, parts):
+    expected = dict(mesh=selection, skin=selection, material=["slots/" + k for k in selection])
+    roles = sorted({role for k in selection for role in parts[k]["roles"]})
+    if roles:
+        expected["expression"] = ([k + "/" + key for k in selection for key in parts[k]["keys"]]
+                                  + ["preset/" + role for role in roles])
+    if set(roles).intersection(LOOK):
+        expected["gaze"] = sorted(set(roles).intersection(LOOK))
+    return expected
 
 
 def source(root, project):
@@ -287,6 +300,10 @@ def prepare(root, project, request, *, preview):
         warning = observe(root, snapshot, directory)
         snapshot["token"] = history._hash([snapshot["source"], snapshot["parts"]])
         plan = resolve(snapshot, request)
+        editable = sorted(set(plan["auto"]) | {k for k, n in plan["fixed"].items()
+                                                if n < snapshot["parts"][k]["triangles"]})
+        if editable:
+            plan["expected"] = expected_changes(editable, snapshot["parts"])
         if source(root, project) != snapshot["source"]:
             raise InvalidInput("观察期间来源变化。")
         if not preview:

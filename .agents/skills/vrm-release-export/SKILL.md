@@ -38,6 +38,12 @@ Both the CLI (`python3 -m server.cli export-release`) and Web Studio endpoint (`
    - Inspects `exports/avatar.vrm` directly: verifies `VRMC_vrm` (`specVersion == "1.0"`, `meta`, `thumbnailImage != null`, the approved humanoid mapping, 13 base expressions and separate `gaze` status), `VRMC_springBone` (springs & colliders preserved), and `VRMC_materials_mtoon`.
    - Computes exact byte sizes & SHA-256 checksums for `avatar.vrm`, `avatar.blend`, `thumbnail.png`, and `bundle.zip`, bundling them with `release_check.json`, `release_manifest.json`, and `README.txt`.
 
+### Optional geometry trials
+
+Use [Stage 7 whole-avatar trials](../../../docs/avatar-reduction.md#第七页整身试减) before filling metadata. With an Agent allocation brief, preserve the supplied token, budget, protected parts and previous workspace. Only edit the allocation rows in a copy. For another pass at the same total, use the actual previous count and rebuild from the master. Compare the candidate against both the master and the previous trial. Inspect the parts donating triangles too. Reuse paired evidence and check changed facial poses and gaze. For skirts include walking, foot recovery, stationary lateral dragging and sudden stops.
+
+Trials are local read-only alternatives. Do not dispatch separate reviews for estimates, promote trials to the master, or claim a trial will be packaged. Texture previews and formal export still use the master.
+
 ### Release texture policy
 
 Use the [release texture guide](../../../docs/release-textures.md) to try a local preview before exporting. Studio recommends lossless optimization. CLI and HTTP calls without a texture_compression field preserve the original VRM. For size-sensitive delivery, compare the quality and compact profiles at the hairline, eyes and garment trim. Report the actual before and after VRM sizes, visible losses and the static comparison URL. Keep the full-resolution editable scene. The preview does not require release metadata and never authorizes publication.

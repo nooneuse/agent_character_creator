@@ -638,7 +638,8 @@ def execute(store, pid, body, runner=None, *, studio=False):
                 plan["previous"] = previous
                 plan["original_brief"] = prior["plan"].get("original_brief", prior["plan"]["brief"])
                 plan["prior_counts"] = {k: v["actual"] for k, v in prior["parts"].items()}
-            trial = dict(stage="rig", paths=sorted(PAIR), goal=f"整身试减 · {plan['target']:,} 面",
+            trial = dict(stage="rig", paths=sorted(PAIR), expected=plan.get("expected", {}),
+                         goal=f"整身试减 · {plan['target']:,} 面",
                          preserve="保留母版、蒙皮、物理、表情和视线")
             task = _create(root, base, project, trial, avatar_plan=plan, runner=runner)
         elif action == "reduction-plan":

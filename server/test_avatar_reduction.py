@@ -221,6 +221,8 @@ class StageSeven(unittest.TestCase):
                 self.assertEqual(plan["target"], 1200)
                 self.assertEqual(plan["original_brief"]["target"], 1201)
                 self.assertEqual(plan["prior_counts"], {"cloth": 1200})
+                self.assertEqual(second["task"]["expected"]["mesh"], ["cloth"])
+                self.assertIn("preset/blink", second["task"]["expected"]["expression"])
                 self.assertNotIn("review", second["task"])
                 self.assertEqual(second["previous"]["sha"], first["preview"])
                 self.assertEqual(len(run("avatar-list")["candidates"]), 2)
