@@ -69,7 +69,11 @@ def brief(task, directory, head):
         "先存结构计划，最关键的交界有歧义时在同尺度粗稿上试两种解释。"
         "同机位分层复拍，逐项用局部、邻角或截面核实，再加细发。"
         "若两稿共同漏项，回到主体重排或局部重建。证据不足写未验证，勿套用示例发型。",
-        "可用 blender/hair_modeling.py 放样。两边各有约束时试 strand_from_edges，"
+        "首稿造型 · 按 docs/hair-form.md 先试最难的主束与邻束。逐束从根、初露、最宽、转折追到梢，"
+        "分控路径、宽厚、滚转和脊线。主束先试带转面的偏脊，细束可试三角，纯椭圆说明依据。"
+        "先让主体独立成立，再加有来路的碎发。连续发片与保留件按方案处理。",
+        "可用 blender/hair_modeling.py 的 strand 试 profile='bevel' 或 'triangle'，levels=0 配合 smooth_passes 只沿纵向平滑。"
+        "两边各有约束时试 strand_from_edges，"
         "双尖可比较 fork_from_edges 共干与独立叠层。保留粗稿与自检后首稿。",
         "已有可用的满意稿时，试改前按 docs/hair-review.md 用 node server/hair_review.mjs start 留底。"
         "先匿名看整头，记录初判与换边复判，再查局部、读数和版本。独立首稿完成前只比自己的内部稿。",
@@ -91,17 +95,25 @@ def brief(task, directory, head):
     structure = scratch / f"structure-{index}"
     record = structure / "record.json"
     sample = scratch / f"blockout-{index}.glb"
-    layers = scratch / f"layers-{index}.json"
-    shots = scratch / f"layers-{index}"
     tool = ["node", "server/hair_structure.mjs"]
     text.extend([
         "结构检查 · 先写 intent，再仅用允许的参考图留底。无图按可用证据记录。已有留档请续用或换新编号。",
         shlex.join(map(str, [*tool, "plan", intent, structure, *refs])),
-        "自行导出不含被隔离旧发的完整低密度头模，再生成选件表。填写分层与机位后运行 run。",
-        f"(set -C; {shlex.join(map(str, [*tool, 'init', record, sample]))} > {shlex.quote(str(layers))})",
-        shlex.join(map(str, [*tool, "run", record, layers, shots, sample])),
-        "自评逐项记录证据。盲评时把 review-fields.json 的 structures 加入计划。换稿重建选件表，保留原问题。"
+        "整组审视 · 两次都先 init，核对图元、填写分层和机位，再 run。先看无标记 group-*.png，"
+        "独立写计划外发现，再看透底提示和拆层。另存 assessment.json，填 group 和逐项证据。"
+        "查跨束明暗、主次、发根覆盖、梢端来源和受光体量，修后回原机位与邻角。"
     ])
+    for label, model, instruction in [
+        ("layers", sample, "粗稿 · 先导出不含被隔离旧发的完整低密度头模。主体成立后再加细发。"),
+        ("fitted", directory / "files" / head,
+         "首稿 · 仅在副本已换成本轮新稿后使用。重新读导出的完整头模，沿用原问题。换稿另编号复拍。"),
+    ]:
+        shots = scratch / f"{label}-{index}"
+        layers = shots.with_suffix(".json")
+        text.extend([instruction,
+                     f"(set -C; {shlex.join(map(str, [*tool, 'init', record, model]))} > {shlex.quote(str(layers))})",
+                     shlex.join(map(str, [*tool, "run", record, layers, shots, model]))])
+    text.append("盲评时把 review-fields.json 的 structures 与 qualityReview 一起加入计划，诊断图留到两票后。")
     files = shlex.join([str(p) for p in inputs])
     recipe = shlex.quote(str(scratch / f"views-{index}.json"))
     folder = shlex.quote(str(scratch / f"hair-check-{index}"))

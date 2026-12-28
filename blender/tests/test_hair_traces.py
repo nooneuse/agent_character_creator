@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 import bpy
+import bmesh
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from blender.hair_modeling import strand
@@ -58,6 +59,36 @@ class HairTraceTests(unittest.TestCase):
         bpy.ops.mesh.primitive_circle_add(vertices=24)
         with self.assertRaises(ValueError):
             trace(bpy.context.object, "lock")
+
+    def test_profile_rails_preserve_end_sections_and_trace_in_world_space(self):
+        for profile, stride in [("bevel", 10), ("triangle", 3)]:
+            raw, smooth = [strand(profile+str(i), self.guide, ridge=-.2, levels=0,
+                                  profile=profile, smooth_passes=i) for i in (0, 1)]
+            self.assertEqual(len(raw.data.vertices), 3*stride)
+            for obj in (raw, smooth):
+                bm = bmesh.new()
+                bm.from_mesh(obj.data)
+                self.assertGreater(bm.calc_volume(signed=True), 0)
+                self.assertTrue(all(e.is_contiguous and e.is_manifold for e in bm.edges))
+                bm.free()
+            rows, filtered = [trace(o, "lock")["rows"] for o in (raw, smooth)]
+            self.assertEqual(len(rows[0]), 6)
+            self.assertAlmostEqual(rows[0][2][0], -.004)
+            self.assertAlmostEqual(rows[0][2][2]-rows[0][5][2], .02)
+            self.assertAlmostEqual(rows[0][4][0]-rows[0][0][0], .04)
+            self.assertEqual(rows[::2], filtered[::2])
+            for a, b, c, actual in zip(*rows, filtered[1]):
+                for x, y, z, value in zip(a, b, c, actual):
+                    self.assertAlmostEqual((x+2*y+z)/4, value)
+            with self.assertRaises(ValueError):
+                trace(raw, "sheet")
+
+    def test_bad_profile_or_filter_creates_no_object(self):
+        for args in [dict(profile="unknown"), dict(form="sheet", profile="bevel"),
+                     dict(smooth_passes=-1), dict(smooth_passes=.5)]:
+            with self.assertRaises(ValueError):
+                strand("Fail", self.guide, **args)
+        self.assertFalse(len(bpy.data.objects))
 
 
 if __name__ == "__main__":

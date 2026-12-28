@@ -53,10 +53,24 @@ def _bridge(faces, previous, current, closed):
         faces.append(face if closed else face[::-1])
 
 
-def _cage(path, axis, form, ridge):
+def _cage(path, axis, form, ridge, section="standard", smooth_passes=0):
     if not math.isfinite(ridge) or abs(ridge) > .6:
         raise ValueError("Keep the ridge offset in [-0.6, 0.6].")
-    if form == "sheet":
+    if type(smooth_passes) is not int or not 0 <= smooth_passes <= 16:
+        raise ValueError("Choose 0 to 16 longitudinal smoothing passes.")
+    if form == "lock" and section == "bevel":
+        # Keep the back quiet. Two shoulders on either side let the lit
+        # surface turn into an offset crest without a hard triangular edge.
+        def shoulder(edge, t, h):
+            return edge + t*(ridge-edge), h
+        profile = [(-1, -.18), (-.76, -.72), (0, -.96), (.76, -.72), (1, -.18),
+                   shoulder(1, .25, .33), shoulder(1, .77, .92), (ridge, 1.04),
+                   shoulder(-1, .77, .92), shoulder(-1, .25, .33)]
+    elif form == "lock" and section == "triangle":
+        profile = [(-1, -2/3), (1, -2/3), (ridge, 4/3)]
+    elif section != "standard":
+        raise ValueError("Use bevel or triangle only on a closed lock, or use standard.")
+    elif form == "sheet":
         profile = [(-1, 0), ((ridge-1)/2, .68), (ridge, 1), ((ridge+1)/2, .68), (1, 0)]
     elif form == "lock":
         profile = [(-1, 0), (-.78, -.58), (0, -.85), (.78, -.58), (1, 0),
@@ -73,6 +87,10 @@ def _cage(path, axis, form, ridge):
             _bridge(faces, range(start-n, start), range(start, start+n), form == "lock")
     if form == "lock":
         faces.extend([tuple(reversed(range(n))), tuple(range(len(verts)-n, len(verts)))])
+    # Simultaneous updates along each rail only. Pin both end sections.
+    for _ in range(smooth_passes):
+        verts[n:-n] = [verts[i]*.5 + (verts[i-n]+verts[i+n])*.25
+                       for i in range(n, len(verts)-n)]
     return verts, faces
 
 
@@ -100,10 +118,14 @@ def _objects(cages, collection, material, levels):
     return result
 
 
-def strand(name, sections, *, axis=(1, 0, 0), form="lock", ridge=0, levels=1, collection=None, material=None):
-    """Create one closed lock or open sheet, with a movable longitudinal ridge."""
-    cage = _cage(_path(sections), axis, form, ridge)
-    return _objects({name: cage}, collection, material, levels)[0]
+def strand(name, sections, *, axis=(1, 0, 0), form="lock", ridge=0, levels=1, collection=None, material=None,
+           profile="standard", smooth_passes=0):
+    """Create a lock or sheet. Use levels=0 to retain the authored section after smoothing."""
+    cage = _cage(_path(sections), axis, form, ridge, profile, smooth_passes)
+    obj = _objects({name: cage}, collection, material, levels)[0]
+    if profile != "standard":
+        obj.data["acc_hair_profile"] = profile
+    return obj
 
 
 def _edge_rows(sections, form, origin=None):

@@ -46,6 +46,7 @@ def _rings(start, stride, count):
 
 def _read(obj, block, form, **tags):
     order = {5: range(5), 8: (0, 7, 6, 5, 4, 2), 9: (0, 2, 4, 6, 8),
+             10: (0, 9, 7, 5, 4, 2),
              12: (0, 10, 9, 8, 6, 3)}[len(block[0])]
     rows = [_row(obj, (ring[j] for j in order)) for ring in block]
     return dict(node=obj.name, form=form, rows=rows, **tags)
@@ -55,12 +56,25 @@ def trace(obj, form):
     """Read a strand/sheet still in the vertex order created by hair_modeling."""
     if form not in ("lock", "sheet") or obj.type != "MESH" or obj.mode != "OBJECT":
         raise ValueError("Use a lock or sheet mesh in Object Mode")
-    count = 8 if form == "lock" else 5
+    profile = obj.data.get("acc_hair_profile", "standard")
+    if profile not in ("standard", "triangle", "bevel") or (profile != "standard" and form != "lock"):
+        raise ValueError("Check the hair cage profile and form")
+    count = {"standard": 8, "triangle": 3, "bevel": 10}[profile] if form == "lock" else 5
     size = len(obj.data.vertices)
     if not 3 * count <= size <= 4096 * count or size % count:
         raise ValueError("Use 3 to 4096 complete control rows before subdivision")
     block = _rings(0, count, size//count)
     _check_topology(obj.data, [block], form == "lock")
+    if profile == "triangle":
+        # Sample the same five front positions and one back point on the
+        # actual three edges, without adding control vertices.
+        def mid(a, b):
+            return tuple((x+y)*.5 for x, y in zip(a, b))
+        rows = []
+        for ring in block:
+            a, b, peak = _row(obj, ring)
+            rows.append([a, mid(a, peak), peak, mid(peak, b), b, mid(a, b)])
+        return dict(node=obj.name, form=form, rows=rows)
     return _read(obj, block, form)
 
 

@@ -9,7 +9,7 @@ import {requireValue as check} from "../web/part_glb.mjs";
 import {loadModel,raster,size} from "../web/observe_mesh.mjs";
 import {paint} from "../web/observe_render.mjs";
 import {readViews} from "../web/comparison_core.js";
-import {structureViews} from "./hair_views.mjs";
+import {framedCameras,structureViews} from "./hair_views.mjs";
 import {json,digest,save,read,publish} from "./hair_checkpoint.mjs";
 import {contactShade} from "./hair_panels.mjs";
 import {section} from "./hair_sections.mjs";
@@ -41,11 +41,49 @@ export function validateIntent(intent,images) {
   }
 }
 
+function groupViews(model) {
+  return framedCameras([model],[["正面",0,0],["左前",45,0],["右前",-45,0],
+    ["左侧",90,0],["右侧",-90,0],["背面",180,0],["高俯",0,70],["斜俯",-30,70],["仰视",0,-50]]);
+}
+
 export function init(record,model,hash) {
   return {version:1,plan:record.sha,sha256:hash,
+    groupViews:groupViews(model),
     parts:model.parts.map(({id,nodeName,name})=>({id,nodeName,name})),
     checks:record.intent.structures.map(({question})=>({question,inner:[],main:[],accents:[],cover:[],
       focus:null,angles:[[0,0],[0,55],[-50,-8],[50,-8]],cuts:[]}))};
+}
+
+// Four-connected background islands in a full projection. Deliberate openings
+// and gaps between accessories count too. Keep the largest boxes for inspection.
+export function openings(ids,n,queue=new Uint32Array(ids.length)) {
+  const visited=new Uint8Array(ids.length),boxes=[];
+  let count=0,tail;
+  function add(k) {
+    if (!ids[k] && !visited[k]) { visited[k]=1;queue[tail++]=k; }
+  }
+  for (let start=0;start<ids.length;start++) {
+    if (ids[start] || visited[start]) continue;
+    let left=n,top=n,right=0,bottom=0;
+    tail=0;
+    add(start);
+    for (let i=0;i<tail;i++) {
+      const k=queue[i],x=k%n,y=Math.floor(k/n);
+      left=Math.min(left,x);right=Math.max(right,x);
+      top=Math.min(top,y);bottom=Math.max(bottom,y);
+      if (x) add(k-1);
+      if (x<n-1) add(k+1);
+      if (y) add(k-n);
+      if (y<n-1) add(k+n);
+    }
+    if (!left || !top || right===n-1 || bottom===n-1) continue;
+    count++;
+    if (boxes.length===32 && tail<=boxes.at(-1).pixels) continue;
+    boxes.push({pixels:tail,left,top,right,bottom});
+    boxes.sort((a,b)=>b.pixels-a.pixels);
+    if (boxes.length>32) boxes.pop();
+  }
+  return {count,boxes};
 }
 
 function prepare(model,item,spec) {
@@ -74,6 +112,17 @@ export async function analyze(record,recipe,model,hash,render={}) {
   check(recipe.checks?.length===items.length && Array.isArray(recipe.checks),"结构检查项不完整。");
   const jobs=items.map((item,i)=>prepare(model,item,recipe.checks[i]));
   const results=[],depth=new Float64Array(size*size);
+  const cameras=recipe.groupViews===undefined?groupViews(model):recipe.groupViews;
+  check(list(cameras,1,16),"整组审视需要 1～16 个机位。");
+  readViews(JSON.stringify(cameras));
+  const group=[],queue=new Uint32Array(size*size);
+  for (const [i,camera] of cameras.entries()) {
+    const frame=raster(model,camera,[],size,null,depth);
+    const gaps=openings(frame.ids,size,queue);
+    const image="group-"+(i+1)+".png";
+    await render.group?.(image,frame,depth,gaps.boxes);
+    group.push({camera,image,openings:gaps});
+  }
   for (const [i,{groups,cameras,cuts}] of jobs.entries()) {
     const views=[], sections=[], box=cameras[0].slice(1,5);
     for (const [j,camera] of cameras.entries()) {
@@ -102,7 +151,7 @@ export async function analyze(record,recipe,model,hash,render={}) {
     const unseen=groups.slice(0,3).flat().filter(id=>!seen.has(id));
     results.push({question:items[i].question,views,sections,unseen});
   }
-  return {version:1,plan:record.sha,sha256:hash,checks:recipe.checks,results,warnings:model.warnings};
+  return {version:1,plan:record.sha,sha256:hash,group,checks:recipe.checks,results,warnings:model.warnings};
 }
 
 function canvas() {
@@ -139,6 +188,17 @@ function renderer(dir,model) {
   const {createCanvas}=canvas(), tile=createCanvas(size,size);
   const width=570, bar=44, sheet=createCanvas(width*2,(width+bar)*2),ctx=sheet.getContext("2d");
   return {
+    async group(name,frame,depth,boxes) {
+      contactShade(frame,depth);
+      paint(tile,frame,model,[],true);
+      await save(join(dir,name),tile.toBuffer("image/png"));
+      if (!boxes.length) return;
+      const pen=tile.getContext("2d");
+      pen.strokeStyle="#ff846c";pen.lineWidth=2;
+      for (const {left,top,right,bottom} of boxes)
+        pen.strokeRect(left-4,top-4,right-left+9,bottom-top+9);
+      await save(join(dir,"openings-"+name),tile.toBuffer("image/png"));
+    },
     layer(frame,step,depth) {
       contactShade(frame,depth);
       paint(tile,frame,model,[],true);
@@ -213,12 +273,14 @@ export async function structure(args) {
     const structures=result.results.map(({question,views})=>({question,camera:views[0].camera}));
     await save(join(stage,"review-fields.json"),json({structures,qualityReview:true}));
     const assessment=structures.map(({question})=>({question,full:"",diagnostic:"",state:"",quality:"",action:""}));
-    await save(join(stage,"assessment.json"),json({plan:sha,sha256:hash,assessment}));
+    const group={firstLook:"",flow:"",hierarchy:"",roots:"",tips:"",volume:"",action:"",recheck:""};
+    await save(join(stage,"assessment.json"),json({plan:sha,sha256:hash,group,assessment}));
     const checks=result.results.map(({question,unseen,sections})=>
       ({question,unseen,emptyCuts:sections.filter(s=>!s.segments).map(s=>[s.axis,s.at])}));
     return {version:1,plan:sha,sha256:hash,reportHash:await digest(result),checks};
   });
-  return {report:join(dir,"report.json"),checks:summary.checks};
+  return {firstLook:join(dir,"group-1.png"),assessment:join(dir,"assessment.json"),
+    report:join(dir,"report.json"),checks:summary.checks};
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
