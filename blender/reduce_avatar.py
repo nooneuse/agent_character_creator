@@ -98,6 +98,10 @@ def main(directory):
                                                  export_only_selections=False, armature_object_name=arm.name,
                                                  ignore_warning=True):
         raise RuntimeError("未生成 VRM")
+    check = directory / "files/work/vrm_preview_check.json"
+    if check.is_file():
+        from blender.expressions_vrm import _inspect_vrm_binary
+        check.write_text(json.dumps(_inspect_vrm_binary(str(vrm))), encoding="utf-8")
     (directory / "scratch/result.json").write_text(json.dumps(report), encoding="utf-8")
 
 

@@ -868,7 +868,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     @local_endpoint()
     def _handle_rework(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         return rework.execute(self.store, project_id, body,
-                              self.blender_runner if body.get("blend") is True or body.get("action") in ("reduce", "avatar-reduce") else None, studio=True)
+                              self.blender_runner if body.get("blend") is True or body.get("action") in ("reduce", "avatar-reduce", "expression-reduce") else None, studio=True)
 
     @local_endpoint()
     def _handle_impact(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

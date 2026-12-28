@@ -1127,6 +1127,11 @@ def main() -> None:
 
     vrm_check = _inspect_vrm_binary(out_vrm)
     vrm_check["mouth_aa"] = mouth
+    # Hint only. Stage 6 re-reads the exported binds before any simplification.
+    vrm_check["expression_surfaces"] = sorted(
+        o.name for role in ("skin", "mouth_upper", "mouth_lower", "tongue")
+        for o in buckets.get(role, []) if o.data.shape_keys
+    )
     os.makedirs(os.path.dirname(os.path.abspath(args.out_vrm_check_json)), exist_ok=True)
     with open(args.out_vrm_check_json, "w", encoding="utf-8") as f:
         json.dump(vrm_check, f, indent=2, ensure_ascii=False)

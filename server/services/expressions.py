@@ -139,9 +139,12 @@ def build(
             outputs[qa_grid] = staging / qa_grid.name
             if not outputs[qa_grid].is_file() or not outputs[qa_grid].stat().st_size:
                 raise ValueError("Blender 未生成新的表情 QA 图")
+            preview_meta = {"stage": "preview_vrm_with_expressions"}
+            if "expression_surfaces" in report:
+                preview_meta["expression_surfaces"] = report["expression_surfaces"]
             updated = publish_outputs(store, project, staging, outputs, [
                 ("work_character_vrm_ready", blend, "expressions_13"),
-                ("export_avatar_preview", outputs[out_vrm], "preview_vrm_with_expressions"),
+                ("export_avatar_preview", outputs[out_vrm], preview_meta),
             ], publish_lock)
     except (OSError, ValueError) as exc:
         raise BlenderStepError(f"生成或保存表情预览失败：{exc}") from exc
