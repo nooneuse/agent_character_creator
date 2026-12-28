@@ -206,7 +206,7 @@ def build(directory, plan, runner):
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise InvalidInput("Blender 未完成试减，母版保留。") from exc
     if proc.returncode or not (scratch / "result.json").is_file():
-        raise InvalidInput("试减中止，请检查场景、VRM 插件及保护范围。" + proc.stdout[-320:])
+        raise InvalidInput("试减中止，请检查场景、VRM 插件及保护范围。" + (proc.stderr or proc.stdout)[-320:])
     report = json.loads((scratch / "result.json").read_bytes())
     result = verify(original, Model((files / VRM).read_bytes()), plan, report)
     if "prior_counts" in plan:

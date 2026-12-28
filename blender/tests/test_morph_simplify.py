@@ -21,6 +21,23 @@ def fixture():
 
 
 class MorphTests(unittest.TestCase):
+    def test_material_border_and_moving_keys_survive(self):
+        import bpy
+        obj, key, recipe = fixture()
+        for name in ("skin", "mouth"):
+            obj.data.materials.append(bpy.data.materials.new(name))
+        for f in obj.data.polygons:
+            f.material_index = int(f.center.x > 4/9)
+        s = MorphSurface(obj, set(), [], recipe)
+        boundary = set(range(36, 45))
+        self.assertTrue(boundary <= s.split)
+        s.initialize()
+        self.assertLess(s.reduce(96), 128)
+        indices = s.apply(obj)
+        self.assertTrue(boundary <= set(indices))
+        for f in obj.data.polygons:
+            self.assertEqual(f.material_index, int(f.center.x > 4/9))
+
     def test_linear_key_survives(self):
         obj, key, recipe = fixture()
         self.assertTrue(compatible(obj, recipe))

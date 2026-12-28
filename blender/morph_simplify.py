@@ -43,6 +43,7 @@ def triangulate(mesh):
             if len(src.verts) == 3:
                 continue
             dest = bm.faces.new([bm.verts[i] for i in tri.vertices], src)
+            dest.material_index = src.material_index
             loops = {loop.vert: loop for loop in src.loops}
             for loop in dest.loops:
                 loop.copy_from(loops[loop.vert])
@@ -138,6 +139,12 @@ class MorphSurface(Surface):
 
     def apply(self, obj):
         indices = super().apply(obj)
-        if not np.array_equal(self.keys[:, indices], coordinates(obj.data.shape_keys.key_blocks)):
+        keys = obj.data.shape_keys.key_blocks
+        # BMesh can propagate Basis deltas to relative keys during compaction.
+        # Recopy the exact surviving rows, including keys with a nonzero offset.
+        expected = self.keys[:, indices]
+        for key, rows in zip(keys, expected):
+            key.data.foreach_set("co", rows.ravel())
+        if not np.array_equal(expected, coordinates(keys)):
             raise ValueError("形态键顶点来源不符 · " + obj.name)
         return indices

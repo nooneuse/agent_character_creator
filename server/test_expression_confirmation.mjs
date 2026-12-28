@@ -38,6 +38,35 @@ test("expression build only sends the confirmed operation, revision and preview 
   assert.equal(asks, 2);
 });
 
+test("face trial waits for opt-in, successful publication and the new project revision", async () => {
+  let build, revision = 3, result = null;
+  const elements = {exprBuildLocalBtn: {addEventListener(event, fn) { build = fn; }},
+    exprStatus: {}, frFirst: {checked: true}};
+  globalThis.document = {getElementById: id => elements[id]};
+  const trials = [];
+  const controller = createVrmPipelineController({
+    getRevision: () => revision,
+    guardedFetch: async () => result,
+    onMutated: rev => { revision = rev; },
+    reduceExpressions: async session => {
+      assert.equal(elements.exprBuildLocalBtn.disabled, true);
+      trials.push(session);
+    },
+  });
+  controller.loadProjectData({project:{id:"demo"}});
+  await build();
+  result = {ok:false, json:async () => ({error:"guarded"})};
+  await build();
+  assert.deepEqual(trials, []);
+  result = {ok:true, json:async () => ({revision:5})};
+  await build();
+  assert.deepEqual(trials, [{id:"demo", revision:5, review:{}}]);
+  assert.equal(elements.exprBuildLocalBtn.disabled, false);
+  elements.frFirst.checked = false;
+  await build();
+  assert.equal(trials.length, 1);
+});
+
 test("Stage 6 distinguishes unverified mouth coverage from sampled zero stretch", () => {
   const pills = {};
   globalThis.document = { getElementById: (id) => id === "exprStatusPills" ? pills : null };

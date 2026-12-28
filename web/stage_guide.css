@@ -58,3 +58,21 @@
 #matPrepare:has(#matAgentBundleBtn.hidden) [data-review="materials"] > .ar-line,
 #refGenModal:not(:has(#refGenProviderSelect option[value="manual_web"]:checked)) [data-review="refs"],
 #groupsFlow:has(#grpAutoModeSelect option:not([value="agent"]):checked) [data-review="groups"] {display:none}
+
+/* Stage 6 · counts refer to the selected facial meshes. */
+#frOpen { margin-top: 10px; }
+#exReduction { margin: 4px 20px; font-size: 13px; max-height: 18vh; overflow: auto; flex: none; }
+#exReduction div { white-space: pre-line; overflow-wrap: anywhere; }
+.fr-option { display: flex; align-items: center; gap: 8px; margin: 10px 0; font-size: 13px; }
+#frDialog { width: min(540px, 94vw); }
+#frDialog fieldset { min-width: 0; margin: 0; padding: 0 20px; border: 0; }
+#frParts { max-height: 38vh; overflow: auto; }
+#frParts label { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 9px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+#frParts label:has(:checked) { background: var(--accent-panel); }
+#frParts span { overflow-wrap: anywhere; }
+#frParts small { display: block; margin-top: 3px; color: var(--muted); }
+#frTarget { width: 8em; }
+#frDialog footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#frRun { flex: none; }
+#rwFaceTrial { margin: 12px 0; padding: 12px; background: var(--accent-panel); border-radius: 8px; overflow-wrap: anywhere; }
+#rwFaceTrial summary { cursor: pointer; margin-top: 8px; }

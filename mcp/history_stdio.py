@@ -84,7 +84,8 @@ NOTEBOOK = {
 REWORK = {
     "name": "rework",
     "description": ("List a stage's editable files, create isolated copies, inspect, diff model internals or continue. "
-                    "Only accept or discard after explicit user approval using the current inspect token."),
+                    "Only accept or discard after explicit user approval using the current inspect token. "
+                    "Stage 6 expression-plan lists meshes. expression-reduce creates a read-only trial for Studio adoption."),
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -109,6 +110,10 @@ REWORK = {
                                 "regions": {"type": "object", "additionalProperties": False,
                                             "properties": {k: {"enum": list(hair_design.FORMS)}
                                                            for k in hair_design.ZONES}}}},
+            "face_reduction": {"type": "object", "description": "expression-reduce only. Target counts selected parts.",
+                               "properties": {"token": {"type": "string"}, "parts": {"type": "array", "items": {"type": "string"}},
+                                              "target": {"type": "integer"}, "automatic": {"const": True}},
+                               "additionalProperties": False},
             "avatar": {"type": "object", "description": "avatar-plan / avatar-reduce. Use the returned template.",
                        "properties": {"token": {"type": "string"}, "brief": {"type": "object"},
                                       "edits": {"type": "array", "items": {"type": "object"}},
@@ -169,7 +174,7 @@ def dispatch(store, request):
         return {"error": {"code": -32602, "message": "Invalid tool call"}}
     try:
         service = SERVICES[params["name"]]
-        if service is rework and args.get("action") in ("reduce", "avatar-reduce"):
+        if service is rework and args.get("action") in ("reduce", "avatar-reduce", "expression-reduce"):
             data = service.execute(store, args["id"], args, BlenderRunner(lambda: find_blender_bin(None)))
         else:
             data = service.execute(store, args["id"], args)

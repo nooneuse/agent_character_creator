@@ -6,6 +6,7 @@ import { readInspectionVrm } from "./skirt_simulation.js";
 import { drawLashSheet, drawDetailSheet } from "./expression_details.js";
 import { drawFaceGuides, faceSteps, sampleFace } from "./face_guides.js";
 import { drawSkinSheet } from "./skin_review.js";
+import { trialSummary, partDetails } from "./expression_reduction.js";
 import { eyeReview } from "./eye_review.js";
 import { contourView } from "./contour_view.js";
 import { profileReading } from "./face_contour.js";
@@ -112,7 +113,17 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
   const tabs = [...el("Tabs").children], angle = el("Angle");
   el("Close").onclick = () => dialog.close();
   button.onclick = async () => {
-    const { url, id, revision, reference: paired } = source();
+    const { url, id, revision, reference: paired, faceTrial } = source();
+    const reduction = el("Reduction");
+    reduction.hidden = !faceTrial;
+    reduction.open = false;
+    if (faceTrial) {
+      reduction.querySelector("summary").textContent = trialSummary(faceTrial) + " · 查看采样峰值";
+      reduction.querySelector("div").textContent = [
+        ...partDetails(faceTrial), "相关预设 · " + faceTrial.roles.join("、"),
+        "峰值来自局部几何采样。请在原件对照和完整造型中复看相关动作与联动。",
+      ].join("\n");
+    }
     const abort = new AbortController(), { signal } = abort;
     let scene, reference, job = 0;
     function status(message, warning = false) {
@@ -766,7 +777,7 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
       hold.value = ".7";
       vowel.value = "aa";
       el("Tools").hidden = dialog.querySelector("footer").hidden = false;
-      choose(tabs[0]);
+      choose(faceTrial && paired ? tabs.find(t => t.value === "compare") : tabs[0]);
     } catch (err) {
       if (!signal.aborted) status("检查失败 · " + err.message, true);
     }

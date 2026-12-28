@@ -65,6 +65,8 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
         "根据当前角色的面部结构自主选择制作方法，保留角色神态。先备份，在副本上操作。\n"
         "- 首次制作或用户明确要求全量重做时，从核实过的表情前场景制作 13 个预设。\n"
         "- 局部返工从最近认可的 Blend 和同版 VRM 开始，跳过全量生成，保留未指定修改的形变和绑定。\n"
+        "- 要求面部减面时，保留未减版，用第六页「面部试减」或 docs/avatar-reduction.md 的 expression-plan 和 "
+        "expression-reduce 从同版登记文件生成副本。只对最终交付稿派审一次，接回由用户决定。\n"
         "- 首次制作或要求新增视线时，按眼部结构选择 VRM LookAt 眼骨或方向表情，保留基础 13 项。"
         "未要求修改视线时保留现有视线。\n\n"
         f"{face_topology.review(pdir, proj)}"
@@ -139,9 +141,12 @@ def build(
             outputs[qa_grid] = staging / qa_grid.name
             if not outputs[qa_grid].is_file() or not outputs[qa_grid].stat().st_size:
                 raise ValueError("Blender 未生成新的表情 QA 图")
+            preview_meta = {"stage": "preview_vrm_with_expressions"}
+            if "expression_surfaces" in report:
+                preview_meta["expression_surfaces"] = report["expression_surfaces"]
             updated = publish_outputs(store, project, staging, outputs, [
                 ("work_character_vrm_ready", blend, "expressions_13"),
-                ("export_avatar_preview", outputs[out_vrm], "preview_vrm_with_expressions"),
+                ("export_avatar_preview", outputs[out_vrm], preview_meta),
             ], publish_lock)
     except (OSError, ValueError) as exc:
         raise BlenderStepError(f"生成或保存表情预览失败：{exc}") from exc

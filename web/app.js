@@ -823,6 +823,7 @@ vrmSyncMaterialsBtn?.addEventListener("click", async () => {
 });
 
 const vrmPipelineController = createVrmPipelineController({
+  reduceExpressions: session => reduceExpressions(session),
   navigate: setActiveTab,
   guardedFetch,
   getRevision: () => currentRevision,
@@ -838,7 +839,7 @@ const vrmPipelineController = createVrmPipelineController({
   },
 });
 
-const openWorkspace = setupRework(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
+const {openWorkspace, reduceExpressions} = setupRework(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }));
 const historyContext = () => ({ id: currentProjectId, revision: currentRevision, tab: activeTab });
 setupAgentReview(historyContext);
 const openHistory = setupHistory(historyContext);
