@@ -46,7 +46,8 @@ def _rings(start, stride, count):
 
 def _read(obj, block, form, **tags):
     order = {5: range(5), 8: (0, 7, 6, 5, 4, 2), 9: (0, 2, 4, 6, 8),
-             10: (0, 9, 7, 5, 4, 2),
+             # Both shoulders on each side of the crest, then the entire back.
+             10: (0, 9, 8, 7, 6, 5, 4, 3, 2, 1),
              12: (0, 10, 9, 8, 6, 3)}[len(block[0])]
     rows = [_row(obj, (ring[j] for j in order)) for ring in block]
     return dict(node=obj.name, form=form, rows=rows, **tags)
@@ -65,6 +66,8 @@ def trace(obj, form):
         raise ValueError("Use 3 to 4096 complete control rows before subdivision")
     block = _rings(0, count, size//count)
     _check_topology(obj.data, [block], form == "lock")
+    if profile == "bevel":
+        return _read(obj, block, form, profile=profile)
     if profile == "triangle":
         # Sample the same five front positions and one back point on the
         # actual three edges, without adding control vertices.

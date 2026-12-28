@@ -30,9 +30,9 @@ def _path(sections):
     return path
 
 
-def _frames(path, axis):
+def _frames(path, axis, *, initial_tangent=None):
     segments = [_unit(b[0]-a[0]) for a, b in zip(path, path[1:])]
-    tangent = segments[0]
+    tangent = segments[0] if initial_tangent is None else initial_tangent
     side = _unit(Vector(axis))
     side = _unit(side - tangent * side.dot(tangent))
     for i, (point, width, depth, roll) in enumerate(path):
@@ -42,6 +42,29 @@ def _frames(path, axis):
         side = _unit(side - tangent * side.dot(tangent))
         x = Quaternion(tangent, math.radians(roll)) @ side
         yield point, x, tangent.cross(x), width, depth
+
+
+def _smooth_frames(path, axis, passes):
+    # Averaging world vertices contracts even a constant-width twisted lock.
+    # Filter the guide before lofting. Keep the original frames at both ends.
+    if not passes or len(path) == 2:
+        return _frames(path, axis)
+    original = list(_frames(path, axis))
+    root_tangent = _unit(path[1][0]-path[0][0])
+    for _ in range(passes):
+        updated = [path[0]]
+        for a, b, c in zip(path, path[1:], path[2:]):
+            center, width, depth = (b[j]*.5 + (a[j]+c[j])*.25 for j in range(3))
+            # Take angular differences in the local branch, including at ±180°.
+            roll = b[3] + .25*(math.remainder(a[3]-b[3], 360) + math.remainder(c[3]-b[3], 360))
+            updated.append((center, width, depth, roll))
+        path = [*updated, path[-1]]
+
+    # Transport the original width direction onto the new root tangent.
+    # Reprojecting the user axis here could flip it or make it parallel.
+    frames = list(_frames(path, axis, initial_tangent=root_tangent))
+    frames[0], frames[-1] = original[0], original[-1]
+    return frames
 
 
 def _bridge(faces, previous, current, closed):
@@ -79,7 +102,7 @@ def _cage(path, axis, form, ridge, section="standard", smooth_passes=0):
         raise ValueError("Choose lock or sheet.")
     verts, faces = [], []
     n = len(profile)
-    for point, x, y, width, depth in _frames(path, axis):
+    for point, x, y, width, depth in _smooth_frames(path, axis, smooth_passes):
         start = len(verts)
         height = depth if form == "sheet" else depth/2
         verts.extend(point + x*(u*width/2) + y*(v*height) for u, v in profile)
@@ -87,10 +110,6 @@ def _cage(path, axis, form, ridge, section="standard", smooth_passes=0):
             _bridge(faces, range(start-n, start), range(start, start+n), form == "lock")
     if form == "lock":
         faces.extend([tuple(reversed(range(n))), tuple(range(len(verts)-n, len(verts)))])
-    # Simultaneous updates along each rail only. Pin both end sections.
-    for _ in range(smooth_passes):
-        verts[n:-n] = [verts[i]*.5 + (verts[i-n]+verts[i+n])*.25
-                       for i in range(n, len(verts)-n)]
     return verts, faces
 
 

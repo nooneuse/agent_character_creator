@@ -48,6 +48,24 @@ test("one edge, internal ridge, width, lock depth and a pinched sheet have indep
   assert.throws(()=>analyzeCage({...lock,form:"sheet"}),/截面/);
 });
 
+test("ten-point bevel catches shoulder dents and checks the closing strip",()=>{
+  // 20 × 10 mm, in trace order from the left edge across the crest and back.
+  const section=[[-10,-.9],[-7.5,1.65],[-2.3,4.6],[0,5.2],[2.3,4.6],
+    [7.5,1.65],[10,-.9],[7.6,-3.6],[0,-4.8],[-7.6,-3.6]];
+  const rows=sample(10,t=>section.map(([x,y])=>[x/1000,t*.1,-y/1000]));
+  const cage={form:"lock",profile:"bevel",rows};
+  assert.deepEqual(analyzeCage(cage).hints,[]);
+  for (const [rail,strip] of [[2,"strip3"],[4,"strip4"],[7,"strip8"],[9,"strip9"],[0,"strip10"]]) {
+    const dent=structuredClone(cage);
+    dent.rows[5][rail][2]+=.004;
+    const {hints}=analyzeCage(dent);
+    assert.ok(along(hints,strip),strip);
+    if (rail===4) assert.ok(hints.every(h=>h.channel.startsWith("strip")));
+  }
+  assert.throws(()=>analyzeCage({...cage,form:"sheet"}),/截面/);
+  assert.throws(()=>analyzeCage({...cage,rows:rows.map(r=>r.slice(0,6))}),/截面/);
+});
+
 test("distinguish rapid roll from an ordinary bend, steady roll and linear taper",()=>{
   const turn=fn=>analyzeCage(sheet((row,t)=>{
     const angle=fn(t),c=Math.cos(angle),s=Math.sin(angle);
