@@ -24,6 +24,8 @@ export async function readPair(query) {
   const base = "/api/projects/" + encodeURIComponent(project) + "/";
   const profile = query.get("profile");
   const body = profile ? { action: "inspect", profile } : workspace ? { action: "inspect", workspace } : { action: "compare", stage, snapshot };
+  if (profile && query.has("geometry")) body.geometry = query.get("geometry");
+  if (profile === "custom") body.texture_compression = {mode:profile, regions:JSON.parse(query.get("regions"))};
   const response = await fetch(base + (profile ? "release-textures" : workspace ? "rework" : "history"), {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...body, expected_revision: revision }),

@@ -39,6 +39,12 @@ def validate_options(value):
     return {"mode": mode, "regions": clean}
 
 
+def preview_key(geometry, preview_sha256, options):
+    """The HD preview covers all embedded images, even with unchanged topology."""
+    key = json.dumps([geometry, preview_sha256, options], sort_keys=True).encode()
+    return hashlib.sha256(key).hexdigest()
+
+
 def _rule(options, regions):
     def region_rule(key):
         if options["mode"] == "custom":

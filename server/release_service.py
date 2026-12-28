@@ -15,7 +15,9 @@ from typing import Any, Dict, List, Optional
 from server.project_access import project_access
 from server.project_store import ProjectStore, RevisionConflictError, _sha256_file
 from server.services import InvalidInput, checked_project, read_project, publish_outputs
-from server.release_textures import validate_options
+from server.release_textures import preview_key, validate_options
+from server.services import release_geometry
+from server.services.avatar_reduction import VRM
 from server.settings_store import SettingsStore
 
 
@@ -222,7 +224,7 @@ def _preview_access(store, project_id, body):
 
 
 def preview_textures(store, project_id, body, blender_bin=None):
-    """One scratch preview per profile. Re-read both hashes when opening a comparison."""
+    """Isolate trials by geometry, HD preview and normalized texture settings. Re-read both hashes when opening a comparison."""
     from server.services.static_compare import pair_links
 
     with _preview_access(store, project_id, body) as (root, project):
@@ -231,20 +233,25 @@ def preview_textures(store, project_id, body, blender_bin=None):
             raise ValueError("请选择试压或查看对照。")
         if (root / "work").is_symlink() or (root / "exports").is_symlink():
             raise ValueError("试压目录不能使用符号链接。")
-        source = root / "exports/avatar_preview.vrm"
-        if not source.is_file():
+        directory, geometry = release_geometry.resolve(root, project, body)
+        source = directory / VRM
+        if geometry["kind"] == "master" and not source.is_file():
             source = root / "exports/export_avatar_preview.vrm"
         if not source.is_file() or source.is_symlink():
             raise ValueError("请先在绑骨或表情阶段生成高清 VRM 预览。")
         original = _sha256_file(source)
-        if action == "preview":
-            options = validate_options(body.get("texture_compression"))
-            mode = options["mode"]
-        else:
-            mode = body.get("profile")
-        if mode not in ("lossless", "quality", "compact", "custom"):
-            raise ValueError("请选择需要试压的模式。")
-        target = root / "work" / f"texture-preview-{mode}.vrm"
+        default = {"mode": body.get("profile")} if action == "inspect" else None
+        options = validate_options(body.get("texture_compression", default))
+        mode = options["mode"]
+        params = {"profile": mode}
+        if mode == "custom":
+            params["regions"] = json.dumps(options["regions"], sort_keys=True, separators=(",", ":"))
+        if "geometry" in body:
+            params["geometry"] = body["geometry"]
+        if mode == "original" or body.get("profile", mode) != mode:
+            raise ValueError("请选择与试压设置相符的压缩模式。")
+        key = preview_key(geometry, original, options)
+        target = root / "work" / f"texture-preview-{mode}-{key}.vrm"
         if target.is_symlink():
             raise ValueError("试压文件不能使用符号链接。")
         result = {}
@@ -259,7 +266,8 @@ def preview_textures(store, project_id, body, blender_bin=None):
                     raise RuntimeError("贴图试压失败，原件未改动。" + (proc.stderr or proc.stdout)[-800:])
                 result["texture_compression"] = json.loads(report.read_text(encoding="utf-8"))
                 store._assert_revision(store.get_project(project_id), project["revision"])
-                if _sha256_file(source) != original:
+                if (_sha256_file(source) != original
+                        or release_geometry.resolve(root, project, body)[1] != geometry):
                     raise ValueError("高清预览已变化，请重新试压。")
                 candidate.replace(target)
         if not target.is_file():
@@ -268,5 +276,5 @@ def preview_textures(store, project_id, body, blender_bin=None):
         pair = dict(label="贴图试压", changed=original != after,
                     before=dict(model=dict(path=source.relative_to(root).as_posix(), sha256=original)),
                     after=dict(model=dict(path=target.relative_to(root).as_posix(), sha256=after)))
-        result["static_comparison"] = pair_links(project, "vrm", [pair], profile=mode)
+        result["static_comparison"] = pair_links(project, "vrm", [pair], **params)
         return result
