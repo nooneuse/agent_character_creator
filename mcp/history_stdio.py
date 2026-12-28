@@ -84,7 +84,8 @@ NOTEBOOK = {
 REWORK = {
     "name": "rework",
     "description": ("List a stage's editable files, create isolated copies, inspect, diff model internals or continue. "
-                    "Only accept or discard after explicit user approval using the current inspect token."),
+                    "Only accept or discard after explicit user approval using the current inspect token. "
+                    "Stage 6 expression-plan lists meshes. expression-reduce creates a read-only trial for Studio adoption."),
     "inputSchema": {
         "type": "object",
         "properties": {

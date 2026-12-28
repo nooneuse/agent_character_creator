@@ -122,6 +122,14 @@ export function trialSummary(trial) {
   return `选中件 ${count(trial.before)} → ${count(trial.actual)} 面 · 整身 ${count(trial.total_before)} → ${count(trial.total_after)} 面，减少 ${count(trial.total_before-trial.total_after)} 面`;
 }
 
+export function partDetails(trial) {
+  return Object.entries(trial.parts).map(([name, row]) => {
+    const hint = row.peak_pose ? ` · ${row.poses} 个姿态 · 峰值 ${row.peak_pose}（${(1000*row.peak_error).toFixed(3)} mm）`
+      : " · " + (row.locked || "原样保留");
+    return `${name}　${count(row.before)} → ${count(row.actual)}${hint}`;
+  });
+}
+
 export function renderTrial(host, trial) {
   host.replaceChildren();
   host.hidden = !trial;
@@ -136,10 +144,6 @@ export function renderTrial(host, trial) {
   if (trial.missing.length) host.append(line("p", "原件未检出有效绑定 · " + trial.missing.join("、")));
   const detail = document.createElement("details");
   detail.append(line("summary", `查看分件与误差峰值 · ${trial.changed.length} 件有变化`));
-  for (const [name, row] of Object.entries(trial.parts)) {
-    const hint = row.peak_pose ? ` · ${row.poses} 个姿态 · 峰值 ${row.peak_pose}（${(1000*row.peak_error).toFixed(3)} mm）`
-      : " · " + (row.locked || "原样保留");
-    detail.append(line("p", `${name}　${count(row.before)} → ${count(row.actual)}${hint}`));
-  }
+  for (const text of partDetails(trial)) detail.append(line("p", text));
   host.append(detail, line("p", "打开只读验收 → 表情结构检查。按变化部位核对原件、过渡、峰值和回正，确认后再采用。"));
 }

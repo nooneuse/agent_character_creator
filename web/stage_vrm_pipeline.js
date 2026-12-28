@@ -637,7 +637,7 @@ export function createVrmPipelineController({
   exprBuildLocalBtn?.addEventListener("click", async () => {
     if (!projectId) return;
     exprBuildLocalBtn.disabled = true;
-    const optimize = document.getElementById("frFirst").checked;
+    const optimize = document.getElementById("frFirst")?.checked;
     const review = reviewOptions("expressions");
     exprStatus.textContent = "正在备份并调用 Blender 生成 13 套 VRM 1.0 面部表情（约 10~20 秒）…";
     exprStatus.className = "save-status";

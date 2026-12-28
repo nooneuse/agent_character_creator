@@ -34,6 +34,7 @@
   });
   document.addEventListener("DOMContentLoaded", () => {
     picker = document.querySelector(".theme-picker");
+    if (!picker) return; // Read-only comparisons replace the project toolbar.
     for (const [value, label] of Object.entries(choices)) {
       picker.add(new Option("主题 · " + label, value));
     }

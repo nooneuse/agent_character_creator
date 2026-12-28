@@ -219,6 +219,15 @@ def _scope_notes(task):
 
 
 def _instruction(task, directory, revision):
+    if "expression_reduction" in task:
+        trial = task["expression_reduction"]
+        peaks = "\n".join(f"- {name} · {row['peak_pose']} · {row['peak_error']*1000:.3f} mm"
+                          for name, row in trial["parts"].items() if row.get("peak_pose"))
+        return (f"第六阶段 · 只读面部试减 · rev {revision} · {directory / 'files'}\n"
+                f"整身 {trial['total_before']:,} → {trial['total_after']:,} 面。局部采样误差峰值\n{peaks}\n"
+                "以未减版为参照，核对配对差异。将表情与视线作为一份交付验收。"
+                "不得改写副本、重建表情或自动接回。未达目标或发现问题时从原件重新试减。\n"
+                + expressions.EXPRESSION_CHECKS)
     if "avatar" in task:
         return "只读试减稿。请复核让面件、接缝、动作和实际面数。使用 previous 从同一母版重新分配。"
     if "reduction" in task:
@@ -378,7 +387,7 @@ def _inspect(root, project, task, directory):
             report["handoff"] = draft["note"]
         else:
             report["stale_handoff"] = True
-    if (assembled and not problems and not repair and task["stage"] == "expressions"
+    if (assembled and not problems and not repair and not trial and task["stage"] == "expressions"
             and set(task["paths"]) == PAIR):
         options = attachment_repair.options(task, directory, root / PREVIEW, assembled)
         if options:
@@ -424,6 +433,9 @@ def _accept(store, root, project, task, directory, current, files, report):
         meta = dict(stage="rework", workspace=task["workspace"])
         if "expression_reduction" in task and dest in (MIRRORS[PREVIEW], MIRRORS[impact.READY]):
             trial = task["expression_reduction"]
+            surfaces = (project["assets"]["export_avatar_preview"].get("source_meta") or {}).get("expression_surfaces")
+            if surfaces is not None:
+                meta["expression_surfaces"] = surfaces
             meta["expression_reduction"] = dict(parts=trial["protected"],
                                                 files={p: trial["files"][p] for p in PAIR})
         if "reduction" in task:

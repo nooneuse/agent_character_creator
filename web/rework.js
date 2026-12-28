@@ -730,7 +730,7 @@ export async function viewRework(params, controller, setTab, setSource) {
   try {
     const prefix = "/api/projects/" + encodeURIComponent(session.id) + "/files/";
     const files = [], labels = [];
-    let target, attachmentNames;
+    let target, attachmentNames, faceTrial;
     if (trial) {
       const data = await requestPlan(session.id, session.revision, "list");
       const candidate = key => {
@@ -749,6 +749,7 @@ export async function viewRework(params, controller, setTab, setSource) {
       labels.push("绑定候选");
     } else {
       const data = await request(session, "inspect", { workspace });
+      faceTrial = data.task.expression_reduction;
       if (!data.preview || data.preview !== params.get("sha")) throw new Error("副本已变化，请刷新检查后重新打开。");
       const parts = data.task.repair?.parts || data.attachment_options?.parts;
       attachmentNames = parts?.flatMap(p => p.chains.map(c => c.name));
@@ -762,7 +763,8 @@ export async function viewRework(params, controller, setTab, setSource) {
       }
       const folder = prefix + ".rework/" + workspace + "/";
       files.push((data.task.repair ? folder + "baseline/" : prefix) + pair[1], folder + "files/" + pair[1]);
-      if (data.task.repair) labels.push("手调组装", "物理修复");
+      if (faceTrial) labels.push("未减版", "面部试减版");
+      else if (data.task.repair) labels.push("手调组装", "物理修复");
       else labels.push("项目原件", "返工副本");
     }
     const links = await Promise.all(files.map(async (url, index) => {
@@ -786,7 +788,7 @@ export async function viewRework(params, controller, setTab, setSource) {
     async function load(index) {
       mark(buttons, index);
       setSource({ ...session, id: session.id + " · " + buttons[index].textContent,
-        reference: !trial && index === 1 ? links[0] : null });
+        reference: !trial && index === 1 ? links[0] : null, faceTrial: index === 1 ? faceTrial : null });
       buttons.forEach(btn => { btn.disabled = true; });
       hash.textContent = "SHA-256 " + links[index].sha.slice(0, 12);
       await controller.loadProjectData({ files: { vrm_preview: links[index].url } }, true);

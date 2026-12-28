@@ -275,6 +275,8 @@ def build_stage56_payload(
             weight_report = {}
 
     qa_expr_fp = work_dir / "expressions_13_grid.png"
+    # Keep the original grid for rollback, but never label it as a reduced render.
+    reduced = (assets.get("export_avatar_preview", {}).get("source_meta") or {}).get("expression_reduction")
     return {
         "character_blend_exists": (work_dir / "character.blend").is_file(),
         "rig_input_glb_exists": (work_dir / "rig_input_hairless.glb").is_file(),
@@ -293,6 +295,7 @@ def build_stage56_payload(
         "vrm_check": vrm_check,
         "weight_report": weight_report,
         "expressions_qa_url": (
-            f"/api/projects/{project_id}/files/work/expressions_13_grid.png" if qa_expr_fp.is_file() else None
+            f"/api/projects/{project_id}/files/work/expressions_13_grid.png"
+            if qa_expr_fp.is_file() and not reduced else None
         ),
     }

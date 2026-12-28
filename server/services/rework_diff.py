@@ -176,7 +176,9 @@ def build(root, directory, task, report, expected, blend, runner, preview):
     checks = ["head", "face", "gaze", "hands", "walk", "drag", "stop"]
     changed = {g["key"] for g in groups for c in g["changes"]
                if c["state"] == "changed" or g["key"] == "constraint"}
-    if changed & {"physics", "skin", "constraint"}:
+    if "expression_reduction" in task:
+        checks = ["face", "gaze", "head", "hands", "walk", "drag", "stop"]
+    elif changed & {"physics", "skin", "constraint"}:
         checks = ["walk", "drag", "stop", "hands", "head", "face", "gaze"]
     elif changed & {"expression", "gaze"}:
         checks = ["face", "gaze", "head", "hands", "walk", "drag", "stop"]

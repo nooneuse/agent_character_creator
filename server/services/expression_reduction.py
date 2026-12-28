@@ -23,9 +23,9 @@ def inventory(root, project):
         if name not in parts or not parts[name]["morph"]:
             continue
         item = parts[name]
-        mapping = morph_reduction.bindings(model, i) if item["eligible"] else {}
-        roles = sorted(mapping.get("presets", {}))
         count = item["triangles"]
+        mapping = morph_reduction.bindings(model, i) if item["eligible"] and count >= 14 else {}
+        roles = sorted(mapping.get("presets", {}))
         # Interior edge collapse removes pairs. Don't recommend small ornaments
         # or pieces driven solely by gaze. Explicit re-evaluation is allowed.
         dense = count >= 1500 if surfaces is None else name in surfaces and count >= 500
@@ -33,7 +33,7 @@ def inventory(root, project):
                           keys=mapping.get("names", []), optimized=name in protected,
                           suggested=name not in protected and dense and
                           bool(set(roles).intersection(("blink", "aa", "ih", "ee", "ou", "oh"))),
-                          reason="" if mapping else ("小件" if count <= 12 else "无法完整对应材质区与预设"))
+                          reason="" if mapping else ("小件" if count < 14 else "无法完整对应材质区与预设"))
     total = sum(p["triangles"] for p in parts.values())
     token = history._hash([identity, rows])
     info = dict(total=total, token=token, parts=rows, missing=sorted(set(FACE) - model.effective))
@@ -45,7 +45,7 @@ def prepare(root, project, options):
         raise InvalidInput("请先读取面部试减清单。")
     info, snapshot = inventory(root, project)
     rows = info["parts"]
-    if options == {"automatic": True}:
+    if set(options) == {"automatic"} and options["automatic"] is True:
         if info["missing"]:
             raise InvalidInput("基础表情绑定不完整，已保留生成结果，请先检查预设。")
         selection = [k for k, v in rows.items() if v["suggested"]]

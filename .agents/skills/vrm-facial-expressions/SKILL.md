@@ -12,6 +12,10 @@ Start after Stage 5 rigging, weights and physics have passed review. Use the use
 
 When a [Stage 3 topology handoff](../mesh-segmentation-and-grouping/references/face-topology.md) is present, verify the actual assembled version and identify the loops after UV seams, renaming and triangulation. Resolve stale sources before reusing old correspondences. Compare rest, quarter, half, three-quarter, peak and return on both sides. Test blink with emotional eye shapes, iris motion and fixed socket lines. Check each vowel, smile and low-angle lip shading. Tune keys and bindings on the current expression copy. If base loops need rebuilding, report the affected upstream pieces and downstream work separately.
 
+## Optional facial reduction
+
+When requested, use [Stage 6 face trials](../../../docs/avatar-reduction.md#第六页面部试减) after generating the unreduced preview and checking its bindings. For existing expressions, start from the approved registered pair and skip regeneration. Use the trial as a read-only candidate. Check the paired diff and inspect the exported result against the unreduced version in Studio. Use sampled error peaks to locate poses for the checks below. Review the complete delivery once, including gaze and expression combinations. Leave adoption to the creator in Studio.
+
 ## What counts as finished
 
 - **Structure comes first.** A single confirmed structural defect in scope fails review, even if present in the input. Fix it on the copy, re-export and repeat the failing pose and affected transitions. Protect approved features. Report unrelated pre-existing issues separately without widening a local edit.
