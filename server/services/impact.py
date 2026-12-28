@@ -277,6 +277,13 @@ def _plan(root, project, graph, observed, known, records, op, args):
     if not isinstance(op, str) or op not in OPERATIONS or not isinstance(args, dict):
         raise InvalidInput("请选择有效的本地操作和参数。")
     reads, writes, builds = _paths(root, graph, op, args)
+    candidate = None
+    if op == "export-release" and "geometry" in args:
+        from server.services.rework import release_candidate
+        candidate = release_candidate(root, project, args["geometry"])
+        base = ".rework/" + candidate["workspace"]
+        reads.add(base + "/task.json")
+        reads.update(base + "/files/" + p for p in candidate["files"])
     existing = _digest(root, writes)
     inputs = _digest(root, reads)
     if op == "rig/build-vrm" and "assets/donor/donor-vrm.blend" in observed["rig"]["inputs"]:
@@ -293,6 +300,8 @@ def _plan(root, project, graph, observed, known, records, op, args):
             stages.append("expressions" if scope == "rig" and op == "expressions/build" else scope)
     label, risk = OPERATIONS[op]
     warnings = [risk]
+    if candidate:
+        warnings.append(f"本次发布使用整身候选 {candidate['workspace'][:8]} · {candidate['actual']:,} 面，保留母版。")
     if op == "expressions/build" and PRE in inputs:
         warnings.append("将从表情前备份生成，备份可能早于当前绑骨和物理修正。请先核实基准。")
     if op == "rig/build-vrm" and PRE in observed["preview"]["inputs"]:

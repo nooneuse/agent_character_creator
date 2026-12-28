@@ -64,7 +64,7 @@ export function agentTask(session, data, notes) {
     "核对当前原材质、动作和同预算前稿。遵循 docs/avatar-reduction.md，复制模板，只修改 edits。保留 token、brief 和 previous。给出分件选择与理由，其余自动补齐。",
     "本次模板 " + template.token + " · 目标 " + fmt(data.plan.target) + " 面",
     "通过 rework 的 avatar-reduce 传完整 avatar 对象和 expected_revision " + session.revision + "。只生成候选，不改母版、不发布、不派审。",
-    "回报工作区、实得面数、保护限制、让面件以及静态和同帧验收链接。回第七页刷新清单查看。",
+    "回报工作区、实得面数、保护限制、让面件以及静态和同帧验收链接。回第七页刷新清单查看。达标且经用户选定后，才可用完整工作区 ID 作为 geometry 试压或发布，导出另需确认署名和许可。",
   ].join("\n");
 }
 
@@ -77,7 +77,7 @@ function link(host, label, url) {
   host.append(a);
 }
 
-export function setupAvatarReduction(getProject, request, openTrial) {
+export function setupAvatarReduction(getProject, request, openTrial, chooseRelease) {
   const panel = el("Panel"), choice = el("Choice"), mode = el("Mode"), target = el("Target");
   let session, info, prepared, trial, previous, choices, epoch = 0;
   const current = () => session && session.id === getProject().id && session.revision === getProject().revision;
@@ -189,6 +189,11 @@ export function setupAvatarReduction(getProject, request, openTrial) {
     el("Form").hidden = el("Actions").hidden = el("Hint").hidden = true;
     el("Result").hidden = false;
     el("Actual").textContent = resultText(trial);
+    el("Use").hidden = !trial.met;
+    el("Use").onclick = () => {
+      if (!current()) return status("项目已变化，请刷新清单。");
+      if (trial?.met) chooseRelease(data.task.workspace, trial.actual, data.viewer);
+    };
     el("Reason").textContent = data.previous_warning || (trial.met ? "请同时复看恢复细节和让出面数的部位。" :
       "查看分件定额、保护和折叠限制。可以调整目标再试，或按本稿实得数重新分配。");
     el("Count").textContent = "分件实得与差额 · " + Object.keys(trial.parts).length;

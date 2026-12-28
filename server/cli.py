@@ -280,6 +280,8 @@ def cmd_export_release(store: ProjectStore, args: argparse.Namespace) -> None:
         raw_meta = json.loads(args.meta)
     else:
         raise SystemExit("Provide --meta-file JSON_PATH or --meta JSON_STRING")
+    if args.geometry is not None:
+        raw_meta["geometry"] = args.geometry
     if args.texture_compression:
         try:
             raw_meta["texture_compression"] = json.loads(args.texture_compression)
@@ -523,6 +525,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rel.add_argument("--blender", default="")
     p_rel.add_argument("--expected-revision", type=int, required=True)
     p_rel.add_argument("--impact-token")
+    p_rel.add_argument("--geometry", help="已达标整身候选的完整工作区 ID，省略使用母版")
     p_rel.add_argument("--texture-compression", help='JSON profile, e.g. {"mode":"lossless"}')
     p_rel.set_defaults(func=cmd_export_release)
 

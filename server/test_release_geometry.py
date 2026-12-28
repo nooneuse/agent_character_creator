@@ -65,3 +65,46 @@ class ReleaseGeometry(unittest.TestCase):
         self.assertEqual(len({t["pairs"][0]["after"]["model"]["path"] for t in [first, second, *custom]}), 4)
         self.assertIn("geometry=" + self.a, first["url"])
         self.assertIn("regions=", custom[0]["url"])
+
+    def plan(self, **options):
+        return impact.execute(self.store, "demo", dict(action="preview", operation="export-release",
+                              expected_revision=3, options={**self.options, **options}))["impact"]
+
+    def test_token_pins_workspace_files_and_texture_policy(self):
+        plan = self.plan()
+        self.assertIn(f".rework/{self.a}/files/{avatar.BLEND}", plan["inputs"])
+        self.assertNotEqual(plan["token"], self.plan(geometry=self.b)["token"])
+        self.assertNotEqual(plan["token"], self.plan(texture_compression={"mode":"quality"})["token"])
+        with self.assertRaises(InvalidInput):
+            impact.run(self.store, "demo", dict(self.options, geometry=self.b, expected_revision=3,
+                       impact_token=plan["token"]), "export-release", self.fail)
+
+    def test_missing_modified_or_stale_inputs_never_fall_back(self):
+        for value in [None, "", "../work", "c"*32, {}]:
+            with self.assertRaises(InvalidInput):
+                self.plan(geometry=value)
+        directory = self.base / self.a / "files"
+        (directory / avatar.BLEND).unlink()
+        with self.assertRaises(InvalidInput):
+            self.preview(self.a)
+        (self.base / self.b / "files" / avatar.VRM).write_bytes(b"changed")
+        with self.assertRaises(InvalidInput):
+            self.plan(geometry=self.b)
+
+    def test_attachment_drift_closed_unmet_and_revision(self):
+        path = self.root / "work/springs.json"
+        path.write_text("{}")
+        with self.assertRaisesRegex(InvalidInput, "附件"):
+            self.plan()
+        path.unlink()
+        task = rework._read(self.base, self.a, "demo")
+        task["avatar"]["met"] = False
+        rework._save(self.base / self.a, task)
+        with self.assertRaisesRegex(InvalidInput, "未达标"):
+            self.plan()
+        task["status"] = "discarded"
+        rework._save(self.base / self.a, task)
+        with self.assertRaisesRegex(InvalidInput, "丢弃"):
+            self.plan()
+        with self.assertRaisesRegex(InvalidInput, "版本"):
+            rework.release_candidate(self.root, dict(self.project, revision=4), self.b)

@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 import os
 import shutil
 import subprocess
@@ -14,10 +14,9 @@ from typing import Any, Dict, List, Optional
 
 from server.project_access import project_access
 from server.project_store import ProjectStore, RevisionConflictError, _sha256_file
-from server.services import InvalidInput, checked_project, read_project, publish_outputs
+from server.services import InvalidInput, checked_project, read_project, publish_outputs, release_geometry
 from server.release_textures import preview_key, validate_options
-from server.services import release_geometry
-from server.services.avatar_reduction import VRM
+from server.services.avatar_reduction import BLEND, VRM
 from server.settings_store import SettingsStore
 
 
@@ -129,17 +128,22 @@ def run_release_export(
 
     meta = validate_release_meta(raw_meta)
     pdir = store.project_dir(project_id)
-    src_blend = pdir / "work" / "character_vrm_ready.blend"
+    if "geometry" in raw_meta and type(expected_revision) is not int:
+        raise InvalidInput("选择整身候选时请提供当前项目版本。")
+    directory, source = release_geometry.resolve(pdir, proj, raw_meta)
+    src_blend = directory / BLEND
     if not src_blend.is_file():
         raise FileNotFoundError(
             f"Source rigged Blend not found: {src_blend}. Run Stages 5–6 before release export."
         )
 
+    if source["kind"] == "master":
+        source.update(revision=proj["revision"], files={BLEND: _sha256_file(src_blend)})
     blender = find_blender_bin(blender_bin)
     with tempfile.TemporaryDirectory(dir=pdir) as tmp:
         staging = Path(tmp)
         meta_path = staging / "release_meta.json"
-        meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+        meta_path.write_text(json.dumps(dict(meta, release_source=source), ensure_ascii=False), encoding="utf-8")
         exports = pdir / "exports"
         exports.mkdir(exist_ok=True)
         names = ("avatar.vrm", "avatar.blend", "thumbnail.png", "release_check.json",
@@ -152,7 +156,11 @@ def run_release_export(
             artifact = manifest_data["artifacts"][path.name]
             if artifact["bytes"] != path.stat().st_size or artifact["sha256"] != _sha256_file(path):
                 raise RuntimeError(f"发布清单与 {path.name} 不匹配。")
-        info = {"stage": "release", "version": meta["version"], "name": meta["name"]}
+        store._assert_revision(store.get_project(project_id), proj["revision"])
+        # Geometry is a single-release choice. Never persist it in the next draft.
+        meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+        info = {"stage": "release", "version": meta["version"], "name": meta["name"],
+                "geometry": source, "triangles": check_data["triangles"]}
         registrations = [
             ("export_avatar_vrm", files[0], info),
             ("export_avatar_blend", files[1], info),
@@ -162,7 +170,8 @@ def run_release_export(
         outputs = {exports / path.name: path for path in files}
         outputs[pdir / "work/release_meta.json"] = meta_path
         # The outer impact transaction already holds the project lock.
-        updated = publish_outputs(store, proj, staging, outputs, registrations, nullcontext())
+        guard = release_geometry.unchanged(pdir, proj, raw_meta, source)
+        updated = publish_outputs(store, proj, staging, outputs, registrations, guard)
 
     return {
         "ok": True,
