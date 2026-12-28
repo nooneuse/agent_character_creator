@@ -148,7 +148,7 @@ def strand(name, sections, *, axis=(1, 0, 0), form="lock", ridge=0, levels=1, co
     """Create a lock or sheet. Use levels=0 to retain the authored section.
 
     Closed locks also accept a named hair_sections profile or an ordered
-    polygon of unit spans. These profiles define their own ridge location.
+    polygon normalized to unit spans. These profiles define their own ridge location.
     """
     authored = not isinstance(profile, str) or profile not in ("standard", "triangle", "bevel")
     if authored:

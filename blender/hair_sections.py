@@ -4,7 +4,6 @@
 The order is significant: start on the right and travel over the lit face.
 Do not recenter asymmetric backs or rescale the result of a transition.
 """
-import math
 from types import MappingProxyType
 
 
@@ -19,27 +18,47 @@ PROFILES = MappingProxyType({
 })
 
 
+def _simple(ring):
+    """Check perimeter order, allowing a recessed back. Coordinates are near unit scale."""
+    eps = 1e-10
+
+    def turn(a, b, p):
+        cross = (b[0]-a[0])*(p[1]-a[1]) - (b[1]-a[1])*(p[0]-a[0])
+        return 0 if abs(cross) <= eps else (1 if cross > 0 else -1)
+
+    edges = list(zip(ring, ring[1:]+ring[:1]))
+    for i, (a, b) in enumerate(edges):
+        if turn(ring[i-1], a, b) == 0:
+            raise ValueError("Avoid repeated vertices and flat or reversed corners.")
+        for j in range(i+2, len(edges)):
+            if i == 0 and j == len(edges)-1:
+                continue
+            c, d = edges[j]
+            if any(max(x, y)+eps < min(u, v) or max(u, v)+eps < min(x, y)
+                   for x, y, u, v in zip(a, b, c, d)):
+                continue
+            if turn(a, b, c)*turn(a, b, d) <= 0 and turn(c, d, a)*turn(c, d, b) <= 0:
+                raise ValueError("Section edges must not cross or touch.")
+    return ring
+
+
 def _custom(points):
     if not isinstance(points, (tuple, list)) or not 3 <= len(points) <= 64:
         raise ValueError("Supply 3 to 64 ordered section points without repeating the first point.")
     if any(not isinstance(p, (tuple, list)) or len(p) != 2 or
-           any(type(c) not in (int, float) or not -1 <= c <= 1 for c in p) for p in points):
-        raise ValueError("Use numeric (width, depth) offsets in [-1, 1].")
-    ring = tuple(map(tuple, points))
-    for coords in zip(*ring):
-        if not math.isclose(max(coords)-min(coords), 1, abs_tol=1e-6):
-            raise ValueError("Use unit spans on both axes. Set dimensions on the guide.")
-    # Every edge must have all other points strictly on the same side.
-    # This excludes repeated vertices, flat turns and crossing star polygons.
+           any(type(c) not in (int, float) or not -1e12 <= c <= 1e12 for c in p) for p in points):
+        raise ValueError("Use finite numeric (width, depth) offsets within ±1e12.")
+    # Preserve the guide origin, including a deliberately shallow back.
+    spans = []
+    for coords in zip(*points):
+        lo, hi = min(coords), max(coords)
+        if not lo <= 0 <= hi or hi == lo:
+            raise ValueError("Each axis needs a positive span containing zero.")
+        spans.append(hi-lo)
+    ring = _simple(tuple((x/spans[0], y/spans[1]) for x, y in points))
     area = sum(a[0]*b[1]-a[1]*b[0] for a, b in zip(ring, ring[1:]+ring[:1]))
     if area < 0:
         ring = (ring[0], *reversed(ring[1:]))
-    for i, (a, b) in enumerate(zip(ring, ring[1:]+ring[:1])):
-        for j, p in enumerate(ring):
-            if j not in (i, (i+1) % len(ring)):
-                cross = (b[0]-a[0])*(p[1]-a[1]) - (b[1]-a[1])*(p[0]-a[0])
-                if cross <= 1e-9:
-                    raise ValueError("Use a strictly convex section with distinct vertices in perimeter order.")
     return ring
 
 
@@ -62,7 +81,7 @@ def profile_points(profile, *, transition=False):
         prev, nxt = points[i-1], points[(i+1) % len(points)]
         result.append(tuple(.15*a+.85*b for a, b in zip(prev, point)))
         result.append(tuple(.5*(a+b) for a, b in zip(point, nxt)))
-    return tuple(result)
+    return _simple(tuple(result)) if not isinstance(profile, str) else tuple(result)
 
 
 def landmarks(points):

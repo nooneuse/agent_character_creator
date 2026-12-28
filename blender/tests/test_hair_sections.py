@@ -77,7 +77,9 @@ class Sections(unittest.TestCase):
                 trace(obj, "lock")
 
     def test_invalid_profiles_fail_before_linking(self):
-        for invalid in ([], "bad", self.custom*13, [(0, 0), (0, 1), (.5, 0)],
+        for invalid in ([], "bad", self.custom*13, [(0, 0), (0, 1), (0, 2)],
+                        [(1, -.1), (1, 1), (.1, 1)], [(0, 0), (2, 0), (1, 0), (1, 1)],
+                        [(0, 0), (2, 0), (2, 1), (1, 0), (0, 1)],
                         [(0, 0), (1, 1), (0, 1), (1, 0)], [*self.custom, self.custom[0]],
                         [(0, 0), (1, 0), (0, float("nan"))], [(0, 0), (1, 0), (0, True)]):
             with self.assertRaises(ValueError):
@@ -87,6 +89,18 @@ class Sections(unittest.TestCase):
             with self.assertRaises(ValueError):
                 strand("Invalid", self.guide, **args)
         self.assertEqual(len(bpy.data.objects), 0)
+
+    def test_recessed_back_preserves_origin_and_traces_as_a_complete_loop(self):
+        points = [(5, 0), (1, 7), (-5, 0), (-3, -3), (0, -2.8), (3, -3)]
+        ring = profile_points(points)
+        self.assertEqual(ring[1], (.1, .7))
+        self.assertGreater(ring[4][1], ring[3][1])
+        for transition in (True, False):
+            obj = strand("Recess"+str(transition), self.guide, profile=points,
+                         transition=transition, levels=0)
+            self.assertEqual(len(trace(obj, "lock")["rows"][0]), 12 if transition else 6)
+            obj.data.calc_loop_triangles()
+            self.assertTrue(all(t.area > 0 for t in obj.data.loop_triangles))
 
 
 if __name__ == "__main__":
