@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: Apache-2.0
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from server.project_store import ProjectStore
+from server.services import InvalidInput, StaleRevision, review_policy as policy
+
+
+class PolicyTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = ProjectStore(Path(tmp.name) / "projects")
+        for name in ("one", "two"):
+            self.store.create_project(name)
+        self.root = self.store.project_dir("one")
+
+    def call(self, action, **options):
+        return policy.execute(self.store, "one", dict(action=action, expected_revision=1, **options))
+
+    def test_matrix_and_priorities(self):
+        for kind in policy.CHECKS:
+            for mode in policy.MODES:
+                with self.subTest(task=kind, mode=mode):
+                    plan = self.call("plan", task=kind, review_mode=mode, method="bogus", technicalClear=True)["review"]
+                    separate = mode == "fine" or (mode == "standard" and kind in
+                                                  ("hair_rebuild", "face_topology", "expressions"))
+                    self.assertEqual("independent" if separate else "self", plan["method"])
+                    self.assertEqual("once", plan["source"])
+                    self.assertNotIn("technicalClear", plan)
+                    self.assertTrue(plan["readonly"])
+        for wrong in [None, "", True, "other", []]:
+            with self.assertRaises(InvalidInput):
+                self.call("plan", task="hair_rebuild", review_mode=wrong)
+        self.assertEqual(self.call("get")["mode"], "standard")
+
+    def test_preference_cas_and_issued_snapshot(self):
+        initial = self.call("plan", task="expressions")["review"]
+        self.assertEqual(initial, self.call("plan", task="expressions")["review"])
+        self.call("save", mode="quick", preference_version=0)
+        for wrong in [0, True, 2]:
+            with self.assertRaises(InvalidInput):
+                self.call("save", mode="fine", preference_version=wrong)
+        with self.assertRaises(StaleRevision):
+            policy.execute(self.store, "one", dict(action="save", mode="fine", expected_revision=2, preference_version=1))
+        self.assertEqual(self.store.get_project("one")["revision"], 1)
+        self.assertEqual(policy.preferences(self.store.project_dir("two"))["mode"], "standard")
+        self.assertEqual(self.call("plan", task="expressions")["review"]["method"], "self")
+        self.assertEqual(self.call("plan", task="rig", review_mode="fine")["review"]["method"], "independent")
+        self.assertEqual(self.call("plan", task="rig")["review"]["method"], "self")
+        saved = self.root / "work/agent-reviews" / initial["key"] / "plan.json"
+        self.assertEqual(json.loads(saved.read_text())["method"], "independent")
+
+    def test_cli_and_mcp_use_same_project_setting(self):
+        cli = [sys.executable, "-m", "server.cli", "--projects-root", str(self.root.parent),
+               "review", "save", "--id", "one", "--expected-revision", "1", "--preference-version", "0",
+               "--mode", "fine"]
+        self.assertEqual(json.loads(subprocess.check_output(cli))["mode"], "fine")
+        request = dict(id=1, method="tools/call", params=dict(name="review", arguments=dict(
+            id="one", action="plan", task="rig", expected_revision=1)))
+        reply = subprocess.check_output([sys.executable, "mcp/history_stdio.py",
+                                         "--projects-root", str(self.root.parent)], input=json.dumps(request).encode())
+        plan = json.loads(json.loads(reply)["result"]["content"][0]["text"])["review"]
+        self.assertEqual(plan["method"], "independent")
+        self.assertEqual(self.call("status", key=plan["key"])["report"], {"state": "new"})
+
+    def test_links_and_untrusted_paths(self):
+        (self.root / ".review").symlink_to(self.store.project_dir("two"))
+        with self.assertRaises(InvalidInput):
+            self.call("save", mode="quick", preference_version=0)
+        for key, workspace in [("../", None), ("0"*64, ".."), ("0"*64, None)]:
+            with self.assertRaises(InvalidInput):
+                self.call("status", key=key, workspace=workspace)

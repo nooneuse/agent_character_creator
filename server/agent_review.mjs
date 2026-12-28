@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: Apache-2.0
+// Local records only. A host supplies images and the separate reviewer's answers.
+import {lstat, readFile, readdir, realpath} from "node:fs/promises";
+import {basename, dirname, extname, join, resolve} from "node:path";
+import {pathToFileURL} from "node:url";
+import {parse, requireValue as check} from "../web/part_glb.mjs";
+import {sha256} from "../web/part_fit.mjs";
+import {digest, exists, json, load, publish, read} from "./hair_checkpoint.mjs";
+import {runRounds} from "./review_rounds.mjs";
+
+const filled = s => typeof s === "string" && s.trim() && s.length <= 4000;
+const image = /\.(png|jpeg|jpg|webp)$/i;
+const model = /\.(glb|blend|fbx|vrm)$/i;
+
+async function file(root, name) {
+  check(filled(name) && !name.includes("\\") && name.split("/").every(p => p && !p.startsWith(".")),
+    "请使用项目或副本内的相对路径。");
+  const path = join(root, name);
+  const info = await lstat(path);
+  check(info.isFile() && info.size > 0 && info.size <= 512 * 1024 ** 2 && await realpath(path) === path,
+    "文件无效、过大或使用了链接。");
+  const bytes = await readFile(path);
+  const type = extname(name).toLowerCase();
+  const head = bytes.subarray(0, 20).toString("latin1");
+  if (type === ".vrm" || type === ".glb") {
+    const {doc} = parse(bytes);
+    if (type === ".vrm") check(doc.extensions?.VRMC_vrm?.specVersion === "1.0", "需要 VRM 1.0。");
+  } else if (type === ".json") {
+    JSON.parse(bytes.toString());
+  } else {
+    const ok = {
+      ".png": head.startsWith("\x89PNG\r\n\x1a\n") && head.slice(12,16) === "IHDR",
+      ".webp": head.startsWith("RIFF") && head.slice(8,12) === "WEBP",
+      ".jpg": head.startsWith("\xff\xd8\xff"), ".jpeg": head.startsWith("\xff\xd8\xff"),
+      ".fbx": /^(Kaydara FBX|; FBX)/.test(head),
+      ".blend": /^(BLENDER|\x28\xb5\x2f\xfd|\x1f\x8b)/.test(head), ".zip": head.startsWith("PK\x03\x04"),
+    };
+    check(ok[type], "请核对文件类型和文件头。");
+  }
+  return {path:name, sha:await sha256(bytes)};
+}
+
+async function snapshot(root, plan, files) {
+  check(Array.isArray(files) && files.length && files.length <= 100, "请列出实际交付文件。");
+  const rows = [];
+  for (const {role, path} of files) {
+    check(filled(role) && !rows.some(r => r.role === role || r.path === path), "文件和角色名不能重复。");
+    check(plan.paths ? plan.paths.includes(path) : /^(work|exports|parts|images|textures|candidates)\//.test(path)
+      && !path.includes("agent-reviews/"), "文件不属于交付范围。");
+    rows.push({role, ...await file(root, path)});
+  }
+  const paths = rows.map(r => r.path);
+  if (plan.paths) check(plan.paths.every(p => paths.includes(p)), "请包含全部返工文件。");
+  if (plan.task === "proportion") check(paths.some(p => model.test(p) || image.test(p)), "需要实际组装或贴图成果。");
+  if (plan.task === "release")
+    check(["avatar.vrm","avatar.blend","bundle.zip"].every(p => paths.includes("exports/" + p)), "请使用实际发布件。");
+  else if (["rig","expressions"].includes(plan.task))
+    check(paths.some(p => p.endsWith(".vrm")), "请包含实际 VRM。");
+  else if (plan.task === "refs") check(paths.every(p => image.test(p)), "需要参考图。");
+  else if (plan.task !== "proportion") check(paths.some(p => model.test(p)), "需要实际模型。");
+  return {assets:rows, version:await digest({plan, rows})};
+}
+
+async function context(dir) {
+  check(await realpath(dir) === dir && basename(dirname(dir)) === "agent-reviews", "请使用任务包给出的目录。");
+  const manifest = join(dir, "plan.json");
+  check(await realpath(manifest) === manifest && await sha256(await readFile(manifest)) === basename(dir),
+    "验收任务已变动。");
+  const plan = await read(manifest);
+  const output = dirname(dirname(dir)), owner = dirname(output);
+  const project = plan.workspace ? dirname(dirname(owner)) : owner;
+  check(basename(project) === plan.project && (plan.workspace ?
+    owner === join(project, ".rework", plan.workspace) && basename(output) === "scratch" :
+    basename(output) === "work"), "项目或副本不匹配。");
+  return {plan, root:plan.workspace ? join(owner,"files") : project, output};
+}
+
+async function selfCheck(dir, ctx, input, last, count) {
+  const {coverage, criticalGaps, files, evidence = []} = await read(input);
+  check(filled(coverage) && Array.isArray(criticalGaps) && criticalGaps.every(filled), "请记录实际覆盖和关键未验项。");
+  const {assets, version} = await snapshot(ctx.root, ctx.plan, files);
+  if (last) check(assets.length === last.assets.length && assets.every(({role,path},i) =>
+    role === last.assets[i].role && path === last.assets[i].path), "请沿用原交付清单的角色、顺序和路径。");
+  check(Array.isArray(evidence) && (ctx.plan.method === "self" || evidence.length) && evidence.length <= 100, "请提供同版证据。");
+  const views = [];
+  for (const {path, conditions} of evidence) {
+    check(filled(conditions) && /\.png$/i.test(path) && !path.includes("agent-reviews/"), "请标明 PNG 机位及实际检查条件。");
+    views.push({conditions, ...await file(ctx.output, path)});
+  }
+  await publish(join(dir, "self-"+(count+1)), async () => ({
+    parent:last?.sha, binding:basename(dir), version, assets, coverage, criticalGaps, views
+  }));
+  return {state:"self", version, criticalGaps, independentPending:ctx.plan.method === "independent"};
+}
+
+async function checkTree(dir, depth) {
+  check(depth < 6, "验收目录层级无效。");
+  for (const entry of await readdir(dir, {withFileTypes:true})) {
+    if (entry.isDirectory()) await checkTree(join(dir, entry.name), depth+1);
+    else check(entry.isFile(), "验收记录不能使用链接。");
+  }
+}
+
+export async function agentReview([cmd, folder, input, ...rest]) {
+  const needsFile = ["self", "first", "submit"].includes(cmd);
+  check(folder && !rest.length && (needsFile ? input : !input && ["start","recheck","status"].includes(cmd)),
+    "用法见 docs/agent-review.md。");
+  const dir = resolve(folder);
+  const ctx = await context(dir);
+  // The status endpoint only follows records owned by this task.
+  await checkTree(dir, 0);
+  const count = (await readdir(dir)).filter(s => /^self-\d+$/.test(s)).length;
+  let last;
+  for (let i=1; i<=count; i++) {
+    last = await load(join(dir, "self-"+i), last);
+    check(last.binding === basename(dir), "自查与任务不匹配。");
+  }
+  if (cmd === "self") return selfCheck(dir, ctx, input, last, count);
+  if (!last && cmd === "status") return {state:"new"};
+  check(last, "请先完成制作方自查。");
+  const {version} = await snapshot(ctx.root, ctx.plan, last.assets);
+  const independent = ctx.plan.method === "independent";
+  const session = join(dir, "review");
+  const self = {coverage:last.coverage, criticalGaps:last.criticalGaps, views:last.views, assets:last.assets};
+  if (last.version !== version) {
+    check(cmd === "status", "交付文件已变，请先更新自查。");
+    return {state:"stale", version, previous:last.version};
+  }
+  if (cmd === "status" && (!independent || !await exists(session))) return {state:"self", version, self};
+  check(independent, "本次仅自查。");
+  const views = [];
+  if (cmd === "start") {
+    for (const view of last.views) {
+      check((await file(ctx.output, view.path)).sha === view.sha, "首看图已变，请重新自查。");
+      views.push(join(ctx.output, view.path));
+    }
+  }
+  const result = await runRounds(cmd, session, {key:"version", fingerprint:async()=>version,
+    binding:basename(dir), expectedImages:last.views.map(v=>v.sha),
+    subject:"这组角色作品，请逐稿判断", guide:"agent-review", views, impression:input, report:input});
+  if (cmd === "status" || cmd === "submit") {
+    if (last.criticalGaps.length) result.technicalClear = false;
+    return {...result, self};
+  }
+  return result;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try { console.log(json(await agentReview(process.argv.slice(2))).trim()); }
+  catch (error) { console.error(error.message); process.exitCode = 1; }
+}

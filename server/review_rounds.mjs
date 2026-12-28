@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0
+// Shared, append-only blind review protocol. The original expression CLI uses the vrm field.
+import {randomUUID} from "node:crypto";
+import {mkdir, readFile, readdir} from "node:fs/promises";
+import {join} from "node:path";
+import {requireValue as check} from "../web/part_glb.mjs";
+import {sha256} from "../web/part_fit.mjs";
+import {exists, json, load, publish, read, save} from "./hair_checkpoint.mjs";
+
+const filled = s => typeof s === "string" && s.trim() && s.length <= 4000;
+
+async function start(dir, {key, fingerprint, views, subject, binding, expectedImages}) {
+  await publish(dir, async stage => {
+    const version = await fingerprint();
+    const blind = join(stage, "blind");
+    await mkdir(blind);
+    const images = [];
+    for (const path of views) {
+      const bytes = await readFile(path);
+      check(bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a", "首看只接收 PNG。");
+      images.push(await sha256(bytes));
+      await save(join(blind, images.length + ".png"), bytes);
+    }
+    if (expectedImages) check(json(images) === json(expectedImages), "首看图已变，请重新自查。");
+    const brief = Buffer.from(
+      "请独立评审" + subject + "。只看本目录的编号图片，不读上级目录、项目、指南或历史。" +
+      "写下第一印象、是否愿意交付、想进一步查证的地方。只回复原文，等候第二步。不得改模、上传或另派评审。\n");
+    await save(join(blind, "brief.txt"), brief);
+    return {session: randomUUID(), binding, [key]: version, images, brief: await sha256(brief)};
+  });
+  return {blind: join(dir, "blind"), next: "给一位不继承对话的新评审只发首看目录和 brief.txt。"};
+}
+
+// A new round cannot reuse an old form, even when the file is unchanged.
+async function prepare(folder, parent, version, impression, {key, guide}) {
+  const followUp = (parent.open ?? []).map(({id, evidence, impact}) => ({id, evidence, impact, result: "", check: ""}));
+  await publish(folder, async stage => {
+    const form = {parent: parent.sha, [key]: version, coverage: "", styleComparison: "", criticalGaps: null, followUp, findings: []};
+    await save(join(stage, "form.json"), json(form));
+    return {parent: parent.sha, [key]: version, impression};
+  });
+  return {form: join(folder, "form.json"), [key]: version, next: "交回同一评审，按 docs/" + guide + ".md 查证并另存报告。"};
+}
+
+function assess(round, request, previous, report, key) {
+  const {parent, [key]: version, coverage, styleComparison, criticalGaps, followUp, findings} = report;
+  check(parent === previous.sha && version === request[key], "请使用本轮、同版的评审模板。");
+  check(filled(coverage) && filled(styleComparison), "请记录实际覆盖证据和造型对照，复验时说明影响范围。");
+  check(Array.isArray(criticalGaps) && criticalGaps.every(filled), "请列明未验证的关键项，确认没有时填 []。");
+  const prior = previous.open ?? [];
+  check(Array.isArray(followUp) && followUp.length === prior.length, "请逐项复验原问题。");
+  const open = [];
+  for (const [i, item] of followUp.entries()) {
+    const old = prior[i];
+    check(item?.id === old.id && item.evidence === old.evidence && item.impact === old.impact &&
+      ["fixed", "cleared", "open"].includes(item.result) && filled(item.check),
+      "保留原编号和证据，逐项填 fixed / cleared / open 和复验依据。");
+    check(item.result !== "fixed" || previous[key] !== version, (key === "vrm" ? "VRM " : "成果") + "未变化，补证排除请填 cleared 并注明依据。");
+    if (item.result === "open") open.push({...old, retries: old.retries + 1});
+  }
+  check(Array.isArray(findings), "请按数组提交新增发现。");
+  const issues = [...findings, ...criticalGaps.map(evidence => ({
+    kind: "technical", confidence: "uncertain", evidence, impact: "关键项待验证"
+  }))];
+  const advice = [], notes = [];
+  for (const [i, issue] of issues.entries()) {
+    check(["technical", "style", "note"].includes(issue?.kind) &&
+      ["confirmed", "likely", "uncertain"].includes(issue.confidence) &&
+      filled(issue.evidence) && filled(issue.impact), "每项请填写类别、置信度、可复现证据和影响。");
+    const {kind, confidence, evidence, impact} = issue;
+    const item = {id: round + "." + (i + 1), kind, confidence, evidence, impact};
+    if (item.kind === "technical") open.push({...item, retries: 0});
+    else if (item.kind === "style" && item.confidence === "confirmed") advice.push(item);
+    else notes.push(item);
+  }
+  return {parent: request.sha, [key]: version, coverage, styleComparison, followUp, open, advice, notes};
+}
+
+export async function runRounds(cmd, dir, options) {
+  const {key, fingerprint, report, impression} = options;
+  const general = key === "version";
+  if (cmd === "start") return start(dir, options);
+  const base = await load(dir);
+  if (general) check(base.binding === options.binding, "首看与任务不匹配。");
+  const blind = join(dir, "blind");
+  check((await readdir(blind)).length === base.images.length + 1 &&
+    await sha256(await readFile(join(blind, "brief.txt"))) === base.brief, "首看材料有变，请核对目录。");
+  for (const [i, hash] of base.images.entries())
+    check(await sha256(await readFile(join(blind, i + 1 + ".png"))) === hash, "首看图有变，请核对版本。");
+  if (cmd === "first") {
+    const text = await readFile(impression, "utf8");
+    check(filled(text), "先保存第一印象原文（最多 4000 字符）。");
+    return prepare(join(dir, "round-1"), base, base[key], text, options);
+  }
+  const version = await fingerprint();
+  const rounds = (await readdir(dir)).filter(s => /^round-\d+$/.test(s)).length;
+  if (general && cmd === "status" && !rounds)
+    return {state:version === base[key] ? "blind" : "stale", version, blind};
+  check(rounds, "请先用 first 封存第一印象。");
+  let previous = base;
+  const history = [];
+  const advice = [], notes = [];
+  for (let n = 1; n <= rounds; n++) {
+    const folder = join(dir, "round-" + n);
+    const request = await load(folder, previous);
+    const result = join(folder, "result");
+    if (n === rounds && !await exists(result)) {
+      if (general && cmd === "status")
+        return {state:version === request[key] ? "pending" : "stale", version, history, open:previous.open};
+      if (general && cmd === "recheck" && version !== request[key]) {
+        // Keep an interrupted round in the chain. Never accept its unfinished verdict.
+        await publish(result, async () => ({parent:request.sha, version:previous.version,
+          interrupted:true, open:previous.open ?? [], advice:[], notes:[]}));
+      } else {
+        check(cmd === "submit", "本轮尚未提交，不能通过或开始下一轮。");
+        check(version === request[key], (general ? "成果" : "VRM ") + "已变化，请核对送验版本。");
+        const record = assess(n, request, previous, await read(report), key);
+        check(Buffer.byteLength(json(record)) < 1000000, "记录过长，请精简证据并引用文件。");
+        await publish(result, async () => record);
+      }
+    } else if (n === rounds) check(cmd !== "submit", "本轮已有留档，请用 recheck 复验。");
+    previous = await load(result, request);
+    if (general) history.push({...previous, impression:request.impression});
+    advice.push(...previous.advice);
+    notes.push(...previous.notes);
+  }
+  if (cmd === "recheck") return prepare(join(dir, "round-" + (rounds + 1)), previous, version, undefined, options);
+  if (general && (version !== previous.version || previous.interrupted))
+    return {state:"stale", version, history, open:previous.open};
+  check(version === previous[key], "当前 VRM 与最后一次验收不一致，请复验。");
+  const {open} = previous;
+  return {...(general ? {history, state:"reviewed"} : {}), rounds, [key]: version, technicalClear: !open.length, open,
+    reconsider: open.filter(o => o.retries >= 2).map(o => o.id), advice, notes};
+}
