@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { setupReleaseTextures } from "./release_textures.js";
+import { setupAvatarReduction } from "./avatar_reduction.js";
 import { createFlow, releaseProgress } from "./flow_guide.js";
 import { connectLights } from "/preview_lighting.js";
 import { guardedFetch } from "./impact.js";
@@ -156,6 +157,8 @@ export function createVrmPreviewController(els) {
   scene.add(grid);
 
   const vrmRoot = new THREE.Group();
+  const trials = setupAvatarReduction(els.getProject, els.requestRework, els.openTrial);
+  const partNames = new WeakMap();
   scene.add(vrmRoot);
 
   const helperRoot = new THREE.Group();
@@ -328,6 +331,22 @@ export function createVrmPreviewController(els) {
 
   // Horizontal drag interaction (for testing SpringBone whip & settle)
   const raycaster = new THREE.Raycaster();
+  let press;
+  renderer.domElement.addEventListener("pointerdown", event => {
+    press = [event.clientX, event.clientY];
+  });
+  renderer.domElement.addEventListener("click", event => {
+    if (viewMode !== "vrm" || !currentVrm || !press ||
+        Math.hypot(press[0]-event.clientX, press[1]-event.clientY) > 4 ||
+        !document.getElementById("avPanel").open) return;
+    const r = renderer.domElement.getBoundingClientRect();
+    raycaster.setFromCamera(new THREE.Vector2(2*(event.clientX-r.left)/r.width-1,
+      1-2*(event.clientY-r.top)/r.height),camera);
+    const hit = raycaster.intersectObject(currentVrm.scene,true).find(h => h.object.isMesh && h.object.visible);
+    for (let obj = hit?.object; obj; obj = obj.parent) {
+      if (partNames.has(obj)) return trials.pick(partNames.get(obj));
+    }
+  });
   const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   const pointerNdc = new THREE.Vector2();
   const hitPoint = new THREE.Vector3();
@@ -521,6 +540,7 @@ export function createVrmPreviewController(els) {
   }
 
   async function loadProjectData(data, forceReload = false) {
+    trials.reset();
     showError("");
     if (data?.project?.id) {
       if (activeProjectId !== data.project.id) {
@@ -598,6 +618,9 @@ export function createVrmPreviewController(els) {
 
       vrm.scene.traverse((obj) => {
         obj.frustumCulled = false;
+        const idx = gltf.parser.associations.get(obj)?.nodes;
+        const node = gltf.parser.json.nodes[idx];
+        if (node?.mesh != null) partNames.set(obj, node.name);
       });
 
       disposeCurrentVrm();

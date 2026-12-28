@@ -2236,6 +2236,55 @@
           <a id="vrmDownloadLink" class="secondary-btn link-btn hidden" href="#" download>下载当前预览 VRM</a>
         </div>
 
+        <details id="avPanel" class="step-drawer" data-flow="check">
+          <summary>整身试减 <small>仅生成副本</small></summary>
+          <div id="avInfo"></div>
+          <button id="avReload" class="ghost-btn small-btn" type="button">刷新清单与候选</button>
+          <fieldset id="avFields" hidden>
+            <label class="release-field">查看版本<select id="avChoice"></select></label>
+            <section id="avResult" hidden>
+              <strong id="avActual"></strong>
+              <div id="avReason"></div>
+              <div id="avReview"></div>
+              <button id="avDiff" type="button" class="ghost-btn small-btn">配对差异与候选管理</button>
+              <button id="avRetry" type="button" class="secondary-btn">保持总面数，重新优化</button>
+            </section>
+            <section id="avForm">
+              <strong id="avOrigin"></strong>
+              <label id="avInherit" hidden><input id="avCarry" type="checkbox" checked> 沿用前稿分件定额、重点与保护点</label>
+              <div class="release-two-col">
+                <label class="release-field">目标方式<select id="avMode">
+                  <option value="limit">不超过</option><option value="exact">精确面数</option><option value="percent">保留比例</option>
+                </select></label>
+                <label class="release-field"><span id="avUnit">三角面数</span><input id="avTarget" type="number" step="1" min="1"></label>
+              </div>
+              <label class="release-field">预算分配<select id="avMethod">
+                <option value="auto">本地自动分配</option><option value="agent">交给 Agent 分配</option>
+              </select></label>
+              <textarea id="avNotes" placeholder="例如直播半身近景，优先保留领口花边" aria-label="分配要求" rows="2" hidden></textarea>
+              <div id="avForecast"></div>
+            </section>
+            <details id="avDetails">
+              <summary id="avCount">分件与保护</summary>
+              <p id="avHint">点模型或搜索分件。形态键默认锁定，选择自动或重点会按多个姿态重新评估。</p>
+              <input type="search" id="avSearch" placeholder="按名称筛选分件" aria-label="按名称筛选分件">
+              <div id="avParts"></div>
+            </details>
+            <section id="avActions">
+              <button type="button" id="avPlan" class="secondary-btn">试算分配</button>
+              <div id="avPrepared" hidden>
+                <p id="avEstimate"></p>
+                <button type="button" id="avBuild" class="primary-btn">生成试减副本</button>
+                <div id="avAgent" hidden>
+                  <button type="button" id="avCopy" class="primary-btn">复制分配任务包</button>
+                  <textarea id="avTask" rows="5" aria-label="整身减面任务包" readonly></textarea>
+                </div>
+              </div>
+            </section>
+          </fieldset>
+          <div role="status" id="avStatus"></div>
+          <p>试减不替换母版。当前正式导出和贴图试压仍使用母版。</p>
+        </details>
         <details class="step-drawer" data-flow="check">
           <summary>同步材质修改 <small>可选</small></summary>
           <div>

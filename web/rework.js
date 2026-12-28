@@ -11,7 +11,7 @@ import { requestPlan } from "./rig_trials.js";
 
 const stages = { refs: "参考图", candidates: "候选模型", groups: "分件分组",
   proportion: "贴图与比例", rig: "绑骨物理", expressions: "表情制作" };
-const stageName = task => task.expression_reduction ? "面部试减" : task.face_topology ? "面部布线" : task.hair_rebuild ? "重建头发" : task.repair || task.assembly ? "部件组装" : stages[task.stage];
+const stageName = task => task.avatar ? "整身试减" : task.expression_reduction ? "面部试减" : task.face_topology ? "面部布线" : task.hair_rebuild ? "重建头发" : task.repair || task.assembly ? "部件组装" : stages[task.stage];
 const pair = ["work/character_vrm_ready.blend", "exports/avatar_preview.vrm"];
 const assemblyFiles = ["work/character_assembly_base.blend", "work/character.blend",
   "work/assembly_params.json", "work/proportion_state.json", "work/preview_head.glb", "work/preview_body.glb"];
@@ -45,7 +45,7 @@ function el(tag, text, className = "") {
   return node;
 }
 
-async function request(session, action, args = {}) {
+export async function request(session, action, args = {}) {
   const response = await fetch("/api/projects/" + encodeURIComponent(session.id) + "/rework", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, expected_revision: session.revision, ...args }),
@@ -56,6 +56,7 @@ async function request(session, action, args = {}) {
 }
 
 const checks = { ...Object.fromEntries(Object.entries(attachmentActions).map(([k,[v]]) => [k,v])),
+  brake: "快速横移与急停", recover: "抬腿与收脚",
   raise: "放下与抬臂", grasp: "摊手与握拳", head: "头发与头颈", hands: "手部与袖口", face: "表情口型",
   gaze: "八向视线", walk: "基准行走", drag: "静止横拖", stop: "停步回落" };
 
@@ -448,9 +449,10 @@ export function setupRework(getProject) {
     headReport(ui("HairReport"), data.face || data.hair, task.hair_rebuild?.design);
     reductionReport(ui("HairReport"), task.reduction);
     for (const field of [ui("Copy"), ui("Details"), ui("Continue"), ui("Feedback").parentElement]) {
-      field.hidden = !!task.reduction;
+      field.hidden = !!(task.reduction || task.avatar);
     }
-    ui("Amend").hidden = !!(task.hair_rebuild || task.face_topology || task.reduction);
+    ui("Amend").hidden = !!(task.hair_rebuild || task.face_topology || task.reduction || task.avatar);
+    ui("Accept").hidden = !!task.avatar;
     ui("SaveHair").hidden = !(task.hair_rebuild || task.face_topology || task.reduction);
     ui("SaveHair").disabled = !data.can_accept || !!task.saved_reduction;
     ui("Accept").textContent = task.hair_rebuild || task.face_topology || task.reduction ? "采用并检查分组" : "接受修改";
@@ -461,6 +463,10 @@ export function setupRework(getProject) {
       ui("Amend").hidden = ui("Continue").hidden = ui("Feedback").parentElement.hidden = true;
       ui("Accept").textContent = "采用面部减面版";
       ui("Discard").textContent = "沿用未减版";
+    }
+    if (task.avatar) {
+      ui("Sync").textContent = "整身试减候选仅供对照。重新优化请回第七页，放弃后请刷新候选清单。";
+      ui("Discard").textContent = "放弃试减候选";
     }
     ui("Static").hidden = !data.static_comparison;
     if (data.static_comparison) ui("Static").href = data.static_comparison.url;
@@ -476,7 +482,8 @@ export function setupRework(getProject) {
       !!data.diff?.counts.unexpected || !!data.diff?.binding_counts.unexpected);
     ui("Text").textContent = data.agent_instruction;
     ui("Accept").disabled = !data.can_accept;
-    if ((task.hair_rebuild || task.face_topology) && !data.changed.length) message("复制任务包交给 Agent，完成后点「刷新检查」。");
+    if (task.avatar) message("核对母版和候选的变化，已完成的同版比较可以直接查看。");
+    else if ((task.hair_rebuild || task.face_topology) && !data.changed.length) message("复制任务包交给 Agent，完成后点「刷新检查」。");
     else message("接受前请核对变化范围，并通过只读验收逐项复查实际效果。");
   }
 
@@ -489,7 +496,7 @@ export function setupRework(getProject) {
       if (action === "list") {
         tasks = data.tasks;
         const open = autoOpen && tasks.find(t => t.status === "open" &&
-          (autoOpen === true || t.workspace === autoOpen));
+          (autoOpen === true ? !t.avatar : t.workspace === autoOpen));
         if (open) review(await request(session, "inspect", { workspace: open.workspace }));
         else {
           form(data.choices);
@@ -730,7 +737,7 @@ export async function viewRework(params, controller, setTab, setSource) {
   try {
     const prefix = "/api/projects/" + encodeURIComponent(session.id) + "/files/";
     const files = [], labels = [];
-    let target, attachmentNames, faceTrial;
+    let target, attachmentNames, faceTrial, prior;
     if (trial) {
       const data = await requestPlan(session.id, session.revision, "list");
       const candidate = key => {
@@ -750,6 +757,7 @@ export async function viewRework(params, controller, setTab, setSource) {
     } else {
       const data = await request(session, "inspect", { workspace });
       faceTrial = data.task.expression_reduction;
+      prior = data.previous;
       if (!data.preview || data.preview !== params.get("sha")) throw new Error("副本已变化，请刷新检查后重新打开。");
       const parts = data.task.repair?.parts || data.attachment_options?.parts;
       attachmentNames = parts?.flatMap(p => p.chains.map(c => c.name));
@@ -763,7 +771,15 @@ export async function viewRework(params, controller, setTab, setSource) {
       }
       const folder = prefix + ".rework/" + workspace + "/";
       files.push((data.task.repair ? folder + "baseline/" : prefix) + pair[1], folder + "files/" + pair[1]);
-      if (faceTrial) labels.push("未减版", "面部试减版");
+      if (data.task.avatar) {
+        labels.push("母版");
+        if (prior) {
+          files.splice(1, 0, prefix + ".rework/" + prior.workspace + "/files/" + pair[1]);
+          labels.push("前稿 · " + prior.actual.toLocaleString());
+        }
+        labels.push("本稿 · " + data.task.avatar.actual.toLocaleString());
+      }
+      else if (faceTrial) labels.push("未减版", "面部试减版");
       else if (data.task.repair) labels.push("手调组装", "物理修复");
       else labels.push("项目原件", "返工副本");
     }
@@ -773,7 +789,8 @@ export async function viewRework(params, controller, setTab, setSource) {
       const blob = await response.blob();
       const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
       const sha = [...new Uint8Array(digest)].map(n => n.toString(16).padStart(2, "0")).join("");
-      if (sha !== params.get(index === files.length - 1 ? "sha" : "original")) throw new Error("验收文件已变化，请刷新检查后重新打开。");
+      const expected = prior && index === 1 ? prior.sha : params.get(index === files.length - 1 ? "sha" : "original");
+      if (sha !== expected) throw new Error("验收文件已变化，请刷新检查后重新打开。");
       return { url: URL.createObjectURL(blob), sha, label: labels[index], attachmentNames };
     }));
     const title = el("strong", "只读验收 · " + session.id + " · " + workspace.slice(0, 8));
@@ -783,12 +800,30 @@ export async function viewRework(params, controller, setTab, setSource) {
     const compare = el("button", "同帧对照", "secondary-btn");
     bar.replaceChildren(title, hash, ...buttons, ...tabs, compare);
     compare.disabled = files.length < 2;
-    compare.onclick = () => controller.compare(links, params.get("compare") || (attachmentNames?.length ? "reversal" : null), session.id, target);
+    let views = links;
+    if (prior) {
+      const baseline = el("select", "");
+      baseline.setAttribute("aria-label", "同帧对照版本");
+      baseline.add(new Option("母版与本稿", "0,2"));
+      baseline.add(new Option("前稿与本稿", "1,2"));
+      baseline.add(new Option("母版与前稿", "0,1"));
+      bar.insertBefore(baseline, compare);
+      baseline.onchange = () => {
+        views = baseline.value.split(",").map(i => links[i]);
+        if (active) active.reference = views[1] === links[selected] ? views[0] : selected ? links[0] : null;
+      };
+      views = [links[0],links[2]];
+    }
+    compare.onclick = () => controller.compare(views, params.get("compare") || (attachmentNames?.length ? "reversal" : null), session.id, target);
     const mark = (group, index) => group.forEach((btn, i) => btn.setAttribute("aria-pressed", i === index));
+    let active, selected;
     async function load(index) {
       mark(buttons, index);
-      setSource({ ...session, id: session.id + " · " + buttons[index].textContent,
-        reference: !trial && index === 1 ? links[0] : null, faceTrial: index === 1 ? faceTrial : null });
+      selected = index;
+      active = { ...session, id: session.id + " · " + buttons[index].textContent,
+        reference: !trial && index ? (views[1] === links[index] ? views[0] : links[0]) : null,
+        faceTrial: index === 1 ? faceTrial : null };
+      setSource(active);
       buttons.forEach(btn => { btn.disabled = true; });
       hash.textContent = "SHA-256 " + links[index].sha.slice(0, 12);
       await controller.loadProjectData({ files: { vrm_preview: links[index].url } }, true);
