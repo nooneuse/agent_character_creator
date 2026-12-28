@@ -44,7 +44,7 @@ def unsupported(obj, *, morph=False):
     mesh = obj.data
     if mesh.users != 1 or any(m.type != 'ARMATURE' for m in obj.modifiers):
         return "共享网格或未支持的修改器"
-    if len(mesh.materials) > 1 or mesh.color_attributes:
+    if (len(mesh.materials) > 1 and not morph) or mesh.color_attributes:
         return "多材质或顶点色"
     if (not morph and any(len(f.vertices) != 3 for f in mesh.polygons)) or any(e.is_loose for e in mesh.edges):
         return "非三角面或游离边"
@@ -82,6 +82,10 @@ class Surface:
         self.normals = {}
         self.uv = [{} for layer in mesh.uv_layers]
         self.split = set()
+        if len(mesh.materials) > 1:
+            # Neither endpoint may cross a boundary between skin and mouth.
+            self.split.update(i for i, ring in self.ring.items()
+                              if len({mesh.polygons[f].material_index for f in ring}) > 1)
         self.loop_normals = [n.vector.copy() for n in mesh.corner_normals]
         for loop in mesh.loops:
             i, j = loop.vertex_index, loop.index
@@ -198,6 +202,7 @@ class Surface:
                 if self.original[fid] == tri:
                     continue
                 f = bm.faces.new([verts[v] for v in tri])
+                f.material_index = mesh.polygons[fid].material_index
                 f.smooth = mesh.polygons[fid].use_smooth
                 for loop, v in zip(f.loops, tri):
                     for chart, layer in zip(self.uv, mesh.uv_layers):

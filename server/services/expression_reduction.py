@@ -33,7 +33,7 @@ def inventory(root, project):
                           keys=mapping.get("names", []), optimized=name in protected,
                           suggested=name not in protected and dense and
                           bool(set(roles).intersection(("blink", "aa", "ih", "ee", "ou", "oh"))),
-                          reason="" if mapping else ("小件" if count <= 12 else "无法完整对应单图元与预设"))
+                          reason="" if mapping else ("小件" if count <= 12 else "无法完整对应材质区与预设"))
     total = sum(p["triangles"] for p in parts.values())
     token = history._hash([identity, rows])
     info = dict(total=total, token=token, parts=rows, missing=sorted(set(FACE) - model.effective))

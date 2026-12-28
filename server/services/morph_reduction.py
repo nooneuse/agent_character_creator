@@ -10,9 +10,11 @@ from server.services.skirt_weights import _accessor
 def bindings(model, node_index):
     mesh = model.doc["meshes"][model.nodes[node_index]["mesh"]]
     names = mesh.get("extras", {}).get("targetNames", [])
-    if (len(mesh["primitives"]) != 1 or not names or len(names) > 64 or
+    primitives = mesh["primitives"]
+    if (not primitives or len({p.get("material") for p in primitives}) != len(primitives)
+            or not names or len(names) > 64 or
             any(not isinstance(k, str) or not k for k in names) or len(set(names)) != len(names)
-            or len(names) != len(mesh["primitives"][0].get("targets", []))):
+            or any(len(names) != len(p.get("targets", [])) for p in primitives)):
         return {}
     presets = {}
     for role, expr in model.vrm.get("expressions", {}).get("preset", {}).items():
@@ -69,12 +71,14 @@ def vertices(model, name):
     """Pair the exported position and all morph deltas, independent of index order."""
     node = next(n for n in model.nodes if n["name"] == name)
     mesh = model.doc["meshes"][node["mesh"]]
-    prim, = mesh["primitives"]
-    indices = [prim["attributes"]["POSITION"]] + [t["POSITION"] for t in prim["targets"]]
-    arrays = [_accessor(model.doc, model.binary, i, "VEC3", (5126,)) for i in indices]
-    if len({len(a) for a in arrays}) != 1:
-        raise InvalidInput("形态键顶点数不符 · " + name)
-    return set(zip(*arrays))
+    result = set()
+    for slot, prim in enumerate(mesh["primitives"]):
+        indices = [prim["attributes"]["POSITION"]] + [t["POSITION"] for t in prim["targets"]]
+        arrays = [_accessor(model.doc, model.binary, i, "VEC3", (5126,)) for i in indices]
+        if len({len(a) for a in arrays}) != 1:
+            raise InvalidInput("形态键顶点数不符 · " + name)
+        result.update((slot, *row) for row in zip(*arrays))
+    return result
 
 
 def verify(original, candidate, changed):
@@ -89,9 +93,9 @@ def verify(original, candidate, changed):
             raise InvalidInput("表情绑定或形态键顶点来源改变 · " + name)
         for key in before["names"]:
             target = name + "/" + key
-            a, = original.groups["expression"][target]
-            b, = candidate.groups["expression"][target]
-            if a["default"] != b["default"] or bool(a["moved"]) != bool(b["moved"]):
+            def states(model):
+                return [(a["default"], bool(a["moved"])) for a in model.groups["expression"][target]]
+            if states(original) != states(candidate):
                 raise InvalidInput("形态键失效或默认值变化 · " + target)
             allowed.add(target)
     return allowed

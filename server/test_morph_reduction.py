@@ -7,6 +7,16 @@ from server.test_rework_diff import model
 
 
 class Poses(unittest.TestCase):
+    def test_distinct_materials_must_share_complete_target_table(self):
+        source = Model(model())
+        primitives = source.doc["meshes"][0]["primitives"]
+        primitives.append(dict(primitives[0], material=1))
+        self.assertTrue(bindings(source, 5))
+        primitives[1] = dict(primitives[0])
+        self.assertFalse(bindings(source, 5))
+        primitives[1].update(material=1, targets=[])
+        self.assertFalse(bindings(source, 5))
+
     def test_bindings_not_mesh_names(self):
         source = Model(model())
         self.assertEqual(bindings(source, 5)["presets"], {"blink": {"blink": 1}})
