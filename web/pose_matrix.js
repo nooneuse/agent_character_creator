@@ -45,6 +45,7 @@ export function responseMatrix(trials) {
     }
   }
   return {schema:1,source:first.source,blocked:first.blocked,rows,
+    wideColumns:trials.flatMap(t=>t.blocked?[]:[!!t.wide,!!t.wide]),
     columns:trials.flatMap(t=>t.blocked?[]:[-1,1].map(sign=>t.mix.map(v=>sign*v)))};
 }
 

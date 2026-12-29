@@ -57,3 +57,14 @@ test("the explicit target is stable even if a protected frame comes earlier",asy
   for(const x of ["raise:left:hip:3","crouch:left:shoulder:3","raise:right:shoulder:3"])
     await assert.rejects(renderRig(["missing","unused","--pose-matrix","raise:left:shoulder:11",x]),/同一动作/);
 });
+
+test("two patches keep shared vertices unique and bounded, independent of traversal order",async()=>{
+  const {pairedPatch}=await import("../web/weight_patch.js");
+  const patch=ids=>({step:.02,roles:["hips","leftUpperLeg"],edits:ids.map(id=>({id,vertex:id,fraction:.02}))});
+  const a=patch([1,2]), b=patch([2,3]);
+  assert.deepEqual(pairedPatch(a,b).edits,patch([1,2,3]).edits);
+  assert.deepEqual(pairedPatch(a,b,[1,-1]).edits.map(q=>q.id),[1,3]);
+  assert.deepEqual(pairedPatch(a,b,[.5,1]).edits,pairedPatch(b,a,[1,.5]).edits);
+  assert.ok(pairedPatch(a,{...b,roles:["chest","neck"]}).blocked);
+  await assert.rejects(renderRig(["x","y","--pose-pair","raise:left:shoulder:3"]),/两个不同/);
+});

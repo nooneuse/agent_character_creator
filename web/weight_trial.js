@@ -46,12 +46,13 @@ function observation(c,p,anchors,bind,matrix) {
 
 // This entry point accepts only the live case, never an imported edit list.
 // Reconstruct the patch and verify its pose before allocating any trial.
-async function runControls(sim,plan,result,i,signal,progress=()=>{},limit,mix) {
+async function runControls(sim,plan,result,i,signal,progress=()=>{},limit,mix,wide,partner) {
   const {take,report}=result,c=report.cases[i],{mode}=report;
-  const structure=inspectStructure(sim,plan,result,i,jointPatch);
+  let structure=inspectStructure(sim,plan,result,i,jointPatch);
   if(c.structure && JSON.stringify(c.structure)!==JSON.stringify(structure))
     throw Error("结构已变化，请重新取景。");
   c.structure??=structure;
+  structure=withPartner(structure,partner);
   const p=structure.points.find(q=>q.focus);
   const out={schema:1,source:structure.source,point:structure.points.indexOf(p),controls:[]};
   if(!p?.experiment) return {...out,blocked:p?.limits.length?p.limits:[structure.missing||"noSignal"]};
@@ -60,13 +61,13 @@ async function runControls(sim,plan,result,i,signal,progress=()=>{},limit,mix) {
   const tPose=mode==="raise"?take:sim.simulate("raise",false,true);
   try {
     sim.restore(tPose.frames[0][0]);
-    const prepared=prepareTransfers(sim,structure,p,c.scaleMm,limit,mix);
+    const prepared=prepareTransfers(sim,structure,p,c.scaleMm,limit,mix,wide);
     if(prepared.blocked) return {...out,blocked:prepared.blocked};
     const {side,zone,frame}=c;
     const fixed=c.views[p.view].readings[p.metric].points;
     const parts=new Map(sim.tracker.parts.map(part=>[part.id,part]));
     const bind=q=>bindOnEdge(sim.tracker,parts.get(q.part),q).toArray();
-    const requests=structure.poses.slice(1).map(q=>({side,zone,mode,frame:q.frame,source:"control"}));
+    const requests=structure.poses.slice(1).concat(partner?.poses.slice(1)||[]).map(q=>({side,zone,mode,frame:q.frame,source:"control"}));
     const guards=[...landmarks(plan).filter(q=>q.side===side && q.zone===zone && q.source==="pose"),
       ...report.cases.filter(q=>q.side===side && q.zone===zone && q.sources.includes("manual"))
         .map(q=>({mode,side,zone,frame:q.frame,source:"manual"}))];
@@ -83,7 +84,7 @@ async function runControls(sim,plan,result,i,signal,progress=()=>{},limit,mix) {
       progress(name);
       // Reuse the exact same captured bones, never advance the solver.
       copy.simulate=action=>action===mode?take:tPose;
-      const scan=await scanProfiles(copy,mode,plan.phases,signal,[zone]);
+      const scan=await scanProfiles(copy,mode,plan.phases,signal,[zone],mix?[...requests,...guards]:null);
       const jobs=casesFor(scan.report,[...requests,...guards],false);
       const {report:data}=await measureJobs(copy,plan,scan,jobs,signal,()=>{},peer);
       if(data.missing.length || data.cases.length!==jobs.length) throw Error("试验选区缺失。");
@@ -109,10 +110,23 @@ async function runControls(sim,plan,result,i,signal,progress=()=>{},limit,mix) {
 }
 
 
-export async function weightTrial(sim,plan,result,i,signal,progress,limit=.02,mix) {
-  const trial=await runControls(sim,plan,result,i,signal,progress,limit,mix);
+function withPartner(s,partner) {
+  if(!partner) return s;
+  if(["sha","mode","side","zone","fps","physics"].some(k=>s.source[k]!==partner.source[k]) ||
+     s.source.frame===partner.source.frame) throw Error("两处取样需来自同版同一关节的不同帧。");
+  const vertices={...s.vertices};
+  for(const [i,row] of Object.entries(partner.vertices||{})) {
+    if(vertices[i] && JSON.stringify(vertices[i])!==JSON.stringify(row)) throw Error("两处的选区不一致。");
+    vertices[i]=row;
+  }
+  return {...s,vertices,partner};
+}
+
+export async function weightTrial(sim,plan,result,i,signal,progress,limit=.02,mix,wide,partner) {
+  const trial=await runControls(sim,plan,result,i,signal,progress,limit,mix,wide,partner);
+  if(wide) trial.wide=true;
   if(mix) trial.mix=mix;
   trial.limit=limit;
   const {structure,scaleMm}=result.report.cases[i];
-  return {...trial,plan:weightPlan({weightTrial:trial,structure,scaleMm})};
+  return {...trial,plan:weightPlan({weightTrial:trial,structure:withPartner(structure,partner),scaleMm})};
 }

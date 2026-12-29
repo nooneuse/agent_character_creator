@@ -71,6 +71,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/joint_changes.js": ("joint_changes.js", "application/javascript; charset=utf-8"),
     "/joint_trace.js": ("joint_trace.js", "application/javascript; charset=utf-8"),
     "/joint_structure_view.js": ("joint_structure_view.js", "application/javascript; charset=utf-8"),
+    "/pose_search.js": ("pose_search.js", "application/javascript; charset=utf-8"),
     "/pose_matrix.js": ("pose_matrix.js", "application/javascript; charset=utf-8"),
     "/weight_plan.js": ("weight_plan.js", "application/javascript; charset=utf-8"),
     "/weight_patch.js": ("weight_patch.js", "application/javascript; charset=utf-8"),
