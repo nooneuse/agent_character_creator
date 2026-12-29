@@ -38,6 +38,16 @@ class PolicyTest(unittest.TestCase):
                 self.call("plan", task="hair_rebuild", review_mode=wrong)
         self.assertEqual(self.call("get")["mode"], "standard")
 
+    def test_pose_priority_brief_stays_in_rig_review(self):
+        for mode in policy.MODES:
+            with self.subTest(mode=mode):
+                result = self.call("plan", task="rig", review_mode=mode)
+                self.assertTrue(result["review"]["readonly"])
+                for cue in ("姿态优先级", "P00", "站立、半蹲、完全下蹲", "双向过渡"):
+                    self.assertIn(cue, result["agent_instruction"])
+                self.assertIn("抽帧不能证明连续运动通过", result["agent_instruction"])
+        self.assertNotIn("姿态优先级", self.call("plan", task="expressions")["agent_instruction"])
+
     def test_preference_cas_and_issued_snapshot(self):
         initial = self.call("plan", task="expressions")["review"]
         self.assertEqual(initial, self.call("plan", task="expressions")["review"])

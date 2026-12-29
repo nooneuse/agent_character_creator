@@ -175,6 +175,8 @@ class ReworkTests(unittest.TestCase):
             for cue in ("人体形态与自然运动优先", "当前版本能否交付", "相对基线有何变化", "基线已有的缺陷"):
                 self.assertIn(cue, result["agent_instruction"])
             self.assertIn("先看完整造型", result["agent_instruction"])
+            self.assertIn("逐姿态对照已认可样例", result["agent_instruction"])
+            self.assertIn("贴合与轮廓分开检查", result["agent_instruction"])
             self.assertIn("动态退步对照", result["agent_instruction"])
             self.assertIn("空清单不代表合格", result["agent_instruction"])
             self.assertIn("动态轮廓", result["agent_instruction"])
@@ -182,6 +184,7 @@ class ReworkTests(unittest.TestCase):
             self.assertIn("证据不足标为未验证", result["agent_instruction"])
             self.assertIn("单独记录残余穿插", result["agent_instruction"])
         other = self.start(stage="expressions")
+        self.assertNotIn("姿态优先级", other["agent_instruction"])
         self.assertNotIn("深蹲起身", other["agent_instruction"])
         self.assertNotIn("crouch", self.call("diff", workspace=self.key)["diff"]["checks"])
 
