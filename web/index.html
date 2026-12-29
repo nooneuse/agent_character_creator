@@ -1191,6 +1191,16 @@
       <button class="ghost-btn" id="rgClose">关闭</button>
     </div>
     <section>
+      <details id="rgMark" hidden>
+        <summary>指定局部参照（可选，也可直接告诉 Agent）</summary>
+        <form id="rgPin">
+          <input name="area" required maxlength="32" placeholder="部位，如右髋" aria-label="参照部位">
+          <input name="note" required maxlength="240" placeholder="想保留的表现" aria-label="参照说明">
+          <select name="priority" aria-label="姿态优先级"><option value="P0">P0 关键姿态</option><option value="P1">P1 邻近姿态</option><option value="P2">P2 过渡</option></select>
+          <button class="ghost-btn small-btn">指定当前帧为参照</button>
+          <small role="status"></small>
+        </form>
+      </details>
       <div id="rgOptions">
         <button type="button" class="ghost-btn" id="rgTarget" hidden></button>
         <select id="rgMode" aria-label="验收项目"></select>
@@ -1204,6 +1214,7 @@
           <option value="leftLeg">左腿</option><option value="rightLeg">右腿</option>
         </select>
         <select id="rgFrame" aria-label="画面"></select>
+        <label id="rgRange" hidden><input id="rgLoop" type="checkbox">循环参照段</label>
         <button id="rgPlay" type="button" class="ghost-btn" hidden>慢放</button>
         <input type="range" id="rgSeek" min="0" value="0" aria-label="同帧定位">
       </div>
@@ -1952,6 +1963,16 @@
               <a id="rigReport" class="link-mini-btn" target="_blank" rel="noopener">查看诊断 JSON</a>
             </div>
           </div>
+          <details id="poseLibrary" class="step-drawer">
+            <summary>姿态参照库 <small>修复经验与同帧对照</small></summary>
+            <p class="hint">直接告诉 Agent 哪儿有变化即可。相对改善只说明这一处比对照版好。归档后仍可恢复。</p>
+            <div class="actions-row-tight">
+              <button id="poseRefresh" type="button" class="ghost-btn small-btn">刷新记录</button>
+              <label><input id="poseArchive" type="checkbox"> 含已归档</label>
+            </div>
+            <p id="poseStatus" role="status" class="hint"></p>
+            <div id="poseList" class="rd-list"></div>
+          </details>
           <details id="rigTrials" class="step-drawer">
             <summary>试做与对照绑定版本 <small>保留当前版</small></summary>
             <p class="hint">已有骨架后可试做。让 Agent 准备方案，或在下方用模板试做基线。候选保存在本机，生成时不覆盖预览。</p>

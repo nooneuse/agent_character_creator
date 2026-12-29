@@ -4,7 +4,7 @@ import { sampleFrames, crossingRanges } from "./attachment_motion.js";
 import { intersections, posed } from "./attachment_crossing.js";
 import { scenarios } from "./skirt_motion.js";
 
-const series = ["--accent", "--ok"];
+const series = ["--accent", "--ok", "--warn"];
 const mm = value => value.toFixed(1) + " mm";
 const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
 const partKey = p => JSON.stringify([p.name,p.primitive]);

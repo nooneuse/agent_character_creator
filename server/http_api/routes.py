@@ -45,6 +45,7 @@ PROJECT_POST_ROUTES = {
     "impact": PostRoute("_handle_impact"),
     "approvals": PostRoute("_handle_approvals", 65536),
     "review": PostRoute("_handle_review"),
+    "poses": PostRoute("_handle_poses"),
     "notebook": PostRoute("_handle_notebook"),
     "history": PostRoute("_handle_history"),
     "proportion": PostRoute("_handle_apply_proportion"),

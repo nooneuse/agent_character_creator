@@ -25,6 +25,9 @@ _inspection_lock = threading.Lock()
 
 # Keep the same priorities when a fresh agent starts directly from a rework bundle.
 BODY_REVIEW = (
+    "按 docs/pose-references.md 用 poses list 调取相关姿态及需保护的其他部位。只读任务仅查阅。"
+    "制作中由 Agent 从对话分项记录，改写试稿前用 poses capture 留存，用 poses add 区分缺陷、相对变化、明确容许与指定参照。"
+    "鼓励和整版采用不代表局部认可。定位不明记 pending，不要求用户标注。用 poses compare 同帧复验。\n"
     "人体形态与自然运动优先。先看完整造型。这个动作下，衣物里能容纳姿势和形态合理的人体吗？"
     "可修正人体本身的形变错误。不得为了服装轮廓、避让或物理稳定而损害身形、肢体轮廓或关节活动。"
     "没有独立人体网格时也要保护勾勒肢体的衣物，不得为减少外裙穿插而压瘪裤腿。"
@@ -32,7 +35,7 @@ BODY_REVIEW = (
     "先单看候选，按实际改动复查完整轮廓、两端衔接和原本正常的动作，可用「动态轮廓」切剪影放大，再回原材质。核对关节、接缝和左右独立性后再看挂点与外层衣物。涉及髋腿或裙摆时，复测前伸半蹲、深蹲起身、大步跑和俯身搬取。"
     "\n涉及髋腿时，按 docs/agent-rigging.md 的姿态优先级和髋腿复查案例复验。P00 全程守住人体结构，明显塌陷、脱节或异常挤扁不可用其他帧抵消。"
     "P0 分别保住站立、半蹲、完全下蹲。P1 查刚下蹲、半蹲前后、接近蹲底及起身反向。P2 其余过渡只接受轻微外观取舍。"
-    "接缝、贴合与轮廓分开检查。大腿上缘提前下沉时，检查是否过早随骨盆转动。有参照时逐姿态对照已认可样例，记录退步和未验项。\n"
+    "接缝、贴合与轮廓分开检查。大腿上缘提前下沉时，检查是否过早随骨盆转动。有参照时逐姿态对照历史样例，记录退步和未验项。\n"
     "涉及衣身或手臂时，用「放下与抬臂」看双肩接缝和衣领，用「摊手与握拳」看两侧掌缘与袖口。可在「手部与肩部」查看拉伸热力图和接缝（docs/deformation.md）。"
     "单份预览可用「形变筛查」定位肩袖、掌缘和躯干峰值，复看邻帧。线索不限定检查与修复范围。"
     "动作露出异常色带时，可用「材质检查」对照同帧底色与灰模，或在「贴图定位」按分件扫贴图。扫描标记仅供复核，按常见动作中的可见影响判断。"
@@ -179,6 +182,9 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any], *,
             "再 action=try 提交角色专属 plan。用第 5 页「刷新候选」只读回放，复测旧问题和其他动作。"
             "本次不调用 rig/build-vrm，不接回。已有表情的局部返工请按 docs/rework.md 在同版副本操作。",
         ])
+    if not inspection_only:
+        from server.services import poses
+        lines.append(poses.brief(pdir))
     instruction = "\n".join(lines) + notes_block + (f"\n{prof_block}" if prof_block else "")
     return {
         "ok": True, "agent_workflow": True, "project_id": project_id,

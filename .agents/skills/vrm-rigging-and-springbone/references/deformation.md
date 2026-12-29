@@ -22,7 +22,7 @@ Use the matching `work/rig_weight_report.json` and `work/rig_pose_qa_4panel.png`
 
 ### Hip and thigh pose priorities
 
-Use the [pose checklist](../../../../docs/agent-rigging.md#姿态优先级) for both first builds and repairs. Reject implausible collapse or separation anywhere in the clip (P00). Protect standing, partial squat and full squat individually (P0), then the approach to and exit from those poses in both directions (P1). Only minor cosmetic compromises belong in the remaining transitions (P2). Keep a shot for each accepted pose. Compare each revision to that pose’s reference and report any regression.
+Use the [pose checklist](../../../../docs/agent-rigging.md#姿态优先级) for both first builds and repairs. Reject implausible collapse or separation anywhere in the clip (P00). Protect standing, partial squat and full squat individually (P0), then the approach to and exit from those poses in both directions (P1). Only minor cosmetic compromises belong in the remaining transitions (P2). Keep a shot for each key pose in the [pose library](../../../../docs/pose-references.md), including neutral first builds. Compare each revision with relevant examples and known defects, then record the change, evidence and any regression separately for each side and pose.
 
 Check seam continuity, expected contact and outer contour separately. See the [two worked examples](../../../../docs/agent-rigging.md#髋腿复查案例) for a regression during recovery and a dent despite contact. If the thigh loses support too early, check how rapidly its influence shifts to the pelvis. Try a gradual local adjustment on a copy and keep shared seam points synchronized. Verify the exported result through contact and separation. An overlap count alone cannot establish a natural silhouette.
 

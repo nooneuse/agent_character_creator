@@ -94,6 +94,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/reduction.js": ("reduction.js", "application/javascript; charset=utf-8"),
     "/rework.js": ("rework.js", "application/javascript; charset=utf-8"),
     "/impact.js": ("impact.js", "application/javascript; charset=utf-8"),
+    "/poses.js": ("poses.js", "application/javascript; charset=utf-8"),
     "/notebook.js": ("notebook.js", "application/javascript; charset=utf-8"),
     "/history.js": ("history.js", "application/javascript; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
@@ -289,7 +290,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         # Checkpoint and build services hold an exclusive lock through publication.
         route = "/".join(parts[3:])
         if (parts[:2] == ("api", "projects") and len(parts) >= 4
-                and route not in ("history", "impact", "notebook", "review", "rework", "parts/prepare", "approvals", "textures/batches", "release-textures") and route not in impact.OPERATIONS):
+                and route not in ("history", "impact", "notebook", "poses", "review", "rework", "parts/prepare", "approvals", "textures/batches", "release-textures") and route not in impact.OPERATIONS):
             with project_access(getattr(self, "store", None), parts[2]):
                 routes.dispatch_post(self, path, parts)
         else:
@@ -887,6 +888,11 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     @local_endpoint()
     def _handle_review(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         return review_policy.execute(self.store, project_id, body)
+
+    @local_endpoint()
+    def _handle_poses(self, project_id, body):
+        from server.services import poses
+        return poses.execute(self.store, project_id, body)
 
     @local_endpoint()
     def _handle_notebook(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

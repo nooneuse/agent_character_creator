@@ -3015,3 +3015,12 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 #rwFaceParts span { overflow-wrap:anywhere; }
 #rwFaceParts small { margin-left:auto; white-space:nowrap; color:var(--muted); }
 #exprFaceNotes { white-space:pre-line; overflow-wrap:anywhere; }
+
+/* Stage 5 pose records and synchronized historical replay */
+#poseList:empty { display: none; }
+#poseList article { display: grid; gap: 5px; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+#rgPin { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 0; }
+#rgPin input[name="area"] { width: 9em; }
+#rgPin input[name="note"] { flex: 1 1 18em; }
+#rgDialog.triple { width: min(1560px, 96vw); }
+#rgDialog.triple #rgSheet:not(.solo) { width: min(100%, max(720px, 174vh)); }

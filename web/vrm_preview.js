@@ -178,7 +178,8 @@ export function createVrmPreviewController(els) {
 
   const contour = document.getElementById("vrmContour"), regression = document.getElementById("rgDialog");
   contour.onclick = () => showRegression(renderer, scene, [{ url: currentVrmUrl, label: "当前预览" }],
-    !vrmaMixer && library[activeMotion] ? activeMotion : "squat", els.getProject().id);
+    !vrmaMixer && library[activeMotion] ? activeMotion : "squat", els.getProject().id, null,
+    !document.body.classList.contains("rw-viewer") && viewMode === "rig" && activeSource === "master" ? els.getProject() : null);
   const visualButton = document.getElementById("vrmVisual");
   const structure = document.getElementById("exprInspect");
   const checkingFace = setupExpressionInspection(structure, renderer, scene, () => ({

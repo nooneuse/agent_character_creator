@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT))
 from server.project_store import ProjectStore, RevisionConflictError
 from server.blender_runner import BlenderRunner
 from server.release_service import find_blender_bin
-from server.services import InvalidInput, hair_design, history, impact, notebook, review_policy, rework
+from server.services import InvalidInput, hair_design, history, impact, notebook, poses, review_policy, rework
 
 
 TOOL = {
@@ -154,7 +154,28 @@ REVIEW = {
         "additionalProperties": False,
     },
 }
-SERVICES = {"review": review_policy, "history": history, "impact": impact, "rework": rework, "notebook": notebook}
+POSES = {
+    "name": "poses",
+    "description": "Local pose references, see docs/pose-references.md. List before repairs, capture before edits, "
+                   "add scoped feedback, compare matching frames. Praise or adoption never implies a pin.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"}, "expected_revision": {"type": "integer"},
+            "action": {"type": "string", "enum": list(poses.ACTIONS)},
+            "data": {"type": "object", "properties": {
+                **{key: {"type": "string"} for key in ("sha", "against", "area", "note", "evidence", "method",
+                                                      "check", "entry", "workspace", "trial", "mode", "token")},
+                "archived": {"type": "boolean"}, "version": {"enum": ["sha", "against"]},
+                "kind": {"enum": list(poses.KINDS)}, "source": {"enum": ["agent", "user"]},
+                "priority": {"enum": ["P00", "P0", "P1", "P2"]},
+                "shot": {"type": "object", "description": "mode, frame, start/end, angle, tilt, physics, region, crop"},
+            }, "additionalProperties": False},
+        },
+        "required": ["id", "action", "expected_revision"], "additionalProperties": False,
+    },
+}
+SERVICES = {"poses": poses, "review": review_policy, "history": history, "impact": impact, "rework": rework, "notebook": notebook}
 
 
 def dispatch(store, request):
@@ -165,7 +186,7 @@ def dispatch(store, request):
     if method == "ping":
         return {"result": {}}
     if method == "tools/list":
-        return {"result": {"tools": [TOOL, IMPACT, REWORK, NOTEBOOK, REVIEW]}}
+        return {"result": {"tools": [TOOL, IMPACT, REWORK, NOTEBOOK, REVIEW, POSES]}}
     if method != "tools/call":
         return {"error": {"code": -32601, "message": "Method not found"}}
     params = request.get("params")

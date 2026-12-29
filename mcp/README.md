@@ -4,6 +4,10 @@
 - 向 Codex、Antigravity 及其他支持 MCP / 终端的 Agent 暴露精简原子工具集；
 - 所有状态读写与外部任务均透传至 `server/`（Local Core），保持无状态极薄封装。
 
+## 姿态参照库
+
+`poses` 由 Agent 在制作对话中调取、留样并记录反馈。用 `{"id":"demo","action":"list","expected_revision":17,"data":{"area":"右髋"}}` 调取同部位记录。只读任务仅用 list 和 compare。见[姿态参照库与修复经验记录](../docs/pose-references.md)。
+
 ## history、impact、rework 与 notebook
 
 用 [notebook](../docs/character-notebook.md) 按接收阶段查看制作记录。副本验收后的交接草稿使用 `rework handoff`，接受返工后才写入项目历史。
