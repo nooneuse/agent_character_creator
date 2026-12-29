@@ -3,6 +3,7 @@ import { scanProfiles, scans } from "./rig_profiles.js";
 import { profileShot } from "./profile_metrics.js";
 import { prepareJoint } from "./joint_patch.js";
 import { posedSurfaces, fitJointShot, visibleSurface } from "./joint_view.js";
+import { followChord } from "./joint_trace.js";
 import { pairJobs } from "./joint_plan.js";
 import { assessJoint, casesFor, reviewGroups } from "./joint_checks.js";
 
@@ -35,7 +36,26 @@ export async function scanPair(sims,plans,selection,mode,signal,progress=()=>{})
   return {scansByRig,...pairJobs(scansByRig.map(s=>s.report),selection,peakZones)};
 }
 
-export async function measureJobs(sim,plan,{report,take},jobs,signal,progress=()=>{}) {
+// Fit once to BOTH sets of projected extrema. Use the first model's camera
+// throughout, just like Studio's side-by-side player. Retain its crop even
+// if one graph has no samples, and do not assume the rigs have equal scale.
+export async function measurePair(sims,plans,pair,surfaces,signal,progress) {
+  const {scansByRig,jobs}=pair;
+  const cameraFor=(frame,shot)=>sims[0].frameCamera(scansByRig[0].take,frame,0,shot).camera;
+  const results=[];
+  for(const [i,sim] of sims.entries()) {
+    const other=scansByRig[1-i].report.tracks;
+    const peer={
+      frame:(track,f)=>other.find(t=>t.zone===track.zone && t.side===track.side && t.angle===track.angle)?.frames[f],
+      cameraFor,match:p=>surfaces.edgeAt(1-i,p)
+    };
+    results.push(await measureJobs(sim,plans[i],scansByRig[i],jobs[i],signal,
+      (done,count)=>progress?.(i,done,count),peer));
+  }
+  return results;
+}
+
+async function measureJobs(sim,plan,{report,take},jobs,signal,progress=()=>{},peer) {
   const {mode}=report;
   const tPose=(mode==="raise"?take:sim.simulate("raise",false,true)).frames[0][0];
   const requested=({side,zone})=>jobs.some(j=>j.side===side && j.zone===zone);
@@ -82,20 +102,34 @@ export async function measureJobs(sim,plan,{report,take},jobs,signal,progress=()
     }
     const views=tracks.map(track=>{
       const {originM,points,values}=track.frames[frame];
-      const {shot,framing}=fitJointShot(profileShot(mode,track,frame),originM,
-        Object.values(points).flat().map(p=>p.worldM),s=>sim.frameCamera(take,frame,0,s).camera);
+      const other=peer?.frame(track,frame);
+      const targets=Object.values(points).flat().map(p=>p.worldM);
+      if(other) targets.push(other.originM,...Object.values(other.points).flat().map(p=>p.worldM));
+      const {shot,framing}=fitJointShot(profileShot(mode,track,frame),originM,targets,
+        s=>peer?peer.cameraFor(frame,s):sim.frameCamera(take,frame,0,s).camera);
       const screen=visibleSurface(surfaces,framing);
       const readings={};
+      function sample(p) {
+        const trace=neighbours.map(f=>cache.get(f).follow(p));
+        const now=trace[neighbours.indexOf(frame)];
+        const reference=joint.reference.follow(p);
+        if(!p.worldM) {
+          if(!now || !reference) return null;
+          p={...p,worldM:now.worldM,restM:reference.worldM};
+        }
+        return {...p,visibility:screen.probe(p),reference,contactMm:now?.contactMm??null,trace};
+      }
       for(const [metric,samples] of Object.entries(points)) {
         readings[metric]={value:values[metric],adjacent:neighbours.map(f=>track.frames[f].values[metric]),
-          points:samples.map(p=>{
-            const trace=neighbours.map(f=>cache.get(f).follow(p));
-            return {...p,visibility:screen.probe(p),reference:joint.reference.follow(p),
-              contactMm:trace[neighbours.indexOf(frame)]?.contactMm??null,trace};
-          })};
+          points:samples.map(sample)};
       }
-      const selected=new Set(parts.map(p=>p.id));
-      return {shot,framing,values,readings,n:screen.n,mmPerPixel:screen.mmPerPixel,runs:screen.runs(selected)};
+      const view={shot,framing,values,readings,n:screen.n,mmPerPixel:screen.mmPerPixel};
+      if(peer) {
+        view.fromPeer={};
+        for(const [metric,chord] of Object.entries(other?.points||{}))
+          view.fromPeer[metric]=followChord(chord,peer.match,sample);
+      } else view.runs=screen.runs(new Set(parts.map(p=>p.id)));
+      return view;
     });
     const {originM,phase}=tracks[0].frames[frame];
     const history=neighbours.map(f=>{

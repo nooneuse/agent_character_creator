@@ -29,7 +29,7 @@ function aligned(a, b) {
   return true;
 }
 
-function weights(part, i) {
+export function weights(part, i) {
   const { skinIndex, skinWeight } = part.mesh.geometry.attributes;
   const values = new Map();
   for (let k = 0; k < 4; k++) {
