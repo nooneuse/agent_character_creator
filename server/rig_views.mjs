@@ -218,7 +218,8 @@ export async function renderRig([file,output,...extra]) {
           const s=c.structure;
           if(!s) continue;
           if(c.poseMatrix) cases[i].matrix={columns:c.poseMatrix.columns.length,rows:c.poseMatrix.rows.length,
-            blocked:c.poseMatrix.blocked,status:c.poseMatrix.status,selected:c.poseMatrix.selected};
+            blocked:c.poseMatrix.blocked,status:c.poseMatrix.status,selected:c.poseMatrix.selected,
+            steps:c.poseMatrix.diagnosis?.steps};
           cases[i].structure={points:s.points.length,missing:s.missing,
             focus:s.points.findIndex(p=>p.focus),trials:c.weightTrial?.restored?1:0,
             blocked:c.weightTrial?.blocked,plan:c.weightTrial?.plan.status};

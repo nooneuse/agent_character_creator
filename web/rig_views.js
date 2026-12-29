@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { signals, timelineHit, timelineX, profileShot, guidePath, guideHandles } from "./profile_metrics.js";
+import { coordinate } from "./pose_search.js";
 import { weightTrial } from "./weight_trial.js";
 import { inspectStructure } from "./joint_structure.js";
 import { showStructure } from "./joint_structure_view.js";
@@ -268,11 +269,17 @@ export function bindRigViews({ui,sim,renderer,signal,prepare,jump,download}) {
             if(structure.hidden) { paint(); return; }
             c.structure??=inspectStructure(sim,plan,result,index,jointPatch);
             json.textContent=c.weightTrial?"导出试验记录":"导出测量与结构";
-            showStructure(structure,c,paint,async progress=>{
+            showStructure(structure,c,paint,async (progress,multi)=>{
               const busy=[controls,menu,structure,box,json,focus];
               busy.forEach(el=>el.inert=true);
               try {
-                c.weightTrial=await weightTrial(sim,plan,result,index,local.signal,progress);
+                if(multi) {
+                  let count=0;
+                  c.poseMatrix=await coordinate((mix,wide)=>{
+                    count++;
+                    return weightTrial(sim,plan,result,index,local.signal,name=>progress(name,count),.02,mix,wide);
+                  },()=>c.structure,c.scaleMm);
+                } else c.weightTrial=await weightTrial(sim,plan,result,index,local.signal,progress);
                 json.textContent="导出试验记录";
               } finally {
                 busy.forEach(el=>el.inert=false);

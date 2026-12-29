@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { diagnose } from "./pose_diagnosis.js";
 import { measureFields, responseMatrix } from "./pose_matrix.js";
 import { locationLimitMm } from "./joint_changes.js";
 import { signals } from "./profile_metrics.js";
@@ -119,7 +120,8 @@ export function adjudicate(t,scaleMm,protect=[]) {
 
 export async function coordinate(run,structureAt,scaleMm,protect=[],partner) {
   const m=await measureFields(run);
-  if(m.blocked) return {...m,status:"blocked",selected:null};
+  const explain=result=>({...result,diagnosis:diagnose(result,structureAt(),scaleMm,partner?.structure)});
+  if(m.blocked) return explain({...m,status:"blocked",selected:null});
   const p=structureAt().points[m.trials[0].point], tests=[], trials=[], decisions=[];
   const second=partner?.structure.points.find(q=>q.focus);
   const other=second && m.rows.find(q=>q.frame===partner.structure.source.frame &&
@@ -163,5 +165,6 @@ export async function coordinate(run,structureAt,scaleMm,protect=[],partner) {
   }
   const options=decisions.filter(d=>!d.stops.length).sort(order);
   const selected=options[0]?.index??null;
-  return {...measured,trials,tests,decisions,protect,selected,...(partner?{paired,partner:partner.structure.source}:{}),status:selected==null?"review":"candidate"};
+  return explain({...measured,trials,tests,decisions,protect,selected,
+    ...(partner?{paired,partner:partner.structure.source}:{}),status:selected==null?"review":"candidate"});
 }
