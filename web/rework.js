@@ -787,7 +787,7 @@ export async function viewRework(params, controller, setTab, setSource) {
     const links = await Promise.all(files.map(async (url, index) => {
       const expected = prior && index === 1 ? prior.sha : params.get(index === files.length - 1 ? "sha" : "original");
       const blob = await checkedPreview(url, expected);
-      return { url: URL.createObjectURL(blob), sha: expected, label: labels[index], attachmentNames };
+      return { url: URL.createObjectURL(blob), sha: expected, label: labels[index], attachmentNames, poseSession:session };
     }));
     const title = el("strong", "只读验收 · " + session.id + " · " + workspace.slice(0, 8));
     const hash = el("small", "");

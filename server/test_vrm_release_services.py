@@ -141,6 +141,7 @@ class TestVrmReleaseServices(unittest.TestCase):
                 if options.get("inspection_only"):
                     self.assertNotIn("全身关键姿态", prompt)
                     self.assertNotIn("rig_views.mjs", prompt)
+                    self.assertNotIn("--joint-diff", prompt)
                     self.assertNotIn("## 动作验收", prompt)
                     self.assertNotIn("姿态优先级", prompt)
                     self.assertNotIn("深蹲起身", prompt)
@@ -150,6 +151,8 @@ class TestVrmReleaseServices(unittest.TestCase):
                 for cue in ("docs/rig-first-pass.md", "全身关键姿态", "node server/rig_views.mjs",
                             "轮廓扫描", "docs/rig-profiles.md", "--profiles", "记录缺测",
                             "关节复查", "docs/rig-joints.md", "--joints", "内折与外侧支撑分开看",
+                            "关节变化", "docs/joint-diff.md", "--joint-diff", "--project", "--expected-revision",
+                            "逐稿独立检查", "双向补测", "提示消失仍要复看",
                             "不照线修形", "docs/pose-references.md", "不给自然度总分",
                             "主动逐稿", "双肩腋下", "出图不等于检查通过", "P00 全程", "P0 分别保住站立、半蹲、完全下蹲", "P1 查刚下蹲", "起身反向", "P2 其余过渡",
                             "逐姿态对照历史样例", "贴合与轮廓分开检查", "髋腿复查案例",

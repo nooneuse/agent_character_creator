@@ -3035,3 +3035,19 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 #rgJointGroup { flex: 1 0 260px; max-width: 100%; }
 #rgPoseBook section:has(#rgJointControls:not([hidden])) { max-height: calc(92vh - 68px); }
 #rgJointControls:not([hidden]) ~ #rgPoseBookPage canvas { max-width: calc(142vh - 288px); margin-inline: auto; }
+
+#rgDiff { width: min(1320px, 96vw); }
+#rgDiff [hidden] { display: none; }
+#rgDiff .hist-head, #rgDiffForm, #rgDiff .jd-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+#rgDiff .hist-head strong { margin-right:auto; }
+#rgDiff section { max-height:calc(92vh - 74px); padding-top:12px; }
+#rgDiff select { max-width:100%; }
+#rgDiff label { display:flex; align-items:center; gap:5px; margin:0; }
+#rgDiffFrame { width:74px; padding:6px; border:1px solid var(--border); border-radius:8px; background:var(--panel); color:var(--ink); }
+#rgDiffInfo { margin:8px 0; font-variant-numeric:tabular-nums; }
+#rgDiff .jd-row { margin:6px 0; }
+#rgDiffCase { flex:1 0 230px; min-width:0; }
+#rgDiffPage { overflow-x:auto; margin:10px 0; }
+#rgDiffPage canvas { display:block; width:100%; min-width:760px; max-width:max(840px, calc(124vh - 350px)); margin:auto; border-radius:10px; cursor:zoom-in; }
+#rgDiffHistory { margin-bottom:4px; }
+#rgDiffHistory li { margin:3px 0; }

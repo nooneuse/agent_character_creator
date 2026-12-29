@@ -1205,10 +1205,52 @@
     </section>
   </dialog>
 
+  <dialog id="rgDiff" class="impact-dialog" aria-labelledby="rgDiffTitle">
+    <header class="hist-head">
+      <strong id="rgDiffTitle">关节变化</strong>
+      <select id="rgDiffPair" aria-label="基线与本稿"></select>
+      <button type="button" class="ghost-btn" id="rgDiffSave" disabled>导出对照图</button>
+      <button type="button" class="ghost-btn" id="rgDiffJson" disabled>导出记录</button>
+      <button type="button" class="ghost-btn" id="rgDiffClose">关闭</button>
+    </header>
+    <section>
+      <form id="rgDiffForm">
+        <select id="rgDiffMode" aria-label="对照动作"></select>
+        <select id="rgDiffTarget" aria-label="附加部位"></select>
+        <label>F <input id="rgDiffFrame" type="number" min="0" value="0" required aria-label="附加帧号"></label>
+        <button type="submit" class="secondary-btn" id="rgDiffRun">对照本动作</button>
+        <button type="button" class="ghost-btn" id="rgDiffCancel" hidden>停止检查</button>
+      </form>
+      <p id="rgDiffInfo" role="status"></p>
+      <div id="rgDiffResult" hidden>
+        <div class="jd-row">
+          <select id="rgDiffFilter" aria-label="变化或来源"></select>
+          <select id="rgDiffArea" aria-label="筛选关节"></select>
+          <select id="rgDiffCase" aria-label="对照帧"></select>
+          <button type="button" class="ghost-btn" id="rgDiffPrev">上一项</button>
+          <button type="button" class="ghost-btn" id="rgDiffNext">下一项</button>
+        </div>
+        <div class="jd-row">
+          <select id="rgDiffMetric" aria-label="测量项目"></select>
+          <label><input type="checkbox" id="rgDiffMarks">追踪两稿采样点</label>
+          <select id="rgDiffJump" aria-label="回看原动作"></select>
+          <small id="rgDiffReason"></small>
+        </div>
+        <div id="rgDiffPage"></div>
+        <details id="rgDiffHistory">
+          <summary>姿态参照与待查项</summary>
+          <ul></ul>
+        </details>
+      </div>
+      <small>两稿独立选帧后互补，物理关闭。先看完整动作，再分项复查。圈仅标可见采样点，读数变化不能代替判断。</small>
+    </section>
+  </dialog>
+
   <dialog id="rgDialog" class="impact-dialog" aria-labelledby="rgHeading">
     <div class="hist-head">
       <strong id="rgHeading">同帧对照</strong><small id="rgTitle"></small>
       <button type="button" class="ghost-btn" id="rgPoseBookOpen" hidden>全身关键姿态</button>
+      <button type="button" class="ghost-btn" id="rgDiffOpen" hidden>关节变化</button>
       <button type="button" id="rgLight" data-lighting="vrm"></button>
       <button class="ghost-btn" id="rgSave">导出对照图</button>
       <button class="ghost-btn" id="rgJson">导出记录</button>

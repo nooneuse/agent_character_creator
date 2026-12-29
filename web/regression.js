@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { bindJointDiff } from "./joint_diff_view.js";
 import { bindRigViews } from "./rig_views.js";
 import { setupPin } from "./poses.js";
 import { attachmentActions } from "./attachment_motion.js";
@@ -69,8 +70,8 @@ function download(url, name) {
 export async function showRegression(renderer, lighting, links, initial, project, target, pinSession) {
   const pose = links[0].pose, triple = links.length === 3;
   const poseRange = ui("PoseRange");
-  let loopShot = pose;
-  ui("PoseBookOpen").hidden = ui("Mark").hidden = poseRange.hidden = true;
+  let loopShot = pose, loopBase = 0;
+  ui("DiffOpen").hidden = ui("PoseBookOpen").hidden = ui("Mark").hidden = poseRange.hidden = true;
   ui("Loop").checked = !!pose;
   ui("LoopLabel").textContent = "循环参照段";
   ui("Loop").onchange = pause;
@@ -271,7 +272,8 @@ export async function showRegression(renderer, lighting, links, initial, project
     try {
       renderer.setDrawingBufferSize(size, size, 1);
       // Keep the exact framing of the pair when the original is not painted.
-      if (!shot && panels[0] !== 0) camera = sims[0].frameCamera(takes[0], f, Number(simulated), view).camera;
+      const base = loopShot?.mode === id ? loopBase : 0;
+      if (!shot && panels[0] !== base) camera = sims[base].frameCamera(takes[base], f, Number(simulated), view).camera;
       for (const [slot, i] of panels.entries()) {
         const x = slot * size, side = labels[i], sim = sims[i];
         ctx.fillStyle = i ? "#e0f6ef" : "#eef0fc";
@@ -585,24 +587,26 @@ export async function showRegression(renderer, lighting, links, initial, project
       updateContacts();
       seek(pose.frame);
     }
-    if (single) bindRigViews({ui,sim:sims[0],renderer,signal:abort.signal,download,
+    const navigation = {ui,renderer,signal:abort.signal,download,
       prepare() {
         pause();
         screening?.toggle(false);
         material.toggle(false);
         enabled = false;
+        if (!single) version.value = "both";
         restoreParts();
         updateContacts();
         draw();
       },
-      jump({shot,layer}) {
+      jump({shot,layer,base=0}) {
+        loopBase = base;
         loopShot = shot;
         ui("Loop").checked = true;
         ui("LoopLabel").textContent = "循环 F"+shot.start+"–"+shot.end;
         ui("Boost").checked = false;
         mode.value = shot.mode;
         physics.checked = shot.physics;
-        ui("Tilt").value = shot.tilt;
+        select(ui("Tilt"), shot.tilt, "俯仰 ");
         ink.setAttribute("aria-pressed",String(layer==="ink"));
         update();
         region.value = shot.region;
@@ -616,7 +620,9 @@ export async function showRegression(renderer, lighting, links, initial, project
           ui("Layer").dispatchEvent(new Event("change"));
         }
       }
-    });
+    };
+    if (single) bindRigViews({...navigation,sim:sims[0]});
+    else bindJointDiff({...navigation,sims,links,labels,currentShot});
     setupPin(pinSession, () => {
       pause();
       if (record.silhouette || record.surface || record.sources[0].hidden.length)

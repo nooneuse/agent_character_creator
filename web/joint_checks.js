@@ -83,6 +83,11 @@ export const labels={
   calm:"未见组合信号，仍需目视",
 };
 
+export function focusIssue(issues) {
+  return issues.find(i=>i.lossPoint!=null) || issues.find(i=>i.tag==="step") ||
+    issues.find(i=>i.metric!=="inner") || issues[0];
+}
+
 export const outcomes={urgent:"优先排查",check:"待复核",fold:"保留内折复看",unknown:"证据不足",observe:"常规复看"};
 export const reasonOrder=["layers","collapse","loss","twoViews","seam","support","step","shoulder","turn",
   "hollow","thin","jump","close","inner","hidden","ambiguous","incomplete","calm"];
