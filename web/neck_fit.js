@@ -57,7 +57,7 @@ function bounds(points) {
 
 // On a capped neck there is no open rim. Use a horizontal contour near
 // the top to choose X/Z samples, then project back onto the actual mesh.
-function sections(mesh, level, tolerance) {
+export function sectionLoops(mesh, level, tolerance) {
   const adjacent = new Map(), points = [], ids = new Map();
   function crossing(a,b) {
     const t = (level-a[1])/(b[1]-a[1]);
@@ -81,7 +81,8 @@ function sections(mesh, level, tolerance) {
       adjacent.get(pair[1]).add(pair[0]);
     }
   }
-  return loops(new Map([...adjacent].map(([k,v]) => [k,[...v]]))).map(r => r.map(i => points[i]));
+  const rings=loops(new Map([...adjacent].map(([k,v]) => [k,[...v]]))).map(r => r.map(i => points[i]));
+  return {rings, open:[...adjacent.values()].some(neighbors=>neighbors.size!==2)};
 }
 
 // Rank once in assembly space, so moving the head cannot switch the measured pair.
@@ -103,7 +104,7 @@ export function candidates(body, head, pivot, height) {
     }
     for (const ring of openRings(mesh, tolerance)) add(ring.map(i => mesh.points[i]), false);
     if (Math.abs(box.max[1]-pivot[1]) < 0.3*height) {
-      for (const line of sections(mesh, box.max[1]-0.08*height, tolerance)) add(line, true);
+      for (const line of sectionLoops(mesh, box.max[1]-0.08*height, tolerance).rings) add(line, true);
     }
   }
   for (const mesh of head) {

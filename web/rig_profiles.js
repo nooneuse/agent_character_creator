@@ -15,7 +15,9 @@ const xyz = node => new Vector3().setFromMatrixPosition(node.matrixWorld);
 const round = x => Math.round(x*1e6)/1e6;
 
 // Select once in T pose. Never reselect by proximity after the limbs meet.
-function patch(sim,side,zone) {
+// The overview leaves a small margin at the midline to suppress side switches.
+// A cut needs the whole ipsilateral ring, including the inner thigh.
+export function jointPatch(sim,side,zone,{section=false}={}) {
   const [,base,distal] = zones[zone], sign = side==="left"?1:-1;
   const joint = sim.rawBone(side+base), end = sim.rawBone(side+distal);
   if (!joint || !end) return;
@@ -26,7 +28,7 @@ function patch(sim,side,zone) {
     ? ["hips","spine","chest",side+"UpperLeg",side+"LowerLeg",side+"Foot"]
     : ["spine","chest","upperChest",side+"Shoulder",side+"UpperArm",side+"LowerArm",side+"Hand"])
     .map(sim.rawBone).filter(Boolean));
-  const p = new Vector3(), refs=[], edges=[], limb=[], parts=[];
+  const p = new Vector3(), refs=[], edges=[], limb=[], parts=[], triangles=[];
   for (const part of sim.tracker.parts) {
     const {mesh}=part;
     if (!mesh.isSkinnedMesh || !mesh.visible) continue;
@@ -35,7 +37,7 @@ function patch(sim,side,zone) {
     const selected = new Set();
     for (let i=0;i<map.length;i++) {
       mesh.getVertexPosition(i,p).applyMatrix4(mesh.matrixWorld);
-      if(p.distanceTo(center)>size*.87 || sign*(p.x-mid.x)<size*.025) continue;
+      if(p.distanceTo(center)>size*.87 || sign*(p.x-mid.x)<size*(section?0:.025)) continue;
       // Exclude hanging arms, hair and loose secondary bones in the T pose.
       const skin=attributes.skinIndex, weight=attributes.skinWeight;
       let best=0,bone;
@@ -51,6 +53,7 @@ function patch(sim,side,zone) {
     for(let i=0;i+2<(index?.count??map.length);i+=3) {
       const tri=[at(i),at(i+1),at(i+2)];
       if(tri.includes(-1)) continue;
+      if(section) triangles.push(...tri);
       for(let k=0;k<3;k++) {
         const a=tri[k],b=tri[(k+1)%3];
         const key=Math.min(a,b)*refs.length+Math.max(a,b);
@@ -70,7 +73,7 @@ function patch(sim,side,zone) {
       .sub(origin).multiplyScalar(1/size));
     return {origin,axis:xyz(end).sub(origin).multiplyScalar(1/size)};
   }
-  return {sign,size,refs,positions,edges,limb,parts,update};
+  return {sign,size,refs,positions,edges,limb,parts,update,triangles,joint};
 }
 
 function sampler(area,zone,angle,guides) {
@@ -120,9 +123,9 @@ function sampler(area,zone,angle,guides) {
     const values={}, points={};
     for(const [id,r] of Object.entries(readings)) {
       values[id]=r?round(r.value):null;
-      if(!r || values[id]<signals[id].level) continue;
+      if(!r || (guides && values[id]<signals[id].level)) continue;
       points[id]=r.points.map(locate);
-      if(r.trace) {
+      if(guides && r.trace) {
         const branches=r.trace().map(branch=>{
           const world=[];
           for(const {a,b,t} of branch) {
@@ -148,16 +151,16 @@ function phase(mode,i,p) {
       i<p.up[4]-3?"伸直":i<=p.up[4]+3?"近站立":"站定";
   }
   if(mode==="raise") return i<=48?"放下":i<=96?"抬臂":"回平";
-  return "搬取";
+  return mode==="pickup"?"搬取":mode;
 }
 
-export async function scanProfiles(sim,mode,phases,signal) {
+export async function scanProfiles(sim,mode,phases,signal,detailZones=null) {
   signal.throwIfAborted();
   const take=sim.simulate(mode,false,true), frames=take.frames[0];
-  const tracks=[],missing=[],areas=[],poses=[],guides=new Map();
+  const tracks=[],missing=[],areas=[],poses=[],guides=detailZones?null:new Map();
   sim.restore((mode==="raise"?take:sim.simulate("raise",false,true)).frames[0][0]);
-  for(const zone of scans[mode]) for(const side of ["left","right"]) {
-    const area=patch(sim,side,zone);
+  for(const zone of detailZones || scans[mode]) for(const side of ["left","right"]) {
+    const area=jointPatch(sim,side,zone);
     if(!area) {missing.push({zone,side}); continue;}
     const [label,base,distal,region,angles]=zones[zone];
     const cameras=angles.map(a=>{
@@ -195,7 +198,7 @@ export async function scanProfiles(sim,mode,phases,signal) {
   const report={schema:1,context:{contact:null,occlusion:null,designIntent:null},
     sha:sim.sha256,mode,phases,fps:FPS,physics:false,signals,missing,poses,tracks,
     status:"仅供定位。遮挡、接触、自然挤压和缺陷归属待复查。"};
-  return {report,page:profilePage(report,guides)};
+  return detailZones?{report,take}:{report,page:profilePage(report,guides)};
 }
 
 function profilePage(report,guides) {

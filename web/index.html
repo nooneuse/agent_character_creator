@@ -1192,6 +1192,14 @@
       <button class="ghost-btn" id="rgPoseBookClose">关闭</button>
     </div>
     <section>
+      <form id="rgJointControls" hidden>
+        <select id="rgJointGroup" aria-label="复查分组"></select>
+        <select id="rgJointCase" aria-label="组内取样帧"></select>
+        <select id="rgJointTarget" aria-label="定点部位"></select>
+        <label>F <input id="rgJointFrame" type="number" min="0" value="0" required aria-label="定点帧号"></label>
+        <button class="ghost-btn" type="submit">定点复查</button>
+        <button class="ghost-btn" type="button" id="rgJointAll">扫描本动作</button>
+      </form>
       <p id="rgPoseBookInfo" role="status"></p>
       <div id="rgPoseBookPage"></div>
     </section>

@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: Apache-2.0
+import { scanProfiles, scans } from "./rig_profiles.js";
+import { profileShot } from "./profile_metrics.js";
+import { prepareJoint } from "./joint_patch.js";
+import { posedSurfaces, fitJointShot, visibleSurface } from "./joint_view.js";
+import { assessJoint, casesFor, reviewGroups } from "./joint_checks.js";
+
+// The same entry point serves Studio, automatic review and manual frame probes.
+// Keep only one motion and a three-frame neighbourhood per joint in memory.
+export async function reviewJoints(sim,plan,mode,requests,peaks,signal,progress=()=>{}) {
+  const targets=requests.filter(r=>r.mode===mode);
+  const zones=[...new Set([...(peaks?scans[mode]||[]:[]),...targets.map(r=>r.zone)])];
+  const {report,take}=await scanProfiles(sim,mode,plan.phases,signal,zones);
+  const jobs=casesFor(report,targets,peaks);
+  const tPose=(mode==="raise"?take:sim.simulate("raise",false,true)).frames[0][0];
+  const requested=({side,zone})=>jobs.some(j=>j.side===side && j.zone===zone);
+  const missing=report.missing.filter(requested);
+  const coverage=report.tracks.filter(requested).map(({zone,side,angle,coverage,frames})=>
+    ({zone,side,angle,coverage,total:frames.length}));
+  const joints=new Map(),references={},cases=[];
+  for(const {zone,side} of jobs) {
+    const key=side+":"+zone;
+    if(joints.has(key) || missing.some(m=>m.side===side && m.zone===zone)) continue;
+    sim.restore(tPose);
+    const joint=prepareJoint(sim,side,zone);
+    if(!joint) { missing.push({zone,side}); continue; }
+    const {cuts,contact,angle}=joint.reference;
+    references[key]={cuts,contact,angle};
+    joints.set(key,{joint,cache:new Map(),tracks:report.tracks.filter(t=>t.zone===zone && t.side===side)});
+  }
+  const frames=take.frames[0];
+  let current=-1, surfaces, owners;
+  for(const [i,job] of jobs.entries()) {
+    signal.throwIfAborted();
+    const {zone,side,frame}=job,key=side+":"+zone;
+    const match=joints.get(key);
+    if(!match?.tracks.length) {
+      cases.push({...job,outcome:"unknown",flags:["ambiguous"],views:[]});
+      continue;
+    }
+    const {joint,cache,tracks}=match, {scaleMm,label,parts}=tracks[0];
+    const neighbours=[];
+    for(const f of cache.keys()) if(f<frame-1) cache.delete(f);
+    for(let f=Math.max(0,frame-1);f<=Math.min(frame+1,frames.length-1);f++) {
+      if(!cache.has(f)) {
+        sim.restore(frames[f]);
+        cache.set(f,joint.sample(f));
+      }
+      neighbours.push(f);
+    }
+    const {cuts,contact,strain,seam,seamPairs}=cache.get(frame);
+    if(current!==frame) {
+      sim.restore(frames[frame]);
+      surfaces=posedSurfaces(sim.tracker);
+      owners??=surfaces.map(({id,name,uncertain})=>({id,name,uncertain}));
+      current=frame;
+    }
+    const views=tracks.map(track=>{
+      const {originM,points,values}=track.frames[frame];
+      const {shot,framing}=fitJointShot(profileShot(mode,track,frame),originM,
+        Object.values(points).flat().map(p=>p.worldM),s=>sim.frameCamera(take,frame,0,s).camera);
+      const screen=visibleSurface(surfaces,framing);
+      const readings={};
+      for(const [metric,samples] of Object.entries(points)) {
+        readings[metric]={value:values[metric],adjacent:neighbours.map(f=>track.frames[f].values[metric]),
+          points:samples.map(p=>{
+            const trace=neighbours.map(f=>cache.get(f).follow(p));
+            return {...p,visibility:screen.probe(p),reference:joint.reference.follow(p),
+              contactMm:trace[neighbours.indexOf(frame)]?.contactMm??null,trace};
+          })};
+      }
+      const selected=new Set(parts.map(p=>p.id));
+      return {shot,framing,values,readings,n:screen.n,mmPerPixel:screen.mmPerPixel,runs:screen.runs(selected)};
+    });
+    const {originM,phase}=tracks[0].frames[frame];
+    const history=neighbours.map(f=>{
+      const {contact,cuts,angle}=cache.get(f);
+      return {frame:f,angle,contact:contact?.state??null,
+        area:cuts.map(c=>c.area)};
+    });
+    const sample={...job,label,phase,originM,scaleMm,parts,views,cuts,contact,history,seam,seamPairs,strain};
+    cases.push({...sample,...assessJoint({...sample,reference:references[key]})});
+    progress(i+1,jobs.length);
+    await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  signal.throwIfAborted();
+  return {take,report:{schema:1,sha:sim.sha256,mode,fps:report.fps,physics:false,phases:plan.phases,
+    missing,coverage,owners:owners||[],references,cases,groups:reviewGroups(cases),designIntent:null,
+    status:"复看原动作、设计与历史参照。内折可以自然，接触不能排除外侧塌陷。"}};
+}

@@ -26,8 +26,8 @@ function bounds(items) {
   return { lo, hi };
 }
 
-function overlaps(a,b) {
-  for (let i=0; i<3; i++) if (a.hi[i] < b.lo[i] || a.lo[i] > b.hi[i]) return false;
+function overlaps(a,b,pad=0) {
+  for (let i=0; i<3; i++) if (a.hi[i]+pad < b.lo[i] || a.lo[i] > b.hi[i]+pad) return false;
   return true;
 }
 
@@ -44,19 +44,18 @@ function faces({ points, indices }) {
       lo.push(Math.min(tri[0][k],tri[1][k],tri[2][k]));
       hi.push(Math.max(tri[0][k],tri[1][k],tri[2][k]));
     }
-    result.push({ tri, lo, hi });
+    result.push({ tri, lo, hi, index:i/3 });
   }
   return result;
 }
 
-// Split the larger set lazily. Count intersecting triangle pairs once each,
-// and retain one actual point for jumping back to the mesh.
-export function intersections(left, right) {
-  const result = { pairs: 0, point: null };
+// Split the larger set lazily. Keep the original side and face identities
+// even when the two subtrees are visited in the opposite order.
+export function visitPairs(left, right, pad, callback) {
   // Bound pathological inputs (e.g. many coincident triangles).
   let candidates = 0;
   function visit(a,b) {
-    if (!overlaps(a,b)) return;
+    if (!overlaps(a,b,pad)) return;
     if (a.items.length < b.items.length) return visit(b,a);
     if (a.items.length > 12) {
       if (!a.children) {
@@ -64,43 +63,72 @@ export function intersections(left, right) {
         const k = widths.indexOf(Math.max(...widths));
         a.items.sort((p,q) => (p.lo[k]+p.hi[k])-(q.lo[k]+q.hi[k]));
         const mid = a.items.length >> 1;
-        a.children = [a.items.slice(0,mid), a.items.slice(mid)].map(items => ({ items, ...bounds(items) }));
+        a.children = [a.items.slice(0,mid), a.items.slice(mid)].map(items => ({ items, side:a.side, ...bounds(items) }));
       }
       for (const child of a.children) visit(child,b);
       return;
     }
     for (const p of a.items) for (const q of b.items) {
-      if (!overlaps(p,q)) continue;
+      if (!overlaps(p,q,pad)) continue;
       if (++candidates > 1000000) throw Error("重叠候选过多");
-      for (let i=0; i<3; i++) {
-        const hit = edge(p.tri[i],p.tri[(i+1)%3],q.tri) || edge(q.tri[i],q.tri[(i+1)%3],p.tri);
-        if (hit) {
-          result.pairs++;
-          result.point ??= hit;
-          break;
-        }
-      }
+      callback(a.side===0?p:q, a.side===0?q:p);
     }
   }
-  if (overlaps(left,right)) visit({ ...left, items: faces(left) }, { ...right, items: faces(right) });
+  const prepare=(mesh,side)=>{
+    const items=faces(mesh);
+    return {items,side,...bounds(items)};
+  };
+  const a=prepare(left,0), b=prepare(right,1);
+  if (!a.items.length || !b.items.length) return false;
+  visit(a,b);
+  return true;
+}
+
+export function crossing(p,q) {
+  for(let i=0; i<3; i++) {
+    const hit=edge(p[i],p[(i+1)%3],q) || edge(q[i],q[(i+1)%3],p);
+    if(hit) return hit;
+  }
+}
+
+// Count intersecting triangle pairs once each, and retain a point for inspection.
+export function intersections(left, right) {
+  const result = { pairs: 0, point: null };
+  if (overlaps(left,right)) visitPairs(left,right,0,(p,q)=>{
+    const hit=crossing(p.tri,q.tri);
+    if(hit) {
+      result.pairs++;
+      result.point ??= hit;
+    }
+  });
   return result;
 }
 
+// Stream deformed vertices to the crossing test or a flat raster buffer.
+// The temporary vector belongs to the iterator.
+export function worldVertices(mesh, visit) {
+  const p = mesh.position.clone();
+  for (let i=0; i<mesh.geometry.attributes.position.count; i++) {
+    mesh.getVertexPosition(i,p).applyMatrix4(mesh.matrixWorld);
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) throw Error("网格坐标无效");
+    visit(p,i);
+  }
+}
+
 export function posed(mesh) {
-  const { index, attributes } = mesh.geometry;
-  const points = [], p = mesh.position.clone();
+  const { index } = mesh.geometry;
+  const points = [];
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   let lowest;
-  for (let i=0; i<attributes.position.count; i++) {
-    const v = mesh.getVertexPosition(i,p).applyMatrix4(mesh.matrixWorld).toArray();
-    if (!v.every(Number.isFinite)) throw Error("网格坐标无效");
+  worldVertices(mesh, p => {
+    const v = p.toArray();
     if (v[1] < lo[1]) lowest = v;
     for (let k=0; k<3; k++) {
       lo[k] = Math.min(lo[k],v[k]);
       hi[k] = Math.max(hi[k],v[k]);
     }
     points.push(v);
-  }
+  });
   const indices = index?.array ?? points.map((_,i) => i);
   if (!lowest || !indices.length || indices.length%3) throw Error("没有可用三角面");
   return { points, indices, lo, hi, lowest };

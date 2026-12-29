@@ -571,11 +571,11 @@ export async function showRegression(renderer, lighting, links, initial, project
     if (pose && (mode.value !== pose.mode || pose.end > scenarios[mode.value][1]))
       throw Error("动作或帧段无法复现，请重新定位。");
     update();
+    const select = (menu, value, label) => {
+      if (![...menu.options].some(o => o.value === String(value))) menu.add(new Option(label + value + "°", value));
+      menu.value = value;
+    };
     if (pose) {
-      const select = (menu, value, label) => {
-        if (![...menu.options].some(o => o.value === String(value))) menu.add(new Option(label + value + "°", value));
-        menu.value = value;
-      };
       select(angle, pose.angle, "机位 ");
       select(ui("Tilt"), pose.tilt, "俯仰 ");
       region.value = pose.region;
@@ -606,7 +606,9 @@ export async function showRegression(renderer, lighting, links, initial, project
         ink.setAttribute("aria-pressed",String(layer==="ink"));
         update();
         region.value = shot.region;
-        angle.value = shot.angle;
+        select(angle, shot.angle, "机位 ");
+        crop = {...shot.crop};
+        zoom.value = crop.zoom;
         seek(shot.frame);
         if (["clay","base"].includes(layer)) {
           material.toggle(true);
