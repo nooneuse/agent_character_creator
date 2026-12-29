@@ -3025,6 +3025,45 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 #rgDialog.triple { width: min(1560px, 96vw); }
 #rgDialog.triple #rgSheet:not(.solo) { width: min(100%, max(720px, 174vh)); }
 
+#rgBody { width: min(1250px, 96vw); }
+#rgBody [hidden] { display: none; }
+#rgBody :is(.hist-head, .body-tools, .body-filters, #rgBodyViews, .body-progress) {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+}
+#rgBody .hist-head strong, #rgBodyCaption { margin-right: auto; }
+#rgBody section { max-height: calc(92vh - 78px); padding-top: 12px; }
+#rgBody .body-progress { font-size: 13px; font-variant-numeric: tabular-nums; margin-bottom: 14px; }
+#rgBodyProgress { width: 132px; height: 8px; accent-color: var(--accent); }
+#rgBody .body-grid { display: grid; gap: 18px; grid-template-columns: 280px minmax(0,1fr); }
+#rgBody .body-sidebar { min-width: 0; }
+#rgBody .body-filters select { flex: 1; min-width: 0; }
+#rgBodyList { display: grid; gap: 5px; max-height: min(57vh, 560px); margin-top: 10px; overflow-y: auto; }
+#rgBodyList button {
+  text-align: left; padding: 10px; border: 1px solid transparent; background: var(--bg);
+  border-radius: 9px; font-weight: 500; color: var(--ink); line-height: 1.5;
+}
+#rgBodyList button > small { display: block; }
+#rgBodyList button[aria-pressed="true"], #rgBodyList button:hover, #rgBodyViews button[aria-pressed="true"] {
+  border-color: var(--accent); background: var(--accent-soft); color: var(--accent);
+}
+#rgBodyList button[data-priority="2"] { border-left: 4px solid #d87140; }
+#rgBodyPage { display: flex; gap: 8px; align-items: center; justify-content: center; margin: 10px 0; }
+#rgBodyPage canvas { cursor: crosshair; width: 100%; display: block; border-radius: 9px; }
+#rgBodyPage figure { margin: 0; min-width: 0; flex: 1; max-width: min(440px,46vh); }
+#rgBodyPage figcaption { text-align: center; font-size: 12px; margin-top: 6px; overflow-wrap: anywhere; }
+#rgBodyViews { justify-content: center; }
+#rgBodyViews button { font-size: 12px; padding: 5px 8px; }
+#rgBodyCheck, #rgBodyPick, #rgBodyCoverage { font-size: 13px; overflow-wrap: anywhere; line-height: 1.6; }
+#rgBody #rgBodyCheck { margin: 10px 0 4px; }
+#rgBodyPick { background: var(--accent-panel); padding: 8px 10px; border-radius: 8px; }
+#rgBodyDetails { margin-block: 12px 6px; }
+#rgBodyCoverage { white-space: pre-line; margin-block: 8px; }
+@media (max-width: 790px) {
+  #rgBody .body-grid { grid-template-columns: minmax(0,1fr); }
+  #rgBodyList { max-height: 150px; }
+  #rgBodyPair { max-width: 75vw; }
+  #rgBody section { max-height: 70vh; }
+}
 #rgPoseBook { width: min(1280px, 95vw); }
 #rgPoseBook .hist-head { flex-wrap: wrap; gap: 8px; }
 #rgPoseBook section { max-height: 76vh; }
