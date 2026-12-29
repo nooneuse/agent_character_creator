@@ -139,6 +139,8 @@ class TestVrmReleaseServices(unittest.TestCase):
             with self.subTest(options=options):
                 prompt = rigging.agent_bundle(self.store, "demo", options)["agent_instruction"]
                 if options.get("inspection_only"):
+                    self.assertNotIn("全身快查", prompt)
+                    self.assertNotIn("server.body_candidate", prompt)
                     self.assertNotIn("全身关键姿态", prompt)
                     self.assertNotIn("rig_views.mjs", prompt)
                     self.assertNotIn("--joint-diff", prompt)
@@ -148,7 +150,10 @@ class TestVrmReleaseServices(unittest.TestCase):
                     self.assertNotIn("人体形态与自然运动优先", prompt)
                     continue
                 review = prompt.split("## 动作验收")[1]
-                for cue in ("docs/rig-first-pass.md", "全身关键姿态", "node server/rig_views.mjs",
+                self.assertLess(review.index("--body"), review.index("--profiles"))
+                for cue in ("全身快查", "docs/body-motion.md", "--body-diff", "--clip", "点选实际表面",
+                            "关节中心", "胸腹折回", "server.body_candidate", "hold", "目标以外",
+                            "docs/rig-first-pass.md", "全身关键姿态", "node server/rig_views.mjs",
                             "轮廓扫描", "docs/rig-profiles.md", "--profiles", "记录缺测",
                             "关节复查", "docs/rig-joints.md", "--joints", "内折与外侧支撑分开看",
                             "结构定位", "docs/joint-structure.md", "--structure",

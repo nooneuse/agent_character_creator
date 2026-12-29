@@ -23,13 +23,24 @@ from server.services.pricing import price_guidance
 
 _inspection_lock = threading.Lock()
 
+BODY_FIRST = (
+    "先看一遍完整造型。按 docs/body-motion.md 打开第 5 页「全身快查」，"
+    "或先运行 `node server/rig_views.mjs <本稿预览.vrm> <新证据目录> --body --project <项目名> --expected-revision <当前版本>`。"
+    "先看首批疑点，再做局部精查。保持全身可见，检查明显断口、收窄和上下反折，P00 涵盖躯干及所有姿态。"
+    "修复只动授权部位。只说手臂有坑时，用原动作和机位点选实际表面，沿上下段找到关节中心，分开看内折和外侧支撑。"
+    "胸腹折回要跟随胸廓对照前后、左右和衣片，排除整体转身和遮挡。\n"
+)
+
 # Keep the same priorities when a fresh agent starts directly from a rework bundle.
 BODY_REVIEW = (
     "按 docs/pose-references.md 用 poses list 调取相关姿态及需保护的其他部位。只读任务仅查阅。"
     "制作中由 Agent 从对话分项记录，改写试稿前用 poses capture 留存，用 poses add 区分缺陷、相对变化、明确容许与指定参照。"
     "鼓励和整版采用不代表局部认可。定位不明记 pending，不要求用户标注。用 poses compare 同帧复验。\n"
-    "发现疑点，按 docs/joint-structure.md 在关节复查打开「结构定位」或用 --structure 定点核对原边、权重、同位点和姿态轨迹。只读证据不判定成因。\n"
-    "按 docs/weight-trial.md 用 --weight-trial 在内存中双向试调，分别查原点和新轮廓。"
+    "肩肘髋膝发现疑点，按 docs/joint-structure.md 在关节复查打开「结构定位」或用 --structure 定点核对原边、权重、同位点和姿态轨迹。只读证据不判定成因。\n"
+    "受托修形时，胸前上下反折或单侧肘中心收窄可按 docs/body-motion.md 用 --try 试验，再用 python3 -m server.body_candidate 在独立副本回导。"
+    "hold 逐项查因，未见改善就换假设，不叠加无效试稿。交付前用 --body-diff 复核两稿，--clip 带原动作、帧段、机位、物理与疑点坐标。"
+    "检查整段画面中目标以外的部位。提示消失、只动了点或仅有量值变化均不足以判定修好。\n"
+    "四类关节按 docs/weight-trial.md 用 --weight-trial 在内存中双向试调，分别查原点和新轮廓。"
     "多姿态互相牵动时按 docs/multi-pose.md 用 --pose-search 或 --pose-pair 复测组合，先排查原稿换点和接触。不得降级保护姿态。"
     "只读任务止于观察和建议。受托修形且证据支持时，用 python3 -m server.joint_candidate 在 scratch 新目录试做一份，传 --project 和 --expected-revision。"
     "先查跨姿态退步、未验项和原有缺陷，不叠加方案，不自动接回。\n"
@@ -175,6 +186,7 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any], *,
             "核对 `work/rig_weight_report.json`、姿势四联图、"
             "十根指尖骨的主导顶点、袖口隔离与左右肢体。有袖山过渡时复核与衣身相接的两侧权重。对照 `work/springs.json` 与 `work/vrm_preview_check.json` 的碰撞体引用。",
             "\n## 动作验收",
+            BODY_FIRST,
             "初绑、重绑或试做均由 Agent 主动逐稿检查全身关键姿态，不等用户指出。"
             "按 docs/rig-first-pass.md 用本稿导出的预览 VRM 运行 `node server/rig_views.mjs <预览.vrm> <新证据目录>`，"
             "或在第 5 页单份「动态轮廓 · 形变 · 材质 → 全身关键姿态」逐页检查。"
