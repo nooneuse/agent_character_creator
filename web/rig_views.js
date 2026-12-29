@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { signals, timelineHit, timelineX, profileShot, guidePath, guideHandles } from "./profile_metrics.js";
-import { scanProfiles } from "./rig_profiles.js";
+import { inspectStructure } from "./joint_structure.js";
+import { showStructure } from "./joint_structure_view.js";
+import { jointPatch, scanProfiles } from "./rig_profiles.js";
 import { labels, landmarks, outcomes, parseJoint } from "./joint_checks.js";
 import { reviewJoints } from "./joint_review.js";
 import { drawJointSheet, sheetView } from "./joint_sheet.js";
@@ -189,12 +191,17 @@ export function bindRigViews({ui,sim,renderer,signal,prepare,jump,download}) {
   const dialog = ui("PoseBook"), menu = ui("PoseBookMenu"), info = ui("PoseBookInfo"), box = ui("PoseBookPage");
   const save = ui("PoseBookSave"), json = ui("PoseBookJson"), focus = ui("PoseBookFrame");
   const controls=ui("JointControls"), group=ui("JointGroup"), sample=ui("JointCase");
+  const structure=ui("Structure"), toggle=ui("StructureOpen");
   const target=ui("JointTarget"), at=ui("JointFrame");
   const events = {signal};
   let plan, task;
   function reset() {
     task?.abort();
     controls.hidden=true;
+    toggle.disabled=structure.hidden=true;
+    toggle.onclick=null;
+    toggle.setAttribute("aria-expanded","false");
+    structure.replaceChildren();
     group.replaceChildren(); sample.replaceChildren();
     group.onchange=sample.onchange=null;
     save.disabled = json.disabled = focus.disabled = true;
@@ -234,14 +241,35 @@ export function bindRigViews({ui,sim,renderer,signal,prepare,jump,download}) {
       focus.replaceChildren(new Option("定位到原动作…",""));
       box.replaceChildren();
       save.disabled=focus.disabled=true;
-      let light;
-      json.onclick=()=>download(URL.createObjectURL(new Blob([JSON.stringify({...report,index,light})],
+      let light,selectedPoint;
+      structure.hidden=toggle.disabled=true;
+      structure.replaceChildren();
+      toggle.onclick=null;
+      toggle.setAttribute("aria-expanded","false");
+      json.textContent=c.structure?"导出测量与结构":"导出测量";
+      json.onclick=()=>download(URL.createObjectURL(new Blob([JSON.stringify({...report,index,light,selectedPoint})],
         {type:"application/json"})),file+".json");
       if(!c.views.length) { info.textContent="缺少可用选区，请在原动作中复核。"; return; }
       try {
-        const sheet=drawJointSheet(sim,renderer,result,index);
-        light=sheet.light;
-        const {canvas}=sheet;
+        const {canvas,light:setting}=drawJointSheet(sim,renderer,result,index);
+        light=setting;
+        toggle.disabled=false;
+        toggle.onclick=()=>{
+          structure.hidden=!structure.hidden;
+          toggle.setAttribute("aria-expanded",String(!structure.hidden));
+          const paint=p=>{
+            const sheet=drawJointSheet(sim,renderer,result,index,p);
+            canvas.getContext("2d").drawImage(sheet.canvas,0,0);
+            light=sheet.light;
+            selectedPoint=p?c.structure.points.indexOf(p):undefined;
+          };
+          try {
+            if(structure.hidden) { paint(); return; }
+            c.structure??=inspectStructure(sim,plan,result,index,jointPatch);
+            json.textContent="导出测量与结构";
+            showStructure(structure,c.structure,paint);
+          } catch(err) { structure.textContent="结构定位未完成 · "+err.message; }
+        };
         const open=i=>{ if(c.views[i]) seek({shot:c.views[i].shot,layer:"studio"}); };
         canvas.onclick=event=>open(sheetView(canvas,event));
         for(const [i,{shot}] of c.views.entries()) focus.add(new Option(c.label+" F"+c.frame+" · "+shot.angle+"°",i));

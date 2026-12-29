@@ -1199,7 +1199,9 @@
         <label>F <input id="rgJointFrame" type="number" min="0" value="0" required aria-label="定点帧号"></label>
         <button class="ghost-btn" type="submit">定点复查</button>
         <button class="ghost-btn" type="button" id="rgJointAll">扫描本动作</button>
+        <button class="ghost-btn" type="button" id="rgStructureOpen" aria-expanded="false" aria-controls="rgStructure">结构定位</button>
       </form>
+      <div id="rgStructure" hidden></div>
       <p id="rgPoseBookInfo" role="status"></p>
       <div id="rgPoseBookPage"></div>
     </section>

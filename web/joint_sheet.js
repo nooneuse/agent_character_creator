@@ -86,7 +86,7 @@ export function sheetView(canvas,event) {
 
 // Reuse the analysed take. Verify the depth mask when repainting. Never
 // borrow a saved view from a different model or a different pose.
-export function drawJointSheet(sim,renderer,{report,take},index) {
+export function drawJointSheet(sim,renderer,{report,take},index,selected) {
   const c=report.cases[index];
   if(!c?.views.length || sim.sha256!==report.sha || take.report.action!==report.mode)
     throw Error("缺少同版关节机位。");
@@ -121,10 +121,11 @@ export function drawJointSheet(sim,renderer,{report,take},index) {
       tile.width=tile.height=n;
       paint(tile,screen,{parts},chosen,false,n);
       ctx.drawImage(tile,414,y);
-      const metric=focus?.metric || (readings.drop?"drop":"fold");
+      const probe=selected?.view===i?selected:null;
+      const metric=probe?.metric || focus?.metric || (readings.drop?"drop":"fold");
       const reading=readings[metric], middle=reading?.points.length===3?1:0;
       const lossPoint=c.issues.find(q=>q.metric===metric && q.angle===shot.angle)?.lossPoint;
-      const point=reading?.points[lossPoint??middle];
+      const point=reading?.points[probe?.index??lossPoint??middle];
       surfaceDepth(ctx,screen,812,y,span,point?.visibility);
       caption(ctx,18,y+n+32,shot.angle+"°   ·   "+signals[metric].name+"   "+
         (reading?(reading.value*scaleMm).toFixed(2)+" mm":"缺测"),ink,20,375,true);
@@ -134,7 +135,7 @@ export function drawJointSheet(sim,renderer,{report,take},index) {
         caption(ctx,440,y+n+32,point.part+"  "+parts[part].name,sub,18,350);
       }
       let note=point?status[point.visibility.status]:"未定位";
-      if(lossPoint!=null) {
+      if(lossPoint!=null && (!probe || probe.index===lossPoint)) {
         const change=point.reference.radiusMm-point.trace[1].radiusMm;
         const where=metric==="drop"?"近端":lossPoint===middle?"折点":"折点旁";
         note="橙点  ·  "+where+"相对平举内收 "+change.toFixed(2)+" mm";

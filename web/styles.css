@@ -3030,6 +3030,11 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 #rgPoseBook section { max-height: 76vh; }
 #rgPoseBookPage canvas { width: 100%; min-width: 740px; display: block; border-radius: 10px; cursor: zoom-in; }
 #rgJointControls:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#rgStructure:not([hidden]) { margin-top: 10px; padding: 12px; background: #eef6f8; color: #173c51; border-radius: 10px; display: flex; flex-wrap: wrap; gap: 12px; align-items: start; }
+#rgStructure > div { flex: 1 1 440px; min-width: 0; overflow-wrap: anywhere; }
+#rgStructure p, #rgStructure pre { margin: 5px 0; line-height: 1.55; font-size: 13px; }
+#rgStructure pre { max-height: 210px; overflow: auto; white-space: pre-wrap; }
+#rgStructure summary { cursor: pointer; font-size: 13px; color: #00665b; }
 #rgJointControls label { display: flex; align-items: center; gap: 4px; }
 #rgJointFrame { width: 78px; padding: 5px 8px; background: var(--panel); color: var(--ink); border: 1px solid var(--border); border-radius: 8px; }
 #rgJointGroup { flex: 1 0 260px; max-width: 100%; }
