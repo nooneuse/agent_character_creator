@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { changedParts, weights } from "./motion_delta.js";
 
+export function bindOnEdge(tracker,part,{edge,t}) {
+  return tracker.bindPoint(part,edge[0]).lerp(tracker.bindPoint(part,edge[1]),t);
+}
+
 // A local glTF index is never a correspondence. Reuse the motion comparison
 // checks for unique nodes, primitive order, every vertex, face and bind space.
 export function surfacePairs(trackers) {
@@ -37,10 +41,7 @@ export function surfacePairs(trackers) {
     if(match!==byId[1].get(b.part)) return {kind:"part"};
     // Measure both points on ONE undeformed mesh. A changed skeleton or
     // different T pose must not masquerade as a shift of the silhouette.
-    function bind(p) {
-      const at=v=>trackers[0].bindPoint(match.parts[0],v);
-      return at(p.edge[0]).lerp(at(p.edge[1]),p.t);
-    }
+    const bind=p=>bindOnEdge(trackers[0],match.parts[0],p);
     const bindMm=bind(a).distanceTo(bind(b))*1000;
     const common=a.edge.filter(i=>b.edge.includes(i)).length;
     return {kind:common===2?"edge":common===1?"adjacent":"different",bindMm};

@@ -178,6 +178,8 @@ class ReworkTests(unittest.TestCase):
             self.assertIn("先看完整造型", result["agent_instruction"])
             self.assertIn("逐姿态对照历史样例", result["agent_instruction"])
             self.assertIn("docs/joint-structure.md", result["agent_instruction"])
+            for cue in ("docs/weight-trial.md", "--weight-trial", "server.joint_candidate", "不自动接回"):
+                self.assertIn(cue, result["agent_instruction"])
             self.assertIn("docs/joint-diff.md", result["agent_instruction"])
             self.assertIn("换点或遮挡时不直接相减", result["agent_instruction"])
             self.assertIn("贴合与轮廓分开检查", result["agent_instruction"])

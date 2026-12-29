@@ -4,7 +4,7 @@ import { lightingSnapshot } from "./preview_lighting.js";
 import { scenarios } from "./skirt_motion.js";
 import { signals } from "./profile_metrics.js";
 import { focusIssue, outcomes } from "./joint_checks.js";
-import { changes, concerns, limitations } from "./joint_changes.js";
+import { changes, concerns, limitations, structuralChanges } from "./joint_changes.js";
 
 const ink="#edf5ff", muted="#b9cee7", a="#68e9ef", b="#f9bcfa", amber="#ffda96";
 const body={hip:"髋",shoulder:"肩",elbow:"肘",knee:"膝"};
@@ -18,7 +18,7 @@ const text=(ctx,x,y,s,color=ink,pt=20,w=412,bold=false)=>{
 export const areaName=c=>(c.side==="left"?"左":"右")+body[c.zone];
 export const signalText=c=>c.signals.map(s=>{
   const detail=s.reason?s.active.map((v,i)=>v===null?"AB"[i]:"").join("")+" "+limitations[s.reason]:"";
-  return [concerns[s.key],changes[s.change],detail].filter(Boolean).join(" · ");
+  return [concerns[s.key]||structuralChanges[s.key],changes[s.change],detail].filter(Boolean).join(" · ");
 }).join("　");
 export const rowAt=y=>y<top || (y-top)%stride>=size || y>=top+2*stride?null:Math.floor((y-top)/stride);
 

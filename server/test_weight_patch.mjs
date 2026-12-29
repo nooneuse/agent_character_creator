@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+import test from "node:test";
+import assert from "node:assert/strict";
+import { controls, prepareTransfers, transferPatch } from "../web/weight_patch.js";
+import { renderRig } from "./rig_views.mjs";
+
+function fixture() {
+  const bones=["A","B","C"].map(name=>({name})), roles=["leftUpperLeg","hips","spine"];
+  const values=[.75,.25,0,0, .7,.25,.05,0, .995,.005,0,0, .6,.4,0,0, 1,0,0,0, .6,.4,0,0];
+  const skinWeight={array:Float32Array.from(values),itemSize:4,clone(){return {...this,array:this.array.slice()}}};
+  const attributes={position:{count:6},skinIndex:{itemSize:4,getComponent:(_,i)=>i},skinWeight};
+  const geometry={attributes};
+  const part={id:"3:0",nodeName:"test",node:3,mesh:{geometry,isSkinnedMesh:true,skeleton:{bones}}};
+  const vertices=[0,1,2,3,4,5].map(vertex=>({
+    id:part.id,vertex,bindM:[vertex*.005,0,0],restM:[vertex*.005,.2,0],
+    weights:roles.map((role,i)=>({role,bone:bones[i].name,value:skinWeight.array[4*vertex+i]})).filter(w=>w.value)
+  }));
+  const p={primary:true,issue:"support",limits:[],part:part.id,
+    experiment:{seeds:[0,1],context:[2,4],boundary:[3,5],transfers:[{roles:roles.slice(0,2),maxSymmetricFraction:.25}]}};
+  const sim={tracker:{parts:[part],bindPoint:(_,i)=>({toArray:()=>vertices[i].bindM}),
+    position:({vertex})=>({toArray:()=>vertices[vertex].restM})},
+    boneRoles:new Map(bones.map((b,i)=>[b,roles[i]]))};
+  const s={vertices};
+  return {s,p,sim,part,skinWeight,prepare:()=>prepareTransfers(sim,s,p,300)};
+}
+
+test("symmetric transfers only change existing slots, taper on ring one and keep the boundary frozen",async()=>{
+  const {prepare,skinWeight}=fixture(), old=skinWeight.array.slice(), prep=prepare();
+  assert.deepEqual(prep.patch.edits.map(q=>q.vertex),[0,1,2]);
+  assert.ok(prep.patch.edits[2].fraction<.005);
+  const rows=await controls(prep,async sim=>{
+    const a=sim.tracker.parts[0].mesh.geometry.attributes.skinWeight.array;
+    assert.notEqual(a.buffer,old.buffer);
+    for(let i=0;i<a.length;i+=4) {
+      assert.ok(Math.abs(a[i]+a[i+1]-old[i]-old[i+1])<1e-6);
+      assert.deepEqual(a.slice(i+2,i+4),old.slice(i+2,i+4));
+    }
+    assert.deepEqual(a.slice(12),old.slice(12));
+    assert.deepEqual(skinWeight.array,old);
+    return {frames:[a[0]]};
+  },new AbortController().signal);
+  assert.deepEqual(rows.map(q=>q.frames[0].toFixed(2)),["0.75","0.73","0.77","0.75"]);
+  assert.deepEqual(skinWeight.array,old);
+});
+
+test("include off-patch and same-primitive splits, skip unreferenced vertices, reject shared weights",()=>{
+  for(const key of ["bindM","restM"]) {
+    const f=fixture();
+    f.s.vertices[5][key]=f.s.vertices[2][key];
+    assert.deepEqual(f.prepare().blocked,["split"]);
+    f.part.mesh.geometry.index={count:3,getX:i=>i};
+    assert.ok(f.prepare().patch);
+  }
+  const f=fixture();
+  f.sim.tracker.parts.push({...f.part,id:"3:1"});
+  assert.deepEqual(f.prepare().blocked,["shared"]);
+});
+
+test("unsafe or stale rows do not become experiments",async()=>{
+  for(const change of [
+    f=>f.s.vertices[1].weights[0].value=.5,
+    f=>f.skinWeight.normalized=true,
+    f=>f.skinWeight.array[0]=NaN,
+    f=>f.p.limits.push("inner"),
+    f=>f.p.experiment.transfers[0].maxSymmetricFraction=.00001,
+    f=>f.part.mesh.geometry.attributes.weights_1={},
+    f=>f.part.nodeName=null
+  ]) {
+    const f=fixture(); change(f);
+    assert.ok(f.prepare().blocked);
+  }
+  assert.ok(transferPatch({},null,300).blocked);
+  await assert.rejects(renderRig(["model","new","--weight-trial"]),/指定动作/);
+  await assert.rejects(renderRig(["model","new","--weight-trial","raise:left:elbow:NaN"]),/关节取景/);
+});
+
+test("cancelled, failed and non-reproducible runs cannot report a result or touch source weights",async()=>{
+  const {prepare,skinWeight}=fixture(), initial=skinWeight.array.slice();
+  for(const reason of ["abort","error","drift"]) {
+    const token=new AbortController();
+    await assert.rejects(controls(prepare(),async (copy,name)=>{
+      if(name==="positive") {
+        copy.tracker.parts[0].mesh.geometry.attributes.skinWeight.array.fill(0);
+        if(reason==="abort") token.abort();
+        if(reason==="error") throw Error("intentional");
+      }
+      return {frames:[name==="restore"?2:1]};
+    },token.signal),/abort|intentional|还原/i);
+    assert.deepEqual(initial,skinWeight.array);
+  }
+});
+
+test("a smaller upper limit restarts both directions and cannot enlarge the two-point budget",async()=>{
+  const {s,p,sim}=fixture();
+  const limited=prepareTransfers(sim,s,p,300,.005);
+  assert.equal(limited.patch.edits[0].fraction,.005);
+  assert.ok(limited.patch.edits[2].fraction<.005);
+  assert.equal(prepareTransfers(sim,s,p,300).patch.edits[0].fraction,.02);
+  for(const limit of [0,.0001,.0201,Infinity,NaN]) {
+    assert.throws(()=>prepareTransfers(sim,s,p,300,limit),/上限/);
+    await assert.rejects(renderRig(["a","new","--weight-trial","--max-step-pp",String(limit*100),"crouch:left:hip:1"]),/上限/);
+  }
+});

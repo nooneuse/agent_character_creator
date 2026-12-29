@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+import { fixedNotch, reasons } from "./weight_plan.js";
 import { signals } from "./profile_metrics.js";
 
 const limits={
+  format:"蒙皮格式待核",identity:"权重或部件身份不一致",tiny:"两向余量过小",
+  shared:"权重缓冲区共用",split:"完整网格发现重合点",noSignal:"没有可试的结构提示",
   separate:"支撑点跨件或距离过远",compound:"需联合复查两侧或邻帧",
   selfIntersection:"当前帧或平举参考截面自交，先复核",
   external:"含选区外骨骼",jointSeam:"本关节另有接缝提示",support:"支撑点可见性待核",
@@ -17,7 +20,8 @@ function element(tag,text) {
   return node;
 }
 
-export function showStructure(box,s,onSelect) {
+export function showStructure(box,c,onSelect,run) {
+  const s=c.structure;
   if(!s.points.length) {
     box.replaceChildren(element("p","没有可追踪的轮廓点，另查原动作、接缝和遮挡。"));
     return;
@@ -72,8 +76,79 @@ export function showStructure(box,s,onSelect) {
       table.append(element("pre",rows.join("\n")));
       detail.append(table);
     }
-    detail.append(element("p",(notes||"核对两侧支撑与原动作")+"。只读定位，未试改权重。"));
+    if(!p.focus || !p.experiment) {
+      detail.append(element("p",notes || "对照点，仅供回查。"));
+    } else if(c.weightTrial) {
+      showTrial(detail,c.weightTrial,p);
+    } else {
+      const button=element("button","在内存中试调权重");
+      button.className="ghost-btn";
+      button.type="button";
+      const info=element("span","  只读对照，保留原模型");
+      button.onclick=async()=>{
+        const steps={baseline:"复现基线",negative:"反向试验",positive:"正向试验",restore:"核对还原"};
+        button.disabled=true;
+        try {
+          await run(name=>info.textContent="  "+steps[name]+"…");
+          if(detail.isConnected) update();
+        } catch(error) {
+          info.textContent="  试验未完成 · "+error.message;
+          button.disabled=false;
+        }
+      };
+      detail.append(button,info);
+    }
   }
   list.onchange=update;
   update();
+}
+
+function showTrial(detail,trial,p) {
+  if(trial.blocked) {
+    detail.append(element("p","未试调 · "+trial.blocked.map(k=>limits[k]||k).join(" · ")));
+    return;
+  }
+  const {roles,step,edits}=trial.patch, {plan}=trial;
+  const chord=plan.basis==="chord";
+  detail.append(element("p","正向 "+roles[1]+" → "+roles[0]+"　端点 ±"+(step*100).toFixed(2)+
+    " 个百分点 · "+edits.length+" 个顶点 · 仅内存试验，已还原"));
+  const table=element("table","");
+  const head=table.createTHead().insertRow();
+  for(const name of ["对照",chord?"原三点弦高 · mm":"原点内收 · mm",signals[p.metric].name+" · mm","轮廓边"])
+    head.append(element("th",name));
+  const body=table.createTBody();
+  for(const row of trial.controls) {
+    const tr=body.insertRow();
+    const v=row.frames.find(f=>f.frame===trial.source.frame).views[p.view];
+    const fixed=v.fixed[p.index], tip=v.envelope[p.index];
+    const label={baseline:"原稿",negative:"反向",positive:"正向",restore:"还原"}[row.name];
+    const visible=q=>q?.visibility==="visible";
+    const edge=tip?.edge.join("–");
+    const changed=tip && (tip.part!==p.part || edge!==p.edge.join("–"));
+    const measured=chord?fixedNotch(v.fixed,v.angle,trial.source.side,trial.source.zone):fixed?.fromBaselineMm;
+    const seen=chord?v.fixed.every(visible):visible(fixed);
+    for(const value of [label,seen && measured!=null?measured.toFixed(3):"遮挡或缺测",
+      v.metrics[p.metric]?.toFixed(3)??"缺测",
+      !visible(tip)?"待核":edge+(changed?" · 换边":"")]) tr.insertCell().textContent=value;
+  }
+  const basis=chord?"沿原投影轴追踪原来三个点的弦高。":"原点沿用原稿平举参照。";
+  detail.append(table,element("p",basis+"轮廓逐次重测，换边或遮挡时需另查支撑。"));
+  const action=plan.proposal?"可在副本试修":plan.direction?"仅观察到方向，暂不试修":"未确定方向";
+  const direction=plan.direction?" · "+plan.direction.from+" → "+plan.direction.to:"";
+  detail.append(element("strong",action+direction));
+  if(plan.reasons.length) detail.append(element("p",plan.reasons.map(k=>reasons[k]||k).join(" · ")));
+  if(plan.checks?.length) {
+    const extra=element("details","");
+    extra.append(element("summary","另查 "+plan.checks.length+" 项变化 · 含邻近姿态"));
+    const describe=q=>{
+      const header=(q.priority||"待核")+" F"+q.frame+"  ";
+      if(q.metric) return header+q.angle+"°  "+signals[q.metric].name+"  "+
+        (q.reason==="coverage"?"测量范围变化":q.beforeMm+" → "+q.afterMm+" mm");
+      return header+({contact:"接触状态变化",section:"截面缺测",selfIntersection:"截面自交",
+        layers:"分层待查",incomplete:"截面不完整",loss:"持续内收",twoViews:"双机位台阶",
+        seam:"同位点分离",collapse:"截面与投影收窄"}[q.reason]||q.reason);
+    };
+    extra.append(element("pre",plan.checks.map(describe).join("\n")));
+    detail.append(extra);
+  }
 }

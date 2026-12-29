@@ -8,6 +8,8 @@ export const changes={
   unknown:"证据不足", weaker:"局部减小", absent:"本稿未再提示", fold:"保留内折复看", quiet:"常规复看"
 };
 export const concerns={loss:"持续内收",collapse:"截面与投影收窄",twoViews:"双机位台阶",seam:"同位点分离"};
+export const structuralChanges={selfIntersection:"截面自交",section:"截面缺测",contact:"接触状态变化"};
+export const locationLimitMm=scaleMm=>scaleMm*.02;
 export const limitations={
   pose:"姿态或尺度不同", evidence:"单稿证据不足", reading:"缺测", topology:"网格不对应", patch:"离开采样区",
   reference:"参照帧待核", location:"测量位置变化", edge:"两点不在同边或邻边", visibility:"遮挡或可见性待核", sample:"缺少采样点",
@@ -121,7 +123,7 @@ function projection(views,rigs,key,map,limitReason) {
   if(values.every(Boolean)) {
     // Same primitive alone is insufficient. Check both endpoints as well
     // as the centre against the undeformed surface, including thin layers.
-    const limit=Math.min(...rigs.map(r=>r.scaleMm))*.02;
+    const limit=locationLimitMm(Math.min(...rigs.map(r=>r.scaleMm)));
     item.locations=compareLocations(values[0].points,values[1].points,map,limit,reasons);
     if(Object.hasOwn(widthFrame,key)) {
       item.reference=widthSupport(views,key,map,limit);
@@ -140,11 +142,36 @@ function projection(views,rigs,key,map,limitReason) {
   return item;
 }
 
+// Compare each station independently. A previously missing cut can start
+// intersecting and a different station can fail while the count stays flat.
+export function sectionEvidence(cuts=[]) {
+  return {
+    intersections:cuts.flatMap((cut,i)=>cut?.selfIntersection?[i]:[]),
+    missing:cuts.flatMap((cut,i)=>cut?.area==null?[i]:[])
+  };
+}
+
+export function structuralRisks(a,b) {
+  const risks=[];
+  const added=field=>(b.sections?.[field]||[]).filter(i=>!a.sections?.[field]?.includes(i));
+  const intersections=added("intersections");
+  if(intersections.length || (b.selfIntersection && !a.selfIntersection))
+    risks.push({key:"selfIntersection",indices:intersections});
+  const missing=new Set(added("missing"));
+  a.ratios?.forEach((x,i)=>{ if(x!=null && b.ratios?.[i]==null) missing.add(i); });
+  if(missing.size) risks.push({key:"section",indices:[...missing]});
+  const state=r=>typeof r.contact==="string"?r.contact:r.contact?.state??null;
+  const before=state(a),after=state(b);
+  if(before!==after) risks.push({key:"contact",before,after});
+  return risks;
+}
+
 function summary(c) {
   const {phase,priority,events,sources,outcome,flags,parts,scaleMm,issues,ratios,history,strain,seam,seamPairs}=c;
   const contact=c.contact && {state:c.contact.state,opposed:c.contact.opposed,crossings:c.contact.crossings,
     distanceMm:c.contact.distanceMm};
-  return {phase,priority,events,sources,outcome,flags,parts,scaleMm,issues,ratios,history,strain,seam,seamPairs,contact};
+  return {phase,priority,events,sources,outcome,flags,parts,scaleMm,issues,ratios,history,strain,seam,seamPairs,contact,
+    sections:sectionEvidence(c.cuts)};
 }
 
 function samePose(rigs) {
@@ -192,6 +219,10 @@ export function jointChange(row,rigs,map) {
     const change=limitReason?"unknown":transition(active);
     result.signals.push({key,active,change});
   }
+  // A failed cut can itself make the projection inconclusive. Preserve
+  // observed changes on compatible poses even when the contour is unknown.
+  if(compatible) for(const risk of structuralRisks(...result.rigs))
+    result.signals.push({...risk,active:[false,true],change:"added"});
   if(available) for(let i=0;i<2;i++) {
     const views=rigs.map(c=>c.views[i]);
     const {shot,framing,n,mmPerPixel}=views[0];

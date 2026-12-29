@@ -3034,6 +3034,10 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 #rgStructure > div { flex: 1 1 440px; min-width: 0; overflow-wrap: anywhere; }
 #rgStructure p, #rgStructure pre { margin: 5px 0; line-height: 1.55; font-size: 13px; }
 #rgStructure pre { max-height: 210px; overflow: auto; white-space: pre-wrap; }
+#rgStructure table { width: 100%; font-size: 13px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+#rgStructure th, #rgStructure td { padding: 3px 6px; text-align: left; border-bottom: 1px solid #c8dce0; }
+#rgStructure th { color: #105a64; }
+#rgStructure span { font-size: 13px; }
 #rgStructure summary { cursor: pointer; font-size: 13px; color: #00665b; }
 #rgJointControls label { display: flex; align-items: center; gap: 4px; }
 #rgJointFrame { width: 78px; padding: 5px 8px; background: var(--panel); color: var(--ink); border: 1px solid var(--border); border-radius: 8px; }

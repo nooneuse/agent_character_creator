@@ -60,7 +60,7 @@ export async function measurePair(sims,plans,pair,surfaces,signal,progress) {
   return results;
 }
 
-async function measureJobs(sim,plan,{report,take},jobs,signal,progress=()=>{},peer) {
+export async function measureJobs(sim,plan,{report,take},jobs,signal,progress=()=>{},peer) {
   const {mode}=report;
   const tPose=(mode==="raise"?take:sim.simulate("raise",false,true)).frames[0][0];
   const requested=({side,zone})=>jobs.some(j=>j.side===side && j.zone===zone);
@@ -110,7 +110,7 @@ async function measureJobs(sim,plan,{report,take},jobs,signal,progress=()=>{},pe
       const other=peer?.frame(track,frame);
       const targets=Object.values(points).flat().map(p=>p.worldM);
       if(other) targets.push(other.originM,...Object.values(other.points).flat().map(p=>p.worldM));
-      const {shot,framing}=fitJointShot(profileShot(mode,track,frame),originM,targets,
+      const {shot,framing}=peer?.lock?.(track,frame)??fitJointShot(profileShot(mode,track,frame),originM,targets,
         s=>peer?peer.cameraFor(frame,s):sim.frameCamera(take,frame,0,s).camera);
       const screen=visibleSurface(surfaces,framing);
       const readings={};

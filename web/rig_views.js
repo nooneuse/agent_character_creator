@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { signals, timelineHit, timelineX, profileShot, guidePath, guideHandles } from "./profile_metrics.js";
+import { weightTrial } from "./weight_trial.js";
 import { inspectStructure } from "./joint_structure.js";
 import { showStructure } from "./joint_structure_view.js";
 import { jointPatch, scanProfiles } from "./rig_profiles.js";
@@ -246,7 +247,7 @@ export function bindRigViews({ui,sim,renderer,signal,prepare,jump,download}) {
       structure.replaceChildren();
       toggle.onclick=null;
       toggle.setAttribute("aria-expanded","false");
-      json.textContent=c.structure?"导出测量与结构":"导出测量";
+      json.textContent=c.weightTrial?"导出试验记录":c.structure?"导出测量与结构":"导出测量";
       json.onclick=()=>download(URL.createObjectURL(new Blob([JSON.stringify({...report,index,light,selectedPoint})],
         {type:"application/json"})),file+".json");
       if(!c.views.length) { info.textContent="缺少可用选区，请在原动作中复核。"; return; }
@@ -266,8 +267,17 @@ export function bindRigViews({ui,sim,renderer,signal,prepare,jump,download}) {
           try {
             if(structure.hidden) { paint(); return; }
             c.structure??=inspectStructure(sim,plan,result,index,jointPatch);
-            json.textContent="导出测量与结构";
-            showStructure(structure,c.structure,paint);
+            json.textContent=c.weightTrial?"导出试验记录":"导出测量与结构";
+            showStructure(structure,c,paint,async progress=>{
+              const busy=[controls,menu,structure,box,json,focus];
+              busy.forEach(el=>el.inert=true);
+              try {
+                c.weightTrial=await weightTrial(sim,plan,result,index,local.signal,progress);
+                json.textContent="导出试验记录";
+              } finally {
+                busy.forEach(el=>el.inert=false);
+              }
+            });
           } catch(err) { structure.textContent="结构定位未完成 · "+err.message; }
         };
         const open=i=>{ if(c.views[i]) seek({shot:c.views[i].shot,layer:"studio"}); };

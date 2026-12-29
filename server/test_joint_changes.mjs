@@ -18,6 +18,27 @@ function sample(value,flags=[],outcome="check",radius=40,key="fold") {
       readings:{[key]:{points:points(radius),value}},fromPeer:{[key]:points(radius)}}))};
 }
 
+test("a new crossing, missing cut or contact transition survives otherwise quiet projections",()=>{
+  const a=sample(.001), b=sample(.001);
+  a.cuts=b.cuts=[{area:1},{area:1},{area:1}];
+  a.ratios=b.ratios=[1,1,1];
+  a.contact=b.contact={state:"near"};
+  assert.deepEqual(jointChange(row,[a,b],match).tags,["quiet"]);
+  b.cuts=[...a.cuts.slice(0,2),{area:null,selfIntersection:true}];
+  b.ratios=[1,1,null];
+  b.contact={state:"crossing"};
+  const result=jointChange(row,[a,b],match);
+  assert.deepEqual(result.signals.map(s=>s.key),["selfIntersection","section","contact"]);
+  assert.deepEqual(result.tags,["added"]);
+  assert.deepEqual(result.rigs[1].sections.intersections,[2]);
+  assert.deepEqual(jointChange(row,[b,b],match).signals,[]);
+  b.outcome="unknown";
+  assert.deepEqual(jointChange(row,[a,b],match).tags,["unknown","added"]);
+  const migrated={...b,cuts:b.cuts.toReversed(),ratios:b.ratios.toReversed()};
+  assert.deepEqual(jointChange(row,[b,migrated],match).signals.map(s=>s.indices),[[0],[0]]);
+  assert.deepEqual(jointChange(row,[a,{...b,phase:"other"}],match).signals,[]);
+});
+
 test("measure both anchors in baseline order, with separate changes per metric and per view",()=>{
   const a=sample(.04,["loss"]), b=sample(.02,["collapse"],"urgent",42);
   b.views[1].readings.fold.value=.06;
