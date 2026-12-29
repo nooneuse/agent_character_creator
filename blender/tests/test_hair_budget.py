@@ -29,6 +29,31 @@ class Budget(unittest.TestCase):
                 self.assertAlmostEqual(a, b, places=6)
         self.assertAlmostEqual(transition_report("fine", width=12, depth=5)["before"]["area"], 30)
 
+    def test_slim_chord_uses_actual_aspect_ratio_at_all_three_stages(self):
+        report = transition_report("slim", width=12, depth=5)
+        for key, expected in (("before", (12.006665, 5.045198, 1.909152)),
+                              ("cut", (10.043324, 4.493445, 6.230572)),
+                              ("preserved", (12.070288, 5.362556, 6.186309))):
+            stage = report[key]
+            self.assertEqual(stage["axes"], dict(width="local_width", depth="local_depth"))
+            chord = stage["chord"]
+            self.assertEqual(chord["axes"], dict(width="edge_chord", depth="ring_span_perpendicular_to_chord"))
+            for field, value in zip(("width", "depth", "angle_degrees"), expected):
+                self.assertAlmostEqual(chord[field], value, places=6)
+        self.assertEqual(set(report["preserved"]["ratio"]), {"width", "depth", "area"})
+
+    def test_chord_uses_flat_edge_midpoints_and_unsigned_angle(self):
+        rectangle = [(1, -1), (1, 1), (-1, 1), (-1, -1)]
+        for i in range(4):
+            chord = transition_report(rectangle[i:]+rectangle[:i], width=12, depth=5)["before"]["chord"]
+            self.assertEqual((chord["width"], chord["depth"], chord["angle_degrees"]), (12, 5, 0))
+        for sign in (-1, 1):
+            ring = [(1, sign), (0, .5), (-1, -sign), (0, -.5)]
+            chord = transition_report(ring, width=4, depth=3)["before"]["chord"]
+            self.assertAlmostEqual(chord["width"], 5)
+            self.assertAlmostEqual(chord["depth"], 1.2)
+            self.assertAlmostEqual(chord["angle_degrees"], 36.869898, places=6)
+
     def test_restores_bounds_before_mirror_without_recentering_a_custom_loop(self):
         custom = [(6, 0), (1, 7), (-4, 0), (-3, -3), (0, -2.8), (3, -3)]
         for name in [*PROFILES, custom]:
@@ -76,10 +101,14 @@ class Budget(unittest.TestCase):
     def test_readonly_cli(self):
         cmd = [sys.executable, "-m", "blender.hair_budget"]
         self.assertEqual(set(json.loads(subprocess.check_output(cmd))), set(PROFILES))
+        sized = [*cmd, "--size", "12", "5"]
+        self.assertEqual(json.loads(subprocess.check_output(sized))["slim"],
+                         transition_report("slim", width=12, depth=5))
         with tempfile.TemporaryDirectory() as d:
             f = Path(d)/"plan.json"
             source = '{"items":[{"rows":5,"profile":"fine","levels":0}]}'
             f.write_text(source)
             self.assertEqual(json.loads(subprocess.check_output([*cmd, str(f)]))["triangles"], 26)
+            self.assertIn(b"--size applies", subprocess.run([*sized, str(f)], capture_output=True).stderr)
             self.assertEqual(f.read_text(), source)
             self.assertEqual(list(f.parent.iterdir()), [f])

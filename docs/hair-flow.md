@@ -34,6 +34,8 @@ node server/hair_flow.mjs run "$scratch/flow.json" "$scratch/check-cage" "$scrat
 
 ### 放样截面
 
+控制笼的 `traces[].axes` 标注宽厚提示的测量方向。宽度取两缘连线长度（`edge_chord`）。垂直于连线测量时，完整截面取整环跨度（`ring_span_perpendicular_to_chord`），旧式封闭束取脊到背面的垂直分量，开放片取脊高。核对完整截面时用[截面预算的 chord 读数](hair-budget.md#同一截面为什么有两组宽厚)。两缘不等高时，局部轴宽厚与该读数可以不同。手选网格边和屏幕轮廓不测截面宽厚。
+
 在独立的 Blender 进程中按[建模示例](../blender/README.md#hair_modelingpy)创建 `lock`。从同一场景按米、+Y 向上导出 GLB，紧接着导出控制笼。示例中的 `scratch` 为工作区内的 Path。保留完整场景和未应用修改器的编辑稿。
 
 ```python
