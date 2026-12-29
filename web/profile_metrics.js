@@ -175,9 +175,20 @@ export function timelineRows(tracks) {
     .map(key=>({track,key})));
 }
 
+export function timelineX(frame,count) {
+  return 320+Math.round(1200*frame/count);
+}
+
 export function timelineHit(rows,x,y) {
   const row=rows[Math.floor((y-88)/26)];
-  if(!row || x<320 || x>=1520) return;
-  const frame=Math.floor((x-320)*row.track.frames.length/1200);
+  const count=row?.track.frames.length;
+  if(!count || !(x>=timelineX(0,count) && x<timelineX(count,count))) return;
+  // Match the painted half-open intervals even after CSS scaling.
+  let frame=0,end=count;
+  while(end-frame>1) {
+    const mid=Math.floor((frame+end)/2);
+    if(timelineX(mid,count)<=x) frame=mid;
+    else end=mid;
+  }
   return {...row,frame};
 }

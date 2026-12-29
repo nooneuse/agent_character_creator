@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { signals, timelineHit, profileShot, guidePath, guideHandles } from "./profile_metrics.js";
+import { signals, timelineHit, timelineX, profileShot, guidePath, guideHandles } from "./profile_metrics.js";
 import { scanProfiles } from "./rig_profiles.js";
 import { Vector2, Vector3 } from "three";
 import { bendSample, squatPhases, poseSheets } from "./rig_poses.js";
@@ -64,7 +64,10 @@ function timeline(ctx,page) {
   ctx.fillText("点任意帧回看 · 物理关",24,74);
   const count=page.rows[0]?.track.frames.length;
   if(!count) return;
-  for(let i=0;i<10;i++) ctx.fillText("F"+Math.round(i*count/10),320+120*i,74);
+  for(let i=0;i<10;i++) {
+    const frame=Math.round(i*count/10);
+    ctx.fillText("F"+frame,timelineX(frame,count),74);
+  }
   for(const [i,{track,key}] of page.rows.entries()) {
     const y=88+26*i;
     ctx.fillStyle="#d7eafa";
@@ -73,8 +76,8 @@ function timeline(ctx,page) {
     for(const {values,frame} of track.frames) {
       const ratio=values[key]/signals[key].level;
       ctx.fillStyle=values[key]==null?"#344258":ratio>=2?"#fd917c":ratio>=1?"#ffcb70":"#568899";
-      const a=Math.round(1200*frame/count);
-      ctx.fillRect(320+a,y,Math.round(1200*(frame+1)/count)-a,21);
+      const left=timelineX(frame,count);
+      ctx.fillRect(left,y,timelineX(frame+1,count)-left,21);
     }
   }
 }

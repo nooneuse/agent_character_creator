@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { envelope, notch, guidePath, guideHandles, support, runs, selectEvents, timelineHit, timelineRows, profileShot } from "../web/profile_metrics.js";
 import { renderRig } from "./rig_views.mjs";
+import { scenarios } from "../web/skirt_motion.js";
 
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,a+" != "+b);
 function strip(heights, xs=[-.5,0,.5]) {
@@ -63,6 +64,21 @@ test("timeline selects a real frame and mode, including missing measurements and
   assert.deepEqual(shots.map(s=>[s.start,s.end]),[[0,3],[233,239],[296,299]]);
   execFileSync("python3",["-c","import json,sys; from server.services.poses import _shot; [_shot(s) for s in json.load(sys.stdin)]"],
     {input:JSON.stringify(shots),cwd:new URL("../",import.meta.url)});
+});
+
+test("timeline hits both edges of every painted cell, including subpixel pointers",()=>{
+  for(const mode of ["raise","crouch","pickup"]) {
+    const count=scenarios[mode][1]+1;
+    const rows=timelineRows([{zone:"shoulder",frames:Array(count)}]);
+    for(let frame=0;frame<count;frame++) {
+      const left=320+Math.round(1200*frame/count);
+      const right=320+Math.round(1200*(frame+1)/count);
+      for(const x of [left,left+.1,(left+right)/2,right-.1])
+        assert.equal(timelineHit(rows,x,90).frame,frame,mode+" at "+x);
+    }
+    assert.equal(timelineHit(rows,319.9,90),undefined);
+    assert.equal(timelineHit(rows,1520,90),undefined);
+  }
 });
 
 test("reject ambiguous profile commands before reading a model",async()=>{
