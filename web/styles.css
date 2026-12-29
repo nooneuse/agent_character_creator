@@ -3024,3 +3024,8 @@ body:not(.rw-viewer) .vrm-guide:not(.guide-playback) ~ .card { display: none; }
 #rgPin input[name="note"] { flex: 1 1 18em; }
 #rgDialog.triple { width: min(1560px, 96vw); }
 #rgDialog.triple #rgSheet:not(.solo) { width: min(100%, max(720px, 174vh)); }
+
+#rgPoseBook { width: min(1280px, 95vw); }
+#rgPoseBook .hist-head { flex-wrap: wrap; gap: 8px; }
+#rgPoseBook section { max-height: 76vh; }
+#rgPoseBookPage canvas { width: 100%; min-width: 740px; display: block; border-radius: 10px; cursor: zoom-in; }

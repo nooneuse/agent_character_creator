@@ -21,10 +21,11 @@ LAST = {
     **dict.fromkeys("idle sway wave waveHigh reach stretch leftTurn aboutTurn squat crouch pickup lift".split(), 299),
     "stride": 148, "stroll": 164, "jog": 100, "run": 100,
     "walk": 184, "wide": 184, "recover": 120, "stop": 168, "drag": 180, "brake": 96,
-    "jump": 120, "turn": 168, "grasp": 120, "raise": 144, "quickLook": 162, "reversal": 162, "sideStop": 162,
+    "jump": 120, "turn": 168, "grasp": 120, "wrist": 150, "raise": 144, "quickLook": 162, "reversal": 162, "sideStop": 162,
 }
 REGIONS = ("", "hips", "shoulders", "leftArm", "rightArm", "leftSleeve", "rightSleeve",
-           "leftHand", "rightHand", "leftLeg", "rightLeg")
+           "leftHand", "rightHand", "leftLeg", "rightLeg", "whole", "headNeck", "torso", "leftHip", "rightHip",
+           "leftElbow", "rightElbow", "leftFoot", "rightFoot")
 
 
 def _require(ok, message):

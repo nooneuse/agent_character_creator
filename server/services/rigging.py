@@ -168,6 +168,11 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any], *,
             "核对 `work/rig_weight_report.json`、姿势四联图、"
             "十根指尖骨的主导顶点、袖口隔离与左右肢体。有袖山过渡时复核与衣身相接的两侧权重。对照 `work/springs.json` 与 `work/vrm_preview_check.json` 的碰撞体引用。",
             "\n## 动作验收",
+            "初绑、重绑或试做均由 Agent 主动逐稿检查全身关键姿态，不等用户指出。"
+            "按 docs/rig-first-pass.md 用本稿导出的预览 VRM 运行 `node server/rig_views.mjs <预览.vrm> <新证据目录>`，"
+            "或在第 5 页单份「动态轮廓 · 形变 · 材质 → 全身关键姿态」逐页检查。"
+            "对上摘要，先看完整动作，再查头颈、双肩腋下、胸腰、肘腕手指、髋膝足、挂件和衣摆。"
+            "参照历史案例复查受牵连部位，写明各区所见和未验项。出图不等于检查通过，需回看连续动作。\n",
             BODY_REVIEW,
             "在第 5 页核对文件与 SHA-256，检查 T-Pose、双手握拳、行走时抬跟与蹬地、物理开关与重置。"
             "有裙摆时核对 `center = hips` 和裙摆权重，对照收脚、静止左右横拖、急停的同帧网格。"

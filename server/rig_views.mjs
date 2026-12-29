@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0
+// Local contact sheets with the same motion engine and framing as Studio.
+// No listening socket. Load only Studio script dependencies before exposing the VRM.
+import { createRequire } from "node:module";
+import { readFile, mkdir, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const root = new URL("../web/",import.meta.url);
+const origin = "http://127.0.0.1";
+const sha = bytes => createHash("sha256").update(bytes).digest("hex");
+
+export async function renderRig([file,output,...extra]) {
+  if (!file || !output || extra.length) throw Error("node server/rig_views.mjs MODEL.vrm NEW_DIR");
+  const model = await readFile(file);
+  if (model.length<24 || model.toString("ascii",0,4)!=="glTF" || model.readUInt32LE(8)!==model.length ||
+      JSON.parse(model.toString("utf8",20,20+model.readUInt32LE(12))).extensions?.VRMC_vrm?.specVersion!=="1.0")
+    throw Error("需要导出的 VRM 1.0。");
+  let chromium;
+  try { ({chromium} = createRequire(import.meta.url)("playwright")); }
+  catch { throw Error("找不到本地 Playwright。可用 Studio 的「全身关键姿态」，见 docs/rig-first-pass.md。"); }
+  const index = await readFile(new URL("index.html",root),"utf8");
+  const map = index.match(/<script type="importmap">[\s\S]*?<\/script>/)[0];
+  const browser = await chromium.launch({executablePath:process.env.ACC_CHROME || undefined,
+    args:["--enable-unsafe-swiftshader","--disable-background-networking"]});
+  try {
+    const context = await browser.newContext({serviceWorkers:"block"});
+    const page = await context.newPage();
+    let ready = false;
+    const banks = {};
+    await context.route("**/*",async route=>{
+      const request = route.request(), url = new URL(request.url());
+      if (request.method()!=="GET" || url.search) return route.abort();
+      if (!ready && request.resourceType()==="script" &&
+          /^https:\/\/cdn\.jsdelivr\.net\/npm\/(three@0\.170\.0|@pixiv\/three-vrm@3)\/[\w./-]+\.js$/.test(url.href))
+        return route.continue();
+      if (url.origin!==origin) return route.abort();
+      const path = url.pathname.slice(1);
+      if (!ready && !path) return route.fulfill({contentType:"text/html",body:"<!doctype html><meta charset=utf-8>"+map});
+      if (!ready && /^[a-z_]+\.(m?js)$/.test(path))
+        return route.fulfill({contentType:"application/javascript",body:await readFile(new URL(path,root))});
+      if (ready && /^motions\/(accad|100style)\.bin$/.test(path)) {
+        const body = await readFile(new URL(path,root));
+        banks[path] = sha(body);
+        return route.fulfill({contentType:"application/octet-stream",body});
+      }
+      return route.abort();
+    });
+    page.on("crash",()=>console.error("浏览器渲染进程退出。"));
+    page.on("requestfailed",r=>console.error("未载入",new URL(r.url()).pathname.slice(-50)));
+    await page.goto(origin);
+    await page.evaluate(async()=>{
+      const THREE = await import("three");
+      const {RoomEnvironment} = await import("three/addons/environments/RoomEnvironment.js");
+      const {loadSimulation} = await import("/skirt_simulation.js");
+      const {rigPlan,drawRigSheet} = await import("/rig_views.js");
+      const renderer = new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const environment = pmrem.fromScene(new RoomEnvironment(),.04).texture;
+      pmrem.dispose();
+      const signal = new AbortController().signal;
+      const blocks = [];
+      window.appendBlock = text=>blocks.push(Uint8Array.from(atob(text),c=>c.charCodeAt(0)));
+      window.prepare = async()=>{
+        const url = URL.createObjectURL(new Blob(blocks));
+        blocks.length = 0;
+        const sim = await loadSimulation(url,{environment},signal,true);
+        URL.revokeObjectURL(url);
+        const plan = rigPlan(sim);
+        window.paint = async index=>{
+          const {canvas,light} = await drawRigSheet(sim,renderer,plan.sheets[index],signal);
+          return {png:canvas.toDataURL("image/png").split(",")[1],light};
+        };
+        return plan;
+      };
+    });
+    ready = true;
+    await context.setOffline(true);
+    console.error("已离线，载入本地 VRM…");
+    const chunk = 2**20;
+    for (let i=0;i<model.length;i+=chunk)
+      await page.evaluate(text=>window.appendBlock(text),model.subarray(i,i+chunk).toString("base64"));
+    const plan = await page.evaluate(()=>window.prepare());
+    if (plan.sha!==sha(model)) throw Error("模型摘要不符。");
+    await mkdir(output);
+    for (const [index,sheet] of plan.sheets.entries()) {
+      const {png,light} = await page.evaluate(i=>window.paint(i), index);
+      const bytes = Buffer.from(png,"base64");
+      const name = String(index+1).padStart(2,"0")+"-"+sheet.id+".png";
+      await writeFile(join(output,name),bytes,{flag:"wx"});
+      Object.assign(sheet,{file:name,sha256:sha(bytes),light});
+      console.error(name,sheet.title);
+    }
+    if (sha(await readFile(file))!==plan.sha) throw Error("出图期间 VRM 变动，请重新取景。");
+    await writeFile(join(output,"manifest.json"),JSON.stringify({...plan,banks},null,2)+"\n",{flag:"wx"});
+    return {sha:plan.sha,output,pages:plan.sheets.length,missing:plan.missing,phases:plan.phases,status:plan.status};
+  } finally {
+    await browser.close();
+  }
+}
+
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  try { console.log(JSON.stringify(await renderRig(process.argv.slice(2)),null,2)); }
+  catch (err) { console.error(err.message); process.exitCode = 1; }
+}

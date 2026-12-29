@@ -19,7 +19,7 @@ test("stored frame bounds agree with the dynamic comparison menu", () => {
   const catalog = JSON.parse(execFileSync("python3", ["-c",
     "from server.services.poses import LAST; import json; print(json.dumps(LAST))"],
     {cwd:new URL("../",import.meta.url), encoding:"utf8"}));
-  const hidden = ["Thumb", "Index", "Middle", "Ring", "Little", "wrist"];
+  const hidden = ["Thumb", "Index", "Middle", "Ring", "Little"];
   const menu = Object.entries(scenarios).filter(([id]) => !hidden.includes(id));
   assert.deepEqual(catalog, Object.fromEntries(menu.map(([id, s]) => [id, s[1]])));
 });

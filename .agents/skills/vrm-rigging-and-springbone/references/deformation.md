@@ -28,6 +28,8 @@ Check seam continuity, expected contact and outer contour separately. See the [t
 
 ## Reproduce the symptom
 
+Use [cross-character cases](../../../../docs/rig-first-pass.md) to select additional checks. A waist edit can reach the shoulder seam on the same garment. A clean seam can still hide a dent. Check both sides, the actual vertex selection and the motion source before changing weights. Keep character-specific distances and vertex identities out of shared rules.
+
 Use the [motion library](../../../../docs/motion-library.md) to replay the failing frame and a related pose on both versions. Record the motion ID, frame, camera and crop. Start with physics off. Compare rest, T-pose, stride and both hand close-ups. Repeat with physics on. Identify the first pose and affected vertices before choosing a repair.
 
 | Symptom | Evidence and possible response |

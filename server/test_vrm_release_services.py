@@ -139,13 +139,16 @@ class TestVrmReleaseServices(unittest.TestCase):
             with self.subTest(options=options):
                 prompt = rigging.agent_bundle(self.store, "demo", options)["agent_instruction"]
                 if options.get("inspection_only"):
+                    self.assertNotIn("全身关键姿态", prompt)
+                    self.assertNotIn("rig_views.mjs", prompt)
                     self.assertNotIn("## 动作验收", prompt)
                     self.assertNotIn("姿态优先级", prompt)
                     self.assertNotIn("深蹲起身", prompt)
                     self.assertNotIn("人体形态与自然运动优先", prompt)
                     continue
                 review = prompt.split("## 动作验收")[1]
-                for cue in ("P00 全程", "P0 分别保住站立、半蹲、完全下蹲", "P1 查刚下蹲", "起身反向", "P2 其余过渡",
+                for cue in ("docs/rig-first-pass.md", "全身关键姿态", "node server/rig_views.mjs",
+                            "主动逐稿", "双肩腋下", "出图不等于检查通过", "P00 全程", "P0 分别保住站立、半蹲、完全下蹲", "P1 查刚下蹲", "起身反向", "P2 其余过渡",
                             "逐姿态对照历史样例", "贴合与轮廓分开检查", "髋腿复查案例",
                             "人体形态与自然运动优先", "可修正人体本身的形变错误", "当前版本能否交付",
                             "相对基线有何变化", "基线已有的缺陷", "先看完整造型", "没有独立人体网格", "软组织挤压", "不设固定体积阈值",
