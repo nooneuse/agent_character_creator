@@ -67,7 +67,8 @@ function download(url, name) {
 // One to three hash-checked previews with a shared camera.
 export async function showRegression(renderer, lighting, links, initial, project, target, pinSession) {
   const pose = links[0].pose, triple = links.length === 3;
-  ui("Mark").hidden = ui("Range").hidden = true;
+  const poseRange = ui("PoseRange");
+  ui("Mark").hidden = poseRange.hidden = true;
   ui("Loop").checked = !!pose;
   ui("Loop").onchange = pause;
   ui("Dialog").classList.toggle("triple", triple);
@@ -345,7 +346,7 @@ export async function showRegression(renderer, lighting, links, initial, project
     const id = mode.value;
     items = stills[id]?.[1];
     play.hidden = ui("MotionTools").hidden = !!items;
-    ui("Range").hidden = !pose || id !== pose.mode || pose.start === pose.end;
+    poseRange.hidden = !pose || id !== pose.mode || pose.start === pose.end;
     if (items) {
       screening?.toggle(false);
       material.toggle(false);
@@ -475,7 +476,7 @@ export async function showRegression(renderer, lighting, links, initial, project
     play.onclick = () => {
       if (animation !== null) return pause();
       const start = performance.now();
-      const range = !ui("Range").hidden && ui("Loop").checked ? pose : {start:0, end:Number(slider.max)};
+      const range = !poseRange.hidden && ui("Loop").checked ? pose : {start:0, end:Number(slider.max)};
       const from = Number(slider.value);
       const offset = from >= range.start && from <= range.end ? from - range.start : 0;
       play.textContent = "暂停";

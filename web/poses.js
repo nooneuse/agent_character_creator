@@ -26,7 +26,10 @@ export function describePose(row) {
   const shot = row.shot;
   const when = shot ? scenarios[shot.mode]?.[0] + " F" + shot.frame + " · " + shot.angle + "°" : "待定位";
   const label = (row.source === "user" ? "用户" : "Agent") + " · " + kinds[row.kind];
-  return [row.priority, row.area, when, label, row.blocked ? "结构问题待复查" : "",
+  const v = row.verification;
+  const checked = v ? "复验 " + v.angle + "° 俯仰 " + v.tilt + "° F" + v.start + "–" + v.end : "";
+  return [row.priority, row.area, when, label, checked, row.needs_verification ? "待补复验" : "",
+    row.blocked ? "结构问题待复查" : "",
     row.motion_stale ? "动作库变化，需重新定位" : ""].filter(Boolean).join(" · ");
 }
 

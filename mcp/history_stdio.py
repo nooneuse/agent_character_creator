@@ -170,6 +170,17 @@ POSES = {
                 "kind": {"enum": list(poses.KINDS)}, "source": {"enum": ["agent", "user"]},
                 "priority": {"enum": ["P00", "P0", "P1", "P2"]},
                 "shot": {"type": "object", "description": "mode, frame, start/end, angle, tilt, physics, region, crop"},
+                "verification": {
+                    "type": "object",
+                    "description": "Only for verified. Include evidence and a second view covering the shot interval.",
+                    "properties": {
+                        "angle": {"type": "number", "minimum": -180, "maximum": 180},
+                        "tilt": {"type": "number", "minimum": -90, "maximum": 90, "default": 0},
+                        "start": {"type": "integer", "minimum": 0},
+                        "end": {"type": "integer", "minimum": 0},
+                    },
+                    "required": ["angle", "start", "end"], "additionalProperties": False,
+                },
             }, "additionalProperties": False},
         },
         "required": ["id", "action", "expected_revision"], "additionalProperties": False,

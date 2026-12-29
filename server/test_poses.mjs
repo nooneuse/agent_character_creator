@@ -2,9 +2,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { describePose } from "../web/poses.js";
 import { scenarios } from "../web/skirt_motion.js";
 import { comparisonName, panelPoint, createVisibility } from "../web/regression_view.js";
+
+test("looping a reference cannot shadow the attachment inspection range", () => {
+  const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+  const ids = [...html.matchAll(/\bid="(rg\w+)"/g)].map(m => m[1]);
+  assert.deepEqual(ids, [...new Set(ids)]);
+  assert.match(html, /<select id="rgRange"[^>]*>.*value="all"/);
+  assert.match(html, /<label id="rgPoseRange"[^>]*><input id="rgLoop"/);
+});
 
 test("stored frame bounds agree with the dynamic comparison menu", () => {
   const catalog = JSON.parse(execFileSync("python3", ["-c",
@@ -21,6 +30,10 @@ test("scoped observations retain source, direction, warnings and unknowns", () =
   assert.match(describePose(row), /右髋.*深蹲起身 F236.*-135°.*用户.*相对改善.*结构问题待复查/);
   assert.match(describePose({...row, motion_stale:true}), /重新定位/);
   assert.match(describePose({...row, source:"agent", kind:"pending", shot:null}), /待定位.*Agent/);
+  const verified = {...row, source:"agent", kind:"verified", blocked:false};
+  assert.match(describePose({...verified, needs_verification:true}), /待补复验/);
+  assert.match(describePose({...verified, verification:{angle:90, tilt:-10, start:233, end:239}}),
+    /复验.*90°.*-10°.*F233–239/);
 });
 
 test("third pane picking, names and shared visibility work in comparison and solo mode", () => {

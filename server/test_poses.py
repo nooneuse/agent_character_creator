@@ -26,6 +26,7 @@ class PoseLibraryTest(unittest.TestCase):
         self.sha = _sha256_file(self.preview)
         self.shot = dict(mode="crouch", frame=236, start=233, end=239, physics=True, angle=-135,
                          region="hips", tilt=-19, crop=dict(zoom=4, x=.2, y=-.3))
+        self.verification = dict(angle=90, tilt=-19, start=233, end=239)
         self.note = dict(source="user", area="右髋", kind="defect", priority="P0",
                          shot=self.shot, sha=self.sha, note="上缘下沉")
 
@@ -77,10 +78,64 @@ class PoseLibraryTest(unittest.TestCase):
         with self.assertRaises(InvalidInput):
             self.call("list", workspace=key)
 
+    def test_stale_failure_warns_without_blocking_relocated_pose(self):
+        with patch.object(poses, "_motion_version", return_value="old"):
+            old = self.add(priority="P00")
+        self.add(kind="pin")
+        current, stale = self.call("list")["entries"]
+        self.assertEqual(stale["id"], old)
+        self.assertTrue(stale["motion_stale"])
+        self.assertIn("需重新定位", poses.brief(self.root))
+        self.assertFalse(current["blocked"])
+        self.assertEqual(current["reference"], self.sha)
+        with self.assertRaises(InvalidInput):
+            self.call("compare", entry=old)
+        self.add(priority="P00", shot=dict(self.shot, angle=90))
+        self.assertTrue(self.call("list", kind="pin")["entries"][0]["blocked"])
+
+    def test_verified_needs_a_distinct_view_covering_the_claimed_interval(self):
+        claim = dict(kind="verified", source="agent", evidence="侧面与斜后方连看髋部")
+        v = self.verification
+        for change in [dict(evidence="只看正面，侧面未验证"), dict(verification={}),
+                       dict(verification=dict(v, angle=-135)), dict(verification=dict(v, tilt=91)),
+                       dict(verification=dict(v, start=234)), dict(verification=dict(v, end=235)),
+                       dict(verification=dict(v, start=False)), dict(verification=dict(v, end=300)),
+                       dict(verification=dict(v, mode="walk")), dict(verification=dict(v, angle=181)),
+                       dict(verification=dict(v, angle=-180), shot=dict(self.shot, angle=180)),
+                       dict(verification=dict(v, tilt=90), shot=dict(self.shot, tilt=90)),
+                       dict(verification=v, shot=dict(self.shot, start=236, end=236))]:
+            with self.subTest(change=change), self.assertRaises(InvalidInput):
+                self.add(**{**claim, **change})
+        with self.assertRaises(InvalidInput):
+            self.add(kind="pin", verification=v)
+        with self.assertRaises(InvalidInput):
+            self.add(kind="verified", source="agent", verification=v)
+        self.assertFalse((self.root / poses.INDEX).exists())
+        second = dict(v, angle=-135, tilt=0, end=240)
+        entry = self.add(**claim, verification=second)
+        row, = self.call("list")["entries"]
+        self.assertEqual(row["verification"], second)
+        self.assertEqual(row["reference"], self.sha)
+        self.assertEqual(self.call("compare", entry=entry)["shot"], self.shot)
+
+    def test_legacy_verification_keeps_replay_but_needs_new_evidence(self):
+        self.call("capture", sha=self.sha)
+        index = poses._read(self.root)
+        row = dict(self.note, kind="verified", source="agent", evidence="连看侧面", motion_version=poses._motion_version())
+        entry = history._hash(row)
+        index["entries"][entry] = dict(row, id=entry, sequence=1, revision=1, archived=False)
+        poses._write(self.root, index)
+        legacy, = self.call("list")["entries"]
+        self.assertTrue(legacy["needs_verification"])
+        self.assertIsNone(legacy["reference"])
+        self.assertIn("待补复验", poses.brief(self.root))
+        self.assertEqual(self.call("compare", entry=entry)["shot"], self.shot)
+
     def test_feedback_sources_and_scoped_failure(self):
         self.add(kind="pin")
         self.add(kind="tolerated", area="靴跟")
-        self.add(kind="verified", area="左髋", source="agent", evidence="侧面和斜侧连看")
+        self.add(kind="verified", area="左髋", source="agent", evidence="侧面和斜侧连看",
+                 verification=self.verification)
         failed = self.add(priority="P00", shot=dict(self.shot, angle=90, frame=239, start=239, end=240))
         rows = self.call("list", area="右髋")["entries"]
         self.assertTrue(all(row["blocked"] and not row["reference"] for row in rows))
@@ -166,12 +221,20 @@ class PoseLibraryTest(unittest.TestCase):
 
     def test_cli_and_mcp_share_data(self):
         args = ["--projects-root", str(self.root.parent)]
+        data = dict(self.note, kind="verified", source="agent", evidence="侧面及斜后方确认",
+                    verification=self.verification)
         result = subprocess.run([sys.executable, "-m", "server.cli", *args, "poses", "add", "--id", "demo",
-                                 "--expected-revision", "1", "--data", json.dumps(self.note)],
+                                 "--expected-revision", "1", "--data", json.dumps(data)],
                                 capture_output=True, text=True, check=True)
         msg = dict(id=1, jsonrpc="2.0", method="tools/call", params=dict(name="poses",
                    arguments=dict(id="demo", expected_revision=1, action="list")))
-        out = subprocess.run([sys.executable, "mcp/history_stdio.py", *args], input=json.dumps(msg)+"\n",
+        catalog = dict(id=2, jsonrpc="2.0", method="tools/list")
+        out = subprocess.run([sys.executable, "mcp/history_stdio.py", *args],
+                             input=json.dumps(msg)+"\n"+json.dumps(catalog)+"\n",
                              capture_output=True, text=True, check=True)
-        rows = json.loads(json.loads(out.stdout)["result"]["content"][0]["text"])["entries"]
+        reply, tools = map(json.loads, out.stdout.splitlines())
+        schema = next(t["inputSchema"] for t in tools["result"]["tools"] if t["name"] == "poses")
+        self.assertIn("verification", schema["properties"]["data"]["properties"])
+        rows = json.loads(reply["result"]["content"][0]["text"])["entries"]
         self.assertEqual(rows[0]["id"], json.loads(result.stdout)["entry"])
+        self.assertEqual(rows[0]["verification"], self.verification)

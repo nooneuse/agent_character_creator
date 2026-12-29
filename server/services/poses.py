@@ -170,11 +170,28 @@ def _motion_version():
                          "attachment_motion.js", "motions/accad.bin", "motions/100style.bin")])
 
 
+def _verification(view, shot):
+    """A second view of the same motion, with its own inspected frame interval."""
+    _require(isinstance(view, dict) and not set(view) - {"angle", "tilt", "start", "end"},
+             "请用 verification 记录第二机位及实际检查帧段。")
+    angle = _number(view.get("angle"), 180)
+    tilt = _number(view.get("tilt", 0), 90)
+    # Opposite signed 180° and all azimuths at a pole describe the same direction.
+    _require(tilt != shot["tilt"] or (abs(tilt) != 90 and angle % 360 != shot["angle"] % 360),
+             "第二机位需与主机位的观察方向不同。")
+    start, end = view.get("start"), view.get("end")
+    _require(type(start) is int and type(end) is int
+             and 0 <= start <= shot["start"] <= shot["end"] <= end <= LAST[shot["mode"]],
+             "第二机位的复验帧段须覆盖所记的整个帧段，且不能超出动作范围。")
+    return dict(angle=angle, tilt=tilt, start=start, end=end)
+
+
 def _observation(data):
     kind, source = data.get("kind"), data.get("source")
     _require(kind in KINDS and source in ("user", "agent"), "请指明观察来源和判断。")
     _require(kind not in ("pin", "tolerated") or source == "user", "指定参照或容许瑕疵需要用户明确表达。")
     _require(kind != "verified" or source == "agent", "自主复验只能记为 Agent 判断。")
+    _require(kind == "verified" or "verification" not in data, "只有自主复验需要第二机位。")
     priority = data.get("priority")
     _require(priority in ("P00", "P0", "P1", "P2"), "请选择姿态优先级。")
     _require(priority != "P00" or kind in ("pending", "defect", "worse"), "P00 结构错误不能作为正向或容许样例。")
@@ -196,25 +213,30 @@ def _observation(data):
     if kind == "verified":
         shot = row["shot"]
         _require("evidence" in row and shot["start"] < shot["end"], "自主复验请记录邻帧、其他视角和证据。")
+        row["verification"] = _verification(data.get("verification"), shot)
     return row
 
 
 def _entries(index):
     rows = list(index["entries"].values())
     motion = _motion_version() if any("shot" in r for r in rows) else None
-    failures = [r for r in rows if not r["archived"] and r["priority"] == "P00" and "sha" in r]
+    failures = [r for r in rows if not r["archived"] and r["priority"] == "P00"
+                and "sha" in r and r["motion_version"] == motion]
     result = []
     for row in reversed(rows):
         preferred = row.get("against") if row["kind"] == "worse" else row.get("sha")
         blocked = False
-        if preferred:
+        stale = "shot" in row and row["motion_version"] != motion
+        if preferred and not stale:
             s = row["shot"]
             blocked = any(f["area"] == row["area"] and f["sha"] == preferred and f["shot"]["mode"] == s["mode"]
                           and f["shot"]["start"] <= s["end"] and s["start"] <= f["shot"]["end"] for f in failures)
-        stale = "shot" in row and row["motion_version"] != motion
+        # Preserve old entries and their replay IDs without promoting text-only checks.
+        needs_verification = row["kind"] == "verified" and "verification" not in row
         positive = row["kind"] in ("pin", "verified", "better", "worse")
-        eligible = positive and not (stale or blocked or row["archived"])
-        result.append(dict(row, blocked=blocked, motion_stale=stale, reference=preferred if eligible else None))
+        eligible = positive and not (stale or blocked or needs_verification or row["archived"])
+        result.append(dict(row, blocked=blocked, motion_stale=stale, needs_verification=needs_verification,
+                           reference=preferred if eligible else None))
     return sorted(result, key=lambda r: -r["sequence"])
 
 
@@ -258,7 +280,7 @@ def execute(store, pid, body):
         fields = {
             "list": {"area", "mode", "kind", "archived", "workspace", "trial"},
             "add": {"source", "kind", "priority", "area", "note", "method", "check", "evidence", "sha", "against",
-                    "shot", "workspace", "trial"},
+                    "shot", "verification", "workspace", "trial"},
             "capture": {"sha", "workspace", "trial"},
             "compare": {"entry", "version", "workspace", "trial", "token"},
             "archive": {"entry"}, "restore": {"entry"},
@@ -328,6 +350,8 @@ def brief(root):
             label = " · 需复查结构" if r["blocked"] else " · 对照 " + ref[:12] if ref else ""
             if r["motion_stale"]:
                 label += " · 动作库变化，需重新定位"
+            if r["needs_verification"]:
+                label += " · 待补复验"
             text = json.dumps([r["area"], r["note"][:72]], ensure_ascii=False)
             lines.append(f'- {r["priority"]} {frame} · {r["source"]}/{r["kind"]}{label} {text}')
         return (f"\n\n## 姿态参照库 · 摘录 {len(lines)} / {len(rows)} 条\n"
