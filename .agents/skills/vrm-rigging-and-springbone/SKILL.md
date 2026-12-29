@@ -18,6 +18,8 @@ Identify the project, requested result and features to preserve. Use the latest 
 
 ## Preserve plausible body motion first
 
+Use the [pose library](../../../docs/pose-references.md) for builds and repairs. Retrieve relevant observations with `poses list`, capture previews before overwriting them and use `poses compare` to revisit each pose. Record scoped feedback and repair evidence via `poses add` directly from the conversation. Never require manual labels or infer a pin from encouragement, relative progress or adoption. Read-only checks only list and compare.
+
 Start and finish with the complete outfit visible. Could a plausibly posed body fit inside it throughout the motion? Correct faulty body deformation when in scope. Never sacrifice the character’s intended shape, limb contours or natural range of motion for garment fit, fewer intersections or steadier physics. Protect fitted clothing that defines a limb when no inner body mesh exists. Allow soft-tissue compression, intentional shaping and stylization.
 
 Inspect the candidate alone first. Trace both contours past the ends of each edited region, then recheck in the original material if you used [动态轮廓](../../../docs/motion-library.md#动态轮廓). Check joints, seams and left/right independence before mounts, loose fabric and secondary motion. If hiding an outer layer leaves a void, restore it and inspect adjacent contours, joint paths and neighboring frames. Mark insufficient evidence as unverified.

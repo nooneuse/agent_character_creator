@@ -764,6 +764,9 @@ def execute(store, pid, body, runner=None, *, studio=False):
                                         "接回后才进入制作记录。见 docs/character-notebook.md。")
         if report.get("stale_handoff"):
             report["agent_instruction"] += "旧草稿已失效，需按最新副本重新核验。"
+        if task["stage"] == "rig":
+            from server.services import poses
+            report["agent_instruction"] += poses.brief(root)
         if not hair_rebuild.independent(task):
             report["agent_instruction"] += notebook.brief(store, pid, task["stage"])
         if "review" in task:

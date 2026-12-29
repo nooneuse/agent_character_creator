@@ -9,6 +9,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { viewPose } from "./poses.js";
 import { setupRework, viewRework, request as requestRework } from "./rework.js";
 import { setupApprovals, syncApprovalButton } from "/approvals.js";
 import { setupHistory } from "/history.js";
@@ -876,6 +877,7 @@ async function refreshProjectList(selectedId = null) {
 
 async function bootstrap() {
   const qs = new URLSearchParams(window.location.search);
+  if (qs.has("pose")) return viewPose(qs, vrmController);
   if (qs.has("rework") || qs.has("rigTrial")) {
     return viewRework(qs, vrmController, setActiveTab, source => { reviewSource = source; });
   }

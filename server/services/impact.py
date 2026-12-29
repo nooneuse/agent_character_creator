@@ -334,9 +334,9 @@ def _plan(root, project, graph, observed, known, records, op, args):
 
 
 @contextmanager
-def _locked(store, pid, body):
+def _locked(store, pid, body, *, exclusive=True):
     try:
-        with project_access(store, pid, exclusive=True):
+        with project_access(store, pid, exclusive=exclusive):
             project = checked_project(store, pid, body)
             if type(body.get("expected_revision")) is not int:
                 raise InvalidInput("请提供当前项目的 expected_revision。")

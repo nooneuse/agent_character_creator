@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The CSS-scaled canvas has a shared caption strip above one or two square views.
+// The CSS-scaled canvas has a shared caption strip above one to three square views.
 export function panelPoint(event, rect, size, header, sides = [0, 1]) {
   const x = (event.clientX - rect.left) / rect.width * sides.length;
   const y = ((event.clientY - rect.top) / rect.height * (size + header) - header) / size;
@@ -70,7 +70,8 @@ export function comparisonName({ project, mode, shot, frame, angle, region, phys
   if (silhouette) suffix.push("silhouette");
   if (crop?.zoom > 1) suffix.push(crop.zoom + "x", crop.x.toFixed(3), crop.y.toFixed(3));
   const [left, right] = sources.map(source => source.hidden.length);
-  const hidden = right === undefined ? `hidden-${left}` : `hidden-L${left}-R${right}`;
+  const hidden = sources.length > 2 ? "hidden-" + sources.map(s => s.hidden.length).join("-") :
+    right === undefined ? `hidden-${left}` : `hidden-L${left}-R${right}`;
   return [base, region || "full", physics ? "physics-on" : "physics-off", hidden, ...suffix].join("-");
 }
 
@@ -98,7 +99,7 @@ export function createVisibility(trackers) {
       }
     });
     if (trackers.length === 1) return "已隐藏 " + part.name;
-    return paired ? "两侧已隐藏 " + part.name : "名称无法唯一配对，仅隐藏所点一侧的 " + part.name;
+    return paired ? (trackers.length === 2 ? "两侧" : "各栏") + "已隐藏 " + part.name : "名称无法唯一配对，仅隐藏所点一侧的 " + part.name;
   }
 
   function restore() {

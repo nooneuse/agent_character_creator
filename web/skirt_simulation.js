@@ -28,9 +28,9 @@ export async function readInspectionVrm(url, signal, embeddedOnly = false) {
   return { gltf: await loader.parseAsync(bytes, ""), sha256 };
 }
 
-export async function loadSimulation(url, lighting, signal) {
+export async function loadSimulation(url, lighting, signal, embeddedOnly = false) {
   const [{ gltf, sha256 }, banks] = await Promise.all([
-    readInspectionVrm(url, signal), loadMotions().catch(() => null),
+    readInspectionVrm(url, signal, embeddedOnly), loadMotions().catch(() => null),
   ]);
   try {
     signal.throwIfAborted();

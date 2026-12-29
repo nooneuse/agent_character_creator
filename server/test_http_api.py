@@ -25,7 +25,7 @@ class TestRouteTable(unittest.TestCase):
             "api/projects", "api/settings", "api/settings/import-key-file", "api/settings/clear-key",
         })
         self.assertEqual(set(routes.PROJECT_POST_ROUTES), {
-            "approvals", "history", "notebook", "review", "impact", "rework", "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
+            "approvals", "history", "notebook", "poses", "review", "impact", "rework", "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
             "release-meta", "release-textures", "ref-review", "ref-prompts", "profile/extract-bundle", "profile",
             "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
             "candidates/inspect", "candidates/agent-bundle", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
@@ -289,6 +289,20 @@ class TestHTTPBoundary(unittest.TestCase):
         status, _, raw = self.request("POST", "/api/projects/demo/rig/plan", b'{"action":"list"}')
         self.assertEqual(status, 400)
         self.assertIn("expected_revision", json.loads(raw)["error"])
+
+    def test_pose_library_http_revision_and_schema(self):
+        def post(action, data, rev=1):
+            body = dict(action=action, data=data, expected_revision=rev)
+            status, _, raw = self.request("POST", "/api/projects/demo/poses", json.dumps(body).encode())
+            return status, json.loads(raw)
+
+        self.assertEqual(self.request("GET", "/poses.js")[0], 200)
+        pending = dict(kind="pending", area="右髋", source="user", priority="P1", note="待定位")
+        self.assertEqual(post("add", pending, 0)[0], 409)
+        self.assertEqual(post("add", dict(pending, path="../x"))[0], 400)
+        status, added = post("add", pending)
+        self.assertEqual(status, 200)
+        self.assertEqual(post("list", {})[1]["entries"][0]["id"], added["entry"])
 
     def test_notebook_brief_targets_only_selected_stages(self):
         def post(path, **args):

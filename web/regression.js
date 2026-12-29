@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { setupPin } from "./poses.js";
 import { attachmentActions } from "./attachment_motion.js";
 import { attachmentReview } from "./attachment_review.js";
 import { lightingSnapshot } from "/preview_lighting.js";
@@ -63,8 +64,13 @@ function download(url, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// A single preview or two private VRMs with a shared camera.
-export async function showRegression(renderer, lighting, links, initial, project, target) {
+// One to three hash-checked previews with a shared camera.
+export async function showRegression(renderer, lighting, links, initial, project, target, pinSession) {
+  const pose = links[0].pose, triple = links.length === 3;
+  ui("Mark").hidden = ui("Range").hidden = true;
+  ui("Loop").checked = !!pose;
+  ui("Loop").onchange = pause;
+  ui("Dialog").classList.toggle("triple", triple);
   const dialog = ui("Dialog"), mode = ui("Mode"), angle = ui("Angle"), frame = ui("Frame");
   const region = ui("Region"), version = ui("View"), zoom = ui("Zoom"), ink = ui("Ink"), play = ui("Play");
   const single = links.length === 1;
@@ -76,7 +82,10 @@ export async function showRegression(renderer, lighting, links, initial, project
   }
   clearFocus();
   const indices = links.map((_, i) => i);
-  const sides = () => !single && !items && version.value === "copy" ? [1] : indices;
+  const sides = () => {
+    if (single || items || version.value === "both") return indices;
+    return [triple ? Number(version.value) : 1];
+  };
   let crop = cropAt(1), animation = null;
   ui("Screen").hidden = ui("Screening").hidden = true;
   version.hidden = single;
@@ -206,8 +215,10 @@ export async function showRegression(renderer, lighting, links, initial, project
   const controls = [focus, mode, angle, region, frame, slider, play, version, zoom, ink, ui("Surface"), ui("Reset"), ui("Save"), ui("Json")];
   controls.forEach(el => { el.disabled = true; });
   version.replaceChildren(new Option("并排对照", "both"));
-  if (!single) version.add(new Option("只看" + labels[1], "copy"));
-  ui("Title").textContent = single ? project : project + " · " + labels.join("与");
+  if (triple) labels.forEach((label, i) => version.add(new Option("只看" + label, i)));
+  else if (!single) version.add(new Option("只看" + labels[1], "copy"));
+  ui("Title").textContent = [project, single ? "" : labels.join("与"),
+    pose ? "参照 F" + pose.start + "–" + pose.end : "", links[0].warning].filter(Boolean).join(" · ");
   ui("Save").textContent = single ? "导出画面" : "导出对照图";
   ui("Stats").replaceChildren();
   message.textContent = "正在读取模型…";
@@ -256,7 +267,7 @@ export async function showRegression(renderer, lighting, links, initial, project
     try {
       renderer.setDrawingBufferSize(size, size, 1);
       // Keep the exact framing of the pair when the original is not painted.
-      if (panels[0] === 1) camera = sims[0].frameCamera(takes[0], f, Number(simulated), view).camera;
+      if (!shot && panels[0] !== 0) camera = sims[0].frameCamera(takes[0], f, Number(simulated), view).camera;
       for (const [slot, i] of panels.entries()) {
         const x = slot * size, side = labels[i], sim = sims[i];
         ctx.fillStyle = i ? "#e0f6ef" : "#eef0fc";
@@ -286,11 +297,12 @@ export async function showRegression(renderer, lighting, links, initial, project
         }
       }
       ctx.fillStyle = "#fff";
-      if (panels.length === 2) ctx.fillRect(size - 1, 0, 2, canvas.height);
+      for (let i = 1; i < panels.length; i++) ctx.fillRect(i * size - 1, 0, 2, canvas.height);
       sharedCamera = camera;
       record = { project, physics: shot ? null : simulated, lighting: lightingSnapshot(), mode: id, ...view,
         shot: shot ? { ...shot, angle: view.angle } : null, frame: shot ? null : f, warnings,
-        sources: sims.map((sim, i) => ({ side: single ? "single" : i ? "copy" : "original", displayed: panels.includes(i),
+        sources: sims.map((sim, i) => ({ side: triple ? ["history","original","copy"][i] : single ? "single" : i ? "copy" : "original",
+          label: labels[i], displayed: panels.includes(i),
           sha256: sim.sha256, hidden: hidden[i], report: simulated ? takes[i].report : undefined })) };
       if (view.surface) {
         record.material = material.decorate(ctx, panels, currentShot());
@@ -333,6 +345,7 @@ export async function showRegression(renderer, lighting, links, initial, project
     const id = mode.value;
     items = stills[id]?.[1];
     play.hidden = ui("MotionTools").hidden = !!items;
+    ui("Range").hidden = !pose || id !== pose.mode || pose.start === pose.end;
     if (items) {
       screening?.toggle(false);
       material.toggle(false);
@@ -354,7 +367,7 @@ export async function showRegression(renderer, lighting, links, initial, project
 
   try {
     for (const link of links) {
-      const sim = await loadSimulation(link.url, lighting, abort.signal);
+      const sim = await loadSimulation(link.url, lighting, abort.signal, !!pose);
       if (abort.signal.aborted) { sim.dispose(); return; }
       sims.push(sim);
     }
@@ -374,7 +387,7 @@ export async function showRegression(renderer, lighting, links, initial, project
     };
     picking(false);
     const options = { signal: abort.signal };
-    screening = motionScreen({ ui, sims, signal: abort.signal, pause, draw,
+    if (!triple) screening = motionScreen({ ui, sims, signal: abort.signal, pause, draw,
       jump(hit, f) {
         pause();
         restoreParts();
@@ -461,10 +474,14 @@ export async function showRegression(renderer, lighting, links, initial, project
     ui("Reset").onclick = () => { resetCrop(); picking(false); draw(); };
     play.onclick = () => {
       if (animation !== null) return pause();
-      const start = performance.now(), from = Number(slider.value);
+      const start = performance.now();
+      const range = !ui("Range").hidden && ui("Loop").checked ? pose : {start:0, end:Number(slider.max)};
+      const from = Number(slider.value);
+      const offset = from >= range.start && from <= range.end ? from - range.start : 0;
       play.textContent = "暂停";
       const tick = now => {
-        const f = (from + Math.floor(Math.max(0, now - start) * FPS / 2000)) % (Number(slider.max) + 1);
+        const steps = Math.floor(Math.max(0, now - start) * FPS / 2000);
+        const f = range.start + (offset + steps) % (range.end - range.start + 1);
         if (f !== Number(slider.value)) seek(f);
         animation = requestAnimationFrame(tick);
       };
@@ -529,7 +546,7 @@ export async function showRegression(renderer, lighting, links, initial, project
     if (hasLibrary) addMotionOptions(mode);
     for (const [key, [label]] of Object.entries(dynamicsActions)) mode.add(new Option(label, key));
     for (const id of ["raise", "grasp"]) mode.add(new Option(deformationActions[id][0], id));
-    if (!single && library[initial] && !hasLibrary) {
+    if ((!single || pose) && library[initial] && !hasLibrary) {
       throw new Error("未载入动作库，无法对照" + library[initial].label + "。请检查本地动作文件。");
     }
     const fallback = single ? "walk" : "head";
@@ -547,7 +564,29 @@ export async function showRegression(renderer, lighting, links, initial, project
       download(URL.createObjectURL(new Blob([JSON.stringify({ ...record, screening: screening?.report() }, null, 2)],
         { type: "application/json" })), comparisonName(record) + ".json");
     };
+    if (pose && (mode.value !== pose.mode || pose.end > scenarios[mode.value][1]))
+      throw Error("动作或帧段无法复现，请重新定位。");
     update();
+    if (pose) {
+      const select = (menu, value, label) => {
+        if (![...menu.options].some(o => o.value === String(value))) menu.add(new Option(label + value + "°", value));
+        menu.value = value;
+      };
+      select(angle, pose.angle, "机位 ");
+      select(ui("Tilt"), pose.tilt, "俯仰 ");
+      region.value = pose.region;
+      physics.checked = pose.physics;
+      crop = {...pose.crop};
+      zoom.value = crop.zoom;
+      updateContacts();
+      seek(pose.frame);
+    }
+    setupPin(pinSession, () => {
+      pause();
+      if (record.silhouette || record.surface || record.sources[0].hidden.length)
+        throw Error("请恢复完整造型与原材质再指定参照。");
+      return {sha:record.sources[0].sha256, shot:{...currentShot(), physics:physics.checked}};
+    }, abort.signal);
     if (target && target.mode === mode.value && !items) {
       region.value = target.region;
       angle.value = target.angle;

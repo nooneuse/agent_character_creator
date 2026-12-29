@@ -2,6 +2,7 @@
 import { issued, reviewOptions } from "./agent_review.js";
 
 import { createVrmGuide } from "./vrm_guide.js";
+import { setupPoses } from "./poses.js";
 import { setupRigTrials } from "./rig_trials.js";
 
 const footNotes = {
@@ -306,6 +307,7 @@ export function createVrmPipelineController({
       if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
       projectData = out;
       trials.reset();
+      resetPoses();
       if (out.stage56_vrm) stage56 = out.stage56_vrm;
       renderStatusPills(true);
       renderRigJobs();
@@ -449,6 +451,7 @@ export function createVrmPipelineController({
     }
   }
 
+  const resetPoses = setupPoses(() => ({id:projectId, revision:getRevision()}));
   const trials = setupRigTrials(() => projectId, getRevision, buildRigAndSprings);
   rigChannelSelect?.addEventListener("change", () => {
     clearBundles();
@@ -694,6 +697,7 @@ export function createVrmPipelineController({
         ].join("\n");
       }
       trials.reset();
+      resetPoses();
       if (guide) {
         rigChannelSelect.value = "agent_bundle";
         rigTrialMode.checked = false;
