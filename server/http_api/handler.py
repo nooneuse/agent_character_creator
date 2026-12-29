@@ -66,6 +66,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
     "/motion_delta.js": ("motion_delta.js", "application/javascript; charset=utf-8"),
     "/motion_screen.js": ("motion_screen.js", "application/javascript; charset=utf-8"),
+    "/joint_view.js": ("joint_view.js", "application/javascript; charset=utf-8"),
     "/rig_profiles.js": ("rig_profiles.js", "application/javascript; charset=utf-8"),
     "/profile_metrics.js": ("profile_metrics.js", "application/javascript; charset=utf-8"),
     "/rig_poses.js": ("rig_poses.js", "application/javascript; charset=utf-8"),

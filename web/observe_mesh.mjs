@@ -108,13 +108,13 @@ export function axes([,,,,,yaw,pitch]) {
   return [[c,0,-s],[u*s,-v,u*c],[v*s,u,v*c]]; // right, down, toward camera
 }
 
-export function raster(model, camera, hidden, n=size, faces=null, depth=new Float64Array(n*n)) {
+export function raster(model, camera, hidden, n=size, faces=null, depth=new Float64Array(n*n), clip=null, collect=null) {
   const ids=new Uint16Array(n*n), shade=new Uint8Array(n*n);
   depth.fill(-Infinity);
   const [,cx,cy,cz,span]=camera, scale=n/span, mid=(n-1)/2;
   const basis=axes(camera), skip=new Set(hidden);
   let work=0;
-  model.parts.forEach(({points,idx,id},part)=>{
+  model.parts.forEach(({points,idx,id,winding=0},part)=>{
     if (skip.has(id)) return;
     const screen=new Float64Array(points.length);
     for (let k=0;k<points.length;k+=3) {
@@ -131,9 +131,13 @@ export function raster(model, camera, hidden, n=size, faces=null, depth=new Floa
       const ax=screen[j]-x, ay=screen[j+1]-y, az=screen[j+2]-z;
       const bx=screen[l]-x, by=screen[l+1]-y, bz=screen[l+2]-z;
       const nx=ay*bz-az*by, ny=az*bx-ax*bz, area=ax*by-ay*bx;
-      if (Math.abs(area)<1e-12) continue;
-      const x0=Math.max(0,Math.ceil(x+Math.min(0,ax,bx))), x1=Math.min(n-1,Math.floor(x+Math.max(0,ax,bx)));
-      const y0=Math.max(0,Math.ceil(y+Math.min(0,ay,by))), y1=Math.min(n-1,Math.floor(y+Math.max(0,ay,by)));
+      // Screen Y points down. Static inspection keeps its two-sided default.
+      if (Math.abs(area)<1e-12 || winding*area>0) continue;
+      // Keep edges on integer pixel centres despite projection roundoff.
+      const x0=Math.max(0,Math.ceil(x+Math.min(0,ax,bx)-1e-9)), x1=Math.min(n-1,Math.floor(x+Math.max(0,ax,bx)+1e-9));
+      const y0=Math.max(0,Math.ceil(y+Math.min(0,ay,by)-1e-9)), y1=Math.min(n-1,Math.floor(y+Math.max(0,ay,by)+1e-9));
+      // A subpixel triangle may cover a tracked edge but no pixel centres.
+      if(collect) collect(part,k/3,screen,x0-1,x1+1,y0-1,y1+1);
       if (x1<x0 || y1<y0) continue;
       work+=(x1-x0+1)*(y1-y0+1);
       check(work<3e8,"重叠面过多，请缩小倍率或隐藏无关部件。");
@@ -143,6 +147,7 @@ export function raster(model, camera, hidden, n=size, faces=null, depth=new Floa
         const u=((px-x)*by-(py-y)*bx)/area, v=((py-y)*ax-(px-x)*ay)/area;
         if (u < -1e-9 || v < -1e-9 || u+v>1+1e-9) continue;
         const d=z+u*az+v*bz, offset=py*n+px;
+        if (clip && (d<clip[0] || d>clip[1])) continue;
         if (d>depth[offset]) {
           depth[offset]=d;
           ids[offset]=part+1;

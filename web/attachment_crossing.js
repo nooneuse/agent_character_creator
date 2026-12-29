@@ -86,21 +86,31 @@ export function intersections(left, right) {
   return result;
 }
 
+// Stream deformed vertices to the crossing test or a flat raster buffer.
+// The temporary vector belongs to the iterator.
+export function worldVertices(mesh, visit) {
+  const p = mesh.position.clone();
+  for (let i=0; i<mesh.geometry.attributes.position.count; i++) {
+    mesh.getVertexPosition(i,p).applyMatrix4(mesh.matrixWorld);
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) throw Error("网格坐标无效");
+    visit(p,i);
+  }
+}
+
 export function posed(mesh) {
-  const { index, attributes } = mesh.geometry;
-  const points = [], p = mesh.position.clone();
+  const { index } = mesh.geometry;
+  const points = [];
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   let lowest;
-  for (let i=0; i<attributes.position.count; i++) {
-    const v = mesh.getVertexPosition(i,p).applyMatrix4(mesh.matrixWorld).toArray();
-    if (!v.every(Number.isFinite)) throw Error("网格坐标无效");
+  worldVertices(mesh, p => {
+    const v = p.toArray();
     if (v[1] < lo[1]) lowest = v;
     for (let k=0; k<3; k++) {
       lo[k] = Math.min(lo[k],v[k]);
       hi[k] = Math.max(hi[k],v[k]);
     }
     points.push(v);
-  }
+  });
   const indices = index?.array ?? points.map((_,i) => i);
   if (!lowest || !indices.length || indices.length%3) throw Error("没有可用三角面");
   return { points, indices, lo, hi, lowest };
