@@ -17,7 +17,7 @@ function sample(q,i,anchor) {
     radiusMm:mm(now.radiusMm),inwardMm:mm(q.reference.radiusMm-now.radiusMm),contactMm:q.contactMm};
 }
 
-function observation(c,p,anchors,bind) {
+function observation(c,p,anchors,bind,matrix) {
   const {frame,priority,phase,flags,side,zone,scaleMm,ratios,seam,contact}=c;
   const at=c.history.findIndex(h=>h.frame===frame);
   const views=c.views.map(v=>{
@@ -32,7 +32,12 @@ function observation(c,p,anchors,bind) {
     })||[];
     const separate=envelope.some(q=>q.missing) || envelope.some(q=>
       supportGap(envelope[p.index],q,scaleMm));
-    return {angle,shot:v.shot,mmPerPixel:v.mmPerPixel,metrics,fixed,envelope,separate};
+    // Every pose has its own extrema. The target's arc cannot stand in
+    // for the supporting edges of a different pose or metric.
+    const supports=matrix?Object.fromEntries(Object.entries(v.readings).map(([k,r])=>
+      [k,r.points.map(q=>({part:q.part,edge:q.edge,t:q.t,bindM:bind(q),visibility:q.visibility.status}))])):null;
+    return {angle,shot:v.shot,mmPerPixel:v.mmPerPixel,metrics,fixed,envelope,separate,
+      ...(matrix?{supports}:{})};
   });
   return {frame,side,zone,phase,priority,flags,views,ratios,
     seamMm:seam?.gapMm??null,contact:contact?.state??null,
@@ -41,7 +46,7 @@ function observation(c,p,anchors,bind) {
 
 // This entry point accepts only the live case, never an imported edit list.
 // Reconstruct the patch and verify its pose before allocating any trial.
-async function runControls(sim,plan,result,i,signal,progress=()=>{},limit) {
+async function runControls(sim,plan,result,i,signal,progress=()=>{},limit,mix) {
   const {take,report}=result,c=report.cases[i],{mode}=report;
   const structure=inspectStructure(sim,plan,result,i,jointPatch);
   if(c.structure && JSON.stringify(c.structure)!==JSON.stringify(structure))
@@ -55,7 +60,7 @@ async function runControls(sim,plan,result,i,signal,progress=()=>{},limit) {
   const tPose=mode==="raise"?take:sim.simulate("raise",false,true);
   try {
     sim.restore(tPose.frames[0][0]);
-    const prepared=prepareTransfers(sim,structure,p,c.scaleMm,limit);
+    const prepared=prepareTransfers(sim,structure,p,c.scaleMm,limit,mix);
     if(prepared.blocked) return {...out,blocked:prepared.blocked};
     const {side,zone,frame}=c;
     const fixed=c.views[p.view].readings[p.metric].points;
@@ -84,7 +89,7 @@ async function runControls(sim,plan,result,i,signal,progress=()=>{},limit) {
       if(data.missing.length || data.cases.length!==jobs.length) throw Error("试验选区缺失。");
       for(const item of data.cases) for(const v of item.views)
         cameras.set(key(v.shot.angle,item.frame),{shot:v.shot,framing:v.framing});
-      const frames=data.cases.map(item=>observation(item,p,fixed,bind));
+      const frames=data.cases.map(item=>observation(item,p,fixed,bind,mix));
       const target=frames.find(q=>q.frame===frame).views[p.view];
       if(name==="baseline") {
         const metric=c.views[p.view].readings[p.metric];
@@ -104,8 +109,9 @@ async function runControls(sim,plan,result,i,signal,progress=()=>{},limit) {
 }
 
 
-export async function weightTrial(sim,plan,result,i,signal,progress,limit=.02) {
-  const trial=await runControls(sim,plan,result,i,signal,progress,limit);
+export async function weightTrial(sim,plan,result,i,signal,progress,limit=.02,mix) {
+  const trial=await runControls(sim,plan,result,i,signal,progress,limit,mix);
+  if(mix) trial.mix=mix;
   trial.limit=limit;
   const {structure,scaleMm}=result.report.cases[i];
   return {...trial,plan:weightPlan({weightTrial:trial,structure,scaleMm})};

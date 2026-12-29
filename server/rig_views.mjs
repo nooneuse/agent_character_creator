@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { checkPoses } from "../web/joint_plan.js";
 import { diffOptions, diffSummary, imagePicks, readPoses } from "./joint_diff.mjs";
+import { matrixTarget } from "../web/pose_matrix.js";
 import { parseJoint } from "../web/joint_checks.js";
 
 const root = new URL("../web/",import.meta.url);
@@ -24,7 +25,8 @@ async function readModel(file) {
 
 export async function renderRig([file,output,...extra]) {
   const profiles = extra.length===1 && extra[0]==="--profiles";
-  const trial=extra[0]==="--weight-trial";
+  const matrix=extra[0]==="--pose-matrix";
+  const trial=matrix || extra[0]==="--weight-trial";
   let limit=.02;
   if(trial && extra[1]==="--max-step-pp") {
     limit=Number(extra[2])/100;
@@ -36,9 +38,10 @@ export async function renderRig([file,output,...extra]) {
   const joints = structure || extra[0]==="--joints";
   const diff = extra[0]==="--joint-diff" ? diffOptions(extra.slice(1)) : null;
   if (!file || !output || (extra.length && !profiles && !joints && !diff))
-    throw Error("node server/rig_views.mjs MODEL.vrm NEW_DIR [--profiles | --joints [MODE:SIDE:ZONE:FRAME ...] | --structure MODE:SIDE:ZONE:FRAME ... | --weight-trial [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --joint-diff AFTER.vrm [--risk-images] [--project ID --expected-revision N] [--mode MODE] [MODE:SIDE:ZONE:FRAME ...]]");
+    throw Error("node server/rig_views.mjs MODEL.vrm NEW_DIR [--profiles | --joints [MODE:SIDE:ZONE:FRAME ...] | --structure MODE:SIDE:ZONE:FRAME ... | --weight-trial [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --pose-matrix [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --joint-diff AFTER.vrm [--risk-images] [--project ID --expected-revision N] [--mode MODE] [MODE:SIDE:ZONE:FRAME ...]]");
   if(diff) diff.options.entries=await readPoses(diff.session);
   const targets = joints ? extra.slice(1).map(parseJoint) : [];
+  const focus=matrix?matrixTarget(targets):null;
   const files=diff?[file,diff.file]:[file];
   const models=await Promise.all(files.map(readModel));
   const hashes=models.map(sha);
@@ -75,10 +78,11 @@ export async function renderRig([file,output,...extra]) {
     page.on("crash",()=>console.error("浏览器渲染进程退出。"));
     page.on("requestfailed",r=>console.error("未载入",new URL(r.url()).pathname.slice(-50)));
     await page.goto(origin);
-    await page.evaluate(async ({profiles,joints,targets,structure,trial,limit,compare})=>{
+    await page.evaluate(async ({profiles,joints,targets,structure,trial,limit,focus,compare})=>{
       const THREE = await import("three");
       const {RoomEnvironment} = await import("three/addons/environments/RoomEnvironment.js");
       const {loadSimulation} = await import("/skirt_simulation.js");
+      const {measureFields}=await import("/pose_matrix.js");
       const {weightTrial}=await import("/weight_trial.js");
       const {inspectStructure}=await import("/joint_structure.js");
       const {scanProfiles,scans,jointPatch} = await import("/rig_profiles.js");
@@ -135,7 +139,12 @@ export async function renderRig([file,output,...extra]) {
           window.joints=async mode=>{
             window.jointImage=null;
             const result=await reviewJoints(sim,plan,mode,requests,auto,signal);
-            if(structure) for(const [i,c] of result.report.cases.entries()) {
+            if(focus) {
+              const i=result.report.cases.findIndex(c=>c.frame===focus.frame);
+              const c=result.report.cases[i];
+              if(!c) throw Error("未找到矩阵目标。");
+              c.poseMatrix=await measureFields(mix=>weightTrial(sim,plan,result,i,signal,undefined,limit,mix));
+            } else if(structure) for(const [i,c] of result.report.cases.entries()) {
               if(trial) c.weightTrial=await weightTrial(sim,plan,result,i,signal,undefined,limit);
               else c.structure=inspectStructure(sim,plan,result,i,jointPatch);
             }
@@ -152,7 +161,7 @@ export async function renderRig([file,output,...extra]) {
         };
         return plan;
       };
-    },{profiles,joints,targets,structure,trial,limit,compare:diff?.options});
+    },{profiles,joints,targets,structure,trial,limit,focus,compare:diff?.options});
     ready = true;
     await context.setOffline(true);
     console.error("已离线，载入本地 VRM…");
@@ -194,6 +203,9 @@ export async function renderRig([file,output,...extra]) {
         const cases=report.cases.map(({side,zone,frame,priority,outcome,flags})=>({side,zone,frame,priority,outcome,flags}));
         if(structure) for(const [i,c] of report.cases.entries()) {
           const s=c.structure;
+          if(!s) continue;
+          if(c.poseMatrix) cases[i].matrix={columns:c.poseMatrix.columns.length,rows:c.poseMatrix.rows.length,
+            blocked:c.poseMatrix.blocked};
           cases[i].structure={points:s.points.length,missing:s.missing,
             focus:s.points.findIndex(p=>p.focus),trials:c.weightTrial?.restored?1:0,
             blocked:c.weightTrial?.blocked,plan:c.weightTrial?.plan.status};

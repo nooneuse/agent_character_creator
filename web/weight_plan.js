@@ -107,7 +107,7 @@ export function weightPlan({weightTrial:t,structure:s,scaleMm}) {
   const header={schema:1,source:s.source,point:t.point};
   if(t.blocked) return {...header,status:"blocked",reasons:t.blocked};
   const p=s.points[t.point],{frame}=s.source;
-  if(!p?.experiment || !p.focus || !consistent(t,s) || !same(t.patch,transferPatch(s,p,scaleMm,t.limit)))
+  if(!p?.experiment || !p.focus || !consistent(t,s) || !same(t.patch,transferPatch(s,p,scaleMm,t.limit,t.mix)))
     return {...header,status:"blocked",reasons:["changed"]};
   const basis=p.loss || p.metric==="drop"?"inward":"chord";
   const rows=t.controls.slice(0,3);
