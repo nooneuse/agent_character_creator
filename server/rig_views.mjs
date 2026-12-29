@@ -6,7 +6,8 @@ import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { diffOptions, diffSummary } from "./joint_diff.mjs";
+import { checkPoses } from "../web/joint_plan.js";
+import { diffOptions, diffSummary, imagePicks, readPoses } from "./joint_diff.mjs";
 import { parseJoint } from "../web/joint_checks.js";
 
 const root = new URL("../web/",import.meta.url);
@@ -26,7 +27,8 @@ export async function renderRig([file,output,...extra]) {
   const joints = extra[0]==="--joints";
   const diff = extra[0]==="--joint-diff" ? diffOptions(extra.slice(1)) : null;
   if (!file || !output || (extra.length && !profiles && !joints && !diff))
-    throw Error("node server/rig_views.mjs MODEL.vrm NEW_DIR [--profiles | --joints [MODE:SIDE:ZONE:FRAME ...] | --joint-diff AFTER.vrm [--mode MODE] [MODE:SIDE:ZONE:FRAME ...]]");
+    throw Error("node server/rig_views.mjs MODEL.vrm NEW_DIR [--profiles | --joints [MODE:SIDE:ZONE:FRAME ...] | --joint-diff AFTER.vrm [--project ID --expected-revision N] [--mode MODE] [MODE:SIDE:ZONE:FRAME ...]]");
+  if(diff) diff.options.entries=await readPoses(diff.session);
   const targets = joints ? extra.slice(1).map(parseJoint) : [];
   const files=diff?[file,diff.file]:[file];
   const models=await Promise.all(files.map(readModel));
@@ -73,6 +75,7 @@ export async function renderRig([file,output,...extra]) {
       const {reviewJoints,compareJoints}=await import("/joint_review.js");
       const {pairPlan}=await import("/joint_plan.js");
       const {surfacePairs}=await import("/joint_trace.js");
+      const {drawJointDiff}=await import("/joint_diff_sheet.js");
       const {drawJointSheet}=await import("/joint_sheet.js");
       const {rigPlan,drawRigSheet} = await import("/rig_views.js");
       const renderer = new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});
@@ -94,7 +97,12 @@ export async function renderRig([file,output,...extra]) {
           const map=surfacePairs(sims.map(s=>s.tracker));
           const selection=pairPlan(plans,scans,compare);
           window.compare=async mode=>{
+            window.jointImage=null;
             const result=await compareJoints(sims,plans,selection,map,mode,signal);
+            window.jointImage=index=>{
+              const {canvas,light}=drawJointDiff(sims,renderer,result,index);
+              return {png:canvas.toDataURL("image/png").split(",")[1],light};
+            };
             return JSON.stringify(result.report);
           };
           return {schema:1,sha:plans.map(p=>p.sha),fps:plans[0].fps,physics:false,modes:selection.modes,
@@ -142,12 +150,20 @@ export async function renderRig([file,output,...extra]) {
       if(JSON.stringify(plan.sha)!==JSON.stringify(index?hashes:hashes[0])) throw Error("模型摘要不符。");
     }
     await mkdir(output);
+    async function saveJointImage(mode,entry,index) {
+      const {png,light}=await page.evaluate(i=>window.jointImage(i),index);
+      const image=Buffer.from(png,"base64"), name=[mode,entry.side,entry.zone,entry.frame].join("-")+".png";
+      await writeFile(join(output,name),image,{flag:"wx"});
+      Object.assign(entry,{image:name,imageSha256:sha(image),light});
+    }
     if(diff) {
+      plan.projectRevision=diff.session?.revision??null;
       for(const mode of plan.modes) {
         const bytes=await page.evaluate(mode=>window.compare(mode),mode);
         const report=JSON.parse(bytes), file=mode+".json";
         const sheet=diffSummary(report,hashes,mode);
         await writeFile(join(output,file),bytes,{flag:"wx"});
+        for(const i of imagePicks(report)) await saveJointImage(mode,sheet.cases[i],i);
         plan.sheets.push({file,sha256:sha(bytes),...sheet});
         sheet.coverage.forEach(({missing},i)=>plan.missing.push(...missing.map(m=>[i,mode,m.side,m.zone].join("/"))));
         console.error(file,sheet.cases.length,"个部位帧 · 双向补测",sheet.coverage.map(c=>c.supplemented));
@@ -168,10 +184,7 @@ export async function renderRig([file,output,...extra]) {
         for(const i of picks) {
           const entry=cases[i], key=entry.side+"-"+entry.zone;
           if(!report.cases[i].views.length || (!targets.length && saved.has(key))) continue;
-          const {png,light}=await page.evaluate(i=>window.jointImage(i),i);
-          const image=Buffer.from(png,"base64"), name=mode+"-"+key+"-"+entry.frame+".png";
-          await writeFile(join(output,name),image,{flag:"wx"});
-          Object.assign(entry,{image:name,imageSha256:sha(image),light});
+          await saveJointImage(mode,entry,i);
           saved.add(key);
         }
         plan.sheets.push({file,sha256:sha(bytes),cases,groups:report.groups,missing:report.missing});
@@ -201,6 +214,7 @@ export async function renderRig([file,output,...extra]) {
       Object.assign(sheet,{file:name,sha256:sha(bytes),light});
       console.error(name,sheet.title);
     }
+    if(diff) checkPoses(diff.options.entries,await readPoses(diff.session));
     for(const [i,path] of files.entries())
       if (sha(await readFile(path))!==hashes[i]) throw Error("出图期间 VRM 变动，请重新取景。");
     await writeFile(join(output,"manifest.json"),JSON.stringify({...plan,banks},null,2)+"\n",{flag:"wx"});

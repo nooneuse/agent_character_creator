@@ -15,6 +15,8 @@ async function request({id, revision}, action, data) {
   return result;
 }
 
+export const listPoses = session => request(session, "list", {});
+
 function el(tag, text, cls = "") {
   const element = document.createElement(tag);
   element.textContent = text;
@@ -137,7 +139,7 @@ export async function viewPose(params, controller) {
     const {sources, shot, warning} = await request(project, "compare", data);
     const prefix = "/api/projects/" + encodeURIComponent(project.id) + "/files/";
     const blobs = await Promise.all(sources.map(s => checkedPreview(prefix + s.path, s.sha)));
-    const links = sources.map((s,i) => ({...s, url:URL.createObjectURL(blobs[i]), pose:shot}));
+    const links = sources.map((s,i) => ({...s, url:URL.createObjectURL(blobs[i]), pose:shot, poseSession:project}));
     const open = el("button", "重新打开对照", "secondary-btn");
     open.onclick = () => controller.compare(links, shot.mode, project.id);
     bar.replaceChildren(el("strong", "只读同帧对照 · " + project.id), el("small", warning || "版本已核对"), open);

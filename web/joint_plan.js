@@ -20,13 +20,27 @@ function locate({area,shot}) {
   if(hit) return {zone:regions[hit[2]],sides:[hit[1]],byCamera:true};
 }
 
+// Reuse the pose library's eligibility checks and version guard. Keep
+// notes, local paths and suggested edits out of measurements and exports.
+export function poseInputs(data,revision) {
+  if(data.revision!==revision || !Array.isArray(data.entries)) throw Error("姿态参照版本不匹配，请刷新。");
+  return data.entries.filter(r=>!r.archived).map(({id,area,priority,kind,source,shot,motion_stale,
+    blocked,sha,against,verification,needs_verification,reference})=>({id,area,priority,kind,source,shot,
+    motion_stale,blocked,sha,against,verification,needs_verification,reference}));
+}
+
+export function checkPoses(before,after) {
+  if(JSON.stringify(before)!==JSON.stringify(after)) throw Error("复查期间姿态记录变化，请重新取景。");
+}
+
 export function referenceFrames(entries,scope) {
   const frames=[], records=[];
   for(const row of entries) {
     if(row.archived) continue;
     const {id,area,priority,kind,source,shot,motion_stale,blocked,sha,against,verification}=row;
     const record={id,area,priority,kind,source,shot,sha,against,verification,
-      reference:blocked || motion_stale || row.needs_verification?null:row.reference,blocked};
+      reference:blocked || motion_stale || row.needs_verification?null:row.reference,blocked,
+      needs_verification:row.needs_verification};
     records.push(record);
     if(!shot || motion_stale) {
       record.skip=motion_stale?"动作库变化，需重新定位":"待定位";

@@ -159,5 +159,6 @@ export async function compareJoints(sims,plans,selection,map,mode,signal,progres
   const pair=await scanPair(sims,plans,selection,mode,signal,progress);
   const results=await measurePair(sims,plans,pair,map,signal,progress);
   const report=changeReport(pair.rows,results.map(r=>r.report),map,selection.records);
+  report.coverage.forEach((r,i)=>r.missingBones=plans[i].missing);
   return {report,takes:results.map(r=>r.take)};
 }

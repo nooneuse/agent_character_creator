@@ -4,7 +4,7 @@ import { paint, swatch } from "./observe_render.mjs";
 import { lightingSnapshot } from "./preview_lighting.js";
 import { scenarios } from "./skirt_motion.js";
 import { signals } from "./profile_metrics.js";
-import { labels, outcomes, reasonOrder } from "./joint_checks.js";
+import { focusIssue, labels, outcomes, reasonOrder } from "./joint_checks.js";
 import { posedSurfaces, visibleSurface } from "./joint_view.js";
 
 const ink="#edf4ff", sub="#c2d6ed", mint="#67e8ce", amber="#ffd092";
@@ -105,8 +105,7 @@ export function drawJointSheet(sim,renderer,{report,take},index) {
   caption(ctx,814,91,"相对关节深度  /  浅色近  ±"+span.toFixed(0)+" mm",sub,20,380);
   const original=renderer.getSize(new Vector2()), ratio=renderer.getPixelRatio();
   const tile=document.createElement("canvas");
-  const focus=c.issues.find(i=>i.lossPoint!=null) || c.issues.find(i=>i.tag==="step") ||
-    c.issues.find(i=>i.metric!=="inner") || c.issues[0];
+  const focus=focusIssue(c.issues);
   sim.restore(take.frames[0][frame]);
   const parts=posedSurfaces(sim.tracker);
   const chosen=c.parts.map(p=>p.id);
