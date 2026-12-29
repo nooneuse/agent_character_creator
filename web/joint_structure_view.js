@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { reasons } from "./weight_plan.js";
 import { signals } from "./profile_metrics.js";
 
 const limits={
@@ -128,4 +129,23 @@ function showTrial(detail,trial,p) {
       !visible(tip)?"待核":edge+(changed?" · 换边":"")]) tr.insertCell().textContent=value;
   }
   detail.append(table,element("p","原点沿用原稿平举参照。轮廓逐次重测，换边或遮挡时需另查支撑。"));
+  const {plan}=trial;
+  const action=plan.proposal?"可在副本试修":plan.direction?"待复核":"未确定方向";
+  const direction=plan.direction?" · "+plan.direction.from+" → "+plan.direction.to:"";
+  detail.append(element("strong",action+direction));
+  if(plan.reasons.length) detail.append(element("p",plan.reasons.map(k=>reasons[k]).join(" · ")));
+  if(plan.checks?.length) {
+    const extra=element("details","");
+    extra.append(element("summary","另查 "+plan.checks.length+" 项变化 · 含邻近姿态"));
+    const describe=q=>{
+      const header=(q.priority||"待核")+" F"+q.frame+"  ";
+      if(q.metric) return header+q.angle+"°  "+signals[q.metric].name+"  "+
+        (q.reason==="coverage"?"测量范围变化":q.beforeMm+" → "+q.afterMm+" mm");
+      return header+({contact:"接触状态变化",section:"截面缺测",selfIntersection:"截面自交",
+        layers:"分层待查",incomplete:"截面不完整",loss:"持续内收",twoViews:"双机位台阶",
+        seam:"同位点分离",collapse:"截面与投影收窄"}[q.reason]||q.reason);
+    };
+    extra.append(element("pre",plan.checks.map(describe).join("\n")));
+    detail.append(extra);
+  }
 }

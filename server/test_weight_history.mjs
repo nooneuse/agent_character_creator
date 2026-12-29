@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { weightPlan } from "../web/weight_plan.js";
 
 const root=process.env.ACC_WEIGHT_HISTORY;
 const prior=process.env.ACC_JOINT_HISTORY;
@@ -29,6 +30,9 @@ test("four controls reproduce the historical rig, keep blocked evidence and foll
           assert.deepEqual(t.source,s.source);
           cases.set([name,c.side,c.zone,c.frame].join("/"),c);
           assert.equal(item.cases[i].structure.trials,t.blocked?0:1);
+          assert.deepEqual(t.plan,weightPlan(c));
+          assert.equal(t.plan.status,item.cases[i].structure.plan);
+          assert.equal(!!t.plan.proposal,t.plan.status==="candidate");
           if(t.blocked) {
             assert.deepEqual(t.controls,[]);
             assert.ok(!t.patch && !t.restored);
@@ -53,6 +57,30 @@ test("four controls reproduce the historical rig, keep blocked evidence and foll
       }
     }
     assert.equal(cases.size,24);
+    const plan=key=>cases.get(key).weightTrial.plan;
+    assert.equal(plan("bottom/left/hip/181").proposal.edits.length,9);
+    assert.ok(plan("bottom/left/hip/181").checks.some(q=>q.priority==="P0" && q.frame===237));
+    assert.ok(plan("half/right/hip/236").reasons.includes("projection"));
+    assert.ok(plan("step/right/hip/248").reasons.includes("weak"));
+    assert.ok(plan("revised/right/hip/248").checks.some(q=>q.reason==="contact" && q.stop));
+    const peer=process.env.ACC_JOINT_DIFF_HISTORY;
+    if(peer) for(const [name,side,frame] of [["bottom","left",181],["half","right",236],["step","right",248]]) {
+      const c=cases.get([name,side,"hip",frame].join("/")),t=c.weightTrial,p=c.structure.points[t.point];
+      const later=cases.get(["revised",side,"hip",frame].join("/")).structure.source.sha;
+      const d=join(peer,name),m=JSON.parse(await readFile(join(d,"manifest.json")));
+      assert.deepEqual(m.sha,[t.source.sha,later]);
+      assert.deepEqual(m.banks,JSON.parse(await readFile(join(root,name,"manifest.json"))).banks);
+      const bytes=await readFile(join(d,"crouch.json"));
+      assert.equal(createHash("sha256").update(bytes).digest("hex"),m.sheets.find(q=>q.file==="crouch.json").sha256);
+      const pair=JSON.parse(bytes).cases.find(q=>q.frame===frame && q.side===side && q.zone==="hip");
+      const v=pair.views[p.view],moved=v.metrics.find(q=>q.metric===p.metric).anchors[0][p.index];
+      assert.deepEqual(v.shot,t.source.shots[p.view]);
+      assert.deepEqual([moved.part,moved.edge,moved.t],[p.part,p.edge,p.t]);
+      // The later draft is not an input to the trial or a claim of causality.
+      const [a,b]=moved.weights.map(row=>Object.fromEntries(row));
+      const {from,to}=t.plan.direction;
+      assert.ok(b[to]>a[to] && b[from]<a[from]);
+    }
     const target=key=>{
       const {structure:s,weightTrial:t}=cases.get(key);
       const p=s.points[t.point];

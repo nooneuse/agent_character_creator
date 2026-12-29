@@ -3,6 +3,7 @@ import { casesFor, landmarks, supportGap } from "./joint_checks.js";
 import { measureJobs } from "./joint_review.js";
 import { inspectStructure } from "./joint_structure.js";
 import { jointPatch, scanProfiles } from "./rig_profiles.js";
+import { weightPlan } from "./weight_plan.js";
 import { prepareTransfers, controls } from "./weight_patch.js";
 
 const mm=n=>Math.round(n*1000)/1000;
@@ -38,7 +39,7 @@ function observation(c,p,anchors) {
 
 // This entry point accepts only the live case, never an imported edit list.
 // Reconstruct the patch and verify its pose before allocating any trial.
-export async function weightTrial(sim,plan,result,i,signal,progress=()=>{}) {
+async function runControls(sim,plan,result,i,signal,progress=()=>{}) {
   const {take,report}=result,c=report.cases[i],{mode}=report;
   const structure=inspectStructure(sim,plan,result,i,jointPatch);
   if(c.structure && JSON.stringify(c.structure)!==JSON.stringify(structure))
@@ -96,4 +97,11 @@ export async function weightTrial(sim,plan,result,i,signal,progress=()=>{}) {
   } finally {
     sim.restore(take.frames[0][c.frame]);
   }
+}
+
+
+export async function weightTrial(sim,plan,result,i,signal,progress) {
+  const trial=await runControls(sim,plan,result,i,signal,progress);
+  const {structure,scaleMm}=result.report.cases[i];
+  return {...trial,plan:weightPlan({weightTrial:trial,structure,scaleMm})};
 }

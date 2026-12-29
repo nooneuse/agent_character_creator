@@ -190,7 +190,7 @@ export async function renderRig([file,output,...extra]) {
           const s=c.structure;
           cases[i].structure={points:s.points.length,missing:s.missing,
             focus:s.points.findIndex(p=>p.focus),trials:c.weightTrial?.restored?1:0,
-            blocked:c.weightTrial?.blocked};
+            blocked:c.weightTrial?.blocked,plan:c.weightTrial?.plan.status};
         }
         // One example per side and joint on a broad scan. Explicit requests
         // get every available image. Always retain all cases in the report.
