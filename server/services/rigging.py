@@ -28,6 +28,7 @@ BODY_REVIEW = (
     "按 docs/pose-references.md 用 poses list 调取相关姿态及需保护的其他部位。只读任务仅查阅。"
     "制作中由 Agent 从对话分项记录，改写试稿前用 poses capture 留存，用 poses add 区分缺陷、相对变化、明确容许与指定参照。"
     "鼓励和整版采用不代表局部认可。定位不明记 pending，不要求用户标注。用 poses compare 同帧复验。\n"
+    "发现疑点，按 docs/joint-structure.md 在关节复查打开「结构定位」或用 --structure 定点核对原边、权重、同位点和姿态轨迹。只读证据不判定成因。\n"
     "有两稿时，先逐稿独立检查，再按 docs/joint-diff.md 在同帧对照打开「关节变化」，或用 rig_views.mjs 的 --joint-diff 加 --project 和 --expected-revision。"
     "双向补测关键帧、两稿峰值和姿态记录，分别追踪原点与新轮廓。换点或遮挡时不直接相减。提示消失仍要复看，原有与新增问题分开记录。\n"
     "人体形态与自然运动优先。先看完整造型。这个动作下，衣物里能容纳姿势和形态合理的人体吗？"

@@ -151,6 +151,7 @@ class TestVrmReleaseServices(unittest.TestCase):
                 for cue in ("docs/rig-first-pass.md", "全身关键姿态", "node server/rig_views.mjs",
                             "轮廓扫描", "docs/rig-profiles.md", "--profiles", "记录缺测",
                             "关节复查", "docs/rig-joints.md", "--joints", "内折与外侧支撑分开看",
+                            "结构定位", "docs/joint-structure.md", "--structure",
                             "关节变化", "docs/joint-diff.md", "--joint-diff", "--project", "--expected-revision",
                             "逐稿独立检查", "双向补测", "提示消失仍要复看",
                             "不照线修形", "docs/pose-references.md", "不给自然度总分",
