@@ -46,10 +46,27 @@ function groupViews(model) {
     ["左侧",90,0],["右侧",-90,0],["背面",180,0],["高俯",0,70],["斜俯",-30,70],["仰视",0,-50]]);
 }
 
+const triangles=part=>(part.idx?.length??part.points.length/3)/3;
+
+// A diagnostic can include the face, accessories and the same lock in several
+// checks. Count only the explicit budget selection, from the current GLB.
+export function exportBudget(parts,budget={parts:[],planned:null}) {
+  const {parts:ids,planned=null}=budget??{};
+  const counts=new Map(parts.map(p=>[p.id,triangles(p)]));
+  check(list(ids,0,parts.length) && new Set(ids).size===ids.length && ids.every(id=>counts.has(id)),
+    "预算图元重复或不存在，请核对 budget.parts。");
+  check(planned===null || ids.length && Number.isSafeInteger(planned) && planned>=0,
+    "填写预计三角面数时，请同时选择同一范围的预算图元。");
+  const actual=ids.length?ids.reduce((sum,id)=>sum+counts.get(id),0):null;
+  return {parts:ids,modelTriangles:parts.reduce((sum,p)=>sum+triangles(p),0),
+    planned,actual,difference:planned===null?null:actual-planned};
+}
+
 export function init(record,model,hash) {
   return {version:1,plan:record.sha,sha256:hash,
     groupViews:groupViews(model),
-    parts:model.parts.map(({id,nodeName,name})=>({id,nodeName,name})),
+    budget:{parts:[],planned:null},
+    parts:model.parts.map(p=>({id:p.id,nodeName:p.nodeName,name:p.name,triangles:triangles(p)})),
     checks:record.intent.structures.map(({question})=>({question,inner:[],main:[],accents:[],cover:[],
       focus:null,angles:[[0,0],[0,55],[-50,-8],[50,-8]],cuts:[]}))};
 }
@@ -111,6 +128,7 @@ export async function analyze(record,recipe,model,hash,render={}) {
   const items=record.intent.structures;
   check(recipe.checks?.length===items.length && Array.isArray(recipe.checks),"结构检查项不完整。");
   const jobs=items.map((item,i)=>prepare(model,item,recipe.checks[i]));
+  const budget=exportBudget(model.parts,recipe.budget);
   const results=[],depth=new Float64Array(size*size);
   const cameras=recipe.groupViews===undefined?groupViews(model):recipe.groupViews;
   check(list(cameras,1,16),"整组审视需要 1～16 个机位。");
@@ -151,7 +169,7 @@ export async function analyze(record,recipe,model,hash,render={}) {
     const unseen=groups.slice(0,3).flat().filter(id=>!seen.has(id));
     results.push({question:items[i].question,views,sections,unseen});
   }
-  return {version:1,plan:record.sha,sha256:hash,group,checks:recipe.checks,results,warnings:model.warnings};
+  return {version:1,plan:record.sha,sha256:hash,group,budget,checks:recipe.checks,results,warnings:model.warnings};
 }
 
 function canvas() {
@@ -274,7 +292,8 @@ export async function structure(args) {
     await save(join(stage,"review-fields.json"),json({structures,qualityReview:true}));
     const assessment=structures.map(({question})=>({question,full:"",diagnostic:"",state:"",quality:"",action:""}));
     const group={firstLook:"",flow:"",hierarchy:"",roots:"",tips:"",volume:"",action:"",recheck:""};
-    await save(join(stage,"assessment.json"),json({plan:sha,sha256:hash,group,sectionChoices:[],assessment}));
+    await save(join(stage,"assessment.json"),json({plan:sha,sha256:hash,group,budget:result.budget,
+      sectionChoices:[],assessment}));
     const checks=result.results.map(({question,unseen,sections})=>
       ({question,unseen,emptyCuts:sections.filter(s=>!s.segments).map(s=>[s.axis,s.at])}));
     return {version:1,plan:sha,sha256:hash,reportHash:await digest(result),checks};

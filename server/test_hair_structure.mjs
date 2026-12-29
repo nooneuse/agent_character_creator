@@ -8,7 +8,7 @@ import {createRequire} from "node:module";
 import {Output,store} from "../web/part_glb.mjs";
 import {loadModel} from "../web/observe_mesh.mjs";
 import {checkPlan} from "./hair_panels.mjs";
-import {structure,validateIntent,analyze,init,openings} from "./hair_structure.mjs";
+import {structure,validateIntent,analyze,init,openings,exportBudget} from "./hair_structure.mjs";
 import {section} from "./hair_sections.mjs";
 
 const item={question:"主束是否压住内层？",impact:"改变侧面轮廓",evidence:"线条在交界处消失",
@@ -35,6 +35,16 @@ function recipe() {
   Object.assign(spec.checks[0],layers);
   return spec;
 }
+
+test("only explicitly budgeted GLB primitives count, with indexed and unindexed triangles",()=>{
+  const parts=[...model.parts,{id:"6/0",idx:new Uint16Array([0,1,2,0,2,3])}];
+  const selection={parts:["1/0","6/0"],planned:2};
+  assert.deepEqual(exportBudget(parts,selection),{...selection,modelTriangles:7,actual:3,difference:1});
+  assert.equal(exportBudget(parts).actual,null);
+  assert.equal(exportBudget(parts,{...selection,planned:4}).difference,-1);
+  for (const bad of [null,{parts:[],planned:0},{parts:["1/0","1/0"]},{parts:["wrong"]},
+    {...selection,planned:1.5},{...selection,planned:-1}]) assert.throws(()=>exportBudget(parts,bad));
+});
 
 test("group background hints only locate enclosed regions, never change the projection",()=>{
   const ids=Uint16Array.from([
@@ -173,6 +183,9 @@ test("drawing to blockout to shared blind camera, without rewriting any inputs",
   const recipe=await structure(["init",record,glb]);
   assert.ok(recipe.groupViews.some(camera=>camera[6]>=70));
   delete recipe.groupViews; // Pre-existing recipes get the same default coverage.
+  assert.equal(recipe.parts[0].triangles,1);
+  recipe.parts[0].triangles=99;
+  recipe.budget={parts:["1/0","2/0"],planned:2};
   Object.assign(recipe.checks[0],layers);
   await writeFile(spec,JSON.stringify(recipe));
   const run=["run",record,spec,out,glb];
@@ -194,6 +207,9 @@ test("drawing to blockout to shared blind camera, without rewriting any inputs",
   assert.equal(assessment.assessment[0].question,item.question);
   assert.equal(assessment.group.firstLook,"");
   assert.deepEqual(assessment.sectionChoices,[]);
+  assert.equal(assessment.budget.actual,2);
+  assert.equal(assessment.budget.difference,0);
+  assert.deepEqual(assessment.budget,report.budget);
   assert.equal(assessment.group.recheck,"");
   const fields=JSON.parse(await readFile(join(out,"review-fields.json")));
   assert.equal(assessment.assessment[0].quality,"");

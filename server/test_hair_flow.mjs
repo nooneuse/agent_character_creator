@@ -109,6 +109,7 @@ test("bad perimeter metadata cannot fall back to a legacy sample",()=>{
   for (const change of [{transition:true},{form:"sheet"},{profile:"bevel"},{perimeter:null},
     {perimeter:undefined},{perimeter:{...perimeter,ridge:3}},{perimeter:{...perimeter,left:0}},
     {perimeter:{...perimeter,back:1}},{perimeter:{...perimeter,count:4}},{mirror:"yes"},
+    {preserve_size:true},{preserve_size:1},
     {perimeter:{...perimeter,ties:{left:0}}},{perimeter:{...perimeter,ties:{ridge:3}}}])
     assert.throws(()=>analyzeCage({...cage,...change}),/截面/);
 });

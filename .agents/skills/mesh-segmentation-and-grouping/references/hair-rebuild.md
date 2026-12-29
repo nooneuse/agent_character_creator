@@ -28,6 +28,8 @@ For example, write “Open the cheek gap earlier while keeping the outer sweep a
 
 ## Decide what to revise before adding detail
 
+Follow the [geometry budget and production notes](../../../../docs/hair-budget.md). Identify whether the problem follows the length, crosses the section or changes with occlusion. Start without a cut. Compare cuts on fan or offset when highlights break, judge dart by lighting and leave slim and fine uncut unless a specific issue warrants extra geometry. Check area even if preserving width and depth. Reserve retained pieces once, estimate the selected strands with their actual subdivision levels, then check the same scope on the export. Use the project's target when provided.
+
 Use the [section library and lighting comparison](../../../../docs/hair-sections.md) before shaping a representative lock with its neighbors. Match the role to a broad fan, offset crest, pointed leaf, slim diamond or fine triangle. For a hard break across a broad highlight, test the transition on the same guide. Compare both light directions and confirm thickness and clearance in context. Record the reason in `sectionChoices` during [whole-group review](../../../../docs/hair-form.md). Keep continuous sheets continuous where appropriate. Give a visual reason for an elliptical section. Preserve the transverse ridge when smoothing along the length.
 
 Test the highest-impact uncertainty first. Compare two coarse constructions at the same scale if the drawings support both. For example, check whether a dark wedge below a parting is a painted change on a continuous sheet or the underside of an overhang. Select an angle that distinguishes them. A smooth sheet may be the right answer.
