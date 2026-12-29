@@ -363,7 +363,8 @@ def save_dynamics(store: ProjectStore, project_id: str, body: dict):
     report = body.get("report")
     if (not isinstance(report, dict) or not isinstance(report.get("chains"), list)
             or not isinstance(report.get("view"), dict) or report.get("fps") != 60
-            or report.get("action") not in ("walk", "wide", "recover", "stop", "drag", "brake", "jump", "turn", *HAND_ACTIONS, *LIBRARY_END)):
+            or report.get("action") not in ("walk", "wide", "recover", "recoverRight", "stop", "drag", "brake",
+                                             "jump", "turn", *HAND_ACTIONS, *LIBRARY_END)):
         raise InvalidInput("缺少动态验收记录。")
     frames = report["view"].get("frames")
     if (not isinstance(frames, list) or len(frames) != 4 or type(report.get("end")) is not int

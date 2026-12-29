@@ -98,13 +98,22 @@ export function poseSheets(p) {
   sheet("knee","膝前 · 膝窝 · 小腿","膝前不应出现尖点。观察膝窝夹扁、小腿体积和对侧牵动，留意衣料遮挡。",
     pair((side,n,s)=>[shot("squat",112,n+"半蹲",side+"Leg",s*90,{priority:"P0"}),shot("crouch",p.peak,n+"蹲底",side+"Leg",s*90,{priority:"P0"}),
       shot("crouch",p.up[2],n+"起身",side+"Leg",s*135,{priority:"P0"}),shot("run",72,n+"跨步",side+"Leg",s*90)]));
-  sheet("feet","足跟 · 前掌 · 靴口","双侧核对滚动支点、靴口和对侧牵动。跟随机位不能判断离地高度，另看固定地面。",
-    pair((side,n,s)=>[74,92,111,129].map(f=>shot("stride",f,n+"足",side+"Foot",s*90))
-      .concat([30,47].map(f=>shot("recover",f,n+"收脚",side+"Foot",s*90)))));
-  sheet("motion","头颈 · 发饰 · 衣摆","逐行比较物理关与开。连续复看回落、静止左右横拖、急停和复位，确认实际链条。",
+  const strides = pair((side,n,s)=>[74,92,111,129].map(f=>shot("stride",f,n+"足",side+"Foot",s*90)));
+  const recovery = pair((side,n,s)=>{
+    const left = side==="left", mode = left ? "recover" : "recoverRight";
+    return views([30,47],f=>[
+      shot(mode,f,n+(f===30?"抬腿":"收脚"),side+"Foot",s*90),
+      shot(mode,f,left?"右脚支撑":"左脚支撑",left?"rightFoot":"leftFoot",-s*90)
+    ]);
+  });
+  sheet("feet","足跟 · 前掌 · 靴口","末两行同帧对照主动脚与支撑脚，检查对侧牵动。跟随机位不能判断离地高度，另看固定地面。",
+    [...strides,...recovery]);
+  sheet("motion","头颈 · 发饰 · 衣摆","每两行比较物理关与开。分开检查横拖、行走停步和横移急停，复看惯性与回落。",
     views([false,true],physics=>[26,51,72,162].map(f=>shot("quickLook",f,"头颈","headNeck",45,{physics})))
       .concat(views([false,true],physics=>[shot("drag",36,"左拖","hips",0,{physics}),shot("drag",108,"右拖","hips",0,{physics}),
-        shot("brake",36,"急停","hips",135,{physics}),shot("stop",150,"回落","hips",135,{physics})])));
+        shot("stop",110,"站定","hips",135,{physics}),shot("stop",150,"停步回落","hips",135,{physics})]),
+      views([false,true],physics=>[[15,"横移"],[24,"急停"],[36,"停后惯性"],[84,"急停回落"]]
+        .map(([f,label])=>shot("brake",f,label,"hips",135,{physics})))));
   // A joint-angle landmark and the visible fold need not peak together.
   for (const [side,n,s] of sides) {
     const cells = [];

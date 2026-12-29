@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bendSample, squatPhases, poseSheets } from "../web/rig_poses.js";
 import { renderRig } from "./rig_views.mjs";
-import { scenarios } from "../web/skirt_motion.js";
+import { scenarios, poseAt } from "../web/skirt_motion.js";
 
 function sample(amount) {
   return [{hip:95*amount,knee:120*amount},{hip:90*amount,knee:100*amount}];
@@ -40,6 +40,46 @@ const phase = squatPhases(cycle(10,110,150,270));
 const pages = poseSheets(phase);
 const all = pages.flatMap(p=>p.cells);
 const byId = id => pages.find(p=>p.id===id).cells;
+
+function pose(mode, frame) {
+  const root = {position:{x:0}}, bones = {};
+  poseAt(mode,frame,root,{},1,(name,...rotation)=>{ bones[name] = rotation; });
+  return {x:root.position.x,bones};
+}
+
+test("each foot lifts and recovers while both feet are inspected at matching frames",()=>{
+  const feet = byId("feet");
+  for (const [mode,active,other] of [["recover","left","right"],["recoverRight","right","left"]]) {
+    const row = feet.filter(c=>c.shot.mode===mode);
+    assert.deepEqual(row.map(({shot})=>[shot.frame,shot.region]),[
+      [30,active+"Foot"],[30,other+"Foot"],[47,active+"Foot"],[47,other+"Foot"]]);
+    assert.match(row[0].label,/抬腿/);
+    assert.match(row[2].label,/收脚/);
+    for (const i of [1,3]) assert.match(row[i].label,/支撑/);
+    for (const f of [0,30,47,54,120]) {
+      const {bones} = pose(mode,f);
+      for (const joint of ["UpperLeg","LowerLeg","Foot"]) {
+        assert.equal(bones[other+joint],undefined);
+        assert.deepEqual(bones[active+joint],pose("recover",f).bones["left"+joint]);
+      }
+    }
+    const angle = f=>Math.abs(pose(mode,f).bones[active+"UpperLeg"][0]);
+    assert.ok(angle(30)>angle(47) && angle(47)>0 && angle(54)===0);
+  }
+});
+
+test("braking samples include the stop itself, inertia and settling in aligned physics rows",()=>{
+  const cells = byId("motion");
+  for (const physics of [false,true]) {
+    const row = cells.filter(c=>c.shot.mode==="brake" && c.shot.physics===physics);
+    assert.deepEqual(row.map(c=>c.shot.frame),[15,24,36,84]);
+    assert.equal(cells.indexOf(row[0])%4,0);
+    const stop = row.find(c=>c.label==="急停").shot;
+    const x = f=>pose("brake",f).x;
+    assert.ok(x(stop.start)<x(stop.frame) && x(stop.frame)===x(stop.end));
+    assert.ok(cells.some(c=>c.shot.physics===physics && c.shot.mode==="stop" && c.shot.frame===150));
+  }
+});
 
 test("full outfit first, both sides, contact layers, physics and temporal evidence stay distinct",()=>{
   assert.equal(pages[0].id,"body");

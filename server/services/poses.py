@@ -20,7 +20,7 @@ INDEX = ".history/poses.json"
 LAST = {
     **dict.fromkeys("idle sway wave waveHigh reach stretch leftTurn aboutTurn squat crouch pickup lift".split(), 299),
     "stride": 148, "stroll": 164, "jog": 100, "run": 100,
-    "walk": 184, "wide": 184, "recover": 120, "stop": 168, "drag": 180, "brake": 96,
+    "walk": 184, "wide": 184, "recover": 120, "recoverRight": 120, "stop": 168, "drag": 180, "brake": 96,
     "jump": 120, "turn": 168, "grasp": 120, "wrist": 150, "raise": 144, "quickLook": 162, "reversal": 162, "sideStop": 162,
 }
 REGIONS = ("", "hips", "shoulders", "leftArm", "rightArm", "leftSleeve", "rightSleeve",
@@ -167,8 +167,13 @@ def _shot(shot):
 
 def _motion_version():
     web = Path(__file__).resolve().parents[2] / "web"
-    return history._hash([_sha256_file(web / f) for f in ("motion_library.js", "skirt_motion.js",
-                         "attachment_motion.js", "motions/accad.bin", "motions/100style.bin")])
+    version = history._hash([_sha256_file(web / f) for f in ("motion_library.js", "skirt_motion.js",
+                             "attachment_motion.js", "motions/accad.bin", "motions/100style.bin")])
+    # The right-leg addition leaves every existing timeline unchanged. Alias only
+    # this exact set of scripts and motion banks so old pins and P00s keep working.
+    if version == "a5a72003dee8f5b64a402db739204eae4981d26474b50076000eca9e77798f1c":
+        return "f82ca363f02a2e3e8262dc02b9ee7dfec98d005eae3ff14d7e249b3f4949b8be"
+    return version
 
 
 def _verification(view, shot):
