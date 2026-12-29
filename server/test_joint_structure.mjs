@@ -20,12 +20,13 @@ function fixture() {
   // Last vertex is coincident with vertex 5, outside the two-ring window.
   refs[6].rest=refs[5].rest;
   const patch={refs,edges:[0,1,1,2,2,3,3,4,4,5],allowed:new Set(bones),clipped:new Set()};
-  const points=[[0,1],[3,4],[4,5]].map(edge=>({edge,part:part.id,t:.25,visibility:{status:"visible"}}));
-  const c={side:"left",zone:"hip",frame:4,flags:["loss"],issues:[{angle:135,metric:"fold",tag:"turn",lossPoint:0}],
+  const points=[[0,1],[3,4],[4,5]].map(edge=>({edge,part:part.id,t:.25,visibility:{status:"visible"},
+    restM:[.1025+edge[0]*.01,0,0],worldM:[edge[0]===0?.095:.1025+edge[0]*.01,0,0]}));
+  const c={side:"left",zone:"hip",frame:4,scaleMm:300,flags:["loss"],issues:[{angle:135,metric:"fold",tag:"turn",lossPoint:0}],
     views:[{shot:{angle:135},readings:{fold:{points}}}]};
   const frames=[null,4].map(frame=>({frame,originM:[0,0,0],axis:[0,1,0],
     at:k=>[refs[k].rest.x-(k===0 && frame===4 ? .01 : 0),0,0]}));
-  const run=()=>structureCase(c,structureIndex(patch,roles,{bindPoint:(_,i)=>refs[i].bind||refs[i].rest}),frames);
+  const run=cuts=>structureCase(c,structureIndex(patch,roles,{bindPoint:(_,i)=>refs[i].bind||refs[i].rest}),frames,cuts);
   return {run,patch,roles,c,points};
 }
 
@@ -42,6 +43,87 @@ test("track the actual support flank through two edge rings and preserve the ori
   assert.deepEqual(p.experiment.transfers,[{roles:["leftUpperLeg","hips"],maxSymmetricFraction:.1}]);
   assert.deepEqual(s,run());
   close(weightShift([["a",.1],["b",.9]],[["b",.9],["a",.1]]),0);
+});
+
+test("check every support against the selected seed, even without inward loss",()=>{
+  for(const [metric,primary,other,change] of [
+    ["fold",0,2,{worldM:[.16,0,0]}], // Near the centre, far from the selected flank.
+    ["drop",0,1,{restM:[.20,0,0]}],
+    ["hollow",1,0,{part:"suit"}],
+  ]) {
+    const {c,points,run,patch}=fixture();
+    patch.refs.pop(); // Isolate support checks from the coincident pair.
+    c.issues=[{metric,angle:135,tag:metric,...(metric==="fold"?{lossPoint:0}:{})}];
+    c.views[0].readings={[metric]:{points:metric==="drop"?points.slice(0,2):points}};
+    assert.ok(run().points[primary].experiment);
+    Object.assign(points[other],change);
+    const p=run().points[primary];
+    assert.deepEqual(p.limits,["separate"]);
+    assert.equal(p.experiment,null);
+    assert.equal(p.trace.length,2);
+    assert.deepEqual(p.supportGaps.map(g=>g.index),[other]);
+    assert.equal(p.supportGaps[0].otherPart,!!change.part);
+  }
+  const {points,run}=fixture();
+  points[0].worldM=points[0].restM=[0,0,0];
+  for(const p of points.slice(1)) { p.worldM=[.06,0,0]; p.restM=[.09,0,0]; }
+  assert.ok(run().points[0].experiment);
+});
+
+test("a single self-intersecting current or reference section suspends trials but retains traces",()=>{
+  const {c,run}=fixture();
+  c.flags.push("incomplete");
+  c.cuts=[{area:1},{area:1},{area:null}];
+  assert.ok(run().points[0].experiment);
+  const invalid=[{area:1},{area:1},{selfIntersection:true}];
+  const reference=run(invalid);
+  c.cuts=invalid;
+  for(const s of [reference,run()]) for(const p of s.points) {
+    assert.ok(p.limits.includes("selfIntersection"));
+    assert.equal(p.experiment,null);
+    assert.equal(p.trace.length,2);
+  }
+});
+
+test("shared POSITION buffers contribute only actual triangle vertices to joint patches and seams",async()=>{
+  // Exercise the browser patch builder without downloading Three.js.
+  class Vector3 {
+    constructor(x=0,y=0,z=0) { Object.assign(this,{x,y,z}); }
+    setFromMatrixPosition(m) { return Object.assign(this,m); }
+    applyMatrix4() { return this; } // identity
+    clone() { return new Vector3(this.x,this.y,this.z); }
+    toArray() { return [this.x,this.y,this.z]; }
+    sub(p) { this.x-=p.x; this.y-=p.y; this.z-=p.z; return this; }
+    normalize() { return this; } // unit bone
+    dot(p) { return this.x*p.x+this.y*p.y+this.z*p.z; }
+    distanceTo(p) { return Math.hypot(this.x-p.x,this.y-p.y,this.z-p.z); }
+  }
+  const url=new URL("../web/rig_profiles.js",import.meta.url);
+  const source=(await readFile(url,"utf8")).replace('import { Vector3 } from "three";',Vector3.toString())
+    .replaceAll('from "./','from "'+new URL(".",url).href);
+  const {jointPatch}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
+  const bones=[{name:"hips",matrixWorld:new Vector3()},{name:"leftUpperLeg",matrixWorld:new Vector3(.1)},
+    {name:"leftLowerLeg",matrixWorld:new Vector3(.1,-1)}];
+  const positions=Array.from({length:6},(_,i)=>new Vector3(.1+i*.01,-.11,i%2*.01));
+  const attributes={position:{count:6},skinIndex:{getComponent:(_,j)=>j},
+    skinWeight:{getComponent:(_,j)=>[.4,.6,0,0][j]}};
+  const part=(id,ids)=>({id,mesh:{isSkinnedMesh:true,visible:true,skeleton:{bones},
+    geometry:{attributes,index:ids && {count:ids.length,getX:i=>ids[i]}},
+    getVertexPosition:(i,p)=>Object.assign(p,positions[i])}});
+  const tracker={parts:[part("3:0",[0,1,2]),part("3:1",[3,4,5])],bindPoint:(_,i)=>positions[i]};
+  const build=()=>jointPatch({tracker,rawBone:n=>bones.find(b=>b.name===n)},"left","hip",{section:true});
+  const roles=new Map(bones.map(b=>[b,b.name]));
+  const patch=build(),index=structureIndex(patch,roles,tracker);
+  assert.deepEqual(index.rows.map(r=>[r.id,r.vertex]),positions.map((_,i)=>[i<3?"3:0":"3:1",i]));
+  assert.deepEqual(index.pairs,[]);
+  const {c,points}=fixture();
+  for(const [i,p] of points.entries()) p.edge=[i,(i+1)%3];
+  const frames=[null,4].map(frame=>({frame,originM:[0,0,0],axis:[0,-1,0],at:i=>positions[i].toArray()}));
+  assert.ok(structureCase(c,index,frames).points[0].experiment);
+  tracker.parts[1]=part("3:1",[0,4,5]);
+  assert.deepEqual(structureIndex(build(),roles,tracker).pairs,[[0,3]]);
+  tracker.parts=[part("3:0",null)];
+  assert.equal(build().refs.length,6);
 });
 
 test("separate split indices and layered parts never connect via proximity, even in the same primitive",()=>{

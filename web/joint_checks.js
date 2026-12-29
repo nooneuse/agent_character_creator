@@ -113,6 +113,15 @@ export function reviewGroups(cases) {
     priority(cases[a.index])-priority(cases[b.index]) || a.index-b.index);
 }
 
+// Use the same distance bounds for loss attribution and structural trials.
+export function supportGap(point,p,scaleMm) {
+  const distanceMm=(a,b)=>1000*Math.hypot(...a.map((x,j)=>x-b[j]));
+  const worldMm=distanceMm(p.worldM,point.worldM), restMm=distanceMm(p.restM,point.restM);
+  const otherPart=p.part!==point.part;
+  if(otherPart || !(worldMm<=.2*scaleMm && restMm<=.3*scaleMm)) return {worldMm,restMm,otherPart};
+  return null;
+}
+
 // Each observation belongs to its own surface, view and frame. A contact
 // elsewhere cannot explain away lost support. Never issue a pass or score.
 function evidence(metric,r,scaleMm) {
@@ -122,7 +131,6 @@ function evidence(metric,r,scaleMm) {
   // Check the same material point against the extended pose across the
   // neighbourhood. The projected extremum can change identity each frame.
   const candidates=metric==="drop"?[0]:metric==="fold"?[1,0,2]:[];
-  const distanceMm=(a,b)=>1000*Math.hypot(...a.map((x,j)=>x-b[j]));
   const separate=[];
   const inwardAt=candidates.find(i=>{
     const p=r.points[i];
@@ -131,9 +139,9 @@ function evidence(metric,r,scaleMm) {
     // Adjacent scanlines can switch from a garment to a limb, or across a
     // single folded mesh. Keep these traces without attributing them to the notch.
     if(p!==point) {
-      const worldMm=distanceMm(p.worldM,point.worldM), restMm=distanceMm(p.restM,point.restM);
-      if(p.part!==point.part || worldMm>.2*scaleMm || restMm>.3*scaleMm) {
-        separate.push({index:i,worldMm,restMm,otherPart:p.part!==point.part});
+      const gap=supportGap(point,p,scaleMm);
+      if(gap) {
+        separate.push({index:i,...gap});
         return false;
       }
     }

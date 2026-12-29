@@ -2,7 +2,7 @@
 import { Vector3 } from "three";
 import { bendSample } from "./rig_poses.js";
 import { FPS } from "./skirt_motion.js";
-import { envelope, notch, support, runs, signals, selectEvents, profileShot, timelineRows } from "./profile_metrics.js";
+import { envelope, notch, support, runs, signals, selectEvents, profileShot, timelineRows, triangleVertexMask } from "./profile_metrics.js";
 
 const zones = {
   hip:["髋","UpperLeg","LowerLeg","Hip",[135,110]],
@@ -35,8 +35,10 @@ export function jointPatch(sim,side,zone,{section=false}={}) {
     if (!mesh.isSkinnedMesh || !mesh.visible) continue;
     const {index,attributes}=mesh.geometry;
     const map=new Int32Array(attributes.position.count).fill(-1);
+    const used=triangleVertexMask(index,map.length);
     const selected = new Set();
     for (let i=0;i<map.length;i++) {
+      if(!used[i]) continue;
       mesh.getVertexPosition(i,p).applyMatrix4(mesh.matrixWorld);
       if(p.distanceTo(center)>size*.87 || sign*(p.x-mid.x)<size*(section?0:.025)) continue;
       // Exclude hanging arms, hair and loose secondary bones in the T pose.

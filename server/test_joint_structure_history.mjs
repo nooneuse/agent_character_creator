@@ -46,7 +46,7 @@ function check(c,sheet,m) {
     }
   }
   const p=s.points.find(p=>p.focus);
-  return {...p,inward:p.trace[f].inwardMm,flags:c.flags};
+  return {...p,inward:p.trace[f].inwardMm,flags:c.flags,points:s.points};
 }
 test("five historical rigs preserve original readings, flank identity and protected folds",
   {skip:!root},async()=>{
@@ -72,6 +72,13 @@ test("five historical rigs preserve original readings, flank identity and protec
       }
     }
     assert.deepEqual([count,points],[24,495]);
+    const hip=examples["bottom/right/hip/181"];
+    const hollow=hip.points.find(p=>p.primary && p.metric==="hollow" && p.issue);
+    assert.ok(hip.metric==="drop" && hip.experiment);
+    assert.ok(hollow.limits.includes("separate") && !hollow.experiment);
+    assert.ok(hollow.supportGaps.some(g=>g.index===2 && g.otherPart && g.restMm>180));
+    const intersecting=examples["revised/right/shoulder/96"];
+    assert.ok(intersecting.points.every(p=>p.limits.includes("selfIntersection") && !p.experiment));
     const a=examples["bottom/left/hip/181"], b=examples["revised/left/hip/181"];
     assert.equal(a.inward,10.119);
     assert.equal(a.influences[0].role,"leftUpperLeg");

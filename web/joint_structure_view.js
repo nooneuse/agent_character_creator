@@ -2,7 +2,8 @@
 import { signals } from "./profile_metrics.js";
 
 const limits={
-  separate:"旁点可能来自别处",compound:"需联合复查两侧或邻帧",
+  separate:"支撑点跨件或距离过远",compound:"需联合复查两侧或邻帧",
+  selfIntersection:"当前帧或平举参考截面自交，先复核",
   external:"含选区外骨骼",jointSeam:"本关节另有接缝提示",support:"支撑点可见性待核",
   edge:"原边不在选区",clipped:"选区边界截断邻域",seams:"同位点过多，接缝未核",
   visibility:"遮挡或归属待核",layers:"先核对分层",inner:"保留自然内折复查",
@@ -57,6 +58,10 @@ export function showStructure(box,s,onSelect) {
         const r=vertices[id];
         return (i?"第 "+i+" 圈":"端点")+"　"+r.vertex+"　"+mix(r.weights);
       }));
+      for(const gap of p.supportGaps||[]) {
+        rows.push("旁点 "+(gap.index+1)+(gap.otherPart?"（跨件）":"")+"　距主点 "+gap.worldMm.toFixed(2)+
+          " mm，平举 "+gap.restMm.toFixed(2)+" mm");
+      }
       for(const k of p.seams||[]) {
         const {a,b,lengthMm}=s.seams[k];
         const name=i=>vertices[i].id+" #"+vertices[i].vertex;

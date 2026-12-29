@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Read-only evidence. Indices refer to this exact VRM, not to a Blender mesh.
-import { focusIssue, landmarks } from "./joint_checks.js";
+import { focusIssue, landmarks, supportGap } from "./joint_checks.js";
 import { weights } from "./motion_delta.js";
 import { seamCandidates, screenMinMm } from "./strain_metrics.js";
 
@@ -105,10 +105,20 @@ function targets(c) {
     for(const [metric,r] of Object.entries(v.readings)) {
       const issue=c.issues.find(q=>q.angle===v.shot.angle && q.metric===metric);
       const selected=issue?.lossPoint??(r.points.length===3?1:0);
+      // Loss attribution may stop at the first inward point. A trial needs
+      // the entire chord, including non-inward supports and hollow readings.
+      const gaps=[];
+      for(const [index,p] of r.points.entries()) {
+        if(index===selected) continue;
+        const gap=supportGap(r.points[selected],p,c.scaleMm);
+        if(gap) gaps.push({index,...gap});
+      }
       for(const [index,p] of r.points.entries()) {
         const {part,edge,t,visibility}=p;
         result.push({view,metric,index,part,edge,t,visibility,
-          issue:issue?.tag??null,separate:!!issue?.separate?.length,primary:index===selected,loss:issue?.lossPoint===index,
+          issue:issue?.tag??null,separate:!!(gaps.length || issue?.separate?.length),
+          ...(index===selected && gaps.length?{supportGaps:gaps}:{}),
+          primary:index===selected,loss:issue?.lossPoint===index,
           focus:index===selected && (focus?issue===focus:metric===(v.readings.drop?"drop":"fold"))});
       }
     }
@@ -116,7 +126,7 @@ function targets(c) {
   return result;
 }
 
-function localPoint(p,index,c) {
+function localPoint(p,index,c,selfIntersection) {
   const {rows,graph,lookup,pairs}=index;
   const ids=p.edge.map(i=>lookup.get(vertexKey(p.part,i)));
   if(!graph[ids[0]]?.has(ids[1]) || !Number.isFinite(p.t) || p.t<0 || p.t>1)
@@ -126,6 +136,7 @@ function localPoint(p,index,c) {
   if(!nearby) limits.add("seams");
   if(p.visibility.status!=="visible") limits.add("visibility");
   if(c.outcome==="unknown" || c.flags.includes("layers")) limits.add("layers");
+  if(selfIntersection) limits.add("selfIntersection");
   if(p.metric==="inner" || c.outcome==="fold") limits.add("inner");
   if(p.separate) limits.add("separate");
   if(p.metric==="jump" || p.metric==="narrow") limits.add("compound");
@@ -163,9 +174,11 @@ export function experimentFor(p,rows) {
   return transfers.length?{transfers,seeds:p.ids,context:p.rings[1],boundary:p.rings[2]}:null;
 }
 
-export function structureCase(c,index,frames) {
+export function structureCase(c,index,frames,referenceCuts=[]) {
   const {rows,graph}=index;
-  const points=targets(c).map(p=>localPoint(p,index,c));
+  const intersects=cut=>cut?.selfIntersection;
+  const selfIntersection=c.cuts?.some(intersects) || referenceCuts.some(intersects);
+  const points=targets(c).map(p=>localPoint(p,index,c,selfIntersection));
   const used=new Set(), links=new Map(), seams=new Map();
   const named=i=>rows[i].weights.map(w=>[w.bone,w.value]);
   function link(a,b,group) {
@@ -270,7 +283,7 @@ export function inspectStructure(sim,plan,{report,take},i,makePatch) {
         }};
       }
     }
-    const data=structureCase(c,index,frames());
+    const data=structureCase(c,index,frames(),report.references?.[c.side+":"+c.zone]?.cuts);
     const expected=[...index.expected];
     const frame=data.poses.findIndex(q=>q.frame===c.frame);
     for(const p of data.points) {
