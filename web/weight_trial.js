@@ -2,6 +2,8 @@
 import { casesFor, landmarks, supportGap } from "./joint_checks.js";
 import { measureJobs } from "./joint_review.js";
 import { inspectStructure } from "./joint_structure.js";
+import { bindOnEdge } from "./joint_trace.js";
+import { sectionEvidence } from "./joint_changes.js";
 import { jointPatch, scanProfiles } from "./rig_profiles.js";
 import { weightPlan } from "./weight_plan.js";
 import { prepareTransfers, controls } from "./weight_patch.js";
@@ -15,7 +17,7 @@ function sample(q,i,anchor) {
     radiusMm:mm(now.radiusMm),inwardMm:mm(q.reference.radiusMm-now.radiusMm),contactMm:q.contactMm};
 }
 
-function observation(c,p,anchors) {
+function observation(c,p,anchors,bind) {
   const {frame,priority,phase,flags,side,zone,scaleMm,ratios,seam,contact}=c;
   const at=c.history.findIndex(h=>h.frame===frame);
   const views=c.views.map(v=>{
@@ -26,7 +28,7 @@ function observation(c,p,anchors) {
     const fixed=v.fromPeer[p.metric]?.map((q,k)=>sample(q,at,anchors[k]))||[];
     const envelope=v.readings[p.metric]?.points.map(q=>{
       const {part,edge,t}=q;
-      return {part,edge,t,...sample(q,at)};
+      return {part,edge,t,bindM:bind(q),...sample(q,at)};
     })||[];
     const separate=envelope.some(q=>q.missing) || envelope.some(q=>
       supportGap(envelope[p.index],q,scaleMm));
@@ -34,7 +36,7 @@ function observation(c,p,anchors) {
   });
   return {frame,side,zone,phase,priority,flags,views,ratios,
     seamMm:seam?.gapMm??null,contact:contact?.state??null,
-    selfIntersection:c.cuts.some(cut=>cut.selfIntersection)};
+    sections:sectionEvidence(c.cuts),selfIntersection:c.cuts.some(cut=>cut.selfIntersection)};
 }
 
 // This entry point accepts only the live case, never an imported edit list.
@@ -57,6 +59,8 @@ async function runControls(sim,plan,result,i,signal,progress=()=>{},limit) {
     if(prepared.blocked) return {...out,blocked:prepared.blocked};
     const {side,zone,frame}=c;
     const fixed=c.views[p.view].readings[p.metric].points;
+    const parts=new Map(sim.tracker.parts.map(part=>[part.id,part]));
+    const bind=q=>bindOnEdge(sim.tracker,parts.get(q.part),q).toArray();
     const requests=structure.poses.slice(1).map(q=>({side,zone,mode,frame:q.frame,source:"control"}));
     const guards=[...landmarks(plan).filter(q=>q.side===side && q.zone===zone && q.source==="pose"),
       ...report.cases.filter(q=>q.side===side && q.zone===zone && q.sources.includes("manual"))
@@ -80,7 +84,7 @@ async function runControls(sim,plan,result,i,signal,progress=()=>{},limit) {
       if(data.missing.length || data.cases.length!==jobs.length) throw Error("试验选区缺失。");
       for(const item of data.cases) for(const v of item.views)
         cameras.set(key(v.shot.angle,item.frame),{shot:v.shot,framing:v.framing});
-      const frames=data.cases.map(item=>observation(item,p,fixed));
+      const frames=data.cases.map(item=>observation(item,p,fixed,bind));
       const target=frames.find(q=>q.frame===frame).views[p.view];
       if(name==="baseline") {
         const metric=c.views[p.view].readings[p.metric];

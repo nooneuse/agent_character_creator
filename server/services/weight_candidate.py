@@ -160,10 +160,14 @@ def review(c, reports):
                 require(target is None and row["manual"], "未唯一定位试验帧")
                 target = reproduction(c, row)
             where.update(mode=mode, priority=row["priority"], tags=row["tags"])
-            alerts = [s["key"] for s in row["signals"] if s["change"] == "added"]
+            added = [s for s in row["signals"] if s["change"] == "added"]
+            alerts = [s["key"] for s in added]
+            structural = [s for s in added if s["key"] in ("selfIntersection", "section", "contact")]
             rises = [dict(angle=v["shot"]["angle"], metric=m["metric"], mm=m["mm"])
                      for v in row["views"] for m in v["metrics"] if m["change"] in ("added", "stronger")]
             if alerts or rises:
+                if structural:
+                    where["structuralChanges"] = structural
                 risks.append(dict(where, newSignals=alerts, increases=rises))
             if row["priority"] == "P00" or row["rigs"][1]["outcome"] == "urgent":
                 unresolved.append(where)

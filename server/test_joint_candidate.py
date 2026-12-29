@@ -116,6 +116,18 @@ class CandidateTests(unittest.TestCase):
         with self.assertRaises(InvalidInput):
             reproduction(c, pair)
 
+    def test_structural_changes_hold_even_when_projection_is_quiet_or_unknown(self):
+        c, pair = roundtrip()
+        for signal in (dict(key="selfIntersection", indices=[2]), dict(key="section", indices=[1]),
+                       dict(key="contact", before="near", after="crossing")):
+            added = dict(signal, change="added", active=[False, True])
+            adverse = dict(pair, frame=112, signals=[added], tags=["unknown", "added"])
+            result = review(c, [dict(mode="crouch", cases=[pair]), dict(mode="squat", cases=[adverse])])
+            risk, = result["risks"]
+            self.assertEqual((risk["mode"], risk["frame"]), ("squat", 112))
+            self.assertEqual(risk["newSignals"], [signal["key"]])
+            self.assertEqual(risk["structuralChanges"], [added])
+
     def test_existing_outputs_and_missing_project_revision_stop_before_render(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(cli, "render") as renderer:
             root = Path(d)

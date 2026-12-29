@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { profileAxis } from "./profile_metrics.js";
-import { concerns } from "./joint_changes.js";
+import { concerns, locationLimitMm, structuralRisks } from "./joint_changes.js";
 import { transferPatch } from "./weight_patch.js";
 
 const round=n=>Math.round(n*1000)/1000;
@@ -23,7 +23,20 @@ export function fixedNotch(points,angle,side,zone) {
   return round(1000*(u+(w-u)*(b-a)/(c-a)-v));
 }
 
-function response(rows,frame,p,basis) {
+function supportMoves(before,after,limit) {
+  if(before.length!==after.length) return true;
+  return after.some((r,k)=>{
+    const old=before[k];
+    if(r.part!==old.part || !r.edge.some(i=>old.edge.includes(i)) ||
+       old.bindM?.length!==3 || r.bindM?.length!==3) return true;
+    const mm=1000*Math.hypot(...old.bindM.map((x,i)=>x-r.bindM[i]));
+    return !(mm<=limit);
+  });
+}
+
+function response(rows,frame,p,basis,limit,anchor) {
+  const original=at(rows[0],frame).views[p.view].envelope;
+  const moved=supportMoves(anchor,original,limit);
   const probes=rows.map(row=>{
     const q=at(row,frame),v=q?.views[p.view];
     if(!v) return null;
@@ -31,10 +44,7 @@ function response(rows,frame,p,basis) {
       fixedNotch(v.fixed,v.angle,q.side,q.zone);
     return {fixedMm:fixedMm??null,envelopeMm:v.metrics[p.metric],
       visible:allSeen(v.fixed) && allSeen(v.envelope),separate:v.separate,
-      shifted:v.envelope.some((r,k)=>{
-        const old=at(rows[0],frame).views[p.view].envelope[k];
-        return !old || r.part!==old.part || !r.edge.some(i=>old.edge.includes(i));
-      })};
+      shifted:moved || supportMoves(original,v.envelope,limit)};
   });
   // A consistent sign only says which way the local geometry responds.
   // Require opposite responses larger than coordinate rounding noise.
@@ -46,7 +56,7 @@ function response(rows,frame,p,basis) {
 
 export const reasons={
   changed:"来源、机位或对照不一致",unclear:"双向响应不明确",neighbours:"邻帧未一致支持",
-  visibility:"对照点遮挡或缺测",support:"支撑点换面或分离",projection:"原点与轮廓走势冲突",
+  visibility:"对照点遮挡或缺测",support:"支撑点换面、分离或绑定位置偏移过大",projection:"原点与轮廓走势冲突",
   weak:"轮廓响应不足半像素",overshoot:"固定点已越过参照",regression:"其他姿态出现结构风险"
 };
 
@@ -57,9 +67,7 @@ function watchFrames(base,next) {
     const add=(reason,stop,detail={})=>checks.push({frame:a.frame,priority:a.priority,reason,stop,...detail});
     for(const cue of [...Object.keys(concerns),"layers","incomplete"])
       if(b.flags.includes(cue) && !a.flags.includes(cue)) add(cue,true);
-    if(b.selfIntersection && !a.selfIntersection) add("selfIntersection",true);
-    if(a.ratios.some((v,i)=>v!=null && b.ratios[i]==null)) add("section",true);
-    if(a.contact!==b.contact) add("contact",true,{before:a.contact,after:b.contact});
+    for(const {key,...detail} of structuralRisks(a,b)) add(key,true,detail);
     for(const [i,v] of a.views.entries()) {
       const other=b.views[i],eps=v.mmPerPixel/2;
       for(const [metric,x] of Object.entries(v.metrics)) {
@@ -103,7 +111,9 @@ export function weightPlan({weightTrial:t,structure:s,scaleMm}) {
     return {...header,status:"blocked",reasons:["changed"]};
   const basis=p.loss || p.metric==="drop"?"inward":"chord";
   const rows=t.controls.slice(0,3);
-  const near=[frame-1,frame,frame+1].filter(f=>at(rows[0],f)).map(f=>response(rows,f,p,basis));
+  const anchor=at(rows[0],frame).views[p.view].envelope;
+  const near=[frame-1,frame,frame+1].filter(f=>at(rows[0],f))
+    .map(f=>response(rows,f,p,basis,locationLimitMm(scaleMm),anchor));
   const {sign,probes}=near.find(q=>q.frame===frame);
   const notes=new Set();
   if(!probes.every(q=>q.visible && Number.isFinite(q.envelopeMm))) notes.add("visibility");
@@ -111,10 +121,17 @@ export function weightPlan({weightTrial:t,structure:s,scaleMm}) {
   if(!sign) return {...header,basis,near,status:"inconclusive",reasons:[...notes,"unclear"]};
   const [first,second]=t.patch.roles;
   const direction={sign,from:sign>0?second:first,to:sign>0?first:second};
-  const other=near.filter(q=>q.frame!==frame);
-  if(!other.length || !other.every(q=>q.sign===sign) ||
-    !other.some(q=>q.probes.every(x=>x.visible && !x.separate && !x.shifted))) notes.add("neighbours");
   const index=sign>0?2:1;
+  // Every available neighbour must support the same local edit. Only the
+  // target must clear half a pixel. Other views remain separate observations.
+  if(near.length===1) notes.add("neighbours");
+  for(const q of near) {
+    if(q.frame===frame) continue;
+    const [original]=q.probes, trial=q.probes[index];
+    if(q.sign!==sign || q.probes.some(x=>!x.visible || x.separate || x.shifted || !Number.isFinite(x.envelopeMm)) ||
+       trial.fixedMm<0 || trial.envelopeMm>original.envelopeMm || q.probes[3-index].envelopeMm<original.envelopeMm)
+      notes.add("neighbours");
+  }
   const [base]=probes, chosen=probes[index];
   const eps=at(rows[0],frame).views[p.view].mmPerPixel/2;
   if(chosen.fixedMm<0) notes.add("overshoot");

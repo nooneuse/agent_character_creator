@@ -19,7 +19,7 @@ function fixture(direction=1) {
         return {angle,shot:{mode:"crouch",angle,frame,physics:false},mmPerPixel:1,
           metrics:{drop:depth},separate:false,
           fixed:[{fromBaselineMm:depth,visibility:"visible"}],
-          envelope:[{part:p.part,edge:[0,1],visibility:"visible"}]};
+          envelope:[{part:p.part,edge:[0,1],bindM:[0,0,0],visibility:"visible"}]};
       });
       return {frame,side:"left",zone:"hip",priority:frame===3?"P2":"P0",
         views,contact:"near",flags:[],ratios:[1,1]};
@@ -42,6 +42,46 @@ test("follow a moved, uneven chord in either limb axis without extrapolating thr
   assert.equal(fixedNotch(leg.toReversed(),90,"left","hip"),null);
   assert.equal(fixedNotch(pts([[0,0,0],[.01,-.003,0],[.02,0,0]]),0,"left","shoulder"),3);
   assert.equal(fixedNotch([{},...leg.slice(1)],90,"left","hip"),null);
+});
+
+test("both trial directions require local bind positions even on a shared or identical edge",()=>{
+  for(const control of [1,2]) for(const edge of [[0,1],[1,2]]) {
+    const c=fixture(),point=c.weightTrial.controls[control].frames[1].views[0].envelope[0];
+    point.edge=edge;
+    point.bindM=[.006,0,0];
+    assert.equal(weightPlan(c).status,"candidate");
+    point.bindM=[.0061,0,0];
+    const plan=weightPlan(c);
+    assert.ok(plan.reasons.includes("support") && !plan.proposal);
+    delete point.bindM;
+    assert.equal(weightPlan(c).status,"review");
+  }
+});
+
+test("neither adjacent frame may hide a changed or worsening support behind the other one",()=>{
+  for(const f of [0,2]) for(const change of [
+    v=>v.fixed[0].visibility="blocked", v=>v.envelope[0].edge=[7,8],
+    v=>v.envelope[0].bindM=[0,.011,0], v=>v.separate=true,
+    v=>v.metrics.drop=12, v=>v.metrics.drop=null, v=>v.fixed[0].fromBaselineMm=-1,
+  ]) {
+    const c=fixture();
+    change(c.weightTrial.controls[2].frames[f].views[0]);
+    const plan=weightPlan(c);
+    assert.ok(plan.reasons.includes("neighbours") && !plan.proposal);
+  }
+});
+
+test("compare each neighbour to the original region and accept a single real neighbour at clip boundaries",()=>{
+  for(const f of [0,3]) {
+    const c=fixture(),t=c.weightTrial;
+    const shots=t.controls[0].frames[f].views.map(v=>v.shot);
+    c.structure.source=t.source={...t.source,frame:f,shots};
+    assert.equal(weightPlan(c).status,"candidate");
+    // All controls agree locally, but the neighbouring peak is elsewhere.
+    for(const row of t.controls) row.frames[f===0?1:2].views[0].envelope[0].bindM=[.05,0,0];
+    const plan=weightPlan(c);
+    assert.ok(plan.reasons.includes("neighbours") && !plan.proposal);
+  }
 });
 
 test("both signs are possible and a proposal preserves the exact tested deltas and original influences",()=>{

@@ -58,7 +58,19 @@ test("four controls reproduce the historical rig, keep blocked evidence and foll
     }
     assert.equal(cases.size,24);
     const plan=key=>cases.get(key).weightTrial.plan;
-    assert.equal(plan("bottom/left/hip/181").proposal.edits.length,9);
+    for(const frame of [180,181,182]) {
+      const c=cases.get("bottom/left/hip/"+frame);
+      const {plan,patch,controls}=c.weightTrial;
+      assert.equal(plan.status,"review");
+      assert.ok(plan.reasons.includes("support") && !plan.proposal);
+      const probes=plan.near.find(q=>q.frame===frame).probes;
+      assert.deepEqual(probes.map(q=>q.shifted),[false,true,false]);
+      const [a,b]=controls.map(r=>r.frames.find(f=>f.frame===frame).views[0].envelope[0]);
+      assert.ok(a.edge.some(i=>b.edge.includes(i)));
+      assert.ok(Math.hypot(...a.bindM.map((x,i)=>x-b.bindM[i]))*1000>c.scaleMm*.02);
+      if(frame===181) assert.equal(patch.edits.length,9);
+    }
+    assert.ok(plan("bottom/right/hip/181").proposal);
     assert.ok(plan("bottom/left/hip/181").checks.some(q=>q.priority==="P0" && q.frame===237));
     assert.ok(plan("half/right/hip/236").reasons.includes("projection"));
     assert.ok(plan("step/right/hip/248").reasons.includes("weak"));
