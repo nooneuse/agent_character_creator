@@ -30,6 +30,7 @@ BODY_REVIEW = (
     "鼓励和整版采用不代表局部认可。定位不明记 pending，不要求用户标注。用 poses compare 同帧复验。\n"
     "发现疑点，按 docs/joint-structure.md 在关节复查打开「结构定位」或用 --structure 定点核对原边、权重、同位点和姿态轨迹。只读证据不判定成因。\n"
     "按 docs/weight-trial.md 用 --weight-trial 在内存中双向试调，分别查原点和新轮廓。"
+    "多姿态互相牵动时按 docs/multi-pose.md 用 --pose-search 或 --pose-pair 复测组合，先排查原稿换点和接触。不得降级保护姿态。"
     "只读任务止于观察和建议。受托修形且证据支持时，用 python3 -m server.joint_candidate 在 scratch 新目录试做一份，传 --project 和 --expected-revision。"
     "先查跨姿态退步、未验项和原有缺陷，不叠加方案，不自动接回。\n"
     "有两稿时，先逐稿独立检查，再按 docs/joint-diff.md 在同帧对照打开「关节变化」，或用 rig_views.mjs 的 --joint-diff 加 --project 和 --expected-revision。"

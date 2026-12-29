@@ -53,7 +53,8 @@ def transfer(obj, arm, request):
         old = rig_plan._weights(obj, i)
         step = row["fraction"]
         if (old.keys() != row["before"].keys() or any(abs(w-row["before"][b]) > 1e-6 for b, w in old.items())
-                or not 0 < step <= .02 or not all(step < old[b] for b in (source, dest))):
+                or not 0 < abs(step) <= .02 or (step < 0 and not request.get("coordinate"))
+                or not all(2*abs(step) <= old[b]+1e-6 for b in (source, dest))):
             raise ValueError("原场景的骨骼或权重不符合本次试验")
         updates[i] = {**old, source: old[source]-step, dest: old[dest]+step}
     for i, values in updates.items():

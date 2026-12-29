@@ -4,14 +4,10 @@ from __future__ import annotations
 
 import math
 
-from server.services import InvalidInput
+from server.services import InvalidInput, pose_candidate
+from server.services.pose_candidate import require
 from server.services.skirt_weights import _at, _vertices
 from server.services.vrm_diff import Model
-
-
-def require(ok, message):
-    if not ok:
-        raise InvalidInput(message)
 
 
 def model(data):
@@ -49,15 +45,21 @@ def prepare(c, m):
     sign = direction["sign"]
     require(p["primary"] and p["focus"] and not p["limits"] and experiment and p["issue"]
             and sign in (-1, 1) and roles == (trial_patch["roles"][::-1] if sign > 0 else trial_patch["roles"])
-            and roles[0] != roles[1] and all(k in s["expected"] for k in roles)
-            and any(q["roles"] == trial_patch["roles"] for q in experiment["transfers"]), "试验骨对与允许范围不符")
+            and roles[0] != roles[1] and all(k in s["expected"] for k in roles), "试验骨对与允许范围不符")
     part, edits = proposal["part"], proposal["edits"]
     require(part == s["parts"][p["part"]] and len(trial_patch["edits"]) == len(edits)
             and 2 <= len(edits) <= 128, "部位或试调范围不符")
     ids = {q["id"] for q in trial_patch["edits"]}
     seeds = set(experiment["seeds"])
-    require(len(ids) == len(edits) and len(seeds) == 2 and seeds <= ids <= seeds.union(experiment["context"])
-            and not ids.intersection(experiment["boundary"]), "编辑超出原始端点和第一圈")
+    coordinated = "poseMatrix" in c
+    if coordinated:
+        # Recheck the actual winning pair and orientation for each site.
+        vertices = pose_candidate.checked_vertices(c)
+    else:
+        require(any(q["roles"] == trial_patch["roles"] for q in experiment["transfers"]), "试验骨对与允许范围不符")
+        require(len(ids) == len(edits) and len(seeds) == 2 and seeds <= ids <= seeds.union(experiment["context"])
+                and not ids.intersection(experiment["boundary"]), "编辑超出原始端点和第一圈")
+        vertices = s["vertices"]
     bones = m.groups["skeleton"]["humanoid"]
     require(len(set(bones.values())) == len(bones), "人形骨骼映射不唯一")
     source, dest = [bones[k] for k in roles]
@@ -65,19 +67,23 @@ def prepare(c, m):
     rows = m.weights[part["name"]]
     targets, changed = [], {}
     for applied, edit in zip(trial_patch["edits"], edits):
-        r = s["vertices"][str(applied["id"])]
+        r = vertices[str(applied["id"])]
         vertex, step = edit["vertex"], edit["fraction"]
         require(r["id"] == p["part"] and vertex == applied["vertex"] == r["vertex"] and vertex in indices
-                and step == applied["fraction"] and 0 < step <= trial_patch["step"] <= trial["limit"] <= .02, "试调步长或顶点不符")
+                and step == applied["fraction"] and (coordinated or step > 0)
+                and 0 < abs(step) <= trial_patch["step"] <= trial["limit"] <= .02, "试调步长或顶点不符")
         index, xyz = indices[vertex]
         require(index not in changed and edit["bindM"] == r["bindM"] and math.dist(xyz, r["bindM"]) <= 1e-6,
                 "只支持原始绑定坐标与预览世界坐标相符的独立顶点")
         old = dict(rows[index])
         require(old == {bones[k]: w for k, w in edit["before"].items()} and 2 <= len(old) <= 4
-                and abs(sum(old.values())-1) < 1e-6 and 2*step <= min(old[source], old[dest]), "预览原权重或余量不符")
+                and abs(sum(old.values())-1) < 1e-6 and 2*abs(step) <= min(old[source], old[dest]), "预览原权重或余量不符")
         changed[index] = {**old, source: old[source]-step, dest: old[dest]+step}
         targets.append(dict(edit, before=old))
-    return {"part": part["name"], "from": source, "to": dest, "edits": targets}, changed
+    command = {"part": part["name"], "from": source, "to": dest, "edits": targets}
+    if coordinated:
+        command["coordinate"] = True
+    return command, changed
 
 
 def verify_models(before, control, after, part, changed):
@@ -147,7 +153,9 @@ def reproduction(c, pair):
 
 def review(c, reports):
     """Keep each structural cue and every adverse observation, including transitions."""
-    target = None
+    target = partner = None
+    guards = {}
+    frames = {q["frame"] for q in c["weightTrial"]["controls"][0]["frames"]} if "poseMatrix" in c else set()
     risks, unresolved, modes = [], [], {}
     for report in reports:
         mode = report["mode"]
@@ -156,14 +164,23 @@ def review(c, reports):
                            switched=sum("switched" in r["tags"] for r in cases))
         for row in cases:
             where = {k: row[k] for k in ("side", "zone", "frame")}
-            if mode == c["structure"]["source"]["mode"] and all(c[k] == v for k, v in where.items()):
-                require(target is None and row["manual"], "未唯一定位试验帧")
-                target = reproduction(c, row)
+            if mode == c["structure"]["source"]["mode"] and all(c[k] == where[k] for k in ("side", "zone")):
+                frame = row["frame"]
+                if frame == c["frame"]:
+                    require(target is None and row["manual"], "未唯一定位试验帧")
+                    target = reproduction(c, row)
+                if "partner" in c and frame == c["partner"]["frame"]:
+                    require(partner is None and row["manual"], "未唯一定位第二处试验帧")
+                    partner = reproduction(c["partner"], row)
+                if frame in frames:
+                    require(frame not in guards, "试验帧有重复")
+                    guards[frame] = row
             where.update(mode=mode, priority=row["priority"], tags=row["tags"])
             added = [s for s in row["signals"] if s["change"] == "added"]
             alerts = [s["key"] for s in added]
             structural = [s for s in added if s["key"] in ("selfIntersection", "section", "contact")]
-            rises = [dict(angle=v["shot"]["angle"], metric=m["metric"], mm=m["mm"])
+            rises = [dict(angle=v["shot"]["angle"], metric=m["metric"], mm=m["mm"],
+                          **({"reference": m["reference"]} if "reference" in m else {}))
                      for v in row["views"] for m in v["metrics"] if m["change"] in ("added", "stronger")]
             if alerts or rises:
                 if structural:
@@ -174,4 +191,10 @@ def review(c, reports):
     require(target, "同帧对照缺少试验部位")
     priority = {"P00": 0, "P0": 1, "P1": 2, "P2": 3}
     risks.sort(key=lambda r: (priority.get(r["priority"], 4), not r["newSignals"]))
-    return dict(target=target, risks=risks, unresolved=unresolved, modes=modes)
+    result = dict(target=target, risks=risks, unresolved=unresolved, modes=modes)
+    if "partner" in c:
+        require(partner, "同帧对照缺少第二处试验")
+        result["partner"] = partner
+    if frames:
+        result["guards"] = pose_candidate.verify_guards(c["weightTrial"], guards, c["poseMatrix"]["protect"])
+    return result

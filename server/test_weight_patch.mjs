@@ -101,3 +101,15 @@ test("a smaller upper limit restarts both directions and cannot enlarge the two-
     await assert.rejects(renderRig(["a","new","--weight-trial","--max-step-pp",String(limit*100),"crouch:left:hip:1"]),/上限/);
   }
 });
+
+test("the second falloff stays inside the same footprint and respects the reserve in either direction",()=>{
+  const {s,p,sim,skinWeight}=fixture();
+  const old=skinWeight.array.slice();
+  const uniform=prepareTransfers(sim,s,p,300,.02,[1,1]);
+  const wide=prepareTransfers(sim,s,p,300,.02,[1,-1],true);
+  assert.deepEqual(wide.patch.edits.map(r=>r.id),uniform.patch.edits.map(r=>r.id));
+  const a=wide.fork(1).tracker.parts[0].mesh.geometry.attributes.skinWeight.array;
+  assert.ok(a[0]>old[0] && a[4]<old[4] && a[8]<old[8]);
+  assert.ok(Math.abs(wide.patch.edits[2].fraction)<=old[9]/2);
+  assert.deepEqual(old,skinWeight.array);
+});

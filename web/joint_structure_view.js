@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { guidance } from "./pose_diagnosis.js";
 import { fixedNotch, reasons } from "./weight_plan.js";
 import { signals } from "./profile_metrics.js";
 
@@ -52,7 +53,7 @@ export function showStructure(box,c,onSelect,run) {
         "沿边插值  "+mix(p.influences),
         "相对平举内收 "+p.trace[at].inwardMm.toFixed(2)+" mm",
         e?"两圈内最大权重差 "+pair(e)+"  "+pct(e.weightShift):"权重差待查",
-        shortestRatio?"边长比 "+ratio(shortestRatio).toFixed(2)+"–"+ratio(longestRatio).toFixed(2)+" ×":"边长比待查",
+        shortestRatio && longestRatio?"边长比 "+ratio(shortestRatio).toFixed(2)+"–"+ratio(longestRatio).toFixed(2)+" ×":"边长比待查",
         p.seams?"同位候选 "+p.seams.length+" 对":null
       ];
       detail.append(element("p",stats.filter(Boolean).join("　")));
@@ -78,18 +79,23 @@ export function showStructure(box,c,onSelect,run) {
     }
     if(!p.focus || !p.experiment) {
       detail.append(element("p",notes || "对照点，仅供回查。"));
-    } else if(c.weightTrial) {
-      showTrial(detail,c.weightTrial,p);
     } else {
-      const button=element("button","在内存中试调权重");
+      const multi=!!c.weightTrial;
+      if(multi) {
+        if(c.poseMatrix) detail.append(element("strong","单区对照"));
+        showTrial(detail,c.weightTrial,p);
+      }
+      if(c.weightTrial?.blocked) return;
+      if(c.poseMatrix) { showMatrix(detail,c.poseMatrix); return; }
+      const button=element("button",multi?"试算多姿态组合":"在内存中试调权重");
       button.className="ghost-btn";
       button.type="button";
-      const info=element("span","  只读对照，保留原模型");
+      const info=element("span",multi?"  同动作双机位，最多 18 组，可关闭中止":"  只读对照，保留原模型");
       button.onclick=async()=>{
         const steps={baseline:"复现基线",negative:"反向试验",positive:"正向试验",restore:"核对还原"};
         button.disabled=true;
         try {
-          await run(name=>info.textContent="  "+steps[name]+"…");
+          await run((name,n)=>info.textContent="  "+(n?"第 "+n+" 组 · ":"")+steps[name]+"…",multi);
           if(detail.isConnected) update();
         } catch(error) {
           info.textContent="  试验未完成 · "+error.message;
@@ -151,4 +157,40 @@ function showTrial(detail,trial,p) {
     extra.append(element("pre",plan.checks.map(describe).join("\n")));
     detail.append(extra);
   }
+}
+
+function showMatrix(detail,m) {
+  const {steps,rows}=m.diagnosis;
+  const header=m.selected==null?"未选出组合":"仅供试做 · 第 "+(m.selected+1)+" 组";
+  detail.append(element("strong","多姿态 · "+header));
+  if(m.blocked) detail.append(element("p",m.blocked.map(k=>limits[k]||k).join(" · ")));
+  if(m.selected!=null) {
+    const d=m.decisions[m.selected];
+    const t=m.trials[m.selected];
+    const peak=Math.max(...t.patch.edits.map(e=>Math.abs(e.fraction)));
+    detail.append(element("p","A / B  "+d.mix.join(" / ")+"　最大转移 "+(peak*100).toFixed(2)+
+      " 个百分点　目标减小 "+d.gain+" mm　保护帧微增 "+d.smallRises.length+" 项　仍需回导复核"));
+  }
+  const notes=element("details","");
+  notes.open=m.selected==null;
+  notes.append(element("summary","查看各组冲突和排查建议"));
+  if(m.selected!=null) notes.append(element("p","以下记录包含被排除的组合，各组独立核对。"));
+  for(const k of steps) notes.append(element("p",guidance[k]));
+  if(!m.blocked) {
+    const more={increase:"保护帧增大",added:"保护帧新增提示",coverage:"覆盖变化",single:"单区暂缓",
+      missingGuard:"缺少保护帧",extent:"范围待核"};
+    const body=element("pre","");
+    body.textContent=rows.map(({index,codes,changes,risks,support})=>{
+      const d=m.decisions[index];
+      const frames=new Set([...changes,...risks,...support].map(q=>"F"+q.frame));
+      const msg=codes.length?codes.map(k=>reasons[k]||more[k]||k).join(" · "):"待复查";
+      const gain=d.gain==null?"方向不明":(d.gain>=0?"目标减小 ":"目标增大 ")+Math.abs(d.gain)+" mm";
+      const pair=d.mix?" ["+d.mix.join(", ")+"]":"";
+      return (index+1)+(d.wide?" 缓降":" 原衰减")+pair+"　"+gain+"　"+msg+" "+[...frames].join(" ")+"\n"+
+        "  P1 / P2 另查 "+d.p1+" / "+d.p2+" 项，保护帧微增 "+d.smallRises.length+" 项";
+    }).join("\n");
+    notes.append(body);
+    notes.append(element("p","向量为 A、B 两端的有符号系数。各组独立还原。按导出记录核对两机位和邻帧，跨动作另查。"));
+  }
+  detail.append(notes);
 }

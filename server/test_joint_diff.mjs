@@ -55,3 +55,12 @@ test("candidate evidence adds adverse frames without changing the default image 
   assert.deepEqual(imagePicks(report),[0]);
   assert.deepEqual(imagePicks(report,diffOptions(["b","--risk-images"]).riskImages),[0,1,2]);
 });
+
+test("pinning the source crop is opt-in and limited to explicit frames",()=>{
+  assert.throws(()=>diffOptions(["after","--pin-manual"]),/指定复查帧/);
+  const target="crouch:left:hip:236";
+  assert.equal(diffOptions(["after",target]).options.pinManual,undefined);
+  const {options}=diffOptions(["after",target,"--pin-manual"]);
+  assert.equal(options.pinManual,true);
+  assert.equal(options.manual[0].frame,236);
+});

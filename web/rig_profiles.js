@@ -158,12 +158,17 @@ function phase(mode,i,p) {
   return mode==="pickup"?"搬取":mode;
 }
 
-export async function scanProfiles(sim,mode,phases,signal,detailZones=null) {
+export async function scanProfiles(sim,mode,phases,signal,detailZones=null,probes=null) {
   signal.throwIfAborted();
   const take=sim.simulate(mode,false,true), frames=take.frames[0];
   const tracks=[],missing=[],areas=[],poses=[],guides=detailZones?null:new Map();
   sim.restore((mode==="raise"?take:sim.simulate("raise",false,true)).frames[0][0]);
+  // A fixed comparison needs the reference width, each requested frame,
+  // its neighbours and the width preceding the first neighbour. Keep the
+  // original frame numbers. Never run event detection across such gaps.
+  const wanted=probes?new Set([0,...probes.flatMap(q=>[-2,-1,0,1].map(d=>q.frame+d))]):null;
   for(const zone of detailZones || scans[mode]) for(const side of ["left","right"]) {
+    if(probes && !probes.some(q=>q.zone===zone && q.side===side)) continue;
     const area=jointPatch(sim,side,zone);
     if(!area) {missing.push({zone,side}); continue;}
     const [label,base,distal,region,angles]=zones[zone];
@@ -178,19 +183,21 @@ export async function scanProfiles(sim,mode,phases,signal,detailZones=null) {
     areas.push({area,cameras});
   }
   for(const [i,pose] of frames.entries()) {
+    if(wanted && !wanted.has(i)) continue;
     signal.throwIfAborted();
     sim.restore(pose);
     const stage=phase(mode,i,phases);
     poses.push({frame:i,phase:stage,bend:bendSample(name=>xyz(sim.rawBone(name)).toArray())});
     for(const {area,cameras} of areas) {
       const basis=area.update();
-      for(const {track,read} of cameras) track.frames.push({frame:i,phase:stage,...read(basis,i)});
+      for(const {track,read} of cameras) track.frames[i]={frame:i,phase:stage,...read(basis,i)};
     }
     if(i%8===7) await new Promise(resolve=>setTimeout(resolve,0));
   }
   for(const track of tracks) {
     track.coverage=Object.fromEntries(Object.keys(signals).map(key=>
       [key,track.frames.filter(f=>f.values[key]!=null).length]));
+    if(wanted) continue;
     track.events=Object.keys(signals).flatMap(id=>runs(track.frames,id));
     const selected=selectEvents(track);
     for(const e of track.events) {
