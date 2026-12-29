@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { envelope, notch, support, runs, selectEvents, timelineHit, timelineRows, profileShot } from "../web/profile_metrics.js";
+import { renderRig } from "./rig_views.mjs";
+
+const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,a+" != "+b);
+function strip(heights, xs=[-.5,0,.5]) {
+  const edges=xs.slice(1).flatMap((_,i)=>[i,i+1]);
+  return envelope(edges,xs,heights);
+}
+
+test("a stationary dent survives interpolation, reversing edges and reflection",()=>{
+  const x=[-.05,0,.05], y=[.2,.16,.2];
+  const p=strip(y,x), d=notch(p,[-2,2],5);
+  close(d.value,.0125);
+  close(d.points[2].t,.3125);
+  close(notch(strip(y,[...x].reverse()),[-2,2],5).value,d.value);
+  close(notch(strip(y.map(v=>-v),x),[-2,2],5,false).value,d.value);
+  close(notch(strip([.16,.2,.16],x),[-2,2],5).value,0);
+  close(notch(strip([.1,.2,.3]),[-20,20],16).value,0);
+});
+
+test("incomplete windows and a distant contour switch are not measured as notches",()=>{
+  const missing=envelope([0,1,2,3],[-.5,-.01,.01,.5],[.2,.1,.1,.2]);
+  assert.equal(notch(missing,[-2,2],16),null);
+  const switched=envelope([0,1,2,3],[-.5,0,0,.5],[.2,.2,.32,.32]);
+  assert.equal(notch(switched,[0,0],16),null);
+  assert.equal(support(strip([.1,.1,.1],[-.1,0,.1])).width,null);
+});
+
+test("projected thickness can stay fixed while the upper edge sinks",()=>{
+  const ref=envelope([0,1,2,3],[0,.5,0,.5],[.1,.1,-.1,-.1]);
+  const dent=envelope([0,1,2,3],[0,.5,0,.5],[.05,.15,-.15,-.05]);
+  close(support(ref).width.value,.2);
+  close(support(dent).width.value,.2);
+  close(support(ref).drop.value,0);
+  close(support(dent).drop.value,.0275);
+});
+
+test("keep sustained holds, isolated spikes and phase boundaries, never bridge a missing frame",()=>{
+  const frames=[.03,.03,.04,null,.03,.03,0,.05].map((drop,frame)=>
+    ({frame,phase:frame<5?"蹲底":"停留后段",values:{drop}}));
+  const events=runs(frames,"drop");
+  assert.deepEqual(events.map(e=>[e.start,e.peak,e.end]),[[0,2,2],[4,4,4],[5,5,5],[7,7,7]]);
+  assert.equal(selectEvents({zone:"hip",events})[0].peak,7);
+  assert.deepEqual(runs(frames,"jump"),[]);
+});
+
+test("timeline selects a real frame and mode, including missing measurements and the final frame",()=>{
+  const track={frames:Array(300),angle:-135,region:"rightHip",zone:"hip"};
+  const rows=timelineRows([track]);
+  assert.equal(rows.length,5);
+  assert.equal(timelineHit(rows,319,90),undefined);
+  assert.equal(timelineHit(rows,1520,90),undefined);
+  assert.equal(timelineHit(rows,320,87),undefined);
+  const hit=timelineHit(rows,320+236*4,90);
+  assert.equal(hit.frame,236);
+  assert.equal(hit.key,"fold");
+  assert.equal(timelineHit(rows,1519,90).frame,299);
+  const shots=[0,236,299].map(i=>profileShot("crouch",track,i));
+  assert.deepEqual(shots.map(s=>[s.start,s.end]),[[0,3],[233,239],[296,299]]);
+  execFileSync("python3",["-c","import json,sys; from server.services.poses import _shot; [_shot(s) for s in json.load(sys.stdin)]"],
+    {input:JSON.stringify(shots),cwd:new URL("../",import.meta.url)});
+});
+
+test("reject ambiguous profile commands before reading a model",async()=>{
+  await assert.rejects(renderRig(["m","out","--profile"]),/--profiles/);
+  await assert.rejects(renderRig(["m","out","--profiles","x"]),/--profiles/);
+});
