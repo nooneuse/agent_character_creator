@@ -59,8 +59,10 @@ export function contactPatch(proximal,distal,scaleMm) {
     if(!best || pair.d2<best.d2)
       best={...pair,cosine,faces:[a.index,b.index]};
     if(pair.crossed) crossings++;
-    if(pair.d2<=near*near && (pair.crossed || cosine<-.25)) {
-      if(cosine<-.25) opposed++;
+    // Only a locally opposed pair can explain a nearby inner fold. A
+    // crossing elsewhere on the patch is independent evidence.
+    if(pair.d2<=near*near && cosine<-.25) {
+      opposed++;
       witnesses.push(pair.q);
     }
   });

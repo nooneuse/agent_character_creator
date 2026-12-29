@@ -123,9 +123,9 @@ function sampler(area,zone,angle,guides) {
     const values={}, points={};
     for(const [id,r] of Object.entries(readings)) {
       values[id]=r?round(r.value):null;
-      if(!r || values[id]<signals[id].level) continue;
+      if(!r || (guides && values[id]<signals[id].level)) continue;
       points[id]=r.points.map(locate);
-      if(r.trace) {
+      if(guides && r.trace) {
         const branches=r.trace().map(branch=>{
           const world=[];
           for(const {a,b,t} of branch) {
@@ -151,15 +151,15 @@ function phase(mode,i,p) {
       i<p.up[4]-3?"伸直":i<=p.up[4]+3?"近站立":"站定";
   }
   if(mode==="raise") return i<=48?"放下":i<=96?"抬臂":"回平";
-  return "搬取";
+  return mode==="pickup"?"搬取":mode;
 }
 
-export async function scanProfiles(sim,mode,phases,signal) {
+export async function scanProfiles(sim,mode,phases,signal,detailZones=null) {
   signal.throwIfAborted();
   const take=sim.simulate(mode,false,true), frames=take.frames[0];
-  const tracks=[],missing=[],areas=[],poses=[],guides=new Map();
+  const tracks=[],missing=[],areas=[],poses=[],guides=detailZones?null:new Map();
   sim.restore((mode==="raise"?take:sim.simulate("raise",false,true)).frames[0][0]);
-  for(const zone of scans[mode]) for(const side of ["left","right"]) {
+  for(const zone of detailZones || scans[mode]) for(const side of ["left","right"]) {
     const area=jointPatch(sim,side,zone);
     if(!area) {missing.push({zone,side}); continue;}
     const [label,base,distal,region,angles]=zones[zone];
@@ -198,7 +198,7 @@ export async function scanProfiles(sim,mode,phases,signal) {
   const report={schema:1,context:{contact:null,occlusion:null,designIntent:null},
     sha:sim.sha256,mode,phases,fps:FPS,physics:false,signals,missing,poses,tracks,
     status:"仅供定位。遮挡、接触、自然挤压和缺陷归属待复查。"};
-  return {report,page:profilePage(report,guides)};
+  return detailZones?{report,take}:{report,page:profilePage(report,guides)};
 }
 
 function profilePage(report,guides) {

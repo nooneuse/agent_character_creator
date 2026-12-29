@@ -16,6 +16,7 @@ export function prepareJoint(sim,side,zone) {
   const direction=new Vector3(0,0,1);
   if(Math.abs(direction.dot(axis))>.95) direction.set(0,1,0);
   direction.transformDirection(joint.matrixWorld.clone().invert());
+  const parent=zone==="knee"?side+"UpperLeg":zone==="elbow"?side+"UpperArm":"spine";
   const station=positions.map(p=>p.dot(axis));
   const index=new Map(refs.map(({part,i},k)=>[part.id+"/"+i,k]));
   const proximal=[], distal=[], limb=[];
@@ -39,6 +40,11 @@ export function prepareJoint(sim,side,zone) {
   const parts=[...grouped.values()], pairs=seamCandidates(parts);
   function sample(frame) {
     const {axis,origin}=patch.update();
+    axis.normalize();
+    const base=new Vector3().setFromMatrixPosition(sim.rawBone(parent).matrixWorld);
+    const incoming=zone==="elbow" || zone==="knee"?origin.clone():new Vector3().setFromMatrixPosition(sim.rawBone("hips").matrixWorld);
+    incoming.sub(base);
+    const angle=incoming.lengthSq()>0 && axis.lengthSq()>0?incoming.angleTo(axis)*180/Math.PI:null;
     const u=axis.clone().cross(direction.clone().transformDirection(joint.matrixWorld)).normalize();
     const v=u.clone().cross(axis).normalize();
     const points=positions.map((p,i)=>{
@@ -75,7 +81,7 @@ export function prepareJoint(sim,side,zone) {
       for(const q of witnesses) min=Math.min(min,(p.x-q[0])**2+(p.y-q[1])**2+(p.z-q[2])**2);
       return Math.sqrt(min)*size*1000;
     }
-    return {cuts,contact,follow,strain,seam,seamPairs:pairs?.length??null};
+    return {angle,cuts,contact,follow,strain,seam,seamPairs:pairs?.length??null};
   }
   return {reference:sample(0),sample};
 }
