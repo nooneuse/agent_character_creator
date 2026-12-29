@@ -4,20 +4,31 @@ import { scenarios } from "./skirt_motion.js";
 
 const sides=["left","right"];
 const areas=new Map([
-  ["髋","hip"],["髋部","hip"],["前髋","hip"],["腿根","hip"],["膝","knee"],["膝盖","knee"],["膝窝","knee"],
+  ["髋","hip"],["髋部","hip"],["前髋","hip"],["腿根","hip"],["大腿根","hip"],["胯","hip"],["胯部","hip"],
+  ["膝","knee"],["膝盖","knee"],["膝窝","knee"],["膝部","knee"],
   ["肩","shoulder"],["肩膀","shoulder"],["肩峰","shoulder"],["肩袖","shoulder"],["腋","shoulder"],
-  ["腋下","shoulder"],["肘","elbow"],["肘部","elbow"],["肘窝","elbow"],["胳膊肘","elbow"],
+  ["肩部","shoulder"],["肩腋","shoulder"],["腋下","shoulder"],["肘","elbow"],["肘部","elbow"],["肘窝","elbow"],["胳膊肘","elbow"],
 ]);
 const regions={Hip:"hip",Leg:"knee",Sleeve:"shoulder",Elbow:"elbow"};
 
 // Prefer a scoped anatomical label. A camera can show more than its name
 // suggests. Never parse the free-form observation or infer a positive rating.
 function locate({area,shot}) {
-  const [,prefix,label]=/^(左右|双|左|右)?(.+)$/u.exec(area)||[];
-  const zone=areas.get(label);
-  if(zone) return {zone,sides:prefix==="左"?["left"]:prefix==="右"?["right"]:sides};
-  const hit=/^(left|right)(Hip|Sleeve|Leg|Elbow)$/.exec(shot.region);
-  if(hit) return {zone:regions[hit[2]],sides:[hit[1]],byCamera:true};
+  if(!area?.trim()) return;
+  const [,prefix,label]=/^(?:(左右|双|左|右)侧?)?(.+)$/u.exec(area.trim());
+  const zone=areas.get(label.replace(/(上缘|下缘|内侧|外侧)$/u,"").replace(/关节$/u,""));
+  const side=prefix==="左"?"left":prefix==="右"?"right":null;
+  const [,cameraSide,region]=/^(left|right)(.+)$/.exec(shot.region)||[];
+  const cameraZone=Object.hasOwn(regions,region)?regions[region]:null;
+  if(zone) {
+    if((cameraZone && zone!==cameraZone) || (side && cameraSide && side!==cameraSide))
+      return {skip:"部位与机位冲突，待核对"};
+    return {zone,sides:side?[side]:sides};
+  }
+  // Do not let an unrecognised anatomical label or explicit laterality
+  // silently turn into a different (possibly P00) joint via the camera.
+  if(prefix || /[左右双髋胯膝肩腋肘腕踝手脚足]|腿根/u.test(area)) return;
+  if(cameraZone) return {zone:cameraZone,sides:[cameraSide],byCamera:true};
 }
 
 // Reuse the pose library's eligibility checks and version guard. Keep
@@ -54,7 +65,7 @@ export function referenceFrames(entries,scope) {
       continue;
     }
     const target=locate(row);
-    if(!target) { record.skip="部位待核对"; continue; }
+    if(!target || target.skip) { record.skip=target?.skip||"部位待核对"; continue; }
     record.target=target;
     // The stored shot (including physics) remains available separately.
     // The paired measurement always runs on both rigs with physics off.

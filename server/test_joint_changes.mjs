@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { changeReport, jointChange, widthJobs, withWidths } from "../web/joint_changes.js";
 import { diffOptions, diffSummary } from "./joint_diff.mjs";
 import { renderRig } from "./rig_views.mjs";
+import { seamCandidates } from "../web/strain_metrics.js";
 
 const row={side:"right",zone:"hip",priority:"P0",frame:20,selected:[true,false],entries:[],manual:false};
 const match={location:()=>({kind:"edge",bindMm:0}),influence:()=>({edited:[2]})};
@@ -74,6 +75,39 @@ test("missing support on one flank, close but unrelated edges, changed poses and
   assert.throws(()=>jointChange(row,[sample(.1),{...sample(.1),views:sample(.1).views.reverse()}],match),/机位/);
 });
 
+test("seam overflow on either or both sides is unknown without suppressing a valid fold delta",()=>{
+  const bind=[{x:0,y:0,z:0,distanceTo:()=>0}];
+  const parts=[0,1,2].map(()=>({ids:[0],bind}));
+  const pairs=seamCandidates(parts,1);
+  assert.equal(pairs,null);
+  const overflow={...sample(.02),seamPairs:pairs?.length??null};
+  const gap={...sample(.04,["seam"]),seamPairs:3,seam:{gapMm:5}};
+  const clean={...sample(.001),seamPairs:0};
+  for(const [a,b,active] of [[gap,overflow,[true,null]],[overflow,gap,[null,true]],
+      [overflow,overflow,[null,null]],[clean,overflow,[false,null]]]) {
+    const c=jointChange(row,[a,b],match);
+    assert.deepEqual(c.signals,[{key:"seam",active,change:"unknown",reason:"seamLimit"}]);
+    assert.ok(c.tags.includes("unknown"));
+    assert.notEqual(c.views[0].metrics[0].deltaMm,undefined);
+  }
+  assert.deepEqual(jointChange(row,[gap,overflow],match).tags,["unknown","weaker"]);
+  assert.equal(jointChange(row,[gap,clean],match).signals[0].change,"absent");
+  assert.deepEqual(jointChange(row,[clean,clean],match).tags,["quiet"]);
+});
+
+test("subthreshold fold and drop still expose migration and occlusion in the case filters",()=>{
+  for(const key of ["fold","drop"]) {
+    const rigs=[.001,.002].map(n=>sample(n,[],"observe",40,key));
+    const moved={...match,location:()=>({kind:"different",bindMm:25})};
+    assert.deepEqual(jointChange(row,rigs,moved).tags,["switched"]);
+    rigs[1].views[0].fromPeer[key][0].visibility.status="blocked";
+    const c=jointChange(row,rigs,moved);
+    assert.deepEqual(c.tags,["switched","unknown"]);
+    assert.deepEqual(c.views[0].metrics[0].active,[false,false]);
+    assert.deepEqual(jointChange(row,rigs,match).tags,["unknown"]);
+  }
+});
+
 test("inner folds stay visible for review and small sampling jitter is not called a regression",()=>{
   const fold=v=>sample(v,["close"],"fold",45,"inner");
   assert.deepEqual(jointChange(row,[fold(.12),fold(.13)],match).tags,["fold"]);
@@ -124,6 +158,11 @@ test("width deltas also require support in the previous or start frame, without 
     const item=()=>jointChange(row,rigs,match).views[0].metrics[0];
     assert.equal(item().reference.shot.frame,base);
     assert.equal(item().deltaMm,-27);
+    rigs[1].views[0].widths[metric].points[0].moved=true;
+    const moved={...match,location:(a,b)=>({kind:"edge",bindMm:b.moved?20:0})};
+    const c=jointChange(row,rigs,moved);
+    assert.deepEqual(c.views[0].metrics[0].reference.reasons,["location"]);
+    assert.ok(c.tags.includes("switched") && c.tags.includes("unknown"));
     rigs[1].views[0].widths[metric].other[1].visibility.status="blocked";
     assert.equal(item().deltaMm,undefined);
     assert.deepEqual(item().reference.reasons,["visibility"]);

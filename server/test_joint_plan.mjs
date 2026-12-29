@@ -53,6 +53,35 @@ test("history covers both sides, warns about camera guesses, and never silently 
   assert.deepEqual(records.slice(3).map(r=>r.skip),["动作库变化，需重新定位","待定位","部位待核对","本次未选该动作","无法复现动作或帧段"]);
 });
 
+test("recognise anatomical aliases and preserve explicit and bilateral sides across a history interval",()=>{
+  for(const [area,zone,sides] of [
+    ["左侧髋部","hip",["left"]],["左髋关节","hip",["left"]],["右髋上缘","hip",["right"]],
+    ["左侧膝窝","knee",["left"]],["双侧膝盖","knee",["left","right"]],
+    ["左右肩关节","shoulder",["left","right"]],["肘关节外侧","elbow",["left","right"]]
+  ]) {
+    const {records,frames}=referenceFrames([{...record,area}]);
+    assert.deepEqual(records[0].target,{zone,sides},area);
+    assert.equal(frames.length,6*sides.length);
+    assert.ok(frames.every(f=>f.priority==="P00" && sides.includes(f.side) && f.zone===zone));
+  }
+});
+
+test("local camera cannot reassign a conflicting P00 or guess over an unresolved side",()=>{
+  const shot={...record.shot,region:"rightLeg"};
+  const entries=["左侧髋部","左髋关节","右髋上缘","左膝","右膝后方","手腕","髋膝交界"]
+    .map((area,i)=>({...record,area,id:String(i),shot}));
+  const plan=pairPlan(plans,scans,{entries});
+  assert.deepEqual(plan.extra,[]);
+  assert.ok(plan.records.every(r=>r.skip && r.priority==="P00" && !r.target));
+  assert.match(plan.records[0].skip,/冲突/);
+  const cross=referenceFrames([{...record,area:"左肩",shot:{...shot,region:"rightArm"}}]);
+  assert.match(cross.records[0].skip,/冲突/);
+  const {rows}=pairJobs([report(236),report(236)],plan,scans.crouch);
+  assert.ok(rows.every(c=>!c.entries.length && c.priority!=="P00"));
+  const {frames}=referenceFrames([{...record,area:"双侧膝盖",shot}]);
+  assert.deepEqual([...new Set(frames.map(f=>f.side))],["left","right"]);
+});
+
 test("an explicit probe adds a frame without manufacturing standalone peaks in a supplemental zone",()=>{
   const plan=pairPlan(plans,scans,{manual:[parseJoint("crouch:right:elbow:110")]});
   const r=report(248);

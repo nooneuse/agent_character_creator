@@ -10,7 +10,8 @@ export const changes={
 export const concerns={loss:"持续内收",collapse:"截面与投影收窄",twoViews:"双机位台阶",seam:"同位点分离"};
 export const limitations={
   pose:"姿态或尺度不同", evidence:"单稿证据不足", reading:"缺测", topology:"网格不对应", patch:"离开采样区",
-  reference:"参照帧待核", location:"测量位置变化", edge:"两点不在同边或邻边", visibility:"遮挡或可见性待核", sample:"缺少采样点"
+  reference:"参照帧待核", location:"测量位置变化", edge:"两点不在同边或邻边", visibility:"遮挡或可见性待核", sample:"缺少采样点",
+  seamLimit:"接缝候选点对超限"
 };
 const priority=p=>({P00:0,P0:1,P1:2,P2:3})[p]??4;
 const present=p=>p && !p.missing;
@@ -156,22 +157,40 @@ function samePose(rigs) {
   });
 }
 
-export function jointChange(row,rigs,map) {
-  const result={...row,rigs:rigs.map(summary),views:[],signals:[],tags:[]};
+// Location and evidence describe every retained measurement, even below
+// the warning threshold. Only active measurements contribute shape cues.
+export function changeTags({limitReason,signals,views,rigs}) {
   const tags=new Set();
+  if(limitReason) tags.add("unknown");
+  for(const signal of signals) tags.add(signal.change);
+  for(const view of views) for(const item of view.metrics) {
+    if(item.shifted || item.reference?.reasons.includes("location")) tags.add("switched");
+    if(item.reasons.some(reason=>reason!=="location")) tags.add("unknown");
+    if(!item.active.some(Boolean)) continue;
+    if(item.metric==="inner" && rigs.every(c=>c.outcome==="fold")) tags.add("fold");
+    else if(!limitReason) tags.add(item.change);
+  }
+  return tags.size?[...tags]:["quiet"];
+}
+
+export function jointChange(row,rigs,map) {
+  const result={...row,rigs:rigs.map(summary),views:[],signals:[]};
   const available=rigs.every(c=>c.views.length===2);
   const compatible=available && samePose(rigs);
   result.samePose=compatible;
   const limitReason=!available?"reading":!compatible?"pose":rigs.some(c=>c.outcome==="unknown")?"evidence":null;
-  const assessable=!limitReason;
   result.limitReason=limitReason;
-  if(!assessable) tags.add("unknown");
   for(const key of Object.keys(concerns)) {
-    const active=rigs.map(c=>c.flags.includes(key));
+    // Zero pairs is a completed search. Null means the search hit its
+    // pair limit and says nothing about separation or the other metrics.
+    const active=rigs.map(c=>key==="seam" && c.seamPairs===null?null:c.flags.includes(key));
+    if(active.includes(null)) {
+      result.signals.push({key,active,change:"unknown",reason:"seamLimit"});
+      continue;
+    }
     if(!active.some(Boolean)) continue;
-    const change=assessable?transition(active):"unknown";
+    const change=limitReason?"unknown":transition(active);
     result.signals.push({key,active,change});
-    tags.add(change);
   }
   if(available) for(let i=0;i<2;i++) {
     const views=rigs.map(c=>c.views[i]);
@@ -183,21 +202,11 @@ export function jointChange(row,rigs,map) {
       const active=views.some(v=>v.readings[key]?.value>=signals[key].level);
       if(!active && key!=="fold" && key!=="drop") continue;
       if(!views.some(v=>v.readings[key])) continue;
-      const item=projection(views,rigs,key,map,limitReason);
-      metrics.push(item);
-      if(!active) continue;
-      if(item.shifted) tags.add("switched");
-      if(item.reasons.some(reason=>reason!=="location"))
-        tags.add("unknown");
-      if(key==="inner" && rigs.every(c=>c.outcome==="fold")) tags.add("fold");
-      else if(assessable) tags.add(item.change);
+      metrics.push(projection(views,rigs,key,map,limitReason));
     }
     result.views.push({shot,framing,n,mmPerPixel,metrics});
   }
-  if(!tags.size && result.views.some(v=>v.metrics.some(m=>m.reasons.includes("topology"))))
-    tags.add("unknown");
-  if(!tags.size) tags.add("quiet");
-  result.tags=[...tags];
+  result.tags=changeTags(result);
   return result;
 }
 

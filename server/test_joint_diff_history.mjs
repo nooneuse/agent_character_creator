@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { diffSummary, imagePicks } from "./joint_diff.mjs";
+import { changeTags } from "../web/joint_changes.js";
 
 const history=process.env.ACC_JOINT_HISTORY, root=process.env.ACC_JOINT_DIFF_HISTORY;
 const digest=b=>createHash("sha256").update(b).digest("hex");
@@ -57,6 +58,16 @@ test("historical pairs reproduce the complete independent selections and both di
           }
         }
         assert.deepEqual(new Set(byKey.keys()),union);
+        // Recompute filters from measurements so older local evidence
+        // can exercise the current rules without re-rendering every pair.
+        for(const c of r.cases) {
+          const tags=changeTags(c);
+          for(const m of c.views.flatMap(v=>v.metrics)) {
+            if(m.change==="switched" || m.reference?.reasons.includes("location"))
+              assert.ok(tags.includes("switched"));
+            if(m.reasons.some(reason=>reason!=="location")) assert.ok(tags.includes("unknown"));
+          }
+        }
         for(const c of r.cases) for(const v of c.views) for(const m of v.metrics) {
           if(m.reasons.length) assert.equal(m.deltaMm,undefined);
           if(!["narrow","jump"].includes(m.metric) || m.mm.includes(null)) continue;
@@ -108,6 +119,8 @@ test("historical pairs reproduce the complete independent selections and both di
     assert.equal(cue(bottom.get("right/hip/181"),"loss"),"retained");
     assert.ok(half.get("left/knee/75").tags.includes("fold"));
     assert.ok(raised.get("left/shoulder/7").tags.includes("fold"));
+    const knee=raised.get("right/knee/113");
+    assert.deepEqual(changeTags(knee),["switched","unknown"]);
     for(const side of ["left","right"]) {
       const shoulder=metric(raised.get(side+"/shoulder/96"),"fold");
       assert.equal(shoulder.deltaMm,undefined);

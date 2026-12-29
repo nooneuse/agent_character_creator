@@ -16,7 +16,10 @@ const text=(ctx,x,y,s,color=ink,pt=20,w=412,bold=false)=>{
   ctx.fillStyle=color; ctx.fillText(s,x,y,w);
 };
 export const areaName=c=>(c.side==="left"?"左":"右")+body[c.zone];
-export const signalText=c=>c.signals.map(s=>concerns[s.key]+" · "+changes[s.change]).join("　");
+export const signalText=c=>c.signals.map(s=>{
+  const detail=s.reason?s.active.map((v,i)=>v===null?"AB"[i]:"").join("")+" "+limitations[s.reason]:"";
+  return [concerns[s.key],changes[s.change],detail].filter(Boolean).join(" · ");
+}).join("　");
 export const rowAt=y=>y<top || (y-top)%stride>=size || y>=top+2*stride?null:Math.floor((y-top)/stride);
 
 // Prefer the actual witness, which can be on a flank. The two colours
