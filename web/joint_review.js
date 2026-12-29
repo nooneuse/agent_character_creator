@@ -3,6 +3,7 @@ import { scanProfiles, scans } from "./rig_profiles.js";
 import { profileShot } from "./profile_metrics.js";
 import { prepareJoint } from "./joint_patch.js";
 import { posedSurfaces, fitJointShot, visibleSurface } from "./joint_view.js";
+import { pairJobs } from "./joint_plan.js";
 import { assessJoint, casesFor, reviewGroups } from "./joint_checks.js";
 
 // The same entry point serves Studio, automatic review and manual frame probes.
@@ -12,6 +13,30 @@ export async function reviewJoints(sim,plan,mode,requests,peaks,signal,progress=
   const zones=[...new Set([...(peaks?scans[mode]||[]:[]),...targets.map(r=>r.zone)])];
   const {report,take}=await scanProfiles(sim,mode,plan.phases,signal,zones);
   const jobs=casesFor(report,targets,peaks);
+  return measureJobs(sim,plan,{report,take},jobs,signal,progress);
+}
+
+// One profile pass per model. Reuse the simulated clips for all supplemental frames.
+export async function scanPair(sims,plans,selection,mode,signal,progress=()=>{}) {
+  const peakZones=scans[mode]||[];
+  const targets=selection.poses.flat().concat(selection.extra).filter(t=>t.mode===mode);
+  const zones=[...new Set([...peakZones,...targets.map(r=>r.zone)])];
+  if(!zones.length) throw Error("该动作没有关节取样，请补充部位帧。");
+  const scansByRig=[];
+  for(const [i,sim] of sims.entries()) {
+    signal.throwIfAborted();
+    progress(i);
+    const scan=await scanProfiles(sim,mode,plans[i].phases,signal,zones);
+    if(scan.report.sha!==plans[i].sha || scan.report.fps!==plans[i].fps ||
+       (i && scan.take.frames[0].length!==scansByRig[0].take.frames[0].length))
+      throw Error("模型或动作已变化，请重新检查。");
+    scansByRig.push(scan);
+  }
+  return {scansByRig,...pairJobs(scansByRig.map(s=>s.report),selection,peakZones)};
+}
+
+export async function measureJobs(sim,plan,{report,take},jobs,signal,progress=()=>{}) {
+  const {mode}=report;
   const tPose=(mode==="raise"?take:sim.simulate("raise",false,true)).frames[0][0];
   const requested=({side,zone})=>jobs.some(j=>j.side===side && j.zone===zone);
   const missing=report.missing.filter(requested);
