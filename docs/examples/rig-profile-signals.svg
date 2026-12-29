@@ -1,0 +1,80 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1208" height="474" viewBox="0 0 1208 474" role="img" aria-labelledby="title desc">
+  <title id="title">一号测试员 · 三段历史轮廓测量</title>
+  <desc id="desc">旧稿和最终稿在 F181、236、248 前后各三帧的形变信号。各图纵轴从零起，量程不同。</desc>
+  <rect width="1208" height="474" rx="22" fill="#0d1d31"/>
+  <g fill="#bdd2e7" font-family="system-ui,sans-serif" font-size="16">
+  <text x="30" y="54" font-size="26" fill="#f5f9ff" font-weight="bold">一号测试员　/　深蹲起身</text>
+  <path d="M754 46h50" stroke="#ffab81" stroke-width="4" stroke-dasharray="9 4"/>
+  <text x="817" y="52" fill="#ffab81" font-size="18">各处问题稿</text>
+  <path d="M985 46h50" stroke="#6ae6d0" stroke-width="4"/>
+  <text x="1048" y="52" fill="#6ae6d0" font-size="18">同一精修稿</text>
+  <g transform="translate(24 94)">
+    <rect width="376" height="312" rx="15" fill="#192f47"/>
+    <text x="24" y="36" fill="#f3f7ff" font-size="22" font-weight="bold">蹲底 · 左髋</text>
+    <text x="24" y="65">近端下沉　+135°</text>
+    <text x="350" y="65" text-anchor="end" fill="#ffab81">8.99　<tspan fill="#6ae6d0">1.94</tspan></text>
+    <path d="M46 241h294" stroke="#304963"/>
+    <text x="34" y="246" text-anchor="end">0</text>
+    <path d="M46 169h294" stroke="#304963"/>
+    <text x="34" y="174" text-anchor="end">5</text>
+    <path d="M46 97h294" stroke="#304963"/>
+    <text x="34" y="102" text-anchor="end">10</text>
+    <path d="M193 90v162" stroke="#aac3dc" stroke-dasharray="3 5"/>
+    <polyline fill="none" stroke="#ffab81" stroke-width="4" stroke-dasharray="9 4" points="46,111 95,111 144,111 193,112 242,112 291,112 340,112"/>
+    <polyline fill="none" stroke="#6ae6d0" stroke-width="4" points="46,213 95,213 144,213 193,213 242,213 291,213 340,213"/>
+    <circle cx="193" cy="112" r="5" fill="#ffab81"/>
+    <circle cx="193" cy="213" r="5" fill="#6ae6d0"/>
+    <g text-anchor="middle">
+      <text x="46" y="278">178</text>
+      <text x="193" y="278" font-size="18" fill="#fff">F181</text>
+      <text x="340" y="278">184</text>
+    </g>
+  </g>
+  <g transform="translate(416 94)">
+    <rect width="376" height="312" rx="15" fill="#192f47"/>
+    <text x="24" y="36" fill="#f3f7ff" font-size="22" font-weight="bold">起身半蹲 · 右髋</text>
+    <text x="24" y="65">短折点　−135°</text>
+    <text x="350" y="65" text-anchor="end" fill="#ffab81">10.16　<tspan fill="#6ae6d0">5.39</tspan></text>
+    <path d="M46 241h294" stroke="#304963"/>
+    <text x="34" y="246" text-anchor="end">0</text>
+    <path d="M46 169h294" stroke="#304963"/>
+    <text x="34" y="174" text-anchor="end">6</text>
+    <path d="M46 97h294" stroke="#304963"/>
+    <text x="34" y="102" text-anchor="end">12</text>
+    <path d="M193 90v162" stroke="#aac3dc" stroke-dasharray="3 5"/>
+    <polyline fill="none" stroke="#ffab81" stroke-width="4" stroke-dasharray="9 4" points="46,102 95,103 144,103 193,119 242,130 291,137 340,160"/>
+    <polyline fill="none" stroke="#6ae6d0" stroke-width="4" points="46,176 95,182 144,177 193,176 242,184 291,184 340,180"/>
+    <circle cx="193" cy="119" r="5" fill="#ffab81"/>
+    <circle cx="193" cy="176" r="5" fill="#6ae6d0"/>
+    <g text-anchor="middle">
+      <text x="46" y="278">233</text>
+      <text x="193" y="278" font-size="18" fill="#fff">F236</text>
+      <text x="340" y="278">239</text>
+    </g>
+  </g>
+  <g transform="translate(808 94)">
+    <rect width="376" height="312" rx="15" fill="#192f47"/>
+    <text x="24" y="36" fill="#f3f7ff" font-size="22" font-weight="bold">接近站立 · 右髋</text>
+    <text x="24" y="65">短折点　−135°</text>
+    <text x="350" y="65" text-anchor="end" fill="#ffab81">2.03　<tspan fill="#6ae6d0">1.07</tspan></text>
+    <path d="M46 241h294" stroke="#304963"/>
+    <text x="34" y="246" text-anchor="end">0</text>
+    <path d="M46 169h294" stroke="#304963"/>
+    <text x="34" y="174" text-anchor="end">3</text>
+    <path d="M46 97h294" stroke="#304963"/>
+    <text x="34" y="102" text-anchor="end">6</text>
+    <path d="M193 90v162" stroke="#aac3dc" stroke-dasharray="3 5"/>
+    <polyline fill="none" stroke="#ffab81" stroke-width="4" stroke-dasharray="9 4" points="46,104 95,128 144,147 193,192 242,205 291,213 340,220"/>
+    <polyline fill="none" stroke="#6ae6d0" stroke-width="4" points="46,162 95,174 144,192 193,215 242,217 291,221 340,225"/>
+    <circle cx="193" cy="192" r="5" fill="#ffab81"/>
+    <circle cx="193" cy="215" r="5" fill="#6ae6d0"/>
+    <g text-anchor="middle">
+      <text x="46" y="278">245</text>
+      <text x="193" y="278" font-size="18" fill="#fff">F248</text>
+      <text x="340" y="278">251</text>
+    </g>
+  </g>
+  <text x="30" y="448" font-size="17">横轴为帧号，纵轴为投影测量值（mm）。各图量程不同，虚线标出对照帧。数值用于定位，保留自然折叠。</text>
+  </g>
+</svg>

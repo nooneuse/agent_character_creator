@@ -148,6 +148,7 @@ class TestVrmReleaseServices(unittest.TestCase):
                     continue
                 review = prompt.split("## 动作验收")[1]
                 for cue in ("docs/rig-first-pass.md", "全身关键姿态", "node server/rig_views.mjs",
+                            "轮廓扫描", "docs/rig-profiles.md", "--profiles", "记录缺测",
                             "主动逐稿", "双肩腋下", "出图不等于检查通过", "P00 全程", "P0 分别保住站立、半蹲、完全下蹲", "P1 查刚下蹲", "起身反向", "P2 其余过渡",
                             "逐姿态对照历史样例", "贴合与轮廓分开检查", "髋腿复查案例",
                             "人体形态与自然运动优先", "可修正人体本身的形变错误", "当前版本能否交付",

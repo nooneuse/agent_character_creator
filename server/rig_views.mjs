@@ -12,7 +12,8 @@ const origin = "http://127.0.0.1";
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 
 export async function renderRig([file,output,...extra]) {
-  if (!file || !output || extra.length) throw Error("node server/rig_views.mjs MODEL.vrm NEW_DIR");
+  const profiles = extra.length===1 && extra[0]==="--profiles";
+  if (!file || !output || (extra.length && !profiles)) throw Error("node server/rig_views.mjs MODEL.vrm NEW_DIR [--profiles]");
   const model = await readFile(file);
   if (model.length<24 || model.toString("ascii",0,4)!=="glTF" || model.readUInt32LE(8)!==model.length ||
       JSON.parse(model.toString("utf8",20,20+model.readUInt32LE(12))).extensions?.VRMC_vrm?.specVersion!=="1.0")
@@ -50,10 +51,11 @@ export async function renderRig([file,output,...extra]) {
     page.on("crash",()=>console.error("浏览器渲染进程退出。"));
     page.on("requestfailed",r=>console.error("未载入",new URL(r.url()).pathname.slice(-50)));
     await page.goto(origin);
-    await page.evaluate(async()=>{
+    await page.evaluate(async profiles=>{
       const THREE = await import("three");
       const {RoomEnvironment} = await import("three/addons/environments/RoomEnvironment.js");
       const {loadSimulation} = await import("/skirt_simulation.js");
+      const {scanProfiles,scans} = await import("/rig_profiles.js");
       const {rigPlan,drawRigSheet} = await import("/rig_views.js");
       const renderer = new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});
       const pmrem = new THREE.PMREMGenerator(renderer);
@@ -68,13 +70,19 @@ export async function renderRig([file,output,...extra]) {
         const sim = await loadSimulation(url,{environment},signal,true);
         URL.revokeObjectURL(url);
         const plan = rigPlan(sim);
+        window.scan = async mode=>{
+          const {report,page}=await scanProfiles(sim,mode,plan.phases,signal);
+          const {canvas,light}=await drawRigSheet(sim,renderer,page,signal);
+          return {report,light,png:canvas.toDataURL("image/png").split(",")[1]};
+        };
+        if (profiles) plan.modes = Object.keys(scans);
         window.paint = async index=>{
           const {canvas,light} = await drawRigSheet(sim,renderer,plan.sheets[index],signal);
           return {png:canvas.toDataURL("image/png").split(",")[1],light};
         };
         return plan;
       };
-    });
+    },profiles);
     ready = true;
     await context.setOffline(true);
     console.error("已离线，载入本地 VRM…");
@@ -84,7 +92,22 @@ export async function renderRig([file,output,...extra]) {
     const plan = await page.evaluate(()=>window.prepare());
     if (plan.sha!==sha(model)) throw Error("模型摘要不符。");
     await mkdir(output);
-    for (const [index,sheet] of plan.sheets.entries()) {
+    if (profiles) {
+      plan.sheets = [];
+      plan.status = "轮廓扫描仅供定位，需核对覆盖范围、连续动作、遮挡和接触。";
+      for (const mode of plan.modes) {
+        const {report,light,png}=await page.evaluate(id=>window.scan(id),mode);
+        const image=Buffer.from(png,"base64");
+        await writeFile(join(output,mode+".png"),image,{flag:"wx"});
+        const bytes=JSON.stringify(report);
+        const file=mode+".json";
+        await writeFile(join(output,file),bytes,{flag:"wx"});
+        plan.sheets.push({file,sha256:sha(bytes),image:mode+".png",imageSha256:sha(image),light,
+          missing:report.missing,segments:report.tracks.reduce((n,t)=>n+t.events.length,0)});
+        plan.missing.push(...report.missing.map(({side,zone})=>mode+"/"+side+"/"+zone));
+        console.error(file,report.missing);
+      }
+    } else for (const [index,sheet] of plan.sheets.entries()) {
       const {png,light} = await page.evaluate(i=>window.paint(i), index);
       const bytes = Buffer.from(png,"base64");
       const name = String(index+1).padStart(2,"0")+"-"+sheet.id+".png";
