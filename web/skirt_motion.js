@@ -45,10 +45,12 @@ export const deformationActions = {
   ...Object.fromEntries(Object.entries({ Thumb: "拇指", Index: "食指", Middle: "中指", Ring: "无名指", Little: "小指" })
     .map(([digit, name]) => [digit, ["单指 · " + name, 120, { 30: "摊手", 48: "半弯", 65: "弯曲", 100: "松开" }]])),
 };
+const recoveryKeys = { 36: "抬腿", 47: "收脚中", 54: "收回", 90: "回落" };
 export const dynamicsActions = {
   walk: ["基准行走 · 两周期", 184, { 98: "抬脚", 119: "左迈", 141: "收脚", 163: "右迈" }],
   wide: ["大步行走 · 两周期", 184, { 98: "抬脚", 119: "左迈", 141: "收脚", 163: "右迈" }],
-  recover: ["抬腿与收脚", 120, { 36: "抬腿", 47: "收脚中", 54: "收回", 90: "回落" }],
+  recover: ["左腿抬起与收脚", 120, recoveryKeys],
+  recoverRight: ["右腿抬起与收脚", 120, recoveryKeys],
   stop: ["行走后停步", 168, { 77: "迈步", 98: "收脚", 110: "站定", 150: "回落" }],
   drag: ["静止左右横拖", 180, { 36: "左端", 72: "过中线", 108: "右端", 162: "回落" }],
   brake: ["快速横移与急停", 96, { 15: "横移", 24: "急停", 31: "停后", 84: "回落" }],
@@ -86,11 +88,12 @@ export function poseAt(action, f, root, hips, restY, rotate) {
     walkPose(phase, (name, x, y, z) => rotate(name, x * amount, y * amount, z * amount),
       hips, restY, action === "wide" ? 1.55 : 1);
     hips.position.y = restY + (hips.position.y - restY) * amount;
-  } else if (action === "recover") {
+  } else if (action === "recover" || action === "recoverRight") {
+    const side = action === "recover" ? "left" : "right";
     const lift = ease(f / 30) * ease((54 - f) / 18);
-    rotate("leftUpperLeg", -0.87 * lift, 0, 0);
-    rotate("leftLowerLeg", 1.35 * lift, 0, 0);
-    rotate("leftFoot", -0.24 * lift, 0, 0);
+    rotate(side+"UpperLeg", -0.87 * lift, 0, 0);
+    rotate(side+"LowerLeg", 1.35 * lift, 0, 0);
+    rotate(side+"Foot", -0.24 * lift, 0, 0);
   } else if (action === "jump") {
     const t = (f - 24) / 30;
     const bend = ease(f / 18) * ease((24 - f) / 6) + ease((f - 54) / 6) * ease((78 - f) / 18);

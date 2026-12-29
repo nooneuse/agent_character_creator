@@ -43,7 +43,7 @@ class PolicyTest(unittest.TestCase):
             with self.subTest(mode=mode):
                 result = self.call("plan", task="rig", review_mode=mode)
                 self.assertTrue(result["review"]["readonly"])
-                for cue in ("姿态优先级", "P00", "站立、半蹲、完全下蹲", "双向过渡"):
+                for cue in ("全身关键姿态", "局部返工复查目标和联动区", "姿态优先级", "P00", "站立、半蹲、完全下蹲", "双向过渡"):
                     self.assertIn(cue, result["agent_instruction"])
                 self.assertIn("抽帧不能证明连续运动通过", result["agent_instruction"])
         self.assertNotIn("姿态优先级", self.call("plan", task="expressions")["agent_instruction"])

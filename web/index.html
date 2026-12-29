@@ -1182,9 +1182,25 @@
       <button id="exRestore" class="ghost-btn">恢复全部</button>
     </footer>
   </dialog>
+  <dialog id="rgPoseBook" class="impact-dialog" aria-label="全身关键姿态">
+    <div class="hist-head">
+      <strong>全身关键姿态</strong>
+      <select id="rgPoseBookMenu" aria-label="检查部位"></select>
+      <select id="rgPoseBookFrame" aria-label="定位到原动作"></select>
+      <button class="ghost-btn" id="rgPoseBookSave">导出本页</button>
+      <button class="ghost-btn" id="rgPoseBookJson">导出机位</button>
+      <button class="ghost-btn" id="rgPoseBookClose">关闭</button>
+    </div>
+    <section>
+      <p id="rgPoseBookInfo" role="status"></p>
+      <div id="rgPoseBookPage"></div>
+    </section>
+  </dialog>
+
   <dialog id="rgDialog" class="impact-dialog" aria-labelledby="rgHeading">
     <div class="hist-head">
       <strong id="rgHeading">同帧对照</strong><small id="rgTitle"></small>
+      <button type="button" class="ghost-btn" id="rgPoseBookOpen" hidden>全身关键姿态</button>
       <button type="button" id="rgLight" data-lighting="vrm"></button>
       <button class="ghost-btn" id="rgSave">导出对照图</button>
       <button class="ghost-btn" id="rgJson">导出记录</button>
@@ -1212,9 +1228,13 @@
           <option value="leftSleeve">左肩袖</option><option value="rightSleeve">右肩袖</option>
           <option value="leftHand">左手</option><option value="rightHand">右手</option>
           <option value="leftLeg">左腿</option><option value="rightLeg">右腿</option>
+          <option value="torso">胸腰</option><option value="leftHip">左髋</option><option value="rightHip">右髋</option>
+          <option value="whole">完整造型</option><option value="headNeck">头颈</option>
+          <option value="leftElbow">左肘</option><option value="rightElbow">右肘</option>
+          <option value="leftFoot">左脚</option><option value="rightFoot">右脚</option>
         </select>
         <select id="rgFrame" aria-label="画面"></select>
-        <label id="rgPoseRange" hidden><input id="rgLoop" type="checkbox">循环参照段</label>
+        <label id="rgPoseRange" hidden><input id="rgLoop" type="checkbox"><span id="rgLoopLabel">循环参照段</span></label>
         <button id="rgPlay" type="button" class="ghost-btn" hidden>慢放</button>
         <input type="range" id="rgSeek" min="0" value="0" aria-label="同帧定位">
       </div>

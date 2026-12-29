@@ -238,11 +238,28 @@ export async function loadSimulation(url, lighting, signal, embeddedOnly = false
 
     // Track animated joints and scale the close-up to the rest hip height.
     function limbView(region) {
-      const match = /^(left|right)(Arm|Sleeve|Leg|Hand)$/.exec(region);
+      if (region === "whole") {
+        // Fit the deformed mesh including hair, outstretched hands and shoes.
+        const bounds = new THREE.Box3().setFromObject(root, true);
+        return {center:bounds.getCenter(new THREE.Vector3()), span:bounds.getSize(new THREE.Vector3()).length()*1.04};
+      }
+      if (region === "torso") {
+        const neck = vrm.humanoid.getNormalizedBoneNode("neck") || vrm.humanoid.getNormalizedBoneNode("head");
+        const center = hips.getWorldPosition(new THREE.Vector3()).lerp(neck.getWorldPosition(new THREE.Vector3()),.44);
+        return {center, span:height*.81};
+      }
+      if (region === "headNeck") {
+        const head = vrm.humanoid.getNormalizedBoneNode("head").getWorldPosition(new THREE.Vector3());
+        return {center:head, span:height*.76};
+      }
+      const match = /^(left|right)(Arm|Sleeve|Leg|Hand|Foot|Elbow|Hip)$/.exec(region);
       if (!match) return;
       const [, side, part] = match;
       const bone = name => vrm.humanoid.getNormalizedBoneNode(side + name)?.getWorldPosition(new THREE.Vector3());
       const unit = Math.max(.1, height);
+      if (part === "Hip") return {center:bone("UpperLeg"), span:unit*.51};
+      if (part === "Foot") return {center:bone("Foot"), span:unit*.63};
+      if (part === "Elbow") return {center:bone("LowerArm"), span:unit*.56};
       if (part === "Sleeve") {
         const center = bone("UpperArm");
         center.y -= unit * .067;

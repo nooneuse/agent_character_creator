@@ -197,6 +197,9 @@ class TestSkirtWeights(unittest.TestCase):
         self.assertIn("docs/motion-library.md", result["agent_instruction"])
         doc = json.loads((self.root / result["directory"] / "report.json").read_text())
         self.assertEqual(doc["view"], report["view"])
+        right = save(action="recoverRight", end=120, view={"frames": [36, 47, 54, 90]})
+        self.assertEqual(json.loads((self.root / right["directory"] / "report.json").read_text())["action"],
+                         "recoverRight")
         for change in [dict(action="unknown"), dict(action="run"), dict(end=300)]:
             with self.assertRaises(InvalidInput):
                 save(**change)

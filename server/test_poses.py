@@ -78,6 +78,21 @@ class PoseLibraryTest(unittest.TestCase):
         with self.assertRaises(InvalidInput):
             self.call("list", workspace=key)
 
+    def test_recovery_views_preserve_legacy_pins_and_distinguish_active_legs(self):
+        left = dict(self.shot, mode="recover", frame=47, start=44, end=50)
+        right = dict(left, mode="recoverRight")
+        with patch.object(poses, "_motion_version", return_value="f82ca363f02a2e3e8262dc02b9ee7dfec98d005eae3ff14d7e249b3f4949b8be"):
+            old = self.add(kind="pin", shot=left)
+        self.assertEqual(self.call("compare", entry=old)["shot"], left)
+        self.add(priority="P00", shot=left)
+        new = self.add(kind="pin", shot=right)
+        self.assertEqual(self.call("compare", entry=new)["shot"], right)
+        active, previous = self.call("list", kind="pin")["entries"]
+        self.assertEqual(active["reference"], self.sha)
+        self.assertTrue(previous["blocked"])
+        with patch.object(poses, "_sha256_file", return_value="0"*64):
+            self.assertTrue(all(r["motion_stale"] for r in poses._entries(poses._read(self.root))))
+
     def test_stale_failure_warns_without_blocking_relocated_pose(self):
         with patch.object(poses, "_motion_version", return_value="old"):
             old = self.add(priority="P00")

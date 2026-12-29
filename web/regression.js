@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { bindRigViews } from "./rig_views.js";
 import { setupPin } from "./poses.js";
 import { attachmentActions } from "./attachment_motion.js";
 import { attachmentReview } from "./attachment_review.js";
@@ -68,8 +69,10 @@ function download(url, name) {
 export async function showRegression(renderer, lighting, links, initial, project, target, pinSession) {
   const pose = links[0].pose, triple = links.length === 3;
   const poseRange = ui("PoseRange");
-  ui("Mark").hidden = poseRange.hidden = true;
+  let loopShot = pose;
+  ui("PoseBookOpen").hidden = ui("Mark").hidden = poseRange.hidden = true;
   ui("Loop").checked = !!pose;
+  ui("LoopLabel").textContent = "循环参照段";
   ui("Loop").onchange = pause;
   ui("Dialog").classList.toggle("triple", triple);
   const dialog = ui("Dialog"), mode = ui("Mode"), angle = ui("Angle"), frame = ui("Frame");
@@ -346,7 +349,7 @@ export async function showRegression(renderer, lighting, links, initial, project
     const id = mode.value;
     items = stills[id]?.[1];
     play.hidden = ui("MotionTools").hidden = !!items;
-    poseRange.hidden = !pose || id !== pose.mode || pose.start === pose.end;
+    poseRange.hidden = !loopShot || id !== loopShot.mode || loopShot.start === loopShot.end;
     if (items) {
       screening?.toggle(false);
       material.toggle(false);
@@ -476,7 +479,7 @@ export async function showRegression(renderer, lighting, links, initial, project
     play.onclick = () => {
       if (animation !== null) return pause();
       const start = performance.now();
-      const range = !poseRange.hidden && ui("Loop").checked ? pose : {start:0, end:Number(slider.max)};
+      const range = !poseRange.hidden && ui("Loop").checked ? loopShot : {start:0, end:Number(slider.max)};
       const from = Number(slider.value);
       const offset = from >= range.start && from <= range.end ? from - range.start : 0;
       play.textContent = "暂停";
@@ -546,7 +549,7 @@ export async function showRegression(renderer, lighting, links, initial, project
     mode.append(group);
     if (hasLibrary) addMotionOptions(mode);
     for (const [key, [label]] of Object.entries(dynamicsActions)) mode.add(new Option(label, key));
-    for (const id of ["raise", "grasp"]) mode.add(new Option(deformationActions[id][0], id));
+    for (const id of ["raise", "grasp", "wrist"]) mode.add(new Option(deformationActions[id][0], id));
     if ((!single || pose) && library[initial] && !hasLibrary) {
       throw new Error("未载入动作库，无法对照" + library[initial].label + "。请检查本地动作文件。");
     }
@@ -582,6 +585,36 @@ export async function showRegression(renderer, lighting, links, initial, project
       updateContacts();
       seek(pose.frame);
     }
+    if (single) bindRigViews({ui,sim:sims[0],renderer,signal:abort.signal,download,
+      prepare() {
+        pause();
+        screening?.toggle(false);
+        material.toggle(false);
+        enabled = false;
+        restoreParts();
+        updateContacts();
+        draw();
+      },
+      jump({shot,layer}) {
+        loopShot = shot;
+        ui("Loop").checked = true;
+        ui("LoopLabel").textContent = "循环 F"+shot.start+"–"+shot.end;
+        ui("Boost").checked = false;
+        mode.value = shot.mode;
+        physics.checked = shot.physics;
+        ui("Tilt").value = shot.tilt;
+        ink.setAttribute("aria-pressed",String(layer==="ink"));
+        update();
+        region.value = shot.region;
+        angle.value = shot.angle;
+        seek(shot.frame);
+        if (["clay","base"].includes(layer)) {
+          material.toggle(true);
+          ui("Layer").value = layer;
+          ui("Layer").dispatchEvent(new Event("change"));
+        }
+      }
+    });
     setupPin(pinSession, () => {
       pause();
       if (record.silhouette || record.surface || record.sources[0].hidden.length)
