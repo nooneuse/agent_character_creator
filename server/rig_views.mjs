@@ -24,10 +24,12 @@ async function readModel(file) {
 
 export async function renderRig([file,output,...extra]) {
   const profiles = extra.length===1 && extra[0]==="--profiles";
-  const joints = extra[0]==="--joints";
+  const structure=extra[0]==="--structure";
+  if(structure && extra.length<2) throw Error("结构定位需要指定动作、侧别、关节和帧号。");
+  const joints = structure || extra[0]==="--joints";
   const diff = extra[0]==="--joint-diff" ? diffOptions(extra.slice(1)) : null;
   if (!file || !output || (extra.length && !profiles && !joints && !diff))
-    throw Error("node server/rig_views.mjs MODEL.vrm NEW_DIR [--profiles | --joints [MODE:SIDE:ZONE:FRAME ...] | --joint-diff AFTER.vrm [--project ID --expected-revision N] [--mode MODE] [MODE:SIDE:ZONE:FRAME ...]]");
+    throw Error("node server/rig_views.mjs MODEL.vrm NEW_DIR [--profiles | --joints [MODE:SIDE:ZONE:FRAME ...] | --structure MODE:SIDE:ZONE:FRAME ... | --joint-diff AFTER.vrm [--project ID --expected-revision N] [--mode MODE] [MODE:SIDE:ZONE:FRAME ...]]");
   if(diff) diff.options.entries=await readPoses(diff.session);
   const targets = joints ? extra.slice(1).map(parseJoint) : [];
   const files=diff?[file,diff.file]:[file];
@@ -66,11 +68,12 @@ export async function renderRig([file,output,...extra]) {
     page.on("crash",()=>console.error("浏览器渲染进程退出。"));
     page.on("requestfailed",r=>console.error("未载入",new URL(r.url()).pathname.slice(-50)));
     await page.goto(origin);
-    await page.evaluate(async ({profiles,joints,targets,compare})=>{
+    await page.evaluate(async ({profiles,joints,targets,structure,compare})=>{
       const THREE = await import("three");
       const {RoomEnvironment} = await import("three/addons/environments/RoomEnvironment.js");
       const {loadSimulation} = await import("/skirt_simulation.js");
-      const {scanProfiles,scans} = await import("/rig_profiles.js");
+      const {inspectStructure}=await import("/joint_structure.js");
+      const {scanProfiles,scans,jointPatch} = await import("/rig_profiles.js");
       const {landmarks}=await import("/joint_checks.js");
       const {reviewJoints,compareJoints}=await import("/joint_review.js");
       const {pairPlan}=await import("/joint_plan.js");
@@ -124,6 +127,8 @@ export async function renderRig([file,output,...extra]) {
           window.joints=async mode=>{
             window.jointImage=null;
             const result=await reviewJoints(sim,plan,mode,requests,auto,signal);
+            if(structure) for(const [i,c] of result.report.cases.entries())
+              c.structure=inspectStructure(sim,plan,result,i,jointPatch);
             window.jointImage=index=>{
               const {canvas,light}=drawJointSheet(sim,renderer,result,index);
               return {png:canvas.toDataURL("image/png").split(",")[1],light};
@@ -137,7 +142,7 @@ export async function renderRig([file,output,...extra]) {
         };
         return plan;
       };
-    },{profiles,joints,targets,compare:diff?.options});
+    },{profiles,joints,targets,structure,compare:diff?.options});
     ready = true;
     await context.setOffline(true);
     console.error("已离线，载入本地 VRM…");
@@ -177,6 +182,11 @@ export async function renderRig([file,output,...extra]) {
         if(report.sha!==plan.sha || report.mode!==mode || !report.cases.length) throw Error("关节检查不完整 · "+mode);
         await writeFile(join(output,file),bytes,{flag:"wx"});
         const cases=report.cases.map(({side,zone,frame,priority,outcome,flags})=>({side,zone,frame,priority,outcome,flags}));
+        if(structure) for(const [i,c] of report.cases.entries()) {
+          const s=c.structure;
+          cases[i].structure={points:s.points.length,missing:s.missing,
+            focus:s.points.findIndex(p=>p.focus),trials:0};
+        }
         // One example per side and joint on a broad scan. Explicit requests
         // get every available image. Always retain all cases in the report.
         const saved=new Set();

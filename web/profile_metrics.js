@@ -2,6 +2,17 @@
 // Orthographic silhouettes of a selected surface, not a depth/visibility test.
 // Units are fractions of the local bone length. Intersect edges, not vertex bins.
 const density = 320, radius = 160;
+
+// A glTF primitive can share the entire POSITION accessor with its siblings.
+// Mark before spatial clipping so vertices on clipped faces still count.
+export function triangleVertexMask(index,count) {
+  const used=new Uint8Array(count);
+  if(!index) return used.fill(1,0,count-count%3);
+  const end=index.count-index.count%3;
+  for(let i=0;i<end;i++) used[index.getX(i)]=1;
+  return used;
+}
+
 export function envelope(edges, x, y) {
   const n = 2*radius+1;
   const high = new Float64Array(n).fill(-Infinity), low = new Float64Array(n).fill(Infinity);
