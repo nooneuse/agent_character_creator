@@ -59,6 +59,27 @@ test("the explicit target is stable even if a protected frame comes earlier",asy
     await assert.rejects(renderRig(["missing","unused","--pose-matrix","raise:left:shoulder:11",x]),/同一动作/);
 });
 
+test("opposite local bone rankings give the same signed pair in either traversal order",async()=>{
+  const {experimentFor}=await import("../web/joint_structure.js");
+  const {transferPatch}=await import("../web/weight_patch.js");
+  const vertices=[.7,.65,.35,.3,.5].map((x,vertex)=>({vertex,bindM:[vertex*.004,0,0],
+    weights:[{role:"hips",bone:"H",value:x},{role:"leftUpperLeg",bone:"L",value:1-x}]
+      .sort((a,b)=>b.value-a.value)}));
+  function point(ids) {
+    const p={ids,part:"3:0",focus:true,primary:true,issue:"support",limits:[],rings:[ids,[4],[]]};
+    return {...p,experiment:experimentFor(p,vertices)};
+  }
+  const a=point([0,1]), b=point([2,3]);
+  const run=(p,q,mix)=>transferPatch({vertices,partner:{vertices,points:[q]}},p,300,.02,mix);
+  const patch=run(a,b,[.5,-.25]), peer=run(b,a,[-.25,.5]);
+  assert.deepEqual(patch.roles,["hips","leftUpperLeg"]);
+  assert.deepEqual(peer.roles,patch.roles);
+  assert.deepEqual(peer.edits,patch.edits);
+  assert.deepEqual(patch.edits.slice(0,4).map(q=>q.fraction),[.01,.01,-.005,-.005]);
+  assert.equal(patch.edits.length,5);
+  assert.deepEqual(b.experiment.transfers[0].roles,["leftUpperLeg","hips"]);
+});
+
 test("two patches keep shared vertices unique and bounded, independent of traversal order",async()=>{
   const {pairedPatch}=await import("../web/weight_patch.js");
   const patch=ids=>({step:.02,roles:["hips","leftUpperLeg"],edits:ids.map(id=>({id,vertex:id,fraction:.02}))});

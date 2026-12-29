@@ -39,7 +39,12 @@ export function partitionPatch(patch,s,seeds,mix,wide=false) {
 // has one fixed outer boundary and a single allowance per shared vertex.
 export function pairedPatch(a,b,mix=[1,1]) {
   if(a.blocked || b.blocked) return {blocked:a.blocked||b.blocked};
-  if(a.roles.join()!==b.roles.join() || mix.length!==2 ||
+  // Local roles are ranked by the first seed's weights. Both inputs are
+  // unsigned symmetric allowances. Orient them once, before applying mix,
+  // so reversing the sites never reverses the actual transfer.
+  const roles=[...a.roles].sort(), other=[...b.roles].sort();
+  if(roles.length!==2 || other.length!==2 || roles[0]===roles[1] ||
+     roles.some((role,i)=>role!==other[i]) || mix.length!==2 ||
      !mix.every(x=>Number.isFinite(x) && Math.abs(x)<=1) || !mix.some(Boolean))
     return {blocked:["pair"]};
   const rows=new Map();
@@ -55,7 +60,7 @@ export function pairedPatch(a,b,mix=[1,1]) {
     if(Math.abs(fraction)>1e-6) edits.push({id,vertex,fraction});
   }
   edits.sort((x,y)=>x.id-y.id);
-  return {roles:a.roles,step:Math.max(a.step,b.step),mix,paired:true,edits};
+  return {roles,step:Math.max(a.step,b.step),mix,paired:true,edits};
 }
 
 export function transferPatch(s,p,scaleMm,limit=.02,mix,wide) {

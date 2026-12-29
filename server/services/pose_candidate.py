@@ -68,6 +68,7 @@ def pick(cases, names, paired, limit):
                 and not any(r["stop"] for r in d["changes"]) and t["restored"]
                 and t["limit"] == limit and t["source"] == p["source"] == row["structure"]["source"]
                 and t["source"]["frame"] == row["frame"] and t["patch"]["mix"] == t["mix"]
+                and bool(t["patch"].get("paired")) == paired
                 and [x*p["direction"]["sign"] for x in t["mix"]] == d["mix"], "组合未通过独立实测")
         controls = t["controls"]
         require([q["sign"] for q in controls] == [0, -1, 1, 0] and controls[0]["frames"] == controls[-1]["frames"]
@@ -99,7 +100,9 @@ def _field(c, roles, wide):
             and all(k in s["expected"] for k in roles), "原始选区不允许试调")
     transfer = max(e["transfers"], key=lambda r: r["maxSymmetricFraction"])
     step = min(t["limit"], transfer["maxSymmetricFraction"]/2)
-    require(transfer["roles"] == roles and .001 <= step <= .02, "两处的骨对或余量不一致")
+    # Only paired fields orient their symmetric allowances by VRM role.
+    expected = sorted(transfer["roles"]) if t["patch"].get("paired") else transfer["roles"]
+    require(expected == roles and .001 <= step <= .02, "两处的骨对或余量不一致")
     seeds, allowed = e["seeds"], e["seeds"] + e["context"]
     require(len(set(seeds)) == 2 and len(set(allowed)) == len(allowed)
             and not set(allowed).intersection(e["boundary"]), "第一圈与冻结边界重合")
@@ -159,7 +162,7 @@ def checked_vertices(c):
     return {str(k): r for k, r in rows.items()}
 
 
-def verify_guards(t, poses_by_frame):
+def verify_guards(t, poses_by_frame, protect=()):
     """Round-trip both views, including the readings below cue thresholds."""
     rows = t["controls"]
     sign = t["plan"]["direction"]["sign"]
@@ -178,6 +181,17 @@ def verify_guards(t, poses_by_frame):
             if v["shot"] != old["shot"] or v["shot"] != new["shot"]:
                 unconfirmed.append(dict(frame=frame, angle=v["shot"]["angle"], reason="framing"))
                 continue
+            if frame in protect or any(q.get("priority") in ("P00", "P0") for q in (a, pair)):
+                # Joint diff tracks each support in both directions, including
+                # occlusion and the reference pose behind width changes.
+                active = set(old.get("active", ())) | set(new.get("active", ()))
+                observed = {m["metric"]: m for m in v["metrics"]}
+                active.update(k for k, m in observed.items() if any(m["active"]))
+                for key in sorted(active):
+                    reasons = observed[key]["reasons"] if key in observed else ["reading"]
+                    if reasons:
+                        unconfirmed.append(dict(frame=frame, angle=v["shot"]["angle"], reason="support",
+                                                metric=key, reasons=reasons))
             for i, want in enumerate([old["metrics"], new["metrics"]]):
                 actual = v["readingsMm"][i]
                 require(actual.keys() == want.keys(), "回导读数不完整")

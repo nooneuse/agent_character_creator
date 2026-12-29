@@ -96,13 +96,18 @@ export function adjudicate(t,scaleMm,protect=[]) {
           continue;
         }
         const limit=signals[metric].level*scaleMm;
-        const added=x<limit && y>=limit;
+        // Match the original signal threshold before rounding to mm.
+        const wasActive=v.active?.includes(metric)??(x>=limit);
+        const active=b.active?.includes(metric)??(y>=limit);
+        const added=!wasActive && active;
         const grows=y>x+v.mmPerPixel/2;
         if(added || grows) add(f,added?"added":"increase",protectHere,detail);
         else if(protectHere && y>x+.01)
           result.smallRises.push({frame:f.frame,priority:f.priority,...detail});
-        if(Math.abs(y-x)<=v.mmPerPixel/2 || Math.max(x,y)<limit) continue;
-        const u=v.supports[metric], w=b.supports[metric];
+        // Half a pixel bounds scalar noise, not the distance between two
+        // silhouettes. Even an identical depth can come from a new part.
+        if(!(wasActive || active) || (!protectHere && Math.abs(y-x)<=v.mmPerPixel/2)) continue;
+        const u=v.supports?.[metric], w=b.supports?.[metric];
         if(!u?.length || !w?.length || [...u,...w].some(q=>q.visibility!=="visible"))
           add(f,"visibility",protectHere,detail);
         else if(supportMoves(u,w,locationLimitMm(scaleMm))) add(f,"support",protectHere,detail);

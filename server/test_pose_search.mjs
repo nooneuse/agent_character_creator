@@ -87,6 +87,39 @@ test("weak responses, missing supports, adverse changes in the other view and P0
   assert.ok(adjudicate(p2,300,[12]).stops.includes("increase"));
 });
 
+test("a quiet reading cannot certify a different or hidden protected surface",async()=>{
+  for(const [reason,mutate] of [
+    ["support",q=>q.part="other"], ["support",q=>q.edge=[3,4]],
+    ["support",q=>q.bindM[0]=.084], ["visibility",q=>q.visibility="blocked"]
+  ]) {
+    const t=run([1,-.5]);
+    const v=t.controls[2].frames[2].views[0];
+    v.metrics.fold-=.031;
+    mutate(v.supports.fold[0]);
+    assert.deepEqual(adjudicate(t,300).stops,[]);
+    const d=adjudicate(t,300,[12]);
+    assert.ok(d.stops.includes(reason));
+    assert.ok(d.changes.some(c=>c.frame===12 && c.angle===135 && c.metric==="fold" && c.stop));
+  }
+  const m=await coordinate(mix=>{
+    const t=run(mix);
+    t.controls[2].frames[1].views[0].supports.fold[0].part="other";
+    return t;
+  },structure,300);
+  assert.equal(m.selected,null);
+  assert.ok(m.decisions[0].stops.includes("support"));
+  const stable=run([1,-.5]);
+  stable.controls[2].frames[1].views[0].supports.fold[0].bindM[0]=.006;
+  assert.deepEqual(adjudicate(stable,300).stops,[]);
+  // The two mm values round to the same threshold. Only the original
+  // normalized measurement knows that the cue became active.
+  const before=stable.controls[0].frames[1].views[0], after=stable.controls[2].frames[1].views[0];
+  before.metrics.fold=after.metrics.fold=1.5;
+  before.active=[];
+  after.active=["fold"];
+  assert.ok(adjudicate(stable,300).stops.includes("added"));
+});
+
 test("two distinct target regions need separate material witnesses for the exact same edit",async()=>{
   const structure={source:{...source,frame:11},points:[{...point,focus:true}]};
   function pair(mix,other=false) {

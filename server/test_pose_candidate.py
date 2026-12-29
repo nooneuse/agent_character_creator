@@ -57,6 +57,8 @@ def two_sites():
     n["decisions"][0]["mix"].reverse()
     shared = .02*(1-4/22)**2*(.5-.25)/2
     for trial in (t, u):
+        trial["patch"]["roles"] = ["hips", "leftUpperLeg"]
+        trial["plan"]["direction"] = {"from": "leftUpperLeg", "to": "hips", "sign": 1}
         trial["patch"].update(paired=True, edits=[dict(id=k, vertex=k, fraction=f)
                               for k, f in enumerate([.01, .01, -.005, -.005, shared])])
         trial["plan"]["proposal"]["edits"] = [dict(vertex=r["vertex"], fraction=r["fraction"],
@@ -96,6 +98,29 @@ class CoordinateTests(unittest.TestCase):
         with self.assertRaises(InvalidInput):
             checked_vertices(c)
 
+    def test_local_role_order_may_differ_but_the_joint_direction_must_be_canonical(self):
+        a, b = two_sites()
+        e = a["structure"]["points"][0]["experiment"]
+        e["transfers"][0]["roles"] = ["hips", "leftUpperLeg"]
+        c = pick([a, b], NAMES, True, .02)
+        self.assertEqual(set(checked_vertices(c)), set("01234"))
+        model = skin()
+        part = c["weightTrial"]["plan"]["proposal"]["part"]["name"]
+        model.weights[part] = [model.weights[part][0]] * 5
+        indices = {int(k): (int(k), v["bindM"]) for k, v in c["structure"]["vertices"].items()}
+        with mock.patch("server.services.weight_candidate._row_ids", return_value=indices):
+            command, changed = prepare(c, model)
+        self.assertEqual(command["from"], model.groups["skeleton"]["humanoid"]["leftUpperLeg"])
+        self.assertEqual(changed[0][command["from"]], .74)
+        self.assertEqual(changed[2][command["from"]], .755)
+        c["weightTrial"]["patch"]["roles"].reverse()
+        with self.assertRaises(InvalidInput):
+            checked_vertices(c)
+        c["weightTrial"]["patch"]["roles"].reverse()
+        e["transfers"][0]["roles"] = ["hips", "spine"]
+        with self.assertRaises(InvalidInput):
+            checked_vertices(c)
+
     def test_union_with_shared_vertex_is_not_additive(self):
         c = pick(two_sites(), NAMES, True, .02)
         self.assertEqual(set(checked_vertices(c)), set("01234"))
@@ -103,7 +128,7 @@ class CoordinateTests(unittest.TestCase):
         t["patch"]["edits"][-1]["fraction"] *= 2
         with self.assertRaises(InvalidInput):
             checked_vertices(c)
-        for name in ("stop", "edit", "proposal", "baseline", "pair"):
+        for name in ("stop", "edit", "proposal", "baseline", "pair", "single"):
             a, b = two_sites()
             peer = a["poseMatrix"]["paired"][0]
             u = peer["trial"]
@@ -117,6 +142,8 @@ class CoordinateTests(unittest.TestCase):
                 u["controls"][-1]["frames"].pop()
             if name == "pair":
                 u["patch"]["roles"].reverse()
+            if name == "single":
+                del u["patch"]["paired"]
             with self.assertRaises(InvalidInput, msg=name):
                 pick([a, b], NAMES, True, .02)
 
@@ -158,6 +185,17 @@ class CoordinateTests(unittest.TestCase):
         with self.assertRaises(InvalidInput):
             verify_guards(trial, {7: rows[7]})
 
+    def test_matching_numbers_do_not_clear_unconfirmed_active_support(self):
+        trial = case()["poseMatrix"]["trials"][0]
+        rows = {f: dict(frame=f, samePose=True, limitReason=None, manual=True,
+                        views=[dict(shot=dict(angle=a, frame=f), readingsMm=[dict(fold=x, drop=None) for x in [4, 3]],
+                                    metrics=[dict(metric="fold", active=[True, True], reasons=[])])
+                               for a in [90, 135]]) for f in [7, 12]}
+        rows[12]["views"][1]["metrics"][0]["reasons"] = ["location", "visibility"]
+        rows[7]["views"][0]["metrics"][0].update(active=[False, False], reasons=["visibility"])
+        self.assertEqual(verify_guards(trial, rows, [7, 12])["unconfirmed"], [
+            dict(frame=12, angle=135, metric="fold", reason="support", reasons=["location", "visibility"])])
+
     def test_replay_suggests_hard_guards_only_on_the_same_joint(self):
         rows = [dict(mode=m, side=side, zone="hip", frame=f) for m, side, f in [
             ("crouch", "left", 7), ("crouch", "left", 20), ("pickup", "left", 20),
@@ -197,7 +235,13 @@ class CoordinateTests(unittest.TestCase):
                 self.assertEqual(record["status"], "hold")
                 self.assertEqual(record["vertices"], 9)
                 self.assertEqual(record["review"]["target"]["mm"], [8.992, 8.339])
-                self.assertFalse(record["review"]["guards"]["unconfirmed"])
+                # This historical export predates the support check. Re-run
+                # today's verifier on the actual comparison, not its summary.
+                comparison = folder / "comparison"
+                summary = json.loads((comparison / "manifest.json").read_bytes())
+                guards = cli.review(c, cli.reports(comparison, summary))["guards"]
+                self.assertIn(dict(frame=236, angle=110, metric="hollow", reason="support",
+                                   reasons=["location"]), guards["unconfirmed"])
                 self.assertTrue({181, 236, 248} <= set(record["review"]["guards"]["frames"]))
                 self.assertEqual(9, len(c["weightTrial"]["patch"]["edits"]))
                 checked_vertices(c)

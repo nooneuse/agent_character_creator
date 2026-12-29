@@ -4,6 +4,7 @@ import { measureJobs } from "./joint_review.js";
 import { inspectStructure } from "./joint_structure.js";
 import { bindOnEdge } from "./joint_trace.js";
 import { sectionEvidence } from "./joint_changes.js";
+import { signals } from "./profile_metrics.js";
 import { jointPatch, scanProfiles } from "./rig_profiles.js";
 import { weightPlan } from "./weight_plan.js";
 import { prepareTransfers, controls } from "./weight_patch.js";
@@ -37,7 +38,7 @@ function observation(c,p,anchors,bind,matrix) {
     const supports=matrix?Object.fromEntries(Object.entries(v.readings).map(([k,r])=>
       [k,r.points.map(q=>({part:q.part,edge:q.edge,t:q.t,bindM:bind(q),visibility:q.visibility.status}))])):null;
     return {angle,shot:v.shot,mmPerPixel:v.mmPerPixel,metrics,fixed,envelope,separate,
-      ...(matrix?{supports}:{})};
+      ...(matrix?{supports,active:Object.keys(v.readings).filter(k=>v.values[k]>=signals[k].level)}:{})};
   });
   return {frame,side,zone,phase,priority,flags,views,ratios,
     seamMm:seam?.gapMm??null,contact:contact?.state??null,

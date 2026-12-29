@@ -45,8 +45,7 @@ def prepare(c, m):
     sign = direction["sign"]
     require(p["primary"] and p["focus"] and not p["limits"] and experiment and p["issue"]
             and sign in (-1, 1) and roles == (trial_patch["roles"][::-1] if sign > 0 else trial_patch["roles"])
-            and roles[0] != roles[1] and all(k in s["expected"] for k in roles)
-            and any(q["roles"] == trial_patch["roles"] for q in experiment["transfers"]), "试验骨对与允许范围不符")
+            and roles[0] != roles[1] and all(k in s["expected"] for k in roles), "试验骨对与允许范围不符")
     part, edits = proposal["part"], proposal["edits"]
     require(part == s["parts"][p["part"]] and len(trial_patch["edits"]) == len(edits)
             and 2 <= len(edits) <= 128, "部位或试调范围不符")
@@ -54,8 +53,10 @@ def prepare(c, m):
     seeds = set(experiment["seeds"])
     coordinated = "poseMatrix" in c
     if coordinated:
+        # Recheck the actual winning pair and orientation for each site.
         vertices = pose_candidate.checked_vertices(c)
     else:
+        require(any(q["roles"] == trial_patch["roles"] for q in experiment["transfers"]), "试验骨对与允许范围不符")
         require(len(ids) == len(edits) and len(seeds) == 2 and seeds <= ids <= seeds.union(experiment["context"])
                 and not ids.intersection(experiment["boundary"]), "编辑超出原始端点和第一圈")
         vertices = s["vertices"]
@@ -195,5 +196,5 @@ def review(c, reports):
         require(partner, "同帧对照缺少第二处试验")
         result["partner"] = partner
     if frames:
-        result["guards"] = pose_candidate.verify_guards(c["weightTrial"], guards)
+        result["guards"] = pose_candidate.verify_guards(c["weightTrial"], guards, c["poseMatrix"]["protect"])
     return result
