@@ -33,6 +33,14 @@ async function readRun(id) {
     assert.equal(r.sha,sha);
     assert.equal(r.mode+".json",sheet.file);
     assert.equal(r.physics,false);
+    if(id.startsWith("auto-") && r.mode==="crouch") {
+      for(const side of ["left","right"]) {
+        const strip=r.cases.filter(c=>c.side===side && c.zone==="hip" && c.sources.includes("strip"));
+        const {late,up}=r.phases;
+        for(const center of [late,up[2],up[4]]) for(let frame=center-3;frame<=center+3;frame++)
+          assert.equal(strip.filter(c=>c.frame===frame).length,1,id+" "+side+" F"+frame);
+      }
+    }
     assert.deepEqual(r.groups,reviewGroups(r.cases));
     assert.equal(r.groups.flatMap(g=>g.frames).length,r.cases.length);
     assert.equal(r.cases.length,sheet.cases.length);
@@ -87,7 +95,12 @@ test("historical peaks independently locate four regressions and distinguish nat
       }
       if(reason==="loss") {
         const {lossPoint}=before.issues.find(i=>i.angle===angle && i.metric===metric);
-        const sample=before.views.find(v=>v.shot.angle===angle).readings[metric].points[lossPoint];
+        const points=before.views.find(v=>v.shot.angle===angle).readings[metric].points;
+        const sample=points[lossPoint];
+        if(metric==="fold") {
+          assert.notEqual(lossPoint,1);
+          assert.equal(sample.part,points[1].part);
+        }
         assert.equal(sample.visibility.status,"visible");
         assert.equal(sample.trace.length,3);
         assert.ok(sample.trace.every(p=>p.radiusMm<sample.reference.radiusMm));

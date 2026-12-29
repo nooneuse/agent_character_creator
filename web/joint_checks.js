@@ -19,6 +19,10 @@ export function landmarks(plan) {
   const list=[];
   for(const {id,cells} of plan.sheets) for(const {shot,priority} of cells) {
     const {mode,frame}=shot;
+    if(id==="left-strip" || id==="right-strip") {
+      list.push({mode,frame,side:id.split("-")[0],zone:"hip",priority,source:"strip"});
+      continue;
+    }
     let target;
     if(["hip","left","right","knee","feet"].includes(id)) target=legs;
     if(id==="shoulder" || id==="sleeve") target=["shoulder"];
@@ -113,14 +117,26 @@ function evidence(metric,r,scaleMm) {
   // Check the same material point against the extended pose across the
   // neighbourhood. The projected extremum can change identity each frame.
   const candidates=metric==="drop"?[0]:metric==="fold"?[1,0,2]:[];
+  const distanceMm=(a,b)=>1000*Math.hypot(...a.map((x,j)=>x-b[j]));
+  const separate=[];
   const inwardAt=candidates.find(i=>{
     const p=r.points[i];
-    return seen(p) && p.reference && p.reference.station>0 && p.trace.length===3 &&
-      p.trace.every(q=>q && p.reference.radiusMm-q.radiusMm>signals.drop.level*scaleMm);
+    if(!seen(p) || !(p.reference?.station>0) || p.trace.length!==3 ||
+       !p.trace.every(q=>q && p.reference.radiusMm-q.radiusMm>signals.drop.level*scaleMm)) return false;
+    // Adjacent scanlines can switch from a garment to a limb, or across a
+    // single folded mesh. Keep these traces without attributing them to the notch.
+    if(p!==point) {
+      const worldMm=distanceMm(p.worldM,point.worldM), restMm=distanceMm(p.restM,point.restM);
+      if(p.part!==point.part || worldMm>.2*scaleMm || restMm>.3*scaleMm) {
+        separate.push({index:i,worldMm,restMm,otherPart:p.part!==point.part});
+        return false;
+      }
+    }
+    return true;
   });
   const stable=point.reference && point.trace.length===3 && point.trace.every(q=>q &&
     Math.abs(q.radiusMm-point.reference.radiusMm)<signals.inner.level*scaleMm);
-  return {point,seen:seen(point),nearby:r.points.some(seen),sustained,inwardAt,stable};
+  return {point,seen:seen(point),nearby:r.points.some(seen),sustained,inwardAt,stable,separate};
 }
 
 export function assessJoint({zone,views,cuts,reference,contact,seam,scaleMm,phase,history}) {
@@ -135,7 +151,7 @@ export function assessJoint({zone,views,cuts,reference,contact,seam,scaleMm,phas
   const steps=[];
   for(const {shot,readings} of views) {
     for(const [metric,r] of Object.entries(readings)) {
-      const {point,seen,nearby,sustained,inwardAt,stable}=evidence(metric,r,scaleMm);
+      const {point,seen,nearby,sustained,inwardAt,stable,separate}=evidence(metric,r,scaleMm);
       visible ||= seen;
       if(r.value<signals[metric].level) continue;
       const local=point.contactMm;
@@ -161,6 +177,7 @@ export function assessJoint({zone,views,cuts,reference,contact,seam,scaleMm,phas
       if(metric==="narrow" && r.points.every(p=>p.visibility.status==="visible")) narrowed++;
       if(seen && tag==="step") steps.push({angle:shot.angle,point});
       issues.push({tag,metric,angle:shot.angle,mm:r.value*scaleMm,seen,nearby,sustained,
+        ...(zone==="hip" && separate.length?{separate}:{}),
         lossPoint:loss?inwardAt:null,contactMm:local});
     }
   }

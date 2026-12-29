@@ -2,7 +2,7 @@
 import { scanProfiles, scans } from "./rig_profiles.js";
 import { profileShot } from "./profile_metrics.js";
 import { prepareJoint } from "./joint_patch.js";
-import { posedSurfaces, viewAt, visibleSurface } from "./joint_view.js";
+import { posedSurfaces, fitJointShot, visibleSurface } from "./joint_view.js";
 import { assessJoint, casesFor, reviewGroups } from "./joint_checks.js";
 
 // The same entry point serves Studio, automatic review and manual frame probes.
@@ -56,10 +56,9 @@ export async function reviewJoints(sim,plan,mode,requests,peaks,signal,progress=
       current=frame;
     }
     const views=tracks.map(track=>{
-      const shot=profileShot(mode,track,frame);
-      const {camera}=sim.frameCamera(take,frame,0,shot);
       const {originM,points,values}=track.frames[frame];
-      const framing=viewAt(camera,shot,originM);
+      const {shot,framing}=fitJointShot(profileShot(mode,track,frame),originM,
+        Object.values(points).flat().map(p=>p.worldM),s=>sim.frameCamera(take,frame,0,s).camera);
       const screen=visibleSurface(surfaces,framing);
       const readings={};
       for(const [metric,samples] of Object.entries(points)) {

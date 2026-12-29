@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { visibleSurface, viewAt, posedSurfaces } from "../web/joint_view.js";
+import { visibleSurface, viewAt, posedSurfaces, fitJointShot } from "../web/joint_view.js";
+import { applyCrop, cropAt } from "../web/regression_view.js";
 import { posed } from "../web/attachment_crossing.js";
 
 const framing={view:["hip",0,0,0,.101,0,0],clipM:[-1,1]};
@@ -52,6 +53,30 @@ test("a translated and cropped side camera uses the same pixel centres as the sh
   const v=visibleSurface([],frame,101);
   assert.deepEqual(v.project([1,1.75,2.5]).map(Math.round),[50,50,0]);
   assert.throws(()=>viewAt({...camera,zoom:2},{},[]),/正交/);
+});
+
+test("joint framing keeps the default shot or fits every endpoint in the replay crop",()=>{
+  const shot={region:"rightSleeve",angle:0,tilt:0,crop:cropAt(1),frame:96,start:93,end:99};
+  const origin=[-.08,0,0];
+  function cameraFor({region,crop}) {
+    const local=region===shot.region, half=local ? .15 : region==="whole" ? 1.5 : .7;
+    const camera={isOrthographicCamera:true,zoom:1,left:-half,right:half,top:half,bottom:-half,
+      near:.01,far:12,position:{toArray:()=>local?[-.08,-.065,4]:[0,0,4]},updateProjectionMatrix(){}};
+    applyCrop(camera,crop);
+    return camera;
+  }
+  assert.deepEqual(fitJointShot(shot,origin,[[-.07,.04,0]],cameraFor).shot,shot);
+  for(const [end,region] of [[.15,"shoulders"],[.8,"whole"]]) {
+    const points=[[-.08,.05,0],[-.06,end,0],[-.1,-.08,0]];
+    const fit=fitJointShot(shot,origin,points,cameraFor);
+    assert.equal(fit.shot.region,region);
+    assert.equal(fit.shot.frame,96);
+    const replay=viewAt(cameraFor(fit.shot),fit.shot,origin);
+    assert.deepEqual(fit.framing,replay);
+    const screen=visibleSurface([],replay);
+    for(const p of [origin,...points])
+      assert.ok(screen.project(p).slice(0,2).every(x=>x>18 && x<365));
+  }
 });
 
 test("animated vertices use the same world transform as intersection checks, hidden parents stay hidden",()=>{

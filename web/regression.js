@@ -607,6 +607,8 @@ export async function showRegression(renderer, lighting, links, initial, project
         update();
         region.value = shot.region;
         select(angle, shot.angle, "机位 ");
+        crop = {...shot.crop};
+        zoom.value = crop.zoom;
         seek(shot.frame);
         if (["clay","base"].includes(layer)) {
           material.toggle(true);

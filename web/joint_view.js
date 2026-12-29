@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { axes, raster } from "./observe_mesh.mjs";
 import { worldVertices } from "./attachment_crossing.js";
+import { cropAt } from "./regression_view.js";
 
 // Occluders include the opposite limbs, static accessories and loose clothes.
 // Use primitive IDs from the current tracker only. Never infer skin from color.
@@ -38,6 +39,39 @@ export function viewAt(camera,shot,originM) {
   for(let i=0;i<3;i++)
     view[i+1]=eye[i]+u[i]*(left+right)/2-v[i]*(top+bottom)/2-w[i]*distance;
   return {view,clipM:[distance-far,distance-near]};
+}
+
+// Keep the original limb camera whenever possible. Otherwise fit the joint
+// and all chord endpoints in a standard, replayable Studio region and crop.
+export function fitJointShot(shot,originM,points,cameraFor) {
+  const bounds=view=>{
+    const [u,v]=axes(view);
+    return [u,v.map(x=>-x)].map(axis=>{
+      const offsets=[originM,...points].map(p=>axis.reduce((s,x,i)=>s+x*(p[i]-view[i+1]),0)*2/view[4]);
+      return [Math.min(...offsets),Math.max(...offsets)];
+    });
+  };
+  const fits=(box,{x,y,zoom})=>box.every(([lo,hi],i)=>{
+    const center=i?y:x;
+    return Math.max(center-lo,hi-center)*zoom<=.9;
+  });
+  const frame=s=>viewAt(cameraFor(s),s,originM);
+  const framing=frame(shot);
+  if(fits(bounds(framing.view),shot.crop)) return {shot,framing};
+  const upper=/Sleeve|Elbow/.test(shot.region);
+  for(const region of [upper?"shoulders":"hips","whole"]) {
+    const wide={...shot,region,crop:cropAt(1)};
+    const {view}=frame(wide), box=bounds(view);
+    const center=box.map(([lo,hi])=>(lo+hi)/2);
+    for(const zoom of [8,4,2,1]) {
+      if(view[4]/zoom<framing.view[4]) continue;
+      const crop=cropAt(zoom,...center);
+      if(!fits(box,crop) && !(region==="whole" && zoom===1)) continue;
+      const adjusted={...wide,crop};
+      return {shot:adjusted,framing:frame(adjusted)};
+    }
+  }
+  return {shot,framing};
 }
 
 export function visibleSurface(parts, framing, n=384, picking=true) {

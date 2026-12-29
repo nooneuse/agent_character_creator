@@ -15,14 +15,26 @@ test("quiet landmarks, single-frame events, long holds and explicit frames share
     {metric:"drop",start:150,peak:181,end:210}]}]};
   const requests=[...landmarks(plan),manual];
   const cases=casesFor(report,requests,true);
-  assert.equal(cases.filter(c=>c.frame===236).length,1);
-  assert.deepEqual(cases.find(c=>c.frame===236).sources,["manual","peak"]);
+  const sameFrame=cases.filter(c=>c.frame===236);
+  assert.deepEqual(sameFrame.map(c=>[c.side,c.zone,c.sources]),[
+    ["left","hip",["strip"]],["right","hip",["strip","manual","peak"]]]);
   assert.equal(cases.find(c=>c.frame===248).priority,"P1");
   assert.equal(cases.find(c=>c.frame===181).priority,"P0");
   assert.equal(cases.filter(c=>c.frame===phases.peak).length,4);
   assert.equal(casesFor(report,[manual],false).length,1);
   assert.ok(requests.some(q=>q.mode==="raise" && q.zone==="shoulder" && q.frame===96));
   assert.ok(requests.some(q=>q.mode==="run" && q.zone==="elbow"));
+});
+test("quiet hip strips retain all neighbours on their own side without duplicating peaks or knees",()=>{
+  const jobs=casesFor({mode:"crouch",phases,tracks:[]},landmarks(plan),true);
+  for(const side of ["left","right"]) {
+    const strip=jobs.filter(c=>c.side===side && c.sources.includes("strip"));
+    assert.ok(strip.every(c=>c.zone==="hip"));
+    assert.deepEqual(strip.map(c=>c.frame),[phases.late,phases.up[2],phases.up[4]]
+      .flatMap(f=>Array.from({length:7},(_,i)=>f+i-3)));
+    assert.equal(strip.find(c=>c.frame===181).priority,"P0");
+    assert.equal(strip.find(c=>c.frame===248).priority,"P1");
+  }
 });
 test("manual targets are exact; reject invalid scopes before model access",async()=>{
   assert.equal(parseJoint("run:left:elbow:3").frame,3);
@@ -33,7 +45,7 @@ test("manual targets are exact; reject invalid scopes before model access",async
 });
 function observation(metric,{value=.025,contactMm=1,loss=0,status="visible"}={}) {
   const points=Array.from({length:["fold","inner"].includes(metric)?3:2},()=>({
-    part:"leg",worldM:[0,0,0],visibility:{status},contactMm,reference:{radiusMm:50,station:.25},
+    part:"leg",worldM:[0,0,0],restM:[0,0,0],visibility:{status},contactMm,reference:{radiusMm:50,station:.25},
     trace:[0,1,2].map(()=>({radiusMm:50-loss}))}));
   return {value,points,adjacent:[value,value,value]};
 }
@@ -103,6 +115,24 @@ test("the sustained loss can be on the flank rather than the centre of a fold",(
   const drop=observation("drop");
   drop.points[1].trace.forEach(q=>q.radiusMm-=12);
   assert.equal(review({drop},{zone:"hip"}).issues[0].lossPoint,null);
+});
+test("a projected neighbour must belong to the same local surface in both poses",()=>{
+  for(const change of [{part:"suit"},{worldM:[0,0,.092]},{restM:[0,0,.11]}]) {
+    const fold=observation("fold");
+    Object.assign(fold.points[0],change);
+    fold.points[0].trace.forEach(q=>q.radiusMm-=12);
+    const run=()=>review({fold},{zone:"hip"});
+    const separated=run();
+    assert.equal(separated.outcome,"check");
+    assert.equal(separated.issues[0].lossPoint,null);
+    assert.equal(separated.issues[0].separate[0].index,0);
+    assert.equal(separated.issues[0].separate[0].otherPart,!!change.part);
+    // A rejected first flank cannot hide real support loss on the other side.
+    Object.assign(fold.points[2],{worldM:[0,0,.045],restM:[0,0,.068]});
+    fold.points[2].trace.forEach(q=>q.radiusMm-=12);
+    assert.equal(run().issues[0].lossPoint,2);
+    assert.equal(run().outcome,"urgent");
+  }
 });
 test("grouping preserves all frames, sides and phases and does not downrank a P2 structural warning",()=>{
   const sample={side:"left",zone:"hip",phase:"蹲底",outcome:"urgent",priority:"P0",events:[],flags:["loss"]};
