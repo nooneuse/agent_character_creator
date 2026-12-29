@@ -274,7 +274,7 @@ export async function structure(args) {
     await save(join(stage,"review-fields.json"),json({structures,qualityReview:true}));
     const assessment=structures.map(({question})=>({question,full:"",diagnostic:"",state:"",quality:"",action:""}));
     const group={firstLook:"",flow:"",hierarchy:"",roots:"",tips:"",volume:"",action:"",recheck:""};
-    await save(join(stage,"assessment.json"),json({plan:sha,sha256:hash,group,assessment}));
+    await save(join(stage,"assessment.json"),json({plan:sha,sha256:hash,group,sectionChoices:[],assessment}));
     const checks=result.results.map(({question,unseen,sections})=>
       ({question,unseen,emptyCuts:sections.filter(s=>!s.segments).map(s=>[s.axis,s.at])}));
     return {version:1,plan:sha,sha256:hash,reportHash:await digest(result),checks};

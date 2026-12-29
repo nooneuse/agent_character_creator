@@ -12,6 +12,7 @@ from pathlib import Path
 import bpy
 
 from .hair_modeling import _joint_rings
+from .hair_sections import PROFILES, landmarks, profile_points
 
 
 def _row(obj, indices):
@@ -58,14 +59,32 @@ def trace(obj, form):
     if form not in ("lock", "sheet") or obj.type != "MESH" or obj.mode != "OBJECT":
         raise ValueError("Use a lock or sheet mesh in Object Mode")
     profile = obj.data.get("acc_hair_profile", "standard")
-    if profile not in ("standard", "triangle", "bevel") or (profile != "standard" and form != "lock"):
+    if profile != "standard" and form != "lock":
         raise ValueError("Check the hair cage profile and form")
-    count = {"standard": 8, "triangle": 3, "bevel": 10}[profile] if form == "lock" else 5
+    ring = None
+    if profile in PROFILES or profile == "custom":
+        source = profile
+        if profile == "custom":
+            coords = tuple(obj.data.get("acc_hair_points", ()))
+            if len(coords) % 2:
+                raise ValueError("Incomplete custom hair section")
+            source = list(zip(coords[::2], coords[1::2]))
+        transition = obj.data.get("acc_hair_transition")
+        mirror = obj.data.get("acc_hair_mirror", False)
+        ring = profile_points(source, transition=transition, mirror=mirror)
+        count = len(ring)
+    elif profile in ("standard", "triangle", "bevel"):
+        count = {"standard": 8, "triangle": 3, "bevel": 10}[profile] if form == "lock" else 5
+    else:
+        raise ValueError("Unknown hair profile")
     size = len(obj.data.vertices)
     if not 3 * count <= size <= 4096 * count or size % count:
         raise ValueError("Use 3 to 4096 complete control rows before subdivision")
     block = _rings(0, count, size//count)
     _check_topology(obj.data, [block], form == "lock")
+    if ring:
+        return dict(node=obj.name, form=form, profile=profile, transition=transition, mirror=mirror,
+                    perimeter=landmarks(ring), rows=[_row(obj, row) for row in block])
     if profile == "bevel":
         return _read(obj, block, form, profile=profile)
     if profile == "triangle":

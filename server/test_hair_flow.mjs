@@ -48,6 +48,71 @@ test("one edge, internal ridge, width, lock depth and a pinched sheet have indep
   assert.throws(()=>analyzeCage({...lock,form:"sheet"}),/截面/);
 });
 
+test("full perimeters follow the authored rails, shoulders, back and closing seam",()=>{
+  for (const [profile,n] of [["fan",12],["offset",10],["dart",7],["slim",4],["fine",3],["custom",9]]) {
+    for (const transition of [false,true]) {
+      const count=n*(transition?2:1);
+      const perimeter={count,left:Math.round(count/2),right:0,ridge:Math.round(count/4),back:Math.round(3*count/4)};
+      const rows=sample(10,t=>sample(count-1,k=>{
+        const a=2*Math.PI*k*(count-1)/count;
+        return [.01*Math.cos(a),.1*t,.005*Math.sin(a)];
+      }));
+      const cage={form:"lock",profile,transition,perimeter,rows};
+      assert.deepEqual(analyzeCage(cage).hints,[]);
+      for (const [index,channel] of [[0,"right"],[perimeter.left,"left"],[perimeter.ridge,"ridge"],
+                                     [count-1,"strip"+count],[perimeter.back,"strip"+(perimeter.back+1)]]) {
+        const dent=structuredClone(cage);
+        // A shift along the face can leave its normal unchanged. Bend the
+        // requested strip out of its plane to exercise that specific check.
+        const p=dent.rows[5][index],q=dent.rows[5][(index+1)%count];
+        const dx=q[0]-p[0],dz=q[2]-p[2],scale=.012/Math.hypot(dx,dz);
+        p[0]-=dz*scale;
+        p[2]+=dx*scale;
+        assert.ok(along(analyzeCage(dent).hints,channel),profile+" "+channel);
+      }
+    }
+  }
+});
+
+test("reindexing a rectangular section cannot turn a depth pinch into a width alert",()=>{
+  for (let start=0;start<4;start++) {
+    const at=i=>(i+4-start)%4;
+    const perimeter={count:4,left:at(3),right:at(0),ridge:at(2),back:at(3),
+      ties:{left:at(2),right:at(1),ridge:at(1),back:at(0)}};
+    const rows=sample(20,t=>{
+      const d=t===.5?.003:.008;
+      const row=[[.01,t,-d],[.01,t,d],[-.01,t,d],[-.01,t,-d]];
+      return row.slice(start).concat(row.slice(0,start));
+    });
+    const {hints}=analyzeCage({form:"lock",profile:"custom",transition:false,perimeter,rows});
+    assert.ok(!hints.some(h=>["width","center","twist"].includes(h.channel)));
+    const pinch=hints.find(h=>h.channel==="depth" && Math.abs(h.u-.5)<1e-6);
+    assert.ok(pinch && Math.abs(pinch.before-.016)<1e-8 && Math.abs(pinch.at-.006)<1e-8);
+  }
+});
+
+test("slanted custom loops can share width and depth extrema without hiding a pinch",()=>{
+  const perimeter={count:4,left:2,right:0,ridge:0,back:2};
+  const rows=sample(32,t=>{
+    const d=t===.5?.003:.016;
+    return [[.025,t,.025],[-d,t,d],[-.025,t,-.025],[d,t,-d]];
+  });
+  const hints=analyzeCage({form:"lock",profile:"custom",transition:false,perimeter,rows}).hints;
+  assert.ok(along(hints,"depth"));
+  assert.ok(!hints.some(h=>h.channel==="width"));
+});
+
+test("bad perimeter metadata cannot fall back to a legacy sample",()=>{
+  const perimeter={count:3,left:2,right:0,ridge:1,back:0};
+  const cage={form:"lock",profile:"fine",perimeter,transition:false,
+    rows:sample(5,t=>[[1,t,0],[0,t,1],[-1,t,0]])};
+  for (const change of [{transition:true},{form:"sheet"},{profile:"bevel"},{perimeter:null},
+    {perimeter:undefined},{perimeter:{...perimeter,ridge:3}},{perimeter:{...perimeter,left:0}},
+    {perimeter:{...perimeter,back:1}},{perimeter:{...perimeter,count:4}},{mirror:"yes"},
+    {perimeter:{...perimeter,ties:{left:0}}},{perimeter:{...perimeter,ties:{ridge:3}}}])
+    assert.throws(()=>analyzeCage({...cage,...change}),/截面/);
+});
+
 test("ten-point bevel catches shoulder dents and checks the closing strip",()=>{
   // 20 × 10 mm, in trace order from the left edge across the crest and back.
   const section=[[-10,-.9],[-7.5,1.65],[-2.3,4.6],[0,5.2],[2.3,4.6],

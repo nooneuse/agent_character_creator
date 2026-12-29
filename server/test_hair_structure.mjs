@@ -193,6 +193,7 @@ test("drawing to blockout to shared blind camera, without rewriting any inputs",
   assert.equal(assessment.plan,recipe.plan);
   assert.equal(assessment.assessment[0].question,item.question);
   assert.equal(assessment.group.firstLook,"");
+  assert.deepEqual(assessment.sectionChoices,[]);
   assert.equal(assessment.group.recheck,"");
   const fields=JSON.parse(await readFile(join(out,"review-fields.json")));
   assert.equal(assessment.assessment[0].quality,"");

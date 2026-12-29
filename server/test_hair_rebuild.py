@@ -249,6 +249,8 @@ class HairRebuildTests(unittest.TestCase):
             self.assertIn("group-*.png", brief)
             self.assertIn("docs/hair-form.md", brief)
             self.assertIn("smooth_passes", brief)
+            self.assertIn("docs/hair-sections.md", brief)
+            self.assertIn("sectionChoices", brief)
             self.assertIn("strand_from_edges", brief)
             self.assertIn("fork_from_edges", brief)
             self.assertIn("独立首稿完成前只比自己的内部稿", brief)
@@ -268,6 +270,8 @@ class HairRebuildTests(unittest.TestCase):
             brief = self.start()["agent_instruction"]
             self.assertIn("整组审视", brief)
             self.assertIn("assessment.json", brief)
+            for hint in ("fan", "offset", "dart", "slim", "fine", "transition=True", "自定义点列"):
+                self.assertIn(hint, brief)
             for hint in (slot, repair, note, "compare-parts", "head__curl"):
                 self.assertIn(hint, brief)
 
