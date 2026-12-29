@@ -51,6 +51,8 @@ model="$scratch/blockout-1.glb"
 (set -C; node server/hair_structure.mjs init "$record" "$model" > "$scratch/layers-1.json")
 ```
 
+按[放样预算](hair-budget.md)填写顶层 `budget`，例如 `{"parts":["7/0","8/0"],"planned":2632}`。从 init 的 `parts` 里挑出与本版预估范围相同的图元，每件只选一次。跨多个检查项的发束也只计一次。没有预估时保留 `planned: null`。头发与脸共用图元、无法分开统计时留空选区并记为未验证。`budget.modelTriangles` 包含脸与饰品，单看头发用 `budget.actual`。
+
 下面是一条 checks 的示例。保留原问题、顺序及摘要。每个图元编号仅归一层，按这处交界的视觉作用分配，可以按检查项分别指定。
 
 ```json

@@ -73,7 +73,8 @@ def brief(task, directory, head):
         "分控路径、宽厚、滚转和脊线，纯椭圆说明依据。"
         "先让主体独立成立，再加有来路的碎发。连续发片与保留件按方案处理。",
         "截面选型 · 先看 docs/hair-sections.md 受光对照，按视觉作用选。宽主面试 fan，偏脊试 offset，"
-        "尖叶分梢试 dart，细菱试 slim，极细挑丝试 fine。宽面折光生硬时比较 transition=True。"
+        "尖叶分梢试 dart，细菱试 slim，极细挑丝试 fine。先关切角。宽面折光生硬再比较 transition=True，"
+        "dart 看受光，slim 和 fine 默认不切。preserve_size=True 仅恢复切角前的局部宽厚，仍须复查面积、脊线与间隙。"
         "可用 blender/hair_modeling.py 的 strand('Arch', guide, profile='offset', levels=0) 放样，"
         "profile 也可传自定义点列。smooth_passes 控制纵向平滑。"
         "有疑问时同路径换截面看两侧光，再装回邻束。将选择和证据记在自评 sectionChoices。"
@@ -101,11 +102,17 @@ def brief(task, directory, head):
     sample = scratch / f"blockout-{index}.glb"
     tool = ["node", "server/hair_structure.mjs"]
     text.extend([
+        "放样预算 · 按 docs/hair-budget.md 判断该改纵向采样、横截面还是遮挡。用 python3 -m blender.hair_budget "
+        "核对切角收缩。使用 strand 时先写预算清单，显式填实际 levels，计入保留件，按本次目标分配。"
+        "没有指定上限时只报成本。切角增面要能指出同机位的实际改善。",
+        shlex.join(["python3", "-m", "blender.hair_budget", str(scratch / f"budget-{index}.json")]),
         "结构检查 · 先写 intent，再仅用允许的参考图留底。无图按可用证据记录。已有留档请续用或换新编号。",
         shlex.join(map(str, [*tool, "plan", intent, structure, *refs])),
-        "整组审视 · 两次都先 init，核对图元、填写分层和机位，再 run。先看无标记 group-*.png，"
+        "整组审视 · 两次都先 init，核对图元、填写分层和机位。budget.parts 选同一预算范围的图元，"
+        "有预估则填 budget.planned，再 run。先看无标记 group-*.png，"
         "独立写计划外发现，再看透底提示和拆层。另存 assessment.json，填 group 和逐项证据。"
         "查跨束明暗、主次、发根覆盖、梢端来源和受光体量，修后回原机位与邻角。"
+        "对照 budget.actual 与预计三角面数，说明差额和取舍。无法独立计数时写未验证。"
     ])
     for label, model, instruction in [
         ("layers", sample, "粗稿 · 先导出不含被隔离旧发的完整低密度头模。主体成立后再加细发。"),

@@ -122,7 +122,7 @@ function roll(a,b,x,y) {
 
 const profileSizes=new Map([["fan",12],["offset",10],["dart",7],["slim",4],["fine",3]]);
 
-function layout({form,profile,perimeter,transition,mirror}) {
+function layout({form,profile,perimeter,transition,mirror,preserve_size:preserveSize}) {
   const lock=form==="lock";
   if (perimeter!==undefined) {
     const {count,left,right,ridge,back,ties={}}=perimeter??{};
@@ -133,6 +133,7 @@ function layout({form,profile,perimeter,transition,mirror}) {
       return new Set(rails).size===rails.length;
     }
     check(lock && typeof transition==="boolean" && (mirror===undefined || typeof mirror==="boolean") &&
+      (preserveSize===undefined || preserveSize===false || preserveSize===true && transition) &&
       Number.isInteger(count) &&
       (profile==="custom"?Number.isInteger(base) && base>=3 && base<=64:profileSizes.get(profile)===base) &&
       [left,right,ridge,back].every(valid) && ties && typeof ties==="object" && !Array.isArray(ties) &&
@@ -141,7 +142,7 @@ function layout({form,profile,perimeter,transition,mirror}) {
     "请核对完整截面点数、过渡面和标记纵边。");
     return {count,left,right,ridge,back,strips:count,ties};
   }
-  check((lock || form==="sheet") && transition===undefined && mirror===undefined &&
+  check((lock || form==="sheet") && transition===undefined && mirror===undefined && preserveSize===undefined &&
     (profile===undefined || profile==="standard" || lock && ["bevel","triangle"].includes(profile)),
   "请核对截面类型和周长记录。");
   if (profile==="bevel") return {count:10,left:0,ridge:3,right:6,back:8,strips:10};

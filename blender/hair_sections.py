@@ -2,7 +2,7 @@
 """Closed strand sections. Offsets are fractions of full width and depth.
 
 The library starts on the right and travels over the lit face before mirroring.
-Do not recenter asymmetric backs or rescale the result of a transition.
+Keep the original offsets and cut dimensions unless preserve_size is requested.
 """
 from types import MappingProxyType
 
@@ -62,10 +62,25 @@ def _custom(points):
     return ring
 
 
-def profile_points(profile, *, transition=False, mirror=False):
+def _restore_bounds(original, cut):
+    """Map each local extent back onto the uncut interval, including its offset."""
+    axes = []
+    for src, dst in zip(zip(*cut), zip(*original)):
+        lo, hi = min(src), max(src)
+        if hi <= lo:
+            raise ValueError("Cannot restore a collapsed section.")
+        start = min(dst)
+        scale = (max(dst)-start)/(hi-lo)
+        axes.append([start+(v-lo)*scale for v in src])
+    return tuple(zip(*axes))
+
+
+def profile_points(profile, *, transition=False, mirror=False, preserve_size=False):
     """Get an authored profile or validate a custom loop. Return immutable CCW points."""
     if type(transition) is not bool or type(mirror) is not bool:
         raise ValueError("Use True or False for transition and mirror.")
+    if type(preserve_size) is not bool or (preserve_size and not transition):
+        raise ValueError("Use preserve_size=True only with transition=True.")
     if isinstance(profile, str):
         if profile not in PROFILES:
             raise ValueError("Choose " + ", ".join(PROFILES) + " or pass a custom section.")
@@ -73,14 +88,28 @@ def profile_points(profile, *, transition=False, mirror=False):
     else:
         points = _custom(profile)
     if transition:
-        points = _transition(points)
+        cut = _transition(points)
+        points = _restore_bounds(points, cut) if preserve_size else cut
         if not isinstance(profile, str):
             _simple(points)
     if mirror:
         # Reflection reverses winding. Keep vertex zero paired and restore CCW.
-        # The asymmetric cut must precede reflection, without renormalizing it.
+        # Both the asymmetric cut and optional compensation precede reflection.
         points = tuple((-u, v) for u, v in (points[0], *reversed(points[1:])))
     return points
+
+
+def strand_section(profile, *, form, transition, mirror, preserve_size):
+    """Resolve the same section and option constraints for planning and lofting."""
+    if isinstance(profile, str) and profile in ("standard", "triangle", "bevel"):
+        if form != "lock" and not (form == "sheet" and profile == "standard"):
+            raise ValueError("Use standard for sheets or choose a closed lock.")
+        if any(flag is not False for flag in (transition, mirror, preserve_size)):
+            raise ValueError("Use transition, mirror and preserve_size with a library or custom section.")
+        return profile
+    if form != "lock":
+        raise ValueError("Library and custom sections require form='lock'.")
+    return profile_points(profile, transition=transition, mirror=mirror, preserve_size=preserve_size)
 
 
 def _transition(points):

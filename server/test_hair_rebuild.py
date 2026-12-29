@@ -250,6 +250,13 @@ class HairRebuildTests(unittest.TestCase):
             self.assertIn("docs/hair-form.md", brief)
             self.assertIn("smooth_passes", brief)
             self.assertIn("docs/hair-sections.md", brief)
+            self.assertIn("docs/hair-budget.md", brief)
+            self.assertIn("preserve_size=True", brief)
+            self.assertIn("budget.actual", brief)
+            budget = [line for line in brief.splitlines() if line.startswith("python3 -m blender.hair_budget ")]
+            self.assertEqual(len(budget), 1)
+            number = len(result["task"]["feedback"]) + 1
+            self.assertEqual(shlex.split(budget[0])[-1], str(self.directory / "scratch" / f"budget-{number}.json"))
             self.assertIn("sectionChoices", brief)
             self.assertIn("strand_from_edges", brief)
             self.assertIn("fork_from_edges", brief)
@@ -270,7 +277,8 @@ class HairRebuildTests(unittest.TestCase):
             brief = self.start()["agent_instruction"]
             self.assertIn("整组审视", brief)
             self.assertIn("assessment.json", brief)
-            for hint in ("fan", "offset", "dart", "slim", "fine", "transition=True", "自定义点列"):
+            for hint in ("fan", "offset", "dart", "slim", "fine", "transition=True", "自定义点列",
+                         "blender.hair_budget", "budget.parts", "preserve_size=True", "默认不切"):
                 self.assertIn(hint, brief)
             for hint in (slot, repair, note, "compare-parts", "head__curl"):
                 self.assertIn(hint, brief)
