@@ -96,7 +96,7 @@ function highlight(ctx,{points,guide},camera,x,y) {
   if(guide) {
     const path=guidePath(c,guide.map(branch=>branch.map(pixel)));
     ctx.moveTo(path[0].x,path[0].y);
-    const handles=guideHandles(path);
+    const handles=guideHandles(path,line);
     for(let i=1;i<path.length;i++) {
       const p=path[i-1],q=path[i],a=handles[i-1],b=handles[i];
       ctx.bezierCurveTo(p.x+a.x,p.y+a.y,q.x-b.x,q.y-b.y,q.x,q.y);

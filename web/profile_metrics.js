@@ -93,14 +93,23 @@ export function guidePath(center,branches) {
 
 // Unit tangents keep the handle long enough at the tip of a narrow fold.
 // Cap it by the shorter adjacent span to avoid overshooting truncated guides.
-export function guideHandles(path) {
+export function guideHandles(path, measured) {
+  // Use the original chord samples before 22 px resampling softens the turn.
+  // Keep broad bends (>=120°) unchanged, easing into a tighter tip at 90°.
+  const [start,center,end]=measured;
+  const ax=start.x-center.x, ay=start.y-center.y;
+  const bx=end.x-center.x, by=end.y-center.y;
+  const product=Math.hypot(ax,ay)*Math.hypot(bx,by);
+  const cosine=product>0 ? (ax*bx+ay*by)/product : -1;
+  const sharpness=Math.max(0,Math.min(1,1+2*cosine));
   return path.map((p,i)=>{
     const a=path[i-1] || p, b=path[i+1] || p;
     const dx=b.x-a.x, dy=b.y-a.y;
     const span=Math.hypot(dx,dy);
     const left=i ? Math.hypot(p.x-a.x,p.y-a.y) : Infinity;
     const right=i+1<path.length ? Math.hypot(b.x-p.x,b.y-p.y) : Infinity;
-    const scale=span ? Math.min(left,right)*.4/span : 0;
+    const tension=p===center && i>0 && i+1<path.length ? .4-.26*sharpness : .4;
+    const scale=span ? Math.min(left,right)*tension/span : 0;
     return {x:dx*scale,y:dy*scale};
   });
 }

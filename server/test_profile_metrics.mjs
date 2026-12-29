@@ -88,10 +88,15 @@ test("arc handles at an acute turn stay tangent and do not extend a missing bran
   assert.equal(path.length,7);
   assert.equal(path[3],c);
   close(Math.hypot(path[0].x,path[0].y),66);
-  const h=guideHandles(path);
+  const h=guideHandles(path,[path[2],c,path[4]]);
   close(h[3].x,0);
-  close(h[3].y,8.8);
+  close(h[3].y,22*.14);
+  const broad=guideHandles(path,[{x:-1,y:0},c,{x:1,y:0}]);
+  close(broad[3].y,8.8);
+  const hip=guideHandles(path,[{x:-1,y:0},c,{x:.14,y:1}]);
+  assert.ok(h[3].y<hip[3].y && hip[3].y<broad[3].y);
+  for(const i of [0,1,2,4,5,6]) assert.deepEqual(h[i],broad[i]);
   const short=guidePath(c,[[],[{x:8,y:0}]]);
   assert.deepEqual(short,[c,{x:8,y:0}]);
-  assert.deepEqual(guideHandles([c]),[{x:0,y:0}]);
+  assert.deepEqual(guideHandles([c],[c,c,c]),[{x:0,y:0}]);
 });
