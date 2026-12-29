@@ -47,7 +47,62 @@ export function notch(profile, window, half, upper=true) {
     if(depth>best) {best=depth; at=i;}
   }
   if(at==null) return null;
-  return {value:Math.max(0,best),points:[at-half,at,at+half].map(i=>profile.sample(i,upper))};
+  return {value:Math.max(0,best),points:[at-half,at,at+half].map(i=>profile.sample(i,upper)),
+    trace:()=>contourBranches(profile,at,upper)};
+}
+
+// Walk from the measured point in both directions. Stop before any missing
+// scanline or silhouette switch. These extra samples never enter the metrics.
+function contourBranches(profile,at,upper) {
+  return [-1,1].map(direction=>{
+    let prev=profile.sample(at,upper), length=0;
+    const points=[];
+    for(let i=at+direction;length<.45;i+=direction) {
+      const next=profile.sample(i,upper);
+      if(!next || Math.abs(next.y-prev.y)>.075) break;
+      length+=Math.hypot(next.x-prev.x,next.y-prev.y);
+      points.push(next);
+      prev=next;
+    }
+    return points;
+  });
+}
+
+// Resample in screen space so differently foreshortened limbs get comparable
+// guide lengths. Short branches end at the last real sample, never extrapolate.
+export function guidePath(center,branches) {
+  function walk(samples) {
+    const path=[];
+    let prev=center, length=0, target=22;
+    for(const p of samples) {
+      const d=Math.hypot(p.x-prev.x,p.y-prev.y);
+      while(length+d>=target) {
+        const t=(target-length)/d;
+        path.push({x:prev.x+(p.x-prev.x)*t,y:prev.y+(p.y-prev.y)*t});
+        if(target>=66) return path;
+        target+=22;
+      }
+      length+=d;
+      prev=p;
+    }
+    if(length>target-17) path.push(prev);
+    return path;
+  }
+  return [...walk(branches[0]).reverse(),center,...walk(branches[1])];
+}
+
+// Unit tangents keep the handle long enough at the tip of a narrow fold.
+// Cap it by the shorter adjacent span to avoid overshooting truncated guides.
+export function guideHandles(path) {
+  return path.map((p,i)=>{
+    const a=path[i-1] || p, b=path[i+1] || p;
+    const dx=b.x-a.x, dy=b.y-a.y;
+    const span=Math.hypot(dx,dy);
+    const left=i ? Math.hypot(p.x-a.x,p.y-a.y) : Infinity;
+    const right=i+1<path.length ? Math.hypot(b.x-p.x,b.y-p.y) : Infinity;
+    const scale=span ? Math.min(left,right)*.4/span : 0;
+    return {x:dx*scale,y:dy*scale};
+  });
 }
 
 // Moving toward the joint along the limb's upper edge. Also report projected

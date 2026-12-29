@@ -55,7 +55,7 @@ export async function renderRig([file,output,...extra]) {
       const THREE = await import("three");
       const {RoomEnvironment} = await import("three/addons/environments/RoomEnvironment.js");
       const {loadSimulation} = await import("/skirt_simulation.js");
-      const {scanProfiles,scans,profilePage} = await import("/rig_profiles.js");
+      const {scanProfiles,scans} = await import("/rig_profiles.js");
       const {rigPlan,drawRigSheet} = await import("/rig_views.js");
       const renderer = new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});
       const pmrem = new THREE.PMREMGenerator(renderer);
@@ -71,8 +71,7 @@ export async function renderRig([file,output,...extra]) {
         URL.revokeObjectURL(url);
         const plan = rigPlan(sim);
         window.scan = async mode=>{
-          const report=await scanProfiles(sim,mode,plan.phases,signal);
-          const page=profilePage(report);
+          const {report,page}=await scanProfiles(sim,mode,plan.phases,signal);
           const {canvas,light}=await drawRigSheet(sim,renderer,page,signal);
           return {report,light,png:canvas.toDataURL("image/png").split(",")[1]};
         };

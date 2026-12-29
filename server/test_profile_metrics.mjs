@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { envelope, notch, support, runs, selectEvents, timelineHit, timelineRows, profileShot } from "../web/profile_metrics.js";
+import { envelope, notch, guidePath, guideHandles, support, runs, selectEvents, timelineHit, timelineRows, profileShot } from "../web/profile_metrics.js";
 import { renderRig } from "./rig_views.mjs";
 
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,a+" != "+b);
@@ -68,4 +68,30 @@ test("timeline selects a real frame and mode, including missing measurements and
 test("reject ambiguous profile commands before reading a model",async()=>{
   await assert.rejects(renderRig(["m","out","--profile"]),/--profiles/);
   await assert.rejects(renderRig(["m","out","--profiles","x"]),/--profiles/);
+});
+
+test("the guide follows the measured side past the chord and stops before gaps and jumps",()=>{
+  const p=envelope([0,1,1,2,3,4,5,6],
+    [-.2,0,.2,.2,.5,-.5,-.3],[.2,.16,.2,.5,.5,.4,.4]);
+  const hit=notch(p,[-1,1],5);
+  const [left,right]=hit.trace();
+  assert.ok(left.at(-1).x<hit.points[0].x && right.at(-1).x>hit.points[2].x);
+  close(left.at(-1).x,-.2);
+  assert.ok(right.at(-1).x<.2);
+  const lower=notch(strip([-.2,-.16,-.2]),[-1,1],5,false);
+  assert.ok(lower.trace().flat().every(p=>p.y<0));
+});
+
+test("arc handles at an acute turn stay tangent and do not extend a missing branch",()=>{
+  const c={x:0,y:0};
+  const path=guidePath(c,[[{x:96,y:-28}],[{x:96,y:28}]]);
+  assert.equal(path.length,7);
+  assert.equal(path[3],c);
+  close(Math.hypot(path[0].x,path[0].y),66);
+  const h=guideHandles(path);
+  close(h[3].x,0);
+  close(h[3].y,8.8);
+  const short=guidePath(c,[[],[{x:8,y:0}]]);
+  assert.deepEqual(short,[c,{x:8,y:0}]);
+  assert.deepEqual(guideHandles([c]),[{x:0,y:0}]);
 });

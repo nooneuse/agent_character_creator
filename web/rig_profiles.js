@@ -73,7 +73,7 @@ function patch(sim,side,zone) {
   return {sign,size,refs,positions,edges,limb,parts,update};
 }
 
-function sampler(area,zone,angle) {
+function sampler(area,zone,angle,guides) {
   const {sign,positions,edges,limb,refs,size}=area;
   const arm=zone==="shoulder", upper=arm || zone==="elbow";
   const n=positions.length,x=new Float64Array(n),y=new Float64Array(n),
@@ -120,7 +120,21 @@ function sampler(area,zone,angle) {
     const values={}, points={};
     for(const [id,r] of Object.entries(readings)) {
       values[id]=r?round(r.value):null;
-      if(r && values[id]>=signals[id].level) points[id]=r.points.map(locate);
+      if(!r || values[id]<signals[id].level) continue;
+      points[id]=r.points.map(locate);
+      if(r.trace) {
+        const branches=r.trace().map(branch=>{
+          const world=[];
+          for(const {a,b,t} of branch) {
+            if(refs[a].distance>=.78 || refs[b].distance>=.78) break;
+            const p=positions[a].clone().lerp(positions[b],t);
+            if(p.length()>=.76) break;
+            world.push(p.multiplyScalar(size).add(origin));
+          }
+          return world;
+        });
+        guides.set(points[id],branches);
+      }
     }
     return {originM:origin.toArray().map(round),axis:axis.toArray().map(round),values,points,width:section?round(section.value):null,projectedLength:round(len)};
   };
@@ -140,7 +154,7 @@ function phase(mode,i,p) {
 export async function scanProfiles(sim,mode,phases,signal) {
   signal.throwIfAborted();
   const take=sim.simulate(mode,false,true), frames=take.frames[0];
-  const tracks=[],missing=[],areas=[],poses=[];
+  const tracks=[],missing=[],areas=[],poses=[],guides=new Map();
   sim.restore((mode==="raise"?take:sim.simulate("raise",false,true)).frames[0][0]);
   for(const zone of scans[mode]) for(const side of ["left","right"]) {
     const area=patch(sim,side,zone);
@@ -152,7 +166,7 @@ export async function scanProfiles(sim,mode,phases,signal) {
         anchor:side+base,distal:side+distal,scaleMm:round(area.size*1000),
         parts:area.parts,frames:[]};
       tracks.push(track);
-      return {track,read:sampler(area,zone,angle)};
+      return {track,read:sampler(area,zone,angle,guides)};
     });
     areas.push({area,cameras});
   }
@@ -178,12 +192,13 @@ export async function scanProfiles(sim,mode,phases,signal) {
       e.shot=profileShot(mode,track,e.peak);
     }
   }
-  return {schema:1,context:{contact:null,occlusion:null,designIntent:null},
+  const report={schema:1,context:{contact:null,occlusion:null,designIntent:null},
     sha:sim.sha256,mode,phases,fps:FPS,physics:false,signals,missing,poses,tracks,
     status:"仅供定位。遮挡、接触、自然挤压和缺陷归属待复查。"};
+  return {report,page:profilePage(report,guides)};
 }
 
-export function profilePage(report) {
+function profilePage(report,guides) {
   const {mode,tracks}=report, cells=[], links=[];
   for(const track of tracks) {
     for(const event of track.events) {
@@ -192,11 +207,11 @@ export function profilePage(report) {
       const label=track.label+" "+signals[metric].name+" "+event.mm.toFixed(1)+" mm";
       links.push({shot,label:label+" · "+event.phase+" F"+event.start+"–"+event.end,layer:"studio"});
       if(event.inOverview)
-        cells.push({shot,label,points,priority:"",layer:"studio"});
+        cells.push({shot,label,points,guide:guides.get(points),priority:"",layer:"studio"});
     }
   }
   const rows=timelineRows(tracks);
   return {rows,offset:100+rows.length*26,id:"profile-"+mode,title:"轮廓扫描 · "+({raise:"举臂",crouch:"深蹲",pickup:"搬取"})[mode],
-    check:"抽看 "+cells.length+" 格 / "+links.length+" 段 · 投影测量，标记可能被遮挡。请回到原动作换角度复核。",
+    check:"抽看 "+cells.length+" 格 / "+links.length+" 段 · 青圈定位，弧线示意当前轮廓，不代表修形目标。请回到原动作换角度复核。",
     cells,links};
 }

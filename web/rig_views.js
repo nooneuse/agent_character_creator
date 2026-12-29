@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { signals, timelineHit, profileShot } from "./profile_metrics.js";
-import { scanProfiles, profilePage } from "./rig_profiles.js";
+import { signals, timelineHit, profileShot, guidePath, guideHandles } from "./profile_metrics.js";
+import { scanProfiles } from "./rig_profiles.js";
 import { Vector2, Vector3 } from "three";
 import { bendSample, squatPhases, poseSheets } from "./rig_poses.js";
 import { scenarios, FPS } from "./skirt_motion.js";
@@ -79,15 +79,32 @@ function timeline(ctx,page) {
   }
 }
 
-function highlight(ctx,points,camera,x,y) {
+function highlight(ctx,{points,guide},camera,x,y) {
   ctx.save();
   ctx.translate(x,y);
   ctx.beginPath();
   ctx.rect(0,0,size,size);
   ctx.clip();
-  const line=points.map(p=>new Vector3(...p.worldM).project(camera));
+  function pixel(world) {
+    const p=world.clone().project(camera);
+    return {x:(p.x+1)*size/2,y:(1-p.y)*size/2};
+  }
+  const line=points.map(p=>pixel(new Vector3(...p.worldM)));
+  const c=line[line.length===3?1:0];
+  ctx.lineCap=ctx.lineJoin="round";
   ctx.beginPath();
-  for(const p of line) ctx.lineTo((p.x+1)*size/2,(1-p.y)*size/2);
+  if(guide) {
+    const path=guidePath(c,guide.map(branch=>branch.map(pixel)));
+    ctx.moveTo(path[0].x,path[0].y);
+    const handles=guideHandles(path);
+    for(let i=1;i<path.length;i++) {
+      const p=path[i-1],q=path[i],a=handles[i-1],b=handles[i];
+      ctx.bezierCurveTo(p.x+a.x,p.y+a.y,q.x-b.x,q.y-b.y,q.x,q.y);
+    }
+  } else {
+    ctx.moveTo(line[0].x,line[0].y);
+    ctx.lineTo(line[1].x,line[1].y);
+  }
   // Keep both marks legible on white cloth, gold trim and dark materials.
   function contrastStroke(width) {
     ctx.strokeStyle="#07162b";
@@ -98,9 +115,8 @@ function highlight(ctx,points,camera,x,y) {
     ctx.stroke();
   }
   contrastStroke(2);
-  const c=line[line.length===3?1:0];
   ctx.beginPath();
-  ctx.arc((c.x+1)*size/2,(1-c.y)*size/2,20,0,Math.PI*2);
+  ctx.arc(c.x,c.y,20,0,Math.PI*2);
   contrastStroke(3.5);
   ctx.restore();
 }
@@ -141,7 +157,7 @@ export async function drawRigSheet(sim,renderer,page,signal) {
         renderer.setDrawingBufferSize(size,size,1);
         const view = {...shot,silhouette:layer==="ink", surface:layer==="ink"?null:layer};
         const camera=sim.draw(ctx,take,frame,Number(physics),x,y,size,view,renderer);
-        if (page.cells[i].points) highlight(ctx,page.cells[i].points,camera,x,y);
+        if (page.cells[i].points) highlight(ctx,page.cells[i],camera,x,y);
         if (renderer.getContext().isContextLost()) throw Error("渲染中断，请重新载入预览。");
       } finally {
         renderer.setDrawingBufferSize(original.x,original.y,ratio);
@@ -182,8 +198,7 @@ export function bindRigViews({ui,sim,renderer,signal,prepare,jump,download}) {
     info.textContent="取景中 · "+menu.selectedOptions[0].text;
     try {
       if (!page) {
-        report=await scanProfiles(sim,menu.value,plan.phases,local.signal);
-        page=profilePage(report);
+        ({report,page}=await scanProfiles(sim,menu.value,plan.phases,local.signal));
       }
       const {canvas,light} = await drawRigSheet(sim,renderer,page,local.signal);
       if (local.signal.aborted) return;
