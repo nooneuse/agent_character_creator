@@ -39,15 +39,15 @@ export function report(session,results) {
 const colors=[[164,148,255],[96,208,221],[255,171,121],[131,224,174],[246,139,179],[151,188,255],[245,210,110]];
 export const swatch=i=>"rgb("+colors[i%colors.length].join(",")+")";
 
-export function paint(canvas,frame,model,selected,gray) {
-  const ctx=canvas.getContext("2d"), data=ctx.createImageData(size,size);
+export function paint(canvas,frame,model,selected,gray,n=size) {
+  const ctx=canvas.getContext("2d"), data=ctx.createImageData(n,n);
   const chosen=new Set(selected);
   const palette=[[27,31,48],...model.parts.map(({id},i)=>gray?[208,212,226]:
     chosen.has(id)?colors[i%colors.length]:[150,162,187])];
   for (let k=0;k<frame.ids.length;k++) {
     const id=frame.ids[k], color=palette[id], f=id?frame.shade[k]/230:1;
     for (let c=0;c<3;c++) data.data[4*k+c]=color[c]*f;
-    if (!gray && id && ((k%size && frame.ids[k-1]!==id) || (k>=size && frame.ids[k-size]!==id))) {
+    if (!gray && id && ((k%n && frame.ids[k-1]!==id) || (k>=n && frame.ids[k-n]!==id))) {
       for (let c=0;c<3;c++) data.data[4*k+c]*=.45;
     }
     data.data[4*k+3]=255;

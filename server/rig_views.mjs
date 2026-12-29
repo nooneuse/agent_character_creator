@@ -62,6 +62,7 @@ export async function renderRig([file,output,...extra]) {
       const {scanProfiles,scans} = await import("/rig_profiles.js");
       const {landmarks}=await import("/joint_checks.js");
       const {reviewJoints}=await import("/joint_review.js");
+      const {drawJointSheet}=await import("/joint_sheet.js");
       const {rigPlan,drawRigSheet} = await import("/rig_views.js");
       const renderer = new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});
       const pmrem = new THREE.PMREMGenerator(renderer);
@@ -87,8 +88,13 @@ export async function renderRig([file,output,...extra]) {
           const requests=auto?landmarks(plan):targets;
           plan.modes=[...new Set([...(auto?Object.keys(scans):[]),...requests.map(t=>t.mode)])];
           window.joints=async mode=>{
-            const report=await reviewJoints(sim,plan,mode,requests,auto,signal);
-            return JSON.stringify(report);
+            window.jointImage=null;
+            const result=await reviewJoints(sim,plan,mode,requests,auto,signal);
+            window.jointImage=index=>{
+              const {canvas,light}=drawJointSheet(sim,renderer,result,index);
+              return {png:canvas.toDataURL("image/png").split(",")[1],light};
+            };
+            return JSON.stringify(result.report);
           };
         }
         window.paint = async index=>{
@@ -116,6 +122,19 @@ export async function renderRig([file,output,...extra]) {
         if(report.sha!==plan.sha || report.mode!==mode || !report.cases.length) throw Error("关节检查不完整 · "+mode);
         await writeFile(join(output,file),bytes,{flag:"wx"});
         const cases=report.cases.map(({side,zone,frame,priority,outcome,flags})=>({side,zone,frame,priority,outcome,flags}));
+        // One example per side and joint on a broad scan. Explicit requests
+        // get every available image. Always retain all cases in the report.
+        const saved=new Set();
+        const picks=targets.length?cases.keys():report.groups.map(g=>g.index);
+        for(const i of picks) {
+          const entry=cases[i], key=entry.side+"-"+entry.zone;
+          if(!report.cases[i].views.length || (!targets.length && saved.has(key))) continue;
+          const {png,light}=await page.evaluate(i=>window.jointImage(i),i);
+          const image=Buffer.from(png,"base64"), name=mode+"-"+key+"-"+entry.frame+".png";
+          await writeFile(join(output,name),image,{flag:"wx"});
+          Object.assign(entry,{image:name,imageSha256:sha(image),light});
+          saved.add(key);
+        }
         plan.sheets.push({file,sha256:sha(bytes),cases,groups:report.groups,missing:report.missing});
         plan.missing.push(...report.missing.map(({side,zone})=>mode+"/"+side+"/"+zone));
         console.error(file,cases.length,"个部位帧，归为",report.groups.length,"组",report.missing);

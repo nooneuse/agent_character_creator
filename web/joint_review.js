@@ -85,7 +85,7 @@ export async function reviewJoints(sim,plan,mode,requests,peaks,signal,progress=
     await new Promise(resolve=>setTimeout(resolve,0));
   }
   signal.throwIfAborted();
-  return {schema:1,sha:sim.sha256,mode,fps:report.fps,physics:false,phases:plan.phases,
+  return {take,report:{schema:1,sha:sim.sha256,mode,fps:report.fps,physics:false,phases:plan.phases,
     missing,coverage,owners:owners||[],references,cases,groups:reviewGroups(cases),designIntent:null,
-    status:"复看原动作、设计与历史参照。内折可以自然，接触不能排除外侧塌陷。"};
+    status:"复看原动作、设计与历史参照。内折可以自然，接触不能排除外侧塌陷。"}};
 }

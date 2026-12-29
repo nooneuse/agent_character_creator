@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { signals, timelineHit, profileShot, guidePath, guideHandles } from "./profile_metrics.js";
 import { scanProfiles } from "./rig_profiles.js";
+import { labels, landmarks, outcomes, parseJoint } from "./joint_checks.js";
+import { reviewJoints } from "./joint_review.js";
+import { drawJointSheet, sheetView } from "./joint_sheet.js";
 import { Vector2, Vector3 } from "three";
 import { bendSample, squatPhases, poseSheets } from "./rig_poses.js";
 import { scenarios, FPS } from "./skirt_motion.js";
@@ -182,21 +185,94 @@ export async function drawRigSheet(sim,renderer,page,signal) {
 export function bindRigViews({ui,sim,renderer,signal,prepare,jump,download}) {
   const dialog = ui("PoseBook"), menu = ui("PoseBookMenu"), info = ui("PoseBookInfo"), box = ui("PoseBookPage");
   const save = ui("PoseBookSave"), json = ui("PoseBookJson"), focus = ui("PoseBookFrame");
+  const controls=ui("JointControls"), group=ui("JointGroup"), sample=ui("JointCase");
+  const target=ui("JointTarget"), at=ui("JointFrame");
   const events = {signal};
   let plan, task;
   function reset() {
     task?.abort();
+    controls.hidden=true;
+    group.replaceChildren(); sample.replaceChildren();
+    group.onchange=sample.onchange=null;
     save.disabled = json.disabled = focus.disabled = true;
     save.onclick = json.onclick = focus.onchange = null;
     focus.replaceChildren(new Option("定位到原动作…",""));
     box.replaceChildren();
   }
-  async function render() {
+  function seek(cell) {
+    if (!cell) return;
+    dialog.close();
+    jump(cell);
+  }
+  async function jointPage(local,mode,manual) {
+    controls.hidden=false;
+    at.max=scenarios[mode][1];
+    at.value=Math.min(Number(at.value),Number(at.max));
+    const requests=manual?[manual]:landmarks(plan);
+    const result=await reviewJoints(sim,plan,mode,requests,!manual,local.signal,(i,n)=>{
+      info.textContent="核对可见轮廓、接触与截面  "+i+" / "+n;
+    });
+    local.signal.throwIfAborted();
+    const {report}=result;
+    const name=report.sha.slice(0,12)+"-"+mode+"-joints";
+    json.textContent="导出测量";
+    json.disabled=false;
+    for(const [i,g] of report.groups.entries()) {
+      const c=report.cases[g.index];
+      const text=[outcomes[g.outcome],c.label||c.side+" "+c.zone,c.phase!==mode?c.phase:"",
+        labels[g.reason].split("，")[0],g.frames.length+" 帧"];
+      group.add(new Option(text.filter(Boolean).join(" · "),i));
+    }
+    function display() {
+      const index=Number(sample.value), c=report.cases[index];
+      target.value=c.side+":"+c.zone;
+      at.value=c.frame;
+      const file=name+"-"+c.side+"-"+c.zone+"-"+c.frame;
+      focus.replaceChildren(new Option("定位到原动作…",""));
+      box.replaceChildren();
+      save.disabled=focus.disabled=true;
+      let light;
+      json.onclick=()=>download(URL.createObjectURL(new Blob([JSON.stringify({...report,index,light})],
+        {type:"application/json"})),file+".json");
+      if(!c.views.length) { info.textContent="缺少可用选区，请在原动作中复核。"; return; }
+      try {
+        const sheet=drawJointSheet(sim,renderer,result,index);
+        light=sheet.light;
+        const {canvas}=sheet;
+        const open=i=>{ if(c.views[i]) seek({shot:c.views[i].shot,layer:"studio"}); };
+        canvas.onclick=event=>open(sheetView(canvas,event));
+        for(const [i,{shot}] of c.views.entries()) focus.add(new Option(c.label+" F"+c.frame+" · "+shot.angle+"°",i));
+        focus.onchange=()=>open(focus.value);
+        box.replaceChildren(canvas);
+        save.onclick=()=>download(canvas.toDataURL(),file+".png");
+        save.disabled=focus.disabled=false;
+        info.textContent="点上、下排回看对应机位 · "+report.status+
+          (report.missing.length?" 缺测 "+report.missing.map(m=>m.side+" "+m.zone).join("、"):"");
+      } catch (err) { info.textContent="未出图 · "+err.message; }
+    }
+    group.onchange=()=>{
+      const g=report.groups[group.value];
+      sample.replaceChildren();
+      for(const f of g.frames) {
+        const i=report.cases.findIndex(c=>c.side===g.side && c.zone===g.zone && c.frame===f);
+        sample.add(new Option("F"+f+" "+report.cases[i].priority,i));
+      }
+      sample.value=g.index;
+      display();
+    };
+    sample.onchange=display;
+    group.onchange();
+  }
+  async function render(manual=null) {
     reset();
     const local = task = new AbortController();
     let page=plan.sheets[menu.selectedIndex], report;
     info.textContent="取景中 · "+menu.selectedOptions[0].text;
     try {
+      if(menu.value.startsWith("joint-")) {
+        await jointPage(local,menu.value.slice(6),manual);
+        return;
+      }
       if (!page) {
         ({report,page}=await scanProfiles(sim,menu.value,plan.phases,local.signal));
       }
@@ -207,11 +283,6 @@ export function bindRigViews({ui,sim,renderer,signal,prepare,jump,download}) {
       if (plan.missing.length) info.textContent+=" 缺骨 "+plan.missing.join("、");
       json.textContent=report?"导出测量":"导出机位";
       const targets=page.links || page.cells;
-      const seek = cell=>{
-        if (!cell) return;
-        dialog.close();
-        jump(cell);
-      };
       canvas.style.minWidth = (page.columns || 4)*182+"px";
       function hit(event) {
         if(!report) return;
@@ -253,13 +324,26 @@ export function bindRigViews({ui,sim,renderer,signal,prepare,jump,download}) {
         plan = rigPlan(sim);
         menu.replaceChildren(...plan.sheets.map((p,i)=>new Option((i+1)+" · "+p.title,p.id)));
         for (const id of ["crouch","raise","pickup"]) menu.add(new Option("轮廓扫描 · "+scenarios[id][0],id));
+        for(const id of new Set(landmarks(plan).map(r=>r.mode)))
+          menu.add(new Option("关节复查 · "+scenarios[id][0],"joint-"+id));
       }
       render();
     } catch (err) { info.textContent = "未取景 · "+err.message; }
   },events);
   menu.replaceChildren();
+  target.replaceChildren();
+  for(const [zone,name] of Object.entries({hip:"髋",knee:"膝",shoulder:"肩",elbow:"肘"})) {
+    target.add(new Option("左"+name,"left:"+zone));
+    target.add(new Option("右"+name,"right:"+zone));
+  }
   reset();
-  menu.addEventListener("change",render,events);
+  menu.addEventListener("change",()=>render(),events);
+  ui("JointAll").addEventListener("click",()=>render(),events);
+  controls.addEventListener("submit",event=>{
+    event.preventDefault();
+    try { render(parseJoint(menu.value.slice(6)+":"+target.value+":"+at.value)); }
+    catch(err) { info.textContent=err.message; }
+  },events);
   ui("PoseBookClose").addEventListener("click",()=>dialog.close(),events);
   dialog.addEventListener("close",reset,events);
   signal.addEventListener("abort",()=>{ dialog.close(); reset(); },{once:true});

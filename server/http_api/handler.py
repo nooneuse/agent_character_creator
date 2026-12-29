@@ -69,6 +69,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/joint_patch.js": ("joint_patch.js", "application/javascript; charset=utf-8"),
     "/joint_checks.js": ("joint_checks.js", "application/javascript; charset=utf-8"),
     "/joint_review.js": ("joint_review.js", "application/javascript; charset=utf-8"),
+    "/joint_sheet.js": ("joint_sheet.js", "application/javascript; charset=utf-8"),
     "/joint_geometry.js": ("joint_geometry.js", "application/javascript; charset=utf-8"),
     "/joint_view.js": ("joint_view.js", "application/javascript; charset=utf-8"),
     "/rig_profiles.js": ("rig_profiles.js", "application/javascript; charset=utf-8"),
