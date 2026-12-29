@@ -89,3 +89,15 @@ test("cancelled, failed and non-reproducible runs cannot report a result or touc
     assert.deepEqual(initial,skinWeight.array);
   }
 });
+
+test("a smaller upper limit restarts both directions and cannot enlarge the two-point budget",async()=>{
+  const {s,p,sim}=fixture();
+  const limited=prepareTransfers(sim,s,p,300,.005);
+  assert.equal(limited.patch.edits[0].fraction,.005);
+  assert.ok(limited.patch.edits[2].fraction<.005);
+  assert.equal(prepareTransfers(sim,s,p,300).patch.edits[0].fraction,.02);
+  for(const limit of [0,.0001,.0201,Infinity,NaN]) {
+    assert.throws(()=>prepareTransfers(sim,s,p,300,limit),/上限/);
+    await assert.rejects(renderRig(["a","new","--weight-trial","--max-step-pp",String(limit*100),"crouch:left:hip:1"]),/上限/);
+  }
+});

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { reasons } from "./weight_plan.js";
+import { fixedNotch, reasons } from "./weight_plan.js";
 import { signals } from "./profile_metrics.js";
 
 const limits={
@@ -108,12 +108,13 @@ function showTrial(detail,trial,p) {
     detail.append(element("p","未试调 · "+trial.blocked.map(k=>limits[k]||k).join(" · ")));
     return;
   }
-  const {roles,step,edits}=trial.patch;
+  const {roles,step,edits}=trial.patch, {plan}=trial;
+  const chord=plan.basis==="chord";
   detail.append(element("p","正向 "+roles[1]+" → "+roles[0]+"　端点 ±"+(step*100).toFixed(2)+
     " 个百分点 · "+edits.length+" 个顶点 · 仅内存试验，已还原"));
   const table=element("table","");
   const head=table.createTHead().insertRow();
-  for(const name of ["对照","原点内收 · mm",signals[p.metric].name+" · mm","轮廓边"])
+  for(const name of ["对照",chord?"原三点弦高 · mm":"原点内收 · mm",signals[p.metric].name+" · mm","轮廓边"])
     head.append(element("th",name));
   const body=table.createTBody();
   for(const row of trial.controls) {
@@ -124,16 +125,18 @@ function showTrial(detail,trial,p) {
     const visible=q=>q?.visibility==="visible";
     const edge=tip?.edge.join("–");
     const changed=tip && (tip.part!==p.part || edge!==p.edge.join("–"));
-    for(const value of [label,visible(fixed)?fixed.fromBaselineMm.toFixed(3):"遮挡或缺测",
+    const measured=chord?fixedNotch(v.fixed,v.angle,trial.source.side,trial.source.zone):fixed?.fromBaselineMm;
+    const seen=chord?v.fixed.every(visible):visible(fixed);
+    for(const value of [label,seen && measured!=null?measured.toFixed(3):"遮挡或缺测",
       v.metrics[p.metric]?.toFixed(3)??"缺测",
       !visible(tip)?"待核":edge+(changed?" · 换边":"")]) tr.insertCell().textContent=value;
   }
-  detail.append(table,element("p","原点沿用原稿平举参照。轮廓逐次重测，换边或遮挡时需另查支撑。"));
-  const {plan}=trial;
-  const action=plan.proposal?"可在副本试修":plan.direction?"待复核":"未确定方向";
+  const basis=chord?"沿原投影轴追踪原来三个点的弦高。":"原点沿用原稿平举参照。";
+  detail.append(table,element("p",basis+"轮廓逐次重测，换边或遮挡时需另查支撑。"));
+  const action=plan.proposal?"可在副本试修":plan.direction?"仅观察到方向，暂不试修":"未确定方向";
   const direction=plan.direction?" · "+plan.direction.from+" → "+plan.direction.to:"";
   detail.append(element("strong",action+direction));
-  if(plan.reasons.length) detail.append(element("p",plan.reasons.map(k=>reasons[k]).join(" · ")));
+  if(plan.reasons.length) detail.append(element("p",plan.reasons.map(k=>reasons[k]||k).join(" · ")));
   if(plan.checks?.length) {
     const extra=element("details","");
     extra.append(element("summary","另查 "+plan.checks.length+" 项变化 · 含邻近姿态"));

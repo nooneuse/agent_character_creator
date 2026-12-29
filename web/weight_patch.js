@@ -7,7 +7,8 @@ import { seamRadius } from "./strain_metrics.js";
 const distance=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
 const slots=[0,1,2,3];
 
-export function transferPatch(s,p,scaleMm) {
+export function transferPatch(s,p,scaleMm,limit=.02) {
+  if(!Number.isFinite(limit) || limit<.001 || limit>.02) throw Error("端点步长上限须在 0.1 至 2 个百分点之间。");
   const e=p?.experiment;
   if(!e || p.limits.length || !p.primary || !p.issue)
     return {blocked:p?.limits.length?p.limits:["noSignal"]};
@@ -15,7 +16,7 @@ export function transferPatch(s,p,scaleMm) {
   // directions. Keep all four original slots, including tiny influences.
   const {roles,maxSymmetricFraction}=e.transfers.reduce((a,b)=>
     b.maxSymmetricFraction>a.maxSymmetricFraction?b:a);
-  const step=Math.min(.02,maxSymmetricFraction/2);
+  const step=Math.min(limit,maxSymmetricFraction/2);
   const radiusMm=Math.min(22,.08*scaleMm);
   if(!(step>=.001 && radiusMm>0)) return {blocked:["tiny"]};
   const seeds=e.seeds.map(i=>s.vertices[i]);
@@ -67,8 +68,8 @@ function splitOrShared(tracker,target,rows) {
   }
 }
 
-export function prepareTransfers(sim,s,p,scaleMm) {
-  const patch=transferPatch(s,p,scaleMm);
+export function prepareTransfers(sim,s,p,scaleMm,limit) {
+  const patch=transferPatch(s,p,scaleMm,limit);
   if(patch.blocked) return patch;
   const part=sim.tracker.parts.find(q=>q.id===p.part);
   if(!part?.mesh.isSkinnedMesh || !part.nodeName ||

@@ -3,6 +3,14 @@
 // Units are fractions of the local bone length. Intersect edges, not vertex bins.
 const density = 320, radius = 160;
 
+// Project both a newly sampled silhouette and a fixed material chord
+// on the same axis. Positive points forward for legs and outward for arms.
+export function profileAxis(zone,sign,angle) {
+  const rad=angle*Math.PI/180, co=Math.cos(rad), si=Math.sin(rad);
+  const dir=(zone==="shoulder" || zone==="elbow"?1:-1)*sign;
+  return (x,z)=>dir*(co*x-si*z);
+}
+
 // A glTF primitive can share the entire POSITION accessor with its siblings.
 // Mark before spatial clipping so vertices on clipped faces still count.
 export function triangleVertexMask(index,count) {

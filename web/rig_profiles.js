@@ -2,7 +2,7 @@
 import { Vector3 } from "three";
 import { bendSample } from "./rig_poses.js";
 import { FPS } from "./skirt_motion.js";
-import { envelope, notch, support, runs, signals, selectEvents, profileShot, timelineRows, triangleVertexMask } from "./profile_metrics.js";
+import { profileAxis, envelope, notch, support, runs, signals, selectEvents, profileShot, timelineRows, triangleVertexMask } from "./profile_metrics.js";
 
 const zones = {
   hip:["髋","UpperLeg","LowerLeg","Hip",[135,110]],
@@ -84,13 +84,11 @@ export function jointPatch(sim,side,zone,{section=false}={}) {
 
 function sampler(area,zone,angle,guides) {
   const {sign,positions,edges,limb,refs,size}=area;
-  const arm=zone==="shoulder", upper=arm || zone==="elbow";
+  const arm=zone==="shoulder";
   const n=positions.length,x=new Float64Array(n),y=new Float64Array(n),
     u=new Float64Array(n),v=new Float64Array(n);
-  const rad=angle*Math.PI/180, co=Math.cos(rad), si=Math.sin(rad);
-  // Positive screen abscissa points forward for the lower body, outward for arms.
-  const dir=(upper?1:-1)*sign;
-  const projected=p=>dir*(co*p.x-si*p.z);
+  const axisX=profileAxis(zone,sign,angle);
+  const projected=p=>axisX(p.x,p.z);
   let reference, previous;
   return ({origin,axis},frame)=>{
     const dx=projected(axis),dy=axis.y,len=Math.hypot(dx,dy);

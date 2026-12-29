@@ -64,9 +64,15 @@ test("four controls reproduce the historical rig, keep blocked evidence and foll
     assert.ok(plan("step/right/hip/248").reasons.includes("weak"));
     assert.ok(plan("revised/right/hip/248").checks.some(q=>q.reason==="contact" && q.stop));
     const peer=process.env.ACC_JOINT_DIFF_HISTORY;
-    if(peer) for(const [name,side,frame] of [["bottom","left",181],["half","right",236],["step","right",248]]) {
+    // Include every completed trial with a later reference, including
+    // repeated frames, an unchanged location and a contradictory hypothesis.
+    if(peer) for(const [name,side,frame,expected] of [
+      ["bottom","left",180,1],["bottom","left",181,1],["bottom","left",182,1],
+      ["bottom","right",181,0],["half","left",64,1],["half","right",236,1],
+      ["half","right",248,-1],["step","right",248,1]
+    ]) {
       const c=cases.get([name,side,"hip",frame].join("/")),t=c.weightTrial,p=c.structure.points[t.point];
-      const later=cases.get(["revised",side,"hip",frame].join("/")).structure.source.sha;
+      const later=cases.get("revised/left/hip/181").structure.source.sha;
       const d=join(peer,name),m=JSON.parse(await readFile(join(d,"manifest.json")));
       assert.deepEqual(m.sha,[t.source.sha,later]);
       assert.deepEqual(m.banks,JSON.parse(await readFile(join(root,name,"manifest.json"))).banks);
@@ -79,7 +85,12 @@ test("four controls reproduce the historical rig, keep blocked evidence and foll
       // The later draft is not an input to the trial or a claim of causality.
       const [a,b]=moved.weights.map(row=>Object.fromEntries(row));
       const {from,to}=t.plan.direction;
-      assert.ok(b[to]>a[to] && b[from]<a[from]);
+      assert.equal(Math.sign(b[to]-a[to]),expected);
+      assert.equal(Math.sign(a[from]-b[from]),expected);
+      if(expected<0) {
+        assert.equal(t.plan.status,"review");
+        assert.ok(t.plan.reasons.includes("projection"));
+      }
     }
     const target=key=>{
       const {structure:s,weightTrial:t}=cases.get(key);

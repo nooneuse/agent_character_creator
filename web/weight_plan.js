@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { profileAxis } from "./profile_metrics.js";
 import { concerns } from "./joint_changes.js";
 import { transferPatch } from "./weight_patch.js";
 
@@ -13,11 +14,10 @@ const at=(row,frame)=>row.frames.find(q=>q.frame===frame);
 // Do not extrapolate through a reversal or use another silhouette peak.
 export function fixedNotch(points,angle,side,zone) {
   if(points.length!==3 || points.some(p=>!p.worldM)) return null;
-  const arm=zone==="shoulder", sign=(arm || zone==="elbow"?1:-1)*(side==="left"?1:-1);
-  const r=angle*Math.PI/180;
+  const axisX=profileAxis(zone,side==="left"?1:-1,angle);
   const [[a,u],[b,v],[c,w]]=points.map(({worldM:[x,y,z]})=>{
-    const h=sign*(Math.cos(r)*x-Math.sin(r)*z);
-    return arm?[h,y]:[y,h];
+    const h=axisX(x,z);
+    return zone==="shoulder"?[h,y]:[y,h];
   });
   if(!(a<b && b<c)) return null;
   return round(1000*(u+(w-u)*(b-a)/(c-a)-v));
@@ -99,7 +99,7 @@ export function weightPlan({weightTrial:t,structure:s,scaleMm}) {
   const header={schema:1,source:s.source,point:t.point};
   if(t.blocked) return {...header,status:"blocked",reasons:t.blocked};
   const p=s.points[t.point],{frame}=s.source;
-  if(!p?.experiment || !p.focus || !consistent(t,s) || !same(t.patch,transferPatch(s,p,scaleMm)))
+  if(!p?.experiment || !p.focus || !consistent(t,s) || !same(t.patch,transferPatch(s,p,scaleMm,t.limit)))
     return {...header,status:"blocked",reasons:["changed"]};
   const basis=p.loss || p.metric==="drop"?"inward":"chord";
   const rows=t.controls.slice(0,3);

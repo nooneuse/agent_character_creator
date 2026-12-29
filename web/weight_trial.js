@@ -39,7 +39,7 @@ function observation(c,p,anchors) {
 
 // This entry point accepts only the live case, never an imported edit list.
 // Reconstruct the patch and verify its pose before allocating any trial.
-async function runControls(sim,plan,result,i,signal,progress=()=>{}) {
+async function runControls(sim,plan,result,i,signal,progress=()=>{},limit) {
   const {take,report}=result,c=report.cases[i],{mode}=report;
   const structure=inspectStructure(sim,plan,result,i,jointPatch);
   if(c.structure && JSON.stringify(c.structure)!==JSON.stringify(structure))
@@ -53,7 +53,7 @@ async function runControls(sim,plan,result,i,signal,progress=()=>{}) {
   const tPose=mode==="raise"?take:sim.simulate("raise",false,true);
   try {
     sim.restore(tPose.frames[0][0]);
-    const prepared=prepareTransfers(sim,structure,p,c.scaleMm);
+    const prepared=prepareTransfers(sim,structure,p,c.scaleMm,limit);
     if(prepared.blocked) return {...out,blocked:prepared.blocked};
     const {side,zone,frame}=c;
     const fixed=c.views[p.view].readings[p.metric].points;
@@ -100,8 +100,9 @@ async function runControls(sim,plan,result,i,signal,progress=()=>{}) {
 }
 
 
-export async function weightTrial(sim,plan,result,i,signal,progress) {
-  const trial=await runControls(sim,plan,result,i,signal,progress);
+export async function weightTrial(sim,plan,result,i,signal,progress,limit=.02) {
+  const trial=await runControls(sim,plan,result,i,signal,progress,limit);
+  trial.limit=limit;
   const {structure,scaleMm}=result.report.cases[i];
   return {...trial,plan:weightPlan({weightTrial:trial,structure,scaleMm})};
 }

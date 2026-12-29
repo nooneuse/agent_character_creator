@@ -47,3 +47,11 @@ test("paired review controls exist only once and the read-only viewer serves all
   for(const name of ["plan","trace","changes","diff_view","diff_sheet"])
     assert.ok(handler.includes('"/joint_'+name+'.js"'));
 });
+
+test("candidate evidence adds adverse frames without changing the default image list",()=>{
+  const cases=[[],["stronger"],["added","switched"],["absent"]]
+    .map(tags=>({tags,side:"left",zone:"hip",entries:[],views:[{},{}]}));
+  const report={order:[0,1,2,3],cases,records:[]};
+  assert.deepEqual(imagePicks(report),[0]);
+  assert.deepEqual(imagePicks(report,diffOptions(["b","--risk-images"]).riskImages),[0,1,2]);
+});
