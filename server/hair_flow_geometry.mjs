@@ -177,6 +177,8 @@ export function analyzeCage(cage) {
   const center=left.map((p,i)=>mul(add(p,right[i]),.5)), line=path(center);
   const widths=right.map((p,i)=>sub(p,left[i]));
   check(widths.every(w=>len(w)>0),"有截面左右边重合。");
+  const axes={width:"edge_chord",depth:cage.perimeter?"ring_span_perpendicular_to_chord":
+    lock?"ridge_to_back_perpendicular_to_chord":"ridge_height_perpendicular_to_chord"};
   const depth=rows.map((r,i)=>{
     const width=unit(widths[i]);
     if (cage.perimeter) return [ringDepth(r,left[i],width)];
@@ -231,5 +233,5 @@ export function analyzeCage(cage) {
       if (tilt) return {...tilt,point:a,axis:"across"};
     }));
   }
-  return {length:line.length,hints};
+  return {length:line.length,axes,hints};
 }

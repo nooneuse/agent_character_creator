@@ -6,7 +6,29 @@ import math
 from pathlib import Path
 from sys import float_info
 
-from .hair_sections import PROFILES, profile_points, strand_section
+from .hair_sections import PROFILES, landmarks, profile_points, strand_section
+
+
+def _chord(points, width, depth):
+    """Use the same edge landmarks and flat-side midpoints as the flow check."""
+    marks = landmarks(points)
+
+    def edge(side):
+        i = marks[side]
+        j = marks.get("ties", {}).get(side, i)
+        return tuple((a+b)/2 for a, b in zip(points[i], points[j]))
+
+    # Scale before finding the direction. Changing aspect ratio changes the angle.
+    left, right = edge("left"), edge("right")
+    dx, dy = (right[0]-left[0])*width, (right[1]-left[1])*depth
+    length = math.hypot(dx, dy)
+    nx, ny = -dy/length, dx/length
+    values = [x*width*nx + y*depth*ny for x, y in points]
+    span = max(values)-min(values)
+    if not (0 < length < math.inf and 0 < span < math.inf):
+        raise ValueError("Change units so the chord measurements are finite and nonzero.")
+    return dict(axes=dict(width="edge_chord", depth="ring_span_perpendicular_to_chord"),
+                width=length, depth=span, angle_degrees=math.degrees(math.atan2(abs(dy), dx)))
 
 
 def _measure(points, width, depth):
@@ -15,11 +37,12 @@ def _measure(points, width, depth):
     result = dict(width=(max(x)-min(x))*width, depth=(max(y)-min(y))*depth, area=area*width*depth)
     if not all(0 < v < math.inf for v in result.values()):
         raise ValueError("Change units so the section measurements are finite and nonzero.")
-    return result
+    return dict(**result, axes=dict(width="local_width", depth="local_depth"),
+                chord=_chord(points, width, depth))
 
 
 def transition_report(profile, *, width=1, depth=1):
-    """Compare local control-ring extents and area. Reflection preserves all three."""
+    """Compare local extents, area, edge chord, perpendicular span and unsigned angle."""
     if any(type(x) not in (int, float) or not 0 < x <= float_info.max for x in (width, depth)):
         raise ValueError("Use finite positive dimensions.")
     before = _measure(profile_points(profile), width, depth)
@@ -27,7 +50,8 @@ def transition_report(profile, *, width=1, depth=1):
     for key, keep in (("cut", False), ("preserved", True)):
         ring = profile_points(profile, transition=True, preserve_size=keep)
         after = _measure(ring, width, depth)
-        result[key] = {**after, "ratio": {k: v/before[k] for k, v in after.items()}}
+        after["ratio"] = {k: after[k]/before[k] for k in ("width", "depth", "area")}
+        result[key] = after
     return result
 
 
@@ -88,13 +112,18 @@ def plan_budget(items, *, reserved=0, target=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan", nargs="?", type=Path, help="JSON with items, optional reserved and target")
+    parser.add_argument("--size", nargs=2, type=float, metavar=("WIDTH", "DEPTH"),
+                        help="Measure sections at this full width and depth in the same units (default 1 1)")
     args = parser.parse_args()
     try:
         if args.plan:
+            if args.size:
+                parser.error("--size applies to section measurements only. Omit the budget plan.")
             plan = json.loads(args.plan.read_text(encoding="utf-8"))
             result = plan_budget(**plan)
         else:
-            result = {key: transition_report(key) for key in PROFILES}
+            width, depth = args.size or (1, 1)
+            result = {key: transition_report(key, width=width, depth=depth) for key in PROFILES}
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
     except (ValueError, TypeError, OSError) as error:
         parser.error(str(error))

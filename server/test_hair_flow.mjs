@@ -44,6 +44,7 @@ test("one edge, internal ridge, width, lock depth and a pinched sheet have indep
   assert.ok(inside.every(h=>h.channel.startsWith("strip")));
   const lock=sheet((r,t,d)=>r.push([0,t,-.03-.06*d]));
   lock.form="lock";
+  assert.equal(analyzeCage(lock).axes.depth,"ridge_to_back_perpendicular_to_chord");
   assert.ok(along(analyzeCage(lock).hints,"depth"));
   assert.throws(()=>analyzeCage({...lock,form:"sheet"}),/截面/);
 });
@@ -97,7 +98,8 @@ test("slanted custom loops can share width and depth extrema without hiding a pi
     const d=t===.5?.003:.016;
     return [[.025,t,.025],[-d,t,d],[-.025,t,-.025],[d,t,-d]];
   });
-  const hints=analyzeCage({form:"lock",profile:"custom",transition:false,perimeter,rows}).hints;
+  const {axes,hints}=analyzeCage({form:"lock",profile:"custom",transition:false,perimeter,rows});
+  assert.deepEqual(axes,{width:"edge_chord",depth:"ring_span_perpendicular_to_chord"});
   assert.ok(along(hints,"depth"));
   assert.ok(!hints.some(h=>h.channel==="width"));
 });
@@ -194,6 +196,7 @@ test("the same bend behind a clip still prompts review, with the camera and bloc
   assert.equal(event.frontPart,"1");
   assert.equal(r.parts[1].nodeName,"node1");
   assert.equal(r.traces[0].rows,cage.rows.length);
+  assert.deepEqual(r.traces[0].axes,{width:"edge_chord",depth:"ridge_height_perpendicular_to_chord"});
   assert.throws(()=>analyze({parts:parts.slice(1)},"head",plan,controls),/放样节点/);
 });
 
@@ -248,6 +251,7 @@ test("validate explicit mesh edges, camera and geometry versions, then link hint
   const before=structuredClone(mesh);
   const r=analyze(mesh,"head",plan);
   assert.equal(r.traces[0].hints.length,1);
+  assert.equal(r.traces[0].axes,undefined);
   assert.equal(r.views[0].locations[0].id,r.traces[0].hints[0].id);
   assert.deepEqual(mesh,before);
   plan.views[0].profiles=[{...spec,selected:["missing"]}];

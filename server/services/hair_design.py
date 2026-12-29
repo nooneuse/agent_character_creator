@@ -103,7 +103,8 @@ def brief(task, directory, head):
     tool = ["node", "server/hair_structure.mjs"]
     text.extend([
         "放样预算 · 按 docs/hair-budget.md 判断该改纵向采样、横截面还是遮挡。用 python3 -m blender.hair_budget "
-        "核对切角收缩。使用 strand 时先写预算清单，显式填实际 levels，计入保留件，按本次目标分配。"
+        "核对切角收缩。用 --size 全宽 全厚 传入实际尺寸，局部轴宽厚查补偿，chord 对照完整截面的连续性读数。"
+        "使用 strand 时先写预算清单，显式填实际 levels，计入保留件，按本次目标分配。"
         "没有指定上限时只报成本。切角增面要能指出同机位的实际改善。",
         shlex.join(["python3", "-m", "blender.hair_budget", str(scratch / f"budget-{index}.json")]),
         "结构检查 · 先写 intent，再仅用允许的参考图留底。无图按可用证据记录。已有留档请续用或换新编号。",
