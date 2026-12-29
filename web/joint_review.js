@@ -3,6 +3,7 @@ import { scanProfiles, scans } from "./rig_profiles.js";
 import { profileShot } from "./profile_metrics.js";
 import { prepareJoint } from "./joint_patch.js";
 import { posedSurfaces, fitJointShot, visibleSurface } from "./joint_view.js";
+import { changeReport, widthJobs, withWidths } from "./joint_changes.js";
 import { followChord } from "./joint_trace.js";
 import { pairJobs } from "./joint_plan.js";
 import { assessJoint, casesFor, reviewGroups } from "./joint_checks.js";
@@ -49,8 +50,12 @@ export async function measurePair(sims,plans,pair,surfaces,signal,progress) {
       frame:(track,f)=>other.find(t=>t.zone===track.zone && t.side===track.side && t.angle===track.angle)?.frames[f],
       cameraFor,match:p=>surfaces.edgeAt(1-i,p)
     };
-    results.push(await measureJobs(sim,plans[i],scansByRig[i],jobs[i],signal,
-      (done,count)=>progress?.(i,done,count),peer));
+    const expanded=widthJobs(scansByRig,jobs[i]);
+    const result=await measureJobs(sim,plans[i],scansByRig[i],expanded,signal,
+      (done,count)=>progress?.(i,done,count),peer);
+    result.report.cases=withWidths(result.report.cases,jobs[i]);
+    result.report.groups=reviewGroups(result.report.cases);
+    results.push(result);
   }
   return results;
 }
@@ -134,7 +139,7 @@ async function measureJobs(sim,plan,{report,take},jobs,signal,progress=()=>{},pe
     const {originM,phase}=tracks[0].frames[frame];
     const history=neighbours.map(f=>{
       const {contact,cuts,angle}=cache.get(f);
-      return {frame:f,angle,contact:contact?.state??null,
+      return {frame:f,angle,...(peer?{axis:tracks[0].frames[f].axis}:{}),contact:contact?.state??null,
         area:cuts.map(c=>c.area)};
     });
     const sample={...job,label,phase,originM,scaleMm,parts,views,cuts,contact,history,seam,seamPairs,strain};
@@ -146,4 +151,13 @@ async function measureJobs(sim,plan,{report,take},jobs,signal,progress=()=>{},pe
   return {take,report:{schema:1,sha:sim.sha256,mode,fps:report.fps,physics:false,phases:plan.phases,
     missing,coverage,owners:owners||[],references,cases,groups:reviewGroups(cases),designIntent:null,
     status:"复看原动作、设计与历史参照。内折可以自然，接触不能排除外侧塌陷。"}};
+}
+
+
+// Analyse one action at a time. Keep the two takes for paired rendering only.
+export async function compareJoints(sims,plans,selection,map,mode,signal,progress) {
+  const pair=await scanPair(sims,plans,selection,mode,signal,progress);
+  const results=await measurePair(sims,plans,pair,map,signal,progress);
+  const report=changeReport(pair.rows,results.map(r=>r.report),map,selection.records);
+  return {report,takes:results.map(r=>r.take)};
 }

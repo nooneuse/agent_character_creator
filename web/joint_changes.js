@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: Apache-2.0
+import { signals } from "./profile_metrics.js";
+
+// Cue changes are independent. In particular a stronger contact, a smaller
+// notch or a better score on a different frame can never cancel a warning.
+export const changes={
+  added:"新增提示", stronger:"局部增大", retained:"两稿均提示", switched:"测量位置变化",
+  unknown:"证据不足", weaker:"局部减小", absent:"本稿未再提示", fold:"保留内折复看", quiet:"常规复看"
+};
+export const concerns={loss:"持续内收",collapse:"截面与投影收窄",twoViews:"双机位台阶",seam:"同位点分离"};
+export const limitations={
+  pose:"姿态或尺度不同", evidence:"单稿证据不足", reading:"缺测", topology:"网格不对应", patch:"离开采样区",
+  reference:"参照帧待核", location:"测量位置变化", edge:"两点不在同边或邻边", visibility:"遮挡或可见性待核", sample:"缺少采样点"
+};
+const priority=p=>({P00:0,P0:1,P1:2,P2:3})[p]??4;
+const present=p=>p && !p.missing;
+const seen=p=>present(p) && p.visibility.status==="visible";
+const round=n=>Math.round(n*1000)/1000;
+const transition=([a,b])=>a?(b?"retained":"absent"):(b?"added":"quiet");
+
+function sample(p) {
+  if(!present(p)) return {missing:p?.missing||"sample"};
+  const {visibility,worldM,reference,trace,contactMm}=p;
+  return {visibility,worldM,contactMm,restRadiusMm:reference?.radiusMm??null,
+    inwardMm:trace.map(q=>q && reference?round(reference.radiusMm-q.radiusMm):null)};
+}
+
+// The two directions have DIFFERENT source anchors. Always store states
+// and weights in baseline/candidate order, irrespective of the anchor.
+function chord(views,key,source,map,frameIndex) {
+  const points=views[source].readings[key]?.points;
+  if(!points) return null;
+  const other=views[1-source].fromPeer[key];
+  return points.map((p,j)=>{
+    const {part,edge,t,restM}=p;
+    const states=[sample(p),sample(other?.[j])];
+    if(source) states.reverse();
+    const point={part,edge,t,restM,states,...map.influence(source,p)};
+    if(frameIndex>=0 && states.every(s=>seen(s) && s.inwardMm[frameIndex]!=null))
+      point.deltaInwardMm=round(states[1].inwardMm[frameIndex]-states[0].inwardMm[frameIndex]);
+    return point;
+  });
+}
+
+const keyOf=(c,f=c.frame)=>[c.side,c.zone,f].join("/");
+const widthFrame={narrow:()=>0,jump:f=>f-1};
+
+// Width change depends on TWO frames. Include the supporting widths
+// without promoting those extra frames to independently selected cases.
+export function widthJobs(scans,jobs) {
+  const all=new Map(jobs.map(c=>[keyOf(c),c]));
+  for(const {report} of scans) for(const track of report.tracks) {
+    for(const c of jobs) {
+      if(c.side!==track.side || c.zone!==track.zone) continue;
+      for(const [metric,when] of Object.entries(widthFrame)) {
+        if(!(track.frames[c.frame].values[metric]>=signals[metric].level)) continue;
+        const frame=when(c.frame), key=keyOf(c,frame);
+        if(frame>=0 && !all.has(key))
+          all.set(key,{side:c.side,zone:c.zone,frame,events:[],sources:["width"],priority:""});
+      }
+    }
+  }
+  return [...all.values()].sort((a,b)=>a.frame-b.frame);
+}
+
+export function withWidths(measured,jobs) {
+  const all=new Map(measured.map(c=>[keyOf(c),c]));
+  return jobs.map(job=>{
+    const c=all.get(keyOf(job));
+    for(const view of c.views) {
+      view.widths={};
+      for(const [metric,when] of Object.entries(widthFrame)) {
+        if(!view.readings[metric]) continue;
+        const ref=all.get(keyOf(c,when(c.frame)));
+        const v=ref?.views.find(v=>v.shot.angle===view.shot.angle);
+        if(!v) continue;
+        const {frame,history,phase,scaleMm}=ref;
+        view.widths[metric]={frame,history,phase,scaleMm,shot:v.shot,
+          points:(v.readings.narrow || v.readings.jump)?.points,
+          other:v.fromPeer.narrow || v.fromPeer.jump};
+      }
+    }
+    return c;
+  });
+}
+
+function compareLocations(a,b,map,limit,reasons) {
+  const locations=a.map((p,i)=>map.location(p,b[i]));
+  for(const m of locations) {
+    if(m.kind==="unmatched") reasons.add("topology");
+    else if(m.kind==="part" || m.bindMm>limit) reasons.add("location");
+    else if(!["edge","adjacent"].includes(m.kind)) reasons.add("edge");
+  }
+  return locations;
+}
+
+function widthSupport(views,key,map,limit) {
+  const refs=views.map(v=>v.widths?.[key]);
+  if(!refs.every(r=>r?.points && r.other)) return {reasons:["reading"]};
+  const [a,b]=refs, reasons=new Set();
+  if(!samePose(refs) || JSON.stringify(a.shot)!==JSON.stringify(b.shot)) reasons.add("pose");
+  if(!refs.every(r=>r.points.every(seen) && r.other.every(seen))) reasons.add("visibility");
+  const locations=compareLocations(a.points,b.points,map,limit,reasons);
+  return {shot:a.shot,locations,reasons:[...reasons]};
+}
+
+function projection(views,rigs,key,map,limitReason) {
+  const values=views.map(v=>v.readings[key]);
+  const mm=values.map((r,i)=>r?round(r.value*rigs[i].scaleMm):null);
+  const active=values.map(r=>r?r.value>=signals[key].level:null);
+  const at=limitReason?-1:rigs[0].history.findIndex(h=>h.frame===rigs[0].frame);
+  const anchors=views.map((_,i)=>chord(views,key,i,map,at));
+  const reasons=new Set(limitReason?[limitReason]:[]);
+  const item={metric:key,mm,active,anchors,change:"unknown"};
+  for(const group of anchors) {
+    if(!group) { reasons.add("reading"); continue; }
+    for(const p of group) for(const state of p.states)
+      if(!seen(state)) reasons.add(state.missing || "visibility");
+  }
+  if(values.every(Boolean)) {
+    // Same primitive alone is insufficient. Check both endpoints as well
+    // as the centre against the undeformed surface, including thin layers.
+    const limit=Math.min(...rigs.map(r=>r.scaleMm))*.02;
+    item.locations=compareLocations(values[0].points,values[1].points,map,limit,reasons);
+    if(Object.hasOwn(widthFrame,key)) {
+      item.reference=widthSupport(views,key,map,limit);
+      if(item.reference.reasons.length) reasons.add("reference");
+    }
+    item.shifted=reasons.has("location");
+    if(item.shifted) item.change="switched";
+  }
+  item.reasons=[...reasons];
+  if(reasons.size) return item;
+  item.deltaMm=round(mm[1]-mm[0]);
+  const epsilon=Math.max(...views.map(v=>v.mmPerPixel))*.5;
+  item.change=transition(active);
+  if(item.change==="retained" && Math.abs(item.deltaMm)>epsilon)
+    item.change=item.deltaMm>0?"stronger":"weaker";
+  return item;
+}
+
+function summary(c) {
+  const {phase,priority,events,sources,outcome,flags,parts,scaleMm,issues,ratios,history,strain,seam,seamPairs}=c;
+  const contact=c.contact && {state:c.contact.state,opposed:c.contact.opposed,crossings:c.contact.crossings,
+    distanceMm:c.contact.distanceMm};
+  return {phase,priority,events,sources,outcome,flags,parts,scaleMm,issues,ratios,history,strain,seam,seamPairs,contact};
+}
+
+function samePose(rigs) {
+  const [a,b]=rigs;
+  if(a.phase!==b.phase || Math.abs(a.scaleMm-b.scaleMm)>.001) return false;
+  return a.history.length>0 && a.history.length===b.history.length && a.history.every((p,i)=>{
+    const q=b.history[i];
+    return p.frame===q.frame && p.angle!=null && q.angle!=null && Math.abs(p.angle-q.angle)<.01 &&
+      p.axis?.length===3 && q.axis?.length===3 && p.axis.every((x,k)=>Math.abs(x-q.axis[k])<.0002);
+  });
+}
+
+export function jointChange(row,rigs,map) {
+  const result={...row,rigs:rigs.map(summary),views:[],signals:[],tags:[]};
+  const tags=new Set();
+  const available=rigs.every(c=>c.views.length===2);
+  const compatible=available && samePose(rigs);
+  result.samePose=compatible;
+  const limitReason=!available?"reading":!compatible?"pose":rigs.some(c=>c.outcome==="unknown")?"evidence":null;
+  const assessable=!limitReason;
+  result.limitReason=limitReason;
+  if(!assessable) tags.add("unknown");
+  for(const key of Object.keys(concerns)) {
+    const active=rigs.map(c=>c.flags.includes(key));
+    if(!active.some(Boolean)) continue;
+    const change=assessable?transition(active):"unknown";
+    result.signals.push({key,active,change});
+    tags.add(change);
+  }
+  if(available) for(let i=0;i<2;i++) {
+    const views=rigs.map(c=>c.views[i]);
+    const {shot,framing,n,mmPerPixel}=views[0];
+    if(JSON.stringify(shot)!==JSON.stringify(views[1].shot) || n!==views[1].n ||
+       mmPerPixel!==views[1].mmPerPixel) throw Error("关节复查机位不一致。");
+    const metrics=[];
+    for(const key of Object.keys(signals)) {
+      const active=views.some(v=>v.readings[key]?.value>=signals[key].level);
+      if(!active && key!=="fold" && key!=="drop") continue;
+      if(!views.some(v=>v.readings[key])) continue;
+      const item=projection(views,rigs,key,map,limitReason);
+      metrics.push(item);
+      if(!active) continue;
+      if(item.shifted) tags.add("switched");
+      if(item.reasons.some(reason=>reason!=="location"))
+        tags.add("unknown");
+      if(key==="inner" && rigs.every(c=>c.outcome==="fold")) tags.add("fold");
+      else if(assessable) tags.add(item.change);
+    }
+    result.views.push({shot,framing,n,mmPerPixel,metrics});
+  }
+  if(!tags.size && result.views.some(v=>v.metrics.some(m=>m.reasons.includes("topology"))))
+    tags.add("unknown");
+  if(!tags.size) tags.add("quiet");
+  result.tags=[...tags];
+  return result;
+}
+
+// Group only for navigation. Exact rows and distinct P00s stay accessible.
+// One occurrence can appear under multiple filters, never merge adjacent sides.
+export function orderChanges(rows) {
+  const urgent=c=>c.rigs.some(r=>r.outcome==="urgent");
+  const rank=c=>Object.keys(changes).findIndex(k=>c.tags.includes(k));
+  return rows.map((_,i)=>i).sort((i,j)=>{
+    const a=rows[i], b=rows[j];
+    return Number(b.priority==="P00")-Number(a.priority==="P00") || Number(urgent(b))-Number(urgent(a)) ||
+      priority(a.priority)-priority(b.priority) || Number(b.manual)-Number(a.manual) ||
+      Number(!!b.entries.length)-Number(!!a.entries.length) || rank(a)-rank(b) || i-j;
+  });
+}
+
+export function changeReport(rows,reports,map,records) {
+  const [{mode,fps},other]=reports;
+  if(other.mode!==mode || other.fps!==fps || reports.some(r=>r.physics!==false || r.cases.length!==rows.length))
+    throw Error("对照报告不完整。");
+  const cases=rows.map((row,i)=>{
+    const rigs=reports.map(r=>r.cases[i]);
+    if(rigs.some(c=>c.side!==row.side || c.zone!==row.zone || c.frame!==row.frame))
+      throw Error("两稿关节或帧号不一致。");
+    return jointChange(row,rigs,map);
+  });
+  const coverage=reports.map(({sha,phases,missing,coverage},i)=>({
+    sha,phases,missing,coverage,selected:rows.filter(r=>r.selected[i]).length,
+    supplemented:rows.filter(r=>!r.selected[i]).length,
+  }));
+  return {schema:1,mode,fps,physics:false,coverage,correspondence:{parts:map.parts,missing:map.missing},
+    records,cases,order:orderChanges(cases),
+    status:"按基线、本稿排列。提示变化供复核，不能抵消结构问题。需另看历史机位、物理开启及完整动作。"};
+}

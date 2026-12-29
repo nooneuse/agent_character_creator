@@ -6,22 +6,31 @@ import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { diffOptions, diffSummary } from "./joint_diff.mjs";
 import { parseJoint } from "../web/joint_checks.js";
 
 const root = new URL("../web/",import.meta.url);
 const origin = "http://127.0.0.1";
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 
-export async function renderRig([file,output,...extra]) {
-  const profiles = extra.length===1 && extra[0]==="--profiles";
-  const joints = extra[0]==="--joints";
-  if (!file || !output || (extra.length && !profiles && !joints))
-    throw Error("node server/rig_views.mjs MODEL.vrm NEW_DIR [--profiles | --joints [MODE:SIDE:ZONE:FRAME ...]]");
-  const targets = joints ? extra.slice(1).map(parseJoint) : [];
-  const model = await readFile(file);
+async function readModel(file) {
+  const model=await readFile(file);
   if (model.length<24 || model.toString("ascii",0,4)!=="glTF" || model.readUInt32LE(8)!==model.length ||
       JSON.parse(model.toString("utf8",20,20+model.readUInt32LE(12))).extensions?.VRMC_vrm?.specVersion!=="1.0")
     throw Error("需要导出的 VRM 1.0。");
+  return model;
+}
+
+export async function renderRig([file,output,...extra]) {
+  const profiles = extra.length===1 && extra[0]==="--profiles";
+  const joints = extra[0]==="--joints";
+  const diff = extra[0]==="--joint-diff" ? diffOptions(extra.slice(1)) : null;
+  if (!file || !output || (extra.length && !profiles && !joints && !diff))
+    throw Error("node server/rig_views.mjs MODEL.vrm NEW_DIR [--profiles | --joints [MODE:SIDE:ZONE:FRAME ...] | --joint-diff AFTER.vrm [--mode MODE] [MODE:SIDE:ZONE:FRAME ...]]");
+  const targets = joints ? extra.slice(1).map(parseJoint) : [];
+  const files=diff?[file,diff.file]:[file];
+  const models=await Promise.all(files.map(readModel));
+  const hashes=models.map(sha);
   let chromium;
   try { ({chromium} = createRequire(import.meta.url)("playwright")); }
   catch { throw Error("找不到本地 Playwright。可用 Studio 的「全身关键姿态」，见 docs/rig-first-pass.md。"); }
@@ -55,13 +64,15 @@ export async function renderRig([file,output,...extra]) {
     page.on("crash",()=>console.error("浏览器渲染进程退出。"));
     page.on("requestfailed",r=>console.error("未载入",new URL(r.url()).pathname.slice(-50)));
     await page.goto(origin);
-    await page.evaluate(async ({profiles,joints,targets})=>{
+    await page.evaluate(async ({profiles,joints,targets,compare})=>{
       const THREE = await import("three");
       const {RoomEnvironment} = await import("three/addons/environments/RoomEnvironment.js");
       const {loadSimulation} = await import("/skirt_simulation.js");
       const {scanProfiles,scans} = await import("/rig_profiles.js");
       const {landmarks}=await import("/joint_checks.js");
-      const {reviewJoints}=await import("/joint_review.js");
+      const {reviewJoints,compareJoints}=await import("/joint_review.js");
+      const {pairPlan}=await import("/joint_plan.js");
+      const {surfacePairs}=await import("/joint_trace.js");
       const {drawJointSheet}=await import("/joint_sheet.js");
       const {rigPlan,drawRigSheet} = await import("/rig_views.js");
       const renderer = new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});
@@ -69,13 +80,28 @@ export async function renderRig([file,output,...extra]) {
       const environment = pmrem.fromScene(new RoomEnvironment(),.04).texture;
       pmrem.dispose();
       const signal = new AbortController().signal;
-      const blocks = [];
+      const blocks = [], sims=[];
       window.appendBlock = text=>blocks.push(Uint8Array.from(atob(text),c=>c.charCodeAt(0)));
       window.prepare = async()=>{
         const url = URL.createObjectURL(new Blob(blocks));
         blocks.length = 0;
         const sim = await loadSimulation(url,{environment},signal,true);
         URL.revokeObjectURL(url);
+        if(compare) {
+          sims.push(sim);
+          if(sims.length===1) return {sha:sim.sha256};
+          const plans=sims.map(rigPlan);
+          const map=surfacePairs(sims.map(s=>s.tracker));
+          const selection=pairPlan(plans,scans,compare);
+          window.compare=async mode=>{
+            const result=await compareJoints(sims,plans,selection,map,mode,signal);
+            return JSON.stringify(result.report);
+          };
+          return {schema:1,sha:plans.map(p=>p.sha),fps:plans[0].fps,physics:false,modes:selection.modes,
+            phases:plans.map(p=>p.phases),sheets:[],records:selection.records,
+            missing:plans.flatMap((p,i)=>p.missing.map(bone=>i+"/"+bone)),
+            status:"两稿独立选帧后互补。请分项回看提示、未验证和实际动作。"};
+        }
         const plan = rigPlan(sim);
         window.scan = async mode=>{
           const {report,page}=await scanProfiles(sim,mode,plan.phases,signal);
@@ -103,17 +129,30 @@ export async function renderRig([file,output,...extra]) {
         };
         return plan;
       };
-    },{profiles,joints,targets});
+    },{profiles,joints,targets,compare:diff?.options});
     ready = true;
     await context.setOffline(true);
     console.error("已离线，载入本地 VRM…");
     const chunk = 2**20;
-    for (let i=0;i<model.length;i+=chunk)
-      await page.evaluate(text=>window.appendBlock(text),model.subarray(i,i+chunk).toString("base64"));
-    const plan = await page.evaluate(()=>window.prepare());
-    if (plan.sha!==sha(model)) throw Error("模型摘要不符。");
+    let plan;
+    for(const [index,model] of models.entries()) {
+      for (let i=0;i<model.length;i+=chunk)
+        await page.evaluate(text=>window.appendBlock(text),model.subarray(i,i+chunk).toString("base64"));
+      plan=await page.evaluate(()=>window.prepare());
+      if(JSON.stringify(plan.sha)!==JSON.stringify(index?hashes:hashes[0])) throw Error("模型摘要不符。");
+    }
     await mkdir(output);
-    if (joints) {
+    if(diff) {
+      for(const mode of plan.modes) {
+        const bytes=await page.evaluate(mode=>window.compare(mode),mode);
+        const report=JSON.parse(bytes), file=mode+".json";
+        const sheet=diffSummary(report,hashes,mode);
+        await writeFile(join(output,file),bytes,{flag:"wx"});
+        plan.sheets.push({file,sha256:sha(bytes),...sheet});
+        sheet.coverage.forEach(({missing},i)=>plan.missing.push(...missing.map(m=>[i,mode,m.side,m.zone].join("/"))));
+        console.error(file,sheet.cases.length,"个部位帧 · 双向补测",sheet.coverage.map(c=>c.supplemented));
+      }
+    } else if (joints) {
       plan.sheets=[];
       plan.status="关节证据按帧复查。记录未验证项，不合并为总分。";
       for(const mode of plan.modes) {
@@ -162,7 +201,8 @@ export async function renderRig([file,output,...extra]) {
       Object.assign(sheet,{file:name,sha256:sha(bytes),light});
       console.error(name,sheet.title);
     }
-    if (sha(await readFile(file))!==plan.sha) throw Error("出图期间 VRM 变动，请重新取景。");
+    for(const [i,path] of files.entries())
+      if (sha(await readFile(path))!==hashes[i]) throw Error("出图期间 VRM 变动，请重新取景。");
     await writeFile(join(output,"manifest.json"),JSON.stringify({...plan,banks},null,2)+"\n",{flag:"wx"});
     return {sha:plan.sha,output,pages:plan.sheets.length,missing:plan.missing,phases:plan.phases,status:plan.status};
   } finally {
