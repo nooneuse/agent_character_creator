@@ -75,7 +75,10 @@ async function runControls(sim,plan,result,i,signal,progress=()=>{},limit,mix,wi
     const key=(angle,f)=>angle+"/"+f;
     for(const v of c.views) cameras.set(key(v.shot.angle,frame),v);
     const peer={
+      // A moving joint should not fit the guard camera to the target's
+      // old world coordinates. Re-skin its material points in this pose.
       frame:(track,f)=>({originM:track.frames[f].originM,points:{[p.metric]:fixed}}),
+      localAnchors:()=>!!mix,
       lock:(track,f)=>cameras.get(key(track.angle,f)),
       cameraFor:(f,shot)=>sim.frameCamera(take,f,0,shot).camera,
       match:({part,edge,t})=>({part,edge,t})

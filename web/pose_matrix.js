@@ -9,6 +9,8 @@ export function matrixTarget(requests) {
   const [target]=requests;
   if(!target || requests.some(q=>q.mode!==target.mode || q.side!==target.side || q.zone!==target.zone))
     throw Error("响应矩阵需指定同一动作、同侧、同一关节。第一帧为目标，其余为保护帧。");
+  if(new Set(requests.map(q=>q.frame)).size!==requests.length)
+    throw Error("目标和保护帧不能重复。");
   return target;
 }
 

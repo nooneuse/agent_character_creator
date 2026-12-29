@@ -11,7 +11,7 @@ from pathlib import Path
 from server.blender_runner import BLENDER_SCRIPTS, REPO_ROOT, BlenderRunner
 from server.project_store import ProjectStore, _sha256_file
 from server.release_service import find_blender_bin
-from server.services import poses
+from server.services import pose_candidate, poses
 from server.services.rework_diff import compare_blend
 from server.services.weight_candidate import model, prepare, require, review, verify_models, verify_scene
 
@@ -43,12 +43,16 @@ def reports(folder, manifest):
         yield data
 
 
-def experiment(vrm, out, target, sha, limit):
+def experiment(vrm, out, target, sha, limit, names=None, paired=False):
     # Do not accept plans or indices from a previous Studio session.
-    m = render(vrm, out, "--weight-trial", "--max-step-pp", str(limit), target)
+    option = ("--pose-pair" if paired else "--pose-search") if names else "--weight-trial"
+    m = render(vrm, out, option, "--max-step-pp", str(limit), *(names or [target]))
     require(m["sha"] == sha and len(m["sheets"]) == 1, "试验版本不符")
     data, = reports(out, m)
-    c, = data["cases"]
+    if names:
+        c = pose_candidate.pick(data["cases"], names, paired, limit/100)
+    else:
+        c, = data["cases"]
     s = c["structure"]["source"]
     require(c["weightTrial"]["limit"] == limit/100, "试验步长上限不符")
     require(data["sha"] == s["sha"] == sha and data["mode"] == s["mode"]
@@ -61,7 +65,11 @@ def compare(vrm, out, preview, probe, c, sha, project, revision, watch):
     s = plan["source"]
     prefix = ":".join(s[k] for k in ("mode", "side", "zone"))
     focus = {row["frame"] for row in plan["near"] + plan["checks"]}
-    args = [prefix+":"+str(f) for f in sorted(focus)] + list(watch)
+    if "poseMatrix" in c:
+        focus.update(q["frame"] for q in c["weightTrial"]["controls"][0]["frames"])
+    args = list(dict.fromkeys([prefix+":"+str(f) for f in sorted(focus)] + list(watch)))
+    if "poseMatrix" in c:
+        args.append("--pin-manual")
     if project:
         args += ["--project", project, "--expected-revision", str(revision)]
     m = render(vrm, out, "--joint-diff", str(preview), "--risk-images", *args)
@@ -77,14 +85,17 @@ def compare(vrm, out, preview, probe, c, sha, project, revision, watch):
 
     manual = {":".join([mode, q["side"], q["zone"], str(q["frame"])])
               for mode, item in zip(m["modes"], m["sheets"]) for q in item["cases"] if q["manual"]}
-    require(set(watch) <= manual, "未覆盖指定复查帧")
+    require(set(watch) <= manual and all(prefix+":"+str(f) in manual for f in focus), "未覆盖指定复查帧")
     result = review(c, paired())
     result["missing"] = m["missing"]
     result["unlocated"] = [r["id"] for r in m["records"] if not r.get("target")]
     return result
 
 
-def run(blend, vrm, output, target, project=None, revision=None, limit=2, watch=()):
+def run(blend, vrm, output, target, project=None, revision=None, limit=2, watch=(), *,
+        coordinate=False, partner=None, protect=()):
+    require(coordinate or (partner is None and not protect), "联合目标或保护帧须启用 --coordinate")
+    names = pose_candidate.targets(target, partner, protect) if coordinate else None
     require(all(q and not q.startswith("-") for q in watch), "请提供完整的复查部位帧")
     require(.1 <= limit <= 2, "端点步长上限须在 0.1 至 2 个百分点之间")
     require((project is None and revision is None) or (project and revision is not None and revision >= 0),
@@ -100,12 +111,18 @@ def run(blend, vrm, output, target, project=None, revision=None, limit=2, watch=
 
     source = inputs()
     out.mkdir(mode=0o700)
-    probe, c = experiment(vrm, out / "probe", target, source["vrm"], limit)
+    options = dict(names=names, paired=partner is not None) if names else {}
+    probe, c = experiment(vrm, out / "probe", target, source["vrm"], limit, **options)
     plan = c["weightTrial"]["plan"]
     report = dict(schema=1, source=source, target=target, maxStepPp=limit, watch=list(watch),
                   projectRevision=revision, status="noCandidate",
                   plan=plan["status"], reasons=plan["reasons"], direction=plan.get("direction"),
                   checks=plan.get("checks", []), probe=_sha256_file(out / "probe/manifest.json"))
+    if names:
+        m = c["poseMatrix"]
+        i = m["selected"]
+        report["coordination"] = dict(partner=partner, protect=list(protect), selected=i, steps=m["diagnosis"]["steps"],
+                                      decision=None if i is None else m["decisions"][i])
     require(inputs() == source, "试验期间原件变化")
     if plan["status"] == "candidate" and not probe["missing"]:
         original = model(vrm.read_bytes())
@@ -133,6 +150,12 @@ def run(blend, vrm, output, target, project=None, revision=None, limit=2, watch=
             require(inputs() == source, "回导期间原件变化")
             check = compare(vrm, out / "comparison", preview, probe, c, hashes["vrm"], project, revision, watch)
             hold = [key for key in ("risks", "unresolved", "unlocated", "missing") if check[key]]
+            if names:
+                report["coordination"]["nextChecks"] = pose_candidate.next_checks(names, watch, check["risks"])
+            if check.get("guards", {}).get("unconfirmed"):
+                hold.append("guards")
+            if check.get("partner", {}).get("limitations"):
+                hold.append("partner")
             if check["target"]["limitations"]:
                 hold.append("target")
             report.update(status="hold" if hold else "reviewRequired", review=check, holdReasons=hold,
@@ -155,11 +178,16 @@ def main():
     parser.add_argument("--max-step-pp", type=float, default=2, help="端点转移上限，单位为百分点，默认 2")
     parser.add_argument("--watch", action="append", default=[], metavar="MODE:SIDE:ZONE:FRAME",
                         help="导出后再查此帧，可重复指定，不参与试调选点")
+    parser.add_argument("--coordinate", action="store_true", help="在同一动作上试算并复测多姿态组合")
+    parser.add_argument("--partner", metavar="MODE:SIDE:ZONE:FRAME", help="联合试调第二处，须同时指定 --coordinate")
+    parser.add_argument("--protect", action="append", default=[], metavar="MODE:SIDE:ZONE:FRAME",
+                        help="额外保护同一动作的同侧关节帧，可重复指定，须同时指定 --coordinate")
     parser.add_argument("--project")
     parser.add_argument("--expected-revision", type=int)
     args = parser.parse_args()
     try:
-        r = run(args.blend, args.vrm, args.new_dir, args.target, args.project, args.expected_revision, args.max_step_pp, args.watch)
+        r = run(args.blend, args.vrm, args.new_dir, args.target, args.project, args.expected_revision, args.max_step_pp,
+                args.watch, coordinate=args.coordinate, partner=args.partner, protect=args.protect)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))
     print(json.dumps(dict(status=r["status"], plan=r["plan"], direction=r["direction"], reasons=r["reasons"],

@@ -24,7 +24,8 @@ function order(a,b) {
   return a.p1-b.p1 || a.p2-b.p2 || b.gain-a.gain || extent(a.mix)-extent(b.mix);
 }
 
-export function queue(matrix,p,partner) {
+export function queue(matrix,p,partner,protect=[]) {
+  const guards=new Set(protect);
   const {frame,shots}=matrix.source;
   const focus=matrix.rows.find(q=>q.frame===frame && q.metric===p.metric && q.angle===shots[p.view].angle);
   if(!focus || !Number.isFinite(focus.baseline)) return [];
@@ -44,7 +45,7 @@ export function queue(matrix,p,partner) {
     for(const row of matrix.rows) {
       const value=forecast(row,mix);
       if(row.baseline==null || (value!=null && value<=row.baseline+row.mmPerPixel/2)) continue;
-      if(protectedPose(row.priority)) { conflict=true; break; }
+      if(protectedPose(row.priority) || guards.has(row.frame)) { conflict=true; break; }
       if(row.priority==="P1") item.p1++;
       else item.p2++;
     }
@@ -135,7 +136,7 @@ export async function coordinate(run,structureAt,scaleMm,protect=[],partner) {
       decisions.push({index,wide,...adjudicate(t,scaleMm,protect)});
     }
     for(const t of group.trials) add(t,t.mix);
-    for(const test of queue(group,p,other)) {
+    for(const test of queue(group,p,other,protect)) {
       tests.push({...test,wide,index:trials.length});
       add(await run(test.mix,wide),test.mix);
     }

@@ -40,7 +40,7 @@ export async function renderRig([file,output,...extra]) {
   const joints = structure || extra[0]==="--joints";
   const diff = extra[0]==="--joint-diff" ? diffOptions(extra.slice(1)) : null;
   if (!file || !output || (extra.length && !profiles && !joints && !diff))
-    throw Error("node server/rig_views.mjs MODEL.vrm NEW_DIR [--profiles | --joints [MODE:SIDE:ZONE:FRAME ...] | --structure MODE:SIDE:ZONE:FRAME ... | --weight-trial [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --pose-pair TARGET OTHER [GUARD ...] | --pose-search [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --pose-matrix [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --joint-diff AFTER.vrm [--risk-images] [--project ID --expected-revision N] [--mode MODE] [MODE:SIDE:ZONE:FRAME ...]]");
+    throw Error("node server/rig_views.mjs MODEL.vrm NEW_DIR [--profiles | --joints [MODE:SIDE:ZONE:FRAME ...] | --structure MODE:SIDE:ZONE:FRAME ... | --weight-trial [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --pose-pair TARGET OTHER [GUARD ...] | --pose-search [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --pose-matrix [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --joint-diff AFTER.vrm [--risk-images] [--pin-manual] [--project ID --expected-revision N] [--mode MODE] [MODE:SIDE:ZONE:FRAME ...]]");
   if(diff) diff.options.entries=await readPoses(diff.session);
   const targets = joints ? extra.slice(1).map(parseJoint) : [];
   const focus=matrix?matrixTarget(targets):null;
@@ -116,6 +116,7 @@ export async function renderRig([file,output,...extra]) {
           const plans=sims.map(rigPlan);
           const map=surfacePairs(sims.map(s=>s.tracker));
           const selection=pairPlan(plans,scans,compare);
+          selection.pinManual=compare.pinManual;
           window.compare=async mode=>{
             window.jointImage=null;
             const result=await compareJoints(sims,plans,selection,map,mode,signal);

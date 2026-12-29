@@ -51,6 +51,15 @@ test("a predicted gain can neither authorize an untested plan nor erase a single
   assert.equal(blocked.status,"blocked");
 });
 
+test("explicit lower-priority guards reserve the short remeasurement queue too",async()=>{
+  const initial=await measureFields(run);
+  const conflict=initial.rows.find(q=>q.frame===11);
+  conflict.priority="P2";
+  conflict.values=Array(6).fill(conflict.baseline+5);
+  assert.ok(queue(initial,point).length>0);
+  assert.deepEqual(queue(initial,point,null,[11]),[]);
+});
+
 test("weak responses, missing supports, adverse changes in the other view and P00 always stay separate",async()=>{
   const initial=await measureFields(run);
   assert.equal(forecast({baseline:null,values:[]},[1,1]),null);

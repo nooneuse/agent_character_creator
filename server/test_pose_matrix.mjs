@@ -54,6 +54,7 @@ test("record both signs independently in every pose and retain unknowns",async()
 test("the explicit target is stable even if a protected frame comes earlier",async()=>{
   const first=control([1,1]).source;
   assert.equal(matrixTarget([first,{...first,frame:3}]),first);
+  assert.throws(()=>matrixTarget([first,{...first}]),/重复/);
   for(const x of ["raise:left:hip:3","crouch:left:shoulder:3","raise:right:shoulder:3"])
     await assert.rejects(renderRig(["missing","unused","--pose-matrix","raise:left:shoulder:11",x]),/同一动作/);
 });

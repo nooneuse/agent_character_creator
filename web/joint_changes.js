@@ -78,7 +78,7 @@ export function withWidths(measured,jobs) {
         const v=ref?.views.find(v=>v.shot.angle===view.shot.angle);
         if(!v) continue;
         const {frame,history,phase,scaleMm}=ref;
-        view.widths[metric]={frame,history,phase,scaleMm,shot:v.shot,
+        view.widths[metric]={frame,history,phase,scaleMm,shot:v.shot,widthMm:v.widthMm,
           points:(v.readings.narrow || v.readings.jump)?.points,
           other:v.fromPeer.narrow || v.fromPeer.jump};
       }
@@ -104,7 +104,10 @@ function widthSupport(views,key,map,limit) {
   if(!samePose(refs) || JSON.stringify(a.shot)!==JSON.stringify(b.shot)) reasons.add("pose");
   if(!refs.every(r=>r.points.every(seen) && r.other.every(seen))) reasons.add("visibility");
   const locations=compareLocations(a.points,b.points,map,limit,reasons);
-  return {shot:a.shot,locations,reasons:[...reasons]};
+  // A larger width loss can be entirely due to a wider starting pose.
+  // Report both spans, never clear a flag or infer unchanged anatomy.
+  const widthsMm=[views,refs].map(pair=>pair.map(r=>r.widthMm??null));
+  return {shot:a.shot,locations,reasons:[...reasons],widthsMm};
 }
 
 function projection(views,rigs,key,map,limitReason) {
@@ -235,7 +238,11 @@ export function jointChange(row,rigs,map) {
       if(!views.some(v=>v.readings[key])) continue;
       metrics.push(projection(views,rigs,key,map,limitReason));
     }
-    result.views.push({shot,framing,n,mmPerPixel,metrics});
+    // A weight trial guards even sub-threshold readings. Retain the raw
+    // values for explicit frames without creating extra diagnostic cues.
+    const readingsMm=row.manual && views.every(v=>v.values)?views.map((v,j)=>
+      Object.fromEntries(Object.entries(v.values).map(([k,x])=>[k,x==null?null:round(x*rigs[j].scaleMm)]))):null;
+    result.views.push({shot,framing,n,mmPerPixel,metrics,...(readingsMm?{readingsMm}:{})});
   }
   result.tags=changeTags(result);
   return result;

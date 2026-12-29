@@ -28,6 +28,7 @@ export function focusOf(c,v,key) {
   const issues=c.rigs.map(r=>r.issues.filter(q=>q.angle===v.shot.angle));
   const chosen=focusIssue(issues.flat());
   const metric=key?v.metrics.find(m=>m.metric===key):
+    v.metrics.find(m=>m.change==="added") || v.metrics.find(m=>m.change==="stronger") ||
     v.metrics.find(m=>m.metric===chosen?.metric) || v.metrics[0];
   if(!metric) return {points:[]};
   const points=metric.anchors.map((group,i)=>{
@@ -65,7 +66,14 @@ function facts(ctx,x,y,c,v,{metric,points}) {
   const gap=m=>m.bindMm!=null?mm(m.bindMm):m.kind==="part"?"跨件":"待查";
   const label=loc?.length===3?"绑定点距（旁 / 中 / 旁）":"绑定点距";
   text(ctx,x,y+137,loc?label+"  "+loc.map(gap).join(" / ")+" mm":"两点位置需分别核对",muted,18,425);
-  text(ctx,x,y+183,"相对各自平举姿态   /   内收为正，外移为负",ink,18,425,true);
+  const ref=metric.reference;
+  if(ref?.widthsMm) {
+    const spans=ref.widthsMm.map(([u,w])=>mm(u)+" → "+mm(w));
+    text(ctx,x,y+164,"投影宽度 A → B（mm）  当前  "+spans[0],ink,16,425,true);
+    text(ctx,x,y+188,"参照 F"+ref.shot.frame+"  "+spans[1]+"　下列为相对平举的内收",muted,16,425);
+  } else {
+    text(ctx,x,y+183,"相对各自平举姿态   /   内收为正，外移为负",ink,18,425,true);
+  }
   for(const [i,q] of points.entries()) {
     const ty=y+220+i*78, label=(i?"B":"A")+(q?.label||"点");
     const point=q?.point;

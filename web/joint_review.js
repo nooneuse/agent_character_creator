@@ -34,7 +34,7 @@ export async function scanPair(sims,plans,selection,mode,signal,progress=()=>{})
       throw Error("模型或动作已变化，请重新检查。");
     scansByRig.push(scan);
   }
-  return {scansByRig,...pairJobs(scansByRig.map(s=>s.report),selection,peakZones)};
+  return {scansByRig,pinManual:selection.pinManual,...pairJobs(scansByRig.map(s=>s.report),selection,peakZones)};
 }
 
 // Fit once to BOTH sets of projected extrema. Use the first model's camera
@@ -43,11 +43,18 @@ export async function scanPair(sims,plans,selection,mode,signal,progress=()=>{})
 export async function measurePair(sims,plans,pair,surfaces,signal,progress) {
   const {scansByRig,jobs}=pair;
   const cameraFor=(frame,shot)=>sims[0].frameCamera(scansByRig[0].take,frame,0,shot).camera;
+  // For a fresh experiment, reproduce its exact source crop at explicit
+  // frames. A point leaving that crop must remain unverified.
+  const pose=(t,f)=>[t.zone,t.side,f].join("/");
+  const manual=new Set(pair.pinManual?pair.rows.filter(c=>c.manual).map(c=>pose(c,c.frame)):[]);
+  const locked=new Map();
   const results=[];
   for(const [i,sim] of sims.entries()) {
     const other=scansByRig[1-i].report.tracks;
     const peer={
       frame:(track,f)=>other.find(t=>t.zone===track.zone && t.side===track.side && t.angle===track.angle)?.frames[f],
+      localAnchors:(t,f)=>manual.has(pose(t,f)),
+      lock:(t,f)=>locked.get(pose(t,f)+"/"+t.angle),
       cameraFor,match:p=>surfaces.edgeAt(1-i,p)
     };
     const expanded=widthJobs(scansByRig,jobs[i]);
@@ -55,6 +62,10 @@ export async function measurePair(sims,plans,pair,surfaces,signal,progress) {
       (done,count)=>progress?.(i,done,count),peer);
     result.report.cases=withWidths(result.report.cases,jobs[i]);
     result.report.groups=reviewGroups(result.report.cases);
+    if(!i && pair.pinManual) for(const c of result.report.cases) {
+      if(manual.has(pose(c,c.frame))) for(const v of c.views)
+        locked.set(pose(c,c.frame)+"/"+v.shot.angle,{shot:v.shot,framing:v.framing});
+    }
     results.push(result);
   }
   return results;
@@ -109,7 +120,7 @@ export async function measureJobs(sim,plan,{report,take},jobs,signal,progress=()
       const {originM,points,values}=track.frames[frame];
       const other=peer?.frame(track,frame);
       const targets=Object.values(points).flat().map(p=>p.worldM);
-      if(other) targets.push(other.originM,...Object.values(other.points).flat().map(p=>p.worldM));
+      if(other && !peer.localAnchors?.(track,frame)) targets.push(other.originM,...Object.values(other.points).flat().map(p=>p.worldM));
       const {shot,framing}=peer?.lock?.(track,frame)??fitJointShot(profileShot(mode,track,frame),originM,targets,
         s=>peer?peer.cameraFor(frame,s):sim.frameCamera(take,frame,0,s).camera);
       const screen=visibleSurface(surfaces,framing);
@@ -128,7 +139,9 @@ export async function measureJobs(sim,plan,{report,take},jobs,signal,progress=()
         readings[metric]={value:values[metric],adjacent:neighbours.map(f=>track.frames[f].values[metric]),
           points:samples.map(sample)};
       }
-      const view={shot,framing,values,readings,n:screen.n,mmPerPixel:screen.mmPerPixel};
+      const {width}=track.frames[frame];
+      const view={shot,framing,values,readings,n:screen.n,mmPerPixel:screen.mmPerPixel,
+        widthMm:Number.isFinite(width)?Math.round(width*scaleMm*1000)/1000:null};
       if(peer) {
         view.fromPeer={};
         for(const [metric,chord] of Object.entries(other?.points||{}))

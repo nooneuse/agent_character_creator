@@ -169,7 +169,10 @@ test("width deltas also require support in the previous or start frame, without 
       const cases=expanded.map(({frame})=>{
         const c=sample(amount,[],"check",44,frame===20?metric:"narrow");
         c.frame=frame;
-        for(const v of c.views) v.shot.frame=frame;
+        for(const v of c.views) {
+          v.shot.frame=frame;
+          v.widthMm=frame===20?40:40+300*amount;
+        }
         return c;
       });
       const result=withWidths(cases,[row]);
@@ -178,6 +181,7 @@ test("width deltas also require support in the previous or start frame, without 
     });
     const item=()=>jointChange(row,rigs,match).views[0].metrics[0];
     assert.equal(item().reference.shot.frame,base);
+    assert.deepEqual(item().reference.widthsMm,[[40,40],[100,73]]);
     assert.equal(item().deltaMm,-27);
     rigs[1].views[0].widths[metric].points[0].moved=true;
     const moved={...match,location:(a,b)=>({kind:"edge",bindMm:b.moved?20:0})};

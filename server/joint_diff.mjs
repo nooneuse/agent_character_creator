@@ -8,9 +8,10 @@ import { scenarios } from "../web/skirt_motion.js";
 export function diffOptions([file,...args]) {
   if(!file || file.startsWith("--")) throw Error("请在 --joint-diff 后指定本稿 VRM。");
   const manual=[];
-  let mode, id, revision, riskImages=false;
+  let mode, id, revision, riskImages=false, pinManual=false;
   for(let i=0;i<args.length;i++) {
     if(args[i]==="--risk-images") riskImages=true;
+    else if(args[i]==="--pin-manual") pinManual=true;
     else if(args[i]==="--mode") {
       if(mode || !Object.hasOwn(scenarios,args[++i])) throw Error("请指定一个有效的复查动作。");
       mode=args[i];
@@ -28,7 +29,8 @@ export function diffOptions([file,...args]) {
   }
   if(mode && manual.some(m=>m.mode!==mode)) throw Error("补查帧和所选动作不一致。");
   if(!!id!==(revision!=null)) throw Error("调取姿态需同时指定 --project 和 --expected-revision。");
-  return {file,riskImages,options:{mode,manual},session:id?{id,revision}:null};
+  if(pinManual && !manual.length) throw Error("锁定机位需要指定复查帧。");
+  return {file,riskImages,options:{mode,manual,...(pinManual && {pinManual})},session:id?{id,revision}:null};
 }
 
 export async function readPoses(session) {
