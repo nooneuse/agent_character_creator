@@ -336,7 +336,8 @@ export async function loadSimulation(url, lighting, signal, embeddedOnly = false
     const strain = (take, options) => inspectDeformation(vrm, tracker, restore, take, options, rest);
     const screening = () => { restore(rest); return screeningZones(vrm, tracker); };
     const rawBone = name => vrm.humanoid.getRawBoneNode(name);
-    return { sha256, rawBone, screening, restore, allChains, hasLibrary: !!banks, simulate, still, draw, frameCamera, tracker, pick, strain, dispose: () => VRMUtils.deepDispose(vrm.scene) };
+    const boneRoles = new Map(Object.keys(vrm.humanoid.humanBones).map(name=>[rawBone(name),name]));
+    return { sha256, rawBone, boneRoles, screening, restore, allChains, hasLibrary: !!banks, simulate, still, draw, frameCamera, tracker, pick, strain, dispose: () => VRMUtils.deepDispose(vrm.scene) };
   } catch (error) {
     VRMUtils.deepDispose(gltf.scene);
     throw error;

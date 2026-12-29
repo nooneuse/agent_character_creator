@@ -28,6 +28,7 @@ export function jointPatch(sim,side,zone,{section=false}={}) {
     ? ["hips","spine","chest",side+"UpperLeg",side+"LowerLeg",side+"Foot"]
     : ["spine","chest","upperChest",side+"Shoulder",side+"UpperArm",side+"LowerArm",side+"Hand"])
     .map(sim.rawBone).filter(Boolean));
+  const clipped=new Set();
   const p = new Vector3(), refs=[], edges=[], limb=[], parts=[], triangles=[];
   for (const part of sim.tracker.parts) {
     const {mesh}=part;
@@ -52,7 +53,10 @@ export function jointPatch(sim,side,zone,{section=false}={}) {
     const at = i=>map[index?index.getX(i):i];
     for(let i=0;i+2<(index?.count??map.length);i+=3) {
       const tri=[at(i),at(i+1),at(i+2)];
-      if(tri.includes(-1)) continue;
+      if(tri.includes(-1)) {
+        if(section) for(const k of tri) if(k>=0) clipped.add(k);
+        continue;
+      }
       if(section) triangles.push(...tri);
       for(let k=0;k<3;k++) {
         const a=tri[k],b=tri[(k+1)%3];
@@ -73,7 +77,7 @@ export function jointPatch(sim,side,zone,{section=false}={}) {
       .sub(origin).multiplyScalar(1/size));
     return {origin,axis:xyz(end).sub(origin).multiplyScalar(1/size)};
   }
-  return {sign,size,refs,positions,edges,limb,parts,update,triangles,joint};
+  return {sign,size,refs,positions,edges,limb,parts,update,triangles,joint,clipped,allowed};
 }
 
 function sampler(area,zone,angle,guides) {
