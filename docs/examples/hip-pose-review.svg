@@ -1,0 +1,42 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1056" height="360" viewBox="0 0 1056 360">
+  <title>从髋部追到大腿的三段轮廓</title>
+  <desc>浅蓝色表示躯干和大腿。绿色实线沿自然轮廓，红色虚线标出右髋半蹲时的凹口、接近站立时的台阶和左髋蹲底时的下沉。</desc>
+  <rect width="1056" height="360" rx="16" fill="#101e32"/>
+  <g fill="#203653">
+    <rect x="16" y="64" width="332" height="226" rx="10"/>
+    <rect x="362" y="64" width="332" height="226" rx="10"/>
+    <rect x="708" y="64" width="332" height="226" rx="10"/>
+  </g>
+  <g font-family="system-ui,sans-serif" font-size="20" font-weight="600" fill="#eff6ff">
+    <text x="34" y="41">右髋  ·  半蹲</text><text x="330" y="41" text-anchor="end">F236</text>
+    <text x="380" y="41">右髋  ·  接近站立</text><text x="676" y="41" text-anchor="end">F248</text>
+    <text x="726" y="41">左髋  ·  蹲底</text><text x="1022" y="41" text-anchor="end">F181</text>
+    <text x="152" y="333">期望走势</text><text x="444" y="333">试稿轮廓</text>
+    <text x="1008" y="333" text-anchor="end" fill="#b5cce6" font-weight="400">局部示意  ·  偏差已放大</text>
+  </g>
+  <g fill="#819ece">
+    <path d="M42 64H168Q183 102 166 140C160 164 141 200 110 234L55 227Q20 194 38 149Q54 106 42 64Z"/>
+    <path d="M411 64H565Q557 88 571 119C584 162 564 182 577 222L466 262Q371 236 405 148Q418 109 411 64Z"/>
+    <path d="M884 64H1005Q994 111 1015 158C1032 196 1023 238 988 254C967 263.6 936 264.5 891 269C831 275 778 280 708 277V187Q798 154 882 156Q863 103 884 64Z"/>
+  </g>
+  <g fill="#bbd2ed">
+    <path d="M54 224Q98 141 166 145C199 172 251 184 316 254L281 290H121Q73 273 54 224Z"/>
+    <path d="M424 225Q472 161 573 196C584 238 609 247 619 290H457Q430 255 424 225Z"/>
+    <path d="M708 187Q798 154 882 156C925 158 961 192 961 215C961 238 927 257 891 269C831 275 778 280 708 277Z"/>
+  </g>
+  <g fill="none" stroke-linecap="round" stroke-width="5">
+    <g stroke="#57efd1">
+      <path d="M176 101Q176 122 166 145C199 172 251 184 302 240"/>
+      <path d="M571 119C582 154 565 176 579 214C588 239 604 251 612 270"/>
+      <path d="M748 174Q826 153 882 156"/>
+      <path d="M62 326H130"/>
+    </g>
+    <g stroke="#842d36" stroke-dasharray="8 7">
+      <path d="M176 101Q155 150 136 182Q209 161 302 240"/>
+      <path d="M571 119L556 214L593 232L612 270"/>
+      <path d="M748 174C819 156 842 186 905 184"/>
+      <path d="M354 326H422" stroke="#ff9688"/>
+    </g>
+  </g>
+</svg>
