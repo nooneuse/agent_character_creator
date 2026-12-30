@@ -31,7 +31,7 @@ export async function bodyOptions([command,...args]) {
   if (command==="--body-diff" && (!file || file.startsWith("--"))) throw Error("请指定修改后的 VRM。");
   const modes=[], clips=[], focus=[];
   let id,revision;
-  let images=true, trial;
+  let images=true, trial, shapeReplay;
   for (let i=0;i<args.length;i++) {
     const arg=args[i];
     if (arg==="--project") {
@@ -45,6 +45,12 @@ export async function bodyOptions([command,...args]) {
       const mode=args[++i];
       if (!Object.hasOwn(scenarios,mode) || modes.includes(mode)) throw Error("动作未知或重复。");
       modes.push(mode);
+    } else if (arg==="--shape-replay") {
+      if (!file || shapeReplay) throw Error("回导轮廓清单仅用于双稿复查。");
+      shapeReplay=JSON.parse(await readFile(args[++i],"utf8"));
+      if (!Array.isArray(shapeReplay) || !shapeReplay.length || shapeReplay.some(t=>
+          !validFrame(t.mode,t.frame) || !Object.hasOwn(regions,t.region) ||
+          typeof t.physics!=="boolean" || typeof t.job!=="string")) throw Error("回导轮廓清单无效。");
     } else if (arg==="--clip") {
       const input=JSON.parse(await readFile(args[++i],"utf8"));
       if (!Array.isArray(input) || !input.length) throw Error("请提供回放取景数组。");
@@ -66,7 +72,7 @@ export async function bodyOptions([command,...args]) {
   }
   if (modes.length && focus.some(t=>!modes.includes(t.mode))) throw Error("定点帧不在所选动作中。");
   if (Boolean(id)!==(revision!=null)) throw Error("调取姿态需同时指定项目名与版本。");
-  return {file,session:id?{id,revision}:null,options:{modes,clips,focus,images,trial}};
+  return {file,session:id?{id,revision}:null,options:{modes,clips,focus,images,trial,shapeReplay}};
 }
 
 export async function runBody(page,plan,output,sha,start,{images,trial}) {

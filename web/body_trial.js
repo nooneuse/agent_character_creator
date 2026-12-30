@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { shapeWarnings, targetStops } from "./body_shape.js";
+import { shapeWarnings, shapeState, targetStops } from "./body_shape.js";
 import { Vector3 } from "three";
 import { weights } from "./motion_delta.js";
 import { transition } from "./body_transition.js";
@@ -24,13 +24,15 @@ export function keepControls(controls,result,target,focus) {
     for (let i=0;i<=6;i++) frames.add(Math.round(e.start+i*(e.end-e.start)/6));
   }
   if (job.clip) frames.add(job.clip.frame);
-  if (!job.clip && mode===target.mode) for (const offset of [-3,-1,0,1,3]) {
+  if (!job.clip && mode===target.mode) for (const offset of [-3,-2,-1,0,1,2,3]) {
     const f=target.frame+offset;
     if (f>=job.start && f<=job.end) frames.add(f);
   }
   for (const frame of frames) {
-    controls.push({region:target.region,mode,frame,physics,pose:result.take.frames[Number(physics)][frame],
-      pinned:focus.some(t=>t.region===target.region && t.frame===frame),
+    const pinned=focus.some(t=>t.region===target.region && t.frame===frame);
+    const shapeRequired=pinned || (mode===target.mode && Math.abs(frame-target.frame)<=3);
+    controls.push({job:job.id,region:target.region,mode,frame,physics,pose:result.take.frames[Number(physics)][frame],
+      pinned,shapeRequired,
       target:!job.clip && mode===target.mode && frame===target.frame});
   }
 }
@@ -151,9 +153,9 @@ export function tryBody(model,target,controls) {
   const watch=guards(region);
   const adjacent=model.probes.filter(p=>watch.includes(p.region+"/"+p.kind));
   const boundary=transition(model.surface,region);
-  const read=()=>controls.map(({pose,target,pinned,mode,frame})=>{
+  const read=()=>controls.map(({pose,target,shapeRequired})=>{
     model.update(pose);
-    const sample=probe.sample(target || pinned || (mode===source.mode && Math.abs(frame-source.frame)<=3));
+    const sample=probe.sample(shapeRequired);
     const main=Number.isFinite(sample?.value) ?
       {...sample,level:cueLevel(region,kind,sample.value,sample.confirmations)} : null;
     const others=adjacent.map(t=>{
@@ -179,10 +181,10 @@ export function tryBody(model,target,controls) {
     if (!baseline || baseline.missing) reasons.push("原目标形态缺测");
     reasons.push(...targetStops(region,after[index].main));
     const shapeRisks=[];
-    for (const {mode,frame,physics,target,before:a,after:b} of checks) {
-      if (!a?.shape || a.shape.missing) continue;
+    for (const {job,mode,frame,physics,target,shapeRequired,before:a,after:b} of checks) {
+      if (!shapeRequired) continue;
       const flags=shapeWarnings(region,a,b);
-      if (flags.length) shapeRisks.push({mode,frame,physics,target,flags});
+      if (flags.length) shapeRisks.push({job,mode,frame,physics,target,flags,state:shapeState(flags)});
     }
     const risks=[];
     for (const [i,r] of after.entries()) for (const [j,b] of r.others.entries()) {

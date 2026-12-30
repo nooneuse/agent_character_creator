@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import { envelope } from "./profile_metrics.js";
 
+// Transient chord readings for comparing the shared part of two branches.
+// Reports only need the peak and the interval of valid chord centres.
+const profile=Symbol("chord heights");
+const lostWindow="原凹陷测窗缺失";
+const covers=(branch,i)=>Number.isInteger(i) && branch.window[0]<=i && i<=branch.window[1];
+
+function sharedDent(branch,other) {
+  if (covers(other,branch.peak)) return branch.dentMm;
+  let max=0;
+  for (const [p,h] of branch[profile] || []) if (covers(other,p)) max=Math.max(max,h);
+  return max;
+}
+
 // Bend plane, in units of the rest diameter. Split the inner contour
 // at its actual turn. A normal V must never count as a dent in a branch.
 export function bendShape(edges,x,y,base,angle) {
@@ -23,6 +36,8 @@ export function bendShape(edges,x,y,base,angle) {
   for (const [points,turn,sign] of [[high,inner,1],[low,outer,-1]]) {
     for (const direction of [-1,1]) {
       const at=d=>points[turn+direction*d];
+      const heights=new Map();
+      const grid=d=>turn-mid+direction*d;
       let dent=0, peak=0;
       let end=Math.min(Math.round(.38*density),mid-10-Math.abs(turn-mid));
       for (let d=1;d<=end;d++) {
@@ -33,9 +48,12 @@ export function bendShape(edges,x,y,base,angle) {
       for (let d=halfChord+1;d<=end-halfChord;d++) {
         const a=at(d-halfChord), b=at(d+halfChord);
         const h=sign*((a+b)/2-at(d))/Math.hypot(1,(b-a)*density/(2*halfChord));
+        heights.set(grid(d),Math.max(0,h)*scale*1000);
         if (h>dent) {dent=h;peak=d;}
       }
-      branches.push({samples:end,dentMm:dent*scale*1000,offsetMm:direction*peak*scale*1000/density});
+      const window=[grid(halfChord+1),grid(end-halfChord)].sort((a,b)=>a-b);
+      branches.push({samples:end,window,peak:peak ? grid(peak) : null,[profile]:heights,
+        dentMm:dent*scale*1000,offsetMm:direction*peak*scale*1000/density});
     }
   }
   const mm=scale*1000;
@@ -99,9 +117,29 @@ export function shapeWarnings(region,before,after) {
   if (b.inside<a.inside-.08 && b.inset>1.6) flags.push("内折加深");
   if (b.outside<a.outside-.08 && b.outside<.9) flags.push("外缘变薄");
   if (b.tipMm<a.tipMm-.02*before.restMm) flags.push("外尖变平");
-  if (b.branches.some((v,i)=>v.dentMm>Math.max(.02*before.restMm,a.branches[i].dentMm+.012*before.restMm)))
-    flags.push("分支出现新凹陷");
-  return flags;
+  const threshold=.02*before.restMm;
+  for (const [i,u] of a.branches.entries()) {
+    const v=b.branches[i];
+    if (u.dentMm>threshold && !covers(v,u.peak)) flags.push(lostWindow);
+    // Only compare chords present in both projections. A newly exposed
+    // dent outside the shared interval also needs an independent look.
+    if (v.dentMm>threshold && !covers(u,v.peak)) flags.push("新增测区有凹陷");
+    if (sharedDent(v,u)>Math.max(threshold,sharedDent(u,v)+.012*before.restMm)) flags.push("分支出现新凹陷");
+  }
+  return [...new Set(flags)];
+}
+
+export function shapeState(flags) {
+  return flags.some(f=>["形态缺测",lostWindow,"新增测区有凹陷"].includes(f)) ? "unknown":"risk";
+}
+
+export function shapeConcern(a,b,required) {
+  if (a.missing && b.missing && !required) return null;
+  const flags=shapeWarnings(a.region,a,b);
+  if (!flags.length) return null;
+  const reasons=[...flags,a.shape?.missing,b.shape?.missing].filter(Boolean);
+  return {region:a.region,frame:a.frame,kind:"shape",state:shapeState(flags),
+    sideIssue:[...new Set(reasons)].join("、")};
 }
 
 // Every model contributes its own extrema. Do not pair sides by time:

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { bilateralReviews, shapeFrames, shapeText, shapeFlags, shapeWarnings, targetStops } from "./body_shape.js";
+import { bilateralReviews, shapeFrames, shapeText, shapeFlags, shapeConcern, targetStops } from "./body_shape.js";
 import { followGap } from "./body_evidence.js";
 import { changedParts, weights } from "./motion_delta.js";
 import { bodySurface, position, locateSurface } from "./body_surface.js";
@@ -160,6 +160,11 @@ function inspectFocus(result,focus) {
 
 export function bodySession(sims,options={}) {
   const plan=screeningPlan(sims.every(s=>s.hasLibrary),options);
+  const replay=options.shapeReplay || [];
+  for (const t of replay) {
+    if (!plan.jobs.some(j=>j.id===t.job && j.mode===t.mode && j.physics===t.physics &&
+        j.start<=t.frame && t.frame<=j.end)) throw Error("回导轮廓的动作、帧段或物理状态不符。");
+  }
   const data=sims.map(sim=>{
     const start=performance.now(), surface=bodySurface(sim);
     return {sim,surface,elapsed:performance.now()-start};
@@ -193,7 +198,9 @@ export function bodySession(sims,options={}) {
     if (clip && !focus.length) summary.missing.push(job.id+" · 原机位未定位到部位，请指定 focus 或有效 xy");
     if (options.trial) keepControls(controls,results[0],options.trial,focus);
     const picks=pairedPicks(located,pair);
-    const frames=shapeFrames(results.map(r=>r.report),focus);
+    // Keep contour replay separate from the camera, contact and gap focus list.
+    const required=[...focus,...replay.filter(t=>t.job===job.id)];
+    const frames=shapeFrames(results.map(r=>r.report),required);
     const versions=[];
     for (const [i,r] of results.entries()) {
       const rows=findings(r.report);
@@ -256,11 +263,8 @@ export function bodySession(sims,options={}) {
       comparison.shapes=versions[0].shapes.flatMap((a,i)=>{
         if (a.kind==="support") return [];
         const b=versions[1].shapes[i];
-        if (a.missing && b.missing) return [];
-        const flags=shapeWarnings(a.region,a,b);
-        if (!flags.length) return [];
-        return [{region:a.region,frame:a.frame,kind:"shape",state:a.missing || b.missing ? "unknown":"risk",
-          sideIssue:flags.join("、")}];
+        const pinned=required.some(t=>t.region===a.region && t.frame===a.frame);
+        return shapeConcern(a,b,pinned) || [];
       });
       concerns.push(...comparison.shapes);
     }

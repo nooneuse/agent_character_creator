@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bendShape, panelShape, bilateralReviews, shapeFrames, shapeWarnings, shapeFlags, targetStops } from "../web/body_shape.js";
+import { shapeConcern, bendShape, panelShape, bilateralReviews, shapeFrames, shapeWarnings, shapeFlags, targetStops } from "../web/body_shape.js";
 import { reviewRows } from "../web/body_queue.js";
 import { preferField } from "../web/body_fields.js";
 import { stream } from "../web/body_metrics.js";
 
 // An analytic V with separate inner and outer radii. The optional pit
 // stays well away from the central five section readings.
-function bend({scale=1,pit=0,offset=0,tip=.32,limit=160}={}) {
+function bend({scale=1,pit=0,offset=0,tip=.32,limit=160,location=.19}={}) {
   const edges=[], x=[], y=[];
   for (const side of [1,-1]) {
     for (let i=-limit;i<=limit;i++) {
       const t=i/320;
-      const h=side===1 ? .25+Math.abs(t-offset)-pit*Math.max(0,1-Math.abs(t-.19)/.045)
+      const h=side===1 ? .25+Math.abs(t-offset)-pit*Math.max(0,1-Math.abs(t-location)/.045)
         : -.25+tip*Math.abs(t);
       if (i!==-limit) edges.push(x.length-1,x.length);
       x.push(h*.1*scale);
@@ -45,6 +45,30 @@ test("a notch beyond the centre, a flat outer tip and missing samples are distin
   assert.ok(targetStops("leftElbow",bend({tip:0})).includes("外尖偏平"));
   assert.ok(bend({limit:35}).shape.missing);
   assert.ok(targetStops("rightElbow",bend({limit:35})).length);
+});
+
+test("a truncated branch cannot erase a previously measured dent",()=>{
+  const pit=bend({pit:.06,location:.25});
+  const cropped=bend({pit:.06,location:.25,limit:65});
+  assert.ok(pit.shape.dentMm>4 && cropped.shape.dentMm<1e-8);
+  assert.equal(shapeConcern({...pit,region:"leftElbow"},cropped,true).state,"unknown");
+  // The peak remains visible but the far end of its chord is lost.
+  assert.equal(shapeConcern({...pit,region:"leftElbow"},bend({limit:90}),true).state,"unknown");
+  assert.deepEqual(shapeWarnings("leftElbow",pit,bend({limit:110})),[]);
+  assert.deepEqual(shapeWarnings("leftElbow",bend(),cropped),[]);
+  const reverse=shapeConcern({...cropped,region:"leftElbow"},pit,true);
+  assert.equal(reverse.state,"unknown");
+  assert.match(reverse.sideIssue,/新增测区/);
+});
+
+test("double misses stay actionable on protected frames only",()=>{
+  const miss={region:"rightElbow",frame:196,missing:true,shape:{missing:"内折在测窗边缘"}};
+  assert.equal(shapeConcern(miss,miss,false),null);
+  const problem=shapeConcern(miss,miss,true);
+  assert.equal(problem.state,"unknown");
+  assert.equal(problem.frame,196);
+  assert.match(problem.sideIssue,/测窗边缘/);
+  assert.equal(shapeConcern(miss,bend(),false).state,"unknown");
 });
 
 function point(x,y) {
@@ -116,6 +140,21 @@ for (const [region,key] of [["leftElbow","LEFT"],["rightElbow","RIGHT"],["chest"
     await load("candidate/exports/avatar_preview.vrm",r.candidate.vrm);
     const m=JSON.parse(await load("comparison/manifest.json",r.comparison));
     assert.deepEqual(m.sha,[r.source.vrm,r.candidate.vrm]);
+    const trial=JSON.parse(await load("probe/trial.json",r.trial.sha256));
+    const selected=trial.variants[trial.choice.index];
+    // Old archived trials predate the explicit per-shot replay list.
+    if (selected.checks.some(t=>t.shapeRequired)) {
+      const checks=selected.checks.filter(t=>t.shapeRequired);
+      for (let i=-3;i<=3;i++) assert.ok(checks.some(t=>t.job===mode && t.frame===Number(frame)+i));
+      for (const t of checks) {
+        const job=m.jobs.find(j=>j.id===t.job);
+        assert.equal(job.mode,t.mode);
+        assert.equal(job.physics,t.physics);
+        const report=m.reports.find(j=>j.id===t.job);
+        for (const rows of report.shapes)
+          assert.equal(rows.filter(s=>s.region===region && s.frame===t.frame).length,1);
+      }
+    }
     assert.equal(m.excluded.length,0);
     const job=m.reports.find(t=>t.id===mode);
     const [a,b]=job.shapes.map(rows=>rows.find(t=>t.region===region && t.frame===Number(frame)));
