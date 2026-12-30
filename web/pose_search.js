@@ -20,10 +20,6 @@ export function forecast(row,[a,b]) {
   return left==null || right==null?null:round(x+left+right);
 }
 
-function order(a,b) {
-  return a.p1-b.p1 || a.p2-b.p2 || b.gain-a.gain || extent(a.mix)-extent(b.mix);
-}
-
 export function queue(matrix,p,partner,protect=[]) {
   const guards=new Set(protect);
   const {frame,shots}=matrix.source;
@@ -53,7 +49,8 @@ export function queue(matrix,p,partner,protect=[]) {
   }
   // Keep a smaller control and a counteracting pair in the search, even
   // when the largest estimated gains all have nearly identical vectors.
-  options.sort(order);
+  // Schedule the limited survey only. An explicit mix bypasses this queue.
+  options.sort((a,b)=>a.p1-b.p1 || a.p2-b.p2 || b.gain-a.gain || extent(a.mix)-extent(b.mix));
   const out=[], used=new Set();
   const smallest=options.slice().sort((a,b)=>extent(a.mix)-extent(b.mix))[0];
   for(const option of [options[0],smallest,options.find(q=>q.mix[0]*q.mix[1]<0),
@@ -66,20 +63,17 @@ export function queue(matrix,p,partner,protect=[]) {
   return out;
 }
 
-// Re-check all measured poses, including the second camera. Preserve the
-// old point, visibility, support and section gates from the single trial.
-export function adjudicate(t,scaleMm,protect=[]) {
-  const {plan}=t, stops=[...plan.reasons], changes=[];
-  const result={stops,changes,smallRises:[],p1:0,p2:0};
-  if(!plan.direction) {
-    if(!stops.length) stops.push("unclear");
-    return result;
-  }
-  const sign=plan.direction.sign, base=t.controls[0], after=t.controls[sign>0?2:1];
+// Measure both signs, including adverse changes on the other camera.
+// Alerts stay attached to the response that produced them.
+export function measureResponse(t,scaleMm,protect,sign) {
+  const {plan}=t, response=plan.responses.find(q=>q.sign===sign);
+  const warnings=[...response.reasons], changes=[];
+  const result={sign,changes,smallRises:[],p1:0,p2:0};
+  const base=t.controls[0], after=t.controls[sign>0?2:1];
   const wanted=new Set(protect);
-  const add=(frame,reason,stop,detail={})=>{
-    changes.push({frame:frame.frame,priority:frame.priority,reason,stop,...detail});
-    if(stop) stops.push(reason);
+  const add=(frame,reason,risk,detail={})=>{
+    changes.push({frame:frame.frame,priority:frame.priority,reason,risk,...detail});
+    if(risk) warnings.push(reason);
     else if(frame.priority==="P1") result.p1++;
     else result.p2++;
   };
@@ -114,64 +108,67 @@ export function adjudicate(t,scaleMm,protect=[]) {
       }
     }
   }
-  if(wanted.size) stops.push("missingGuard");
-  if(t.patch.edits.length<2 || t.patch.edits.length>128) stops.push("extent");
-  if(plan.status!=="candidate" || !plan.proposal) stops.push("single");
+  if(wanted.size) warnings.push("missingGuard");
+  if(t.patch.edits.length<2 || t.patch.edits.length>128) warnings.push("extent");
   const goal=plan.near.find(q=>q.frame===t.source.frame).probes;
-  result.gain=round(goal[0].envelopeMm-goal[sign>0?2:1].envelopeMm);
+  const a=goal[0].envelopeMm, b=goal[sign>0?2:1].envelopeMm;
+  result.decreaseMm=Number.isFinite(a) && Number.isFinite(b)?round(a-b):null;
   result.mix=t.mix.map(v=>v*sign);
-  result.stops=[...new Set(stops)];
+  result.warnings=[...new Set(warnings)];
   return result;
 }
 
-export async function coordinate(run,structureAt,scaleMm,protect=[],partner) {
-  const m=await measureFields(run);
+export async function coordinate(run,structureAt,scaleMm,protect=[],partner,request) {
   const explain=result=>({...result,diagnosis:diagnose(result,structureAt(),scaleMm,partner?.structure)});
-  if(m.blocked) return explain({...m,status:"blocked",selected:null});
-  const p=structureAt().points[m.trials[0].point], tests=[], trials=[], decisions=[];
-  const j=m.trials[0].site?.partnerPoint;
-  const second=j==null?partner?.structure.points.find(q=>q.focus):partner?.structure.points[j];
-  const other=second && m.rows.find(q=>q.frame===partner.structure.source.frame &&
-    q.angle===partner.structure.source.shots[second.view].angle && q.metric===second.metric);
-  if(partner && !other) throw Error("第二处目标读数缺失。");
-  async function search(group,wide) {
-    function add(t,mix) {
-      if(!equal(t.mix,mix) || !!t.wide!==wide) throw Error("组合未按请求执行。");
-      const index=trials.length;
-      trials.push(t);
-      decisions.push({index,wide,...adjudicate(t,scaleMm,protect)});
+  const tests=[], trials=[];
+  if(request) {
+    // Rebuild from source even for a vector that the survey never scheduled.
+    // The coefficients already carry both signs. Replay their positive control.
+    if(partner && request.wide) throw Error("双区试验不支持缓降。");
+    const t=await run(request.mix,!!request.wide,1);
+    if(!equal(t.mix,request.mix) || !!t.wide!==!!request.wide) throw Error("组合未按请求执行。");
+    trials.push(t);
+  } else {
+    const m=await measureFields(run);
+    if(m.blocked) return explain({...m,status:"blocked"});
+    const site=m.trials[0], p=structureAt().points[site.point];
+    const j=site.site?.partnerPoint;
+    const second=j==null?partner?.structure.points.find(q=>q.focus):partner?.structure.points[j];
+    const other=second && m.rows.find(q=>q.frame===partner.structure.source.frame &&
+      q.angle===partner.structure.source.shots[second.view].angle && q.metric===second.metric);
+    if(partner && !other) throw Error("第二处目标读数缺失。");
+    async function survey(group,wide) {
+      trials.push(...group.trials);
+      for(const test of queue(group,p,other,protect)) {
+        const t=await run(test.mix,wide);
+        if(!equal(t.mix,test.mix) || !!t.wide!==wide) throw Error("组合未按请求执行。");
+        tests.push({...test,wide,index:trials.length});
+        trials.push(t);
+      }
     }
-    for(const t of group.trials) add(t,t.mix);
-    for(const test of queue(group,p,other,protect)) {
-      tests.push({...test,wide,index:trials.length});
-      add(await run(test.mix,wide),test.mix);
+    await survey(m,false);
+    if(!partner && site.patch.edits.length>2) {
+      const wide=await measureFields(mix=>run(mix,true));
+      if(!wide.blocked) await survey(wide,true);
     }
-  }
-  await search(m,false);
-  // A larger falloff is a new set of controls, not an edit on an edit.
-  if(!partner && !decisions.some(d=>!d.stops.length && !d.changes.length && !d.smallRises.length) &&
-     m.trials[0].patch.edits.length>2) {
-    const wide=await measureFields(mix=>run(mix,true));
-    if(!wide.blocked) await search(wide,true);
   }
   const measured=responseMatrix(trials);
-  // The guard's own material point and neighbours require an independent
-  // replay. A favourable primary view never certifies the second site.
-  const paired=[];
-  if(partner) for(const [index,t] of trials.entries()) {
-    const d=decisions[index];
-    if(!t.mix.every(Boolean)) { d.stops.push("oneSite"); continue; }
-    const peer=await partner.run(t.mix.slice().reverse());
-    if(peer.blocked || !equal(peer.source,partner.structure.source) || !equal(t.patch.roles,peer.patch.roles) ||
-       !equal(t.patch.edits,peer.patch.edits)) throw Error("两处未复现同一编辑。");
-    const check=adjudicate(peer,scaleMm,[m.source.frame,...protect]);
-    paired.push({index,trial:peer,decision:check});
-    if(check.stops.length || t.plan.direction?.sign!==peer.plan.direction?.sign) d.stops.push("partner");
-    d.p1+=check.p1;
-    d.p2+=check.p2;
+  if(measured.blocked) return explain({...measured,trials,status:"blocked"});
+  const readings=[], paired=[];
+  for(const [index,t] of trials.entries()) {
+    if(t.plan.status==="blocked") throw Error("组合的来源或对照不一致。");
+    for(const sign of [-1,1])
+      readings.push({index,wide:!!t.wide,...measureResponse(t,scaleMm,protect,sign)});
+    if(!partner) continue;
+    const peer=await partner.run(t.mix.slice().reverse(),request?1:undefined);
+    if(peer.blocked || peer.plan.status==="blocked" || !equal(peer.source,partner.structure.source) || !equal(t.patch.roles,peer.patch.roles) ||
+       !equal(t.patch.edits,peer.patch.edits) || !equal(peer.mix,t.mix.slice().reverse()))
+      throw Error("两处未复现同一编辑。");
+    const guards=[measured.source.frame,...protect];
+    paired.push({index,trial:peer,readings:[-1,1].map(sign=>({
+      index,wide:false,...measureResponse(peer,scaleMm,guards,sign)
+    }))});
   }
-  const options=decisions.filter(d=>!d.stops.length).sort(order);
-  const selected=options[0]?.index??null;
-  return explain({...measured,trials,tests,decisions,protect,selected,
-    ...(partner?{paired,partner:partner.structure.source}:{}),status:selected==null?"review":"candidate"});
+  return explain({...measured,trials,tests,readings,protect,request,
+    ...(partner?{paired,partner:partner.structure.source}:{}),status:request?"candidate":"review"});
 }

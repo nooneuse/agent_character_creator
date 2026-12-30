@@ -30,7 +30,14 @@ test("four controls reproduce the historical rig, keep blocked evidence and foll
           assert.deepEqual(t.source,s.source);
           cases.set([name,c.side,c.zone,c.frame].join("/"),c);
           assert.equal(item.cases[i].structure.trials,t.blocked?0:1);
-          assert.deepEqual(t.plan,weightPlan(c));
+          const observed=weightPlan(c);
+          if(t.blocked) assert.deepEqual(observed.reasons,t.blocked);
+          else {
+            assert.equal(observed.status,"review");
+            assert.ok(!observed.proposal && !observed.direction);
+            assert.deepEqual(observed.near,t.plan.near);
+            if(t.plan.proposal) assert.deepEqual(weightPlan(c,t.plan.direction.sign).proposal,t.plan.proposal);
+          }
           assert.equal(t.plan.status,item.cases[i].structure.plan);
           assert.equal(!!t.plan.proposal,t.plan.status==="candidate");
           if(t.blocked) {

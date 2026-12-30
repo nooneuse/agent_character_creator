@@ -285,10 +285,10 @@ export function bindRigViews({ui,sim,renderer,signal,prepare,jump,download}) {
                   let count=0;
                   c.poseMatrix=await coordinate((mix,wide)=>{
                     count++;
-                    return weightTrial(sim,plan,result,index,local.signal,name=>progress(name,count),.02,mix,wide,null,{point});
+                    return weightTrial(sim,plan,result,index,local.signal,{progress:name=>progress(name,count),mix,wide,site:{point}});
                   },()=>c.structure,c.scaleMm);
                 } else {
-                  c.weightTrial=await weightTrial(sim,plan,result,index,local.signal,progress,.02,undefined,false,null,{point});
+                  c.weightTrial=await weightTrial(sim,plan,result,index,local.signal,{progress,site:{point}});
                   delete c.poseMatrix;
                 }
                 json.textContent="导出试验记录";

@@ -25,7 +25,7 @@ async function readModel(file) {
 }
 
 export function trialOptions(extra,pair) {
-  let limit=.02;
+  let limit=.02, sign, mix, wide=false;
   const site={}, seen=new Set();
   while(extra[1]?.startsWith("--")) {
     const key=extra[1], value=extra[2];
@@ -37,15 +37,27 @@ export function trialOptions(extra,pair) {
     } else if(key==="--point" || (pair && key==="--partner-point")) {
       if(!/^(0|[1-9]\d*)$/.test(value) || !Number.isSafeInteger(Number(value))) throw Error("取样点须为非负整数。");
       site[key==="--point"?"point":"partnerPoint"]=Number(value);
+    } else if(key==="--direction" && extra[0]==="--weight-trial") {
+      if(!["negative","positive"].includes(value)) throw Error("请指定 positive 或 negative。");
+      sign=value==="positive"?1:-1;
+    } else if(key==="--mix" && (pair || extra[0]==="--pose-search")) {
+      mix=extra.slice(2,4).map(v=>v.trim()?Number(v):NaN);
+      if(mix.length!==2 || !mix.every(v=>Number.isFinite(v) && Math.abs(v)<=1) || !mix.some(Boolean))
+        throw Error("需要两个 ±1 以内的系数，不能全为零。");
+    } else if(key==="--wide" && extra[0]==="--pose-search") {
+      wide=true;
     } else if(key==="--bones") {
       const bones=extra.slice(2,4);
       if(new Set(bones).size!==2 || bones.some(b=>!/^[a-zA-Z][a-zA-Z0-9]*$/.test(b)))
         throw Error("请指定两个不同的人形骨角色。");
       site.bones=bones;
     } else throw Error("不支持的试验参数 "+key);
-    extra.splice(1,key==="--bones"?3:2);
+    extra.splice(1,key==="--wide"?1:key==="--bones" || key==="--mix"?3:2);
   }
-  return {limit,site};
+  if(wide && !mix) throw Error("缓降需同时指定 --mix。");
+  if((mix || sign) && (site.point==null || !site.bones || pair && site.partnerPoint==null))
+    throw Error("指定执行方向或组合时请明确取样点和骨对，双区还需第二处取样点。");
+  return {limit,site,sign,request:mix?{mix,wide}:undefined};
 }
 
 export async function renderRig([file,output,...extra]) {
@@ -56,13 +68,13 @@ export async function renderRig([file,output,...extra]) {
   const search=pair || extra[0]==="--pose-search";
   const matrix=search || extra[0]==="--pose-matrix";
   const trial=matrix || extra[0]==="--weight-trial";
-  const {limit,site}=trial?trialOptions(extra,pair):{};
+  const {limit,site,sign,request}=trial?trialOptions(extra,pair):{};
   const structure=trial || extra[0]==="--structure";
   if(structure && extra.length<2) throw Error("结构定位需要指定动作、侧别、关节和帧号。");
   const joints = structure || extra[0]==="--joints";
   const diff = extra[0]==="--joint-diff" ? diffOptions(extra.slice(1)) : null;
   if (!file || !output || (extra.length && !profiles && !joints && !diff && !body))
-    throw Error("node server/rig_views.mjs MODEL.vrm NEW_DIR [--body | --body-diff AFTER.vrm | --profiles | --joints [MODE:SIDE:ZONE:FRAME ...] | --structure MODE:SIDE:ZONE:FRAME ... | --weight-trial [--point N] [--bones A B] [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --pose-pair TARGET OTHER [GUARD ...] | --pose-search [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --pose-matrix [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --joint-diff AFTER.vrm [--risk-images] [--pin-manual] [--project ID --expected-revision N] [--mode MODE] [MODE:SIDE:ZONE:FRAME ...]]");
+    throw Error("node server/rig_views.mjs MODEL.vrm NEW_DIR [--body | --body-diff AFTER.vrm | --profiles | --joints [MODE:SIDE:ZONE:FRAME ...] | --structure MODE:SIDE:ZONE:FRAME ... | --weight-trial [--point N] [--bones A B] [--direction positive|negative] [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --pose-pair [--point N --partner-point M --bones A B --mix X Y] TARGET OTHER [GUARD ...] | --pose-search [--point N --bones A B --mix X Y [--wide]] [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --pose-matrix [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --joint-diff AFTER.vrm [--risk-images] [--pin-manual] [--project ID --expected-revision N] [--mode MODE] [MODE:SIDE:ZONE:FRAME ...]]");
   const compareSession=body || diff;
   if(compareSession) compareSession.options.entries=await readPoses(compareSession.session);
   const targets = joints ? extra.slice(1).map(parseJoint) : [];
@@ -105,7 +117,7 @@ export async function renderRig([file,output,...extra]) {
     page.on("crash",()=>console.error("浏览器渲染进程退出。"));
     page.on("requestfailed",r=>console.error("未载入",new URL(r.url()).pathname.slice(-50)));
     await page.goto(origin);
-    await page.evaluate(async ({profiles,joints,targets,structure,trial,limit,site,focus,search,other,compare,body})=>{
+    await page.evaluate(async ({profiles,joints,targets,structure,trial,limit,site,sign,request,focus,search,other,compare,body})=>{
       const screen=body && await import("/body_scan.js");
       const THREE = await import("three");
       const {RoomEnvironment} = await import("three/addons/environments/RoomEnvironment.js");
@@ -190,14 +202,15 @@ export async function renderRig([file,output,...extra]) {
               const second=result.report.cases[j];
               if(other && !second) throw Error("第二处目标缺失。");
               if(second) second.structure=inspectStructure(sim,plan,result,j,jointPatch);
-              const run=(mix,wide)=>weightTrial(sim,plan,result,i,signal,undefined,limit,mix,wide,second?.structure,site);
+              const run=(mix,wide,sign)=>weightTrial(sim,plan,result,i,signal,
+                {limit,mix,wide,partner:second?.structure,site,sign});
               const partner=second && {structure:second.structure,
-                run:mix=>weightTrial(sim,plan,result,j,signal,undefined,limit,mix,false,c.structure,
-                  {...site,point:site.partnerPoint,partnerPoint:site.point})};
-              c.poseMatrix=search?await coordinate(run,()=>c.structure,c.scaleMm,targets.slice(1).map(q=>q.frame),partner):
+                run:(mix,sign)=>weightTrial(sim,plan,result,j,signal,{limit,mix,partner:c.structure,sign,
+                  site:{...site,point:site.partnerPoint,partnerPoint:site.point}})};
+              c.poseMatrix=search?await coordinate(run,()=>c.structure,c.scaleMm,targets.slice(1).map(q=>q.frame),partner,request):
                 await measureFields(run);
             } else if(structure) for(const [i,c] of result.report.cases.entries()) {
-              if(trial) c.weightTrial=await weightTrial(sim,plan,result,i,signal,undefined,limit,undefined,false,null,site);
+              if(trial) c.weightTrial=await weightTrial(sim,plan,result,i,signal,{limit,site,sign});
               else c.structure=inspectStructure(sim,plan,result,i,jointPatch);
             }
             window.jointImage=index=>{
@@ -213,7 +226,7 @@ export async function renderRig([file,output,...extra]) {
         };
         return plan;
       };
-    },{profiles,joints,targets,structure,trial,limit,site,focus,search,other,compare:diff?.options,body:body && {...body.options,pair:!!body.file}});
+    },{profiles,joints,targets,structure,trial,limit,site,sign,request,focus,search,other,compare:diff?.options,body:body && {...body.options,pair:!!body.file}});
     ready = true;
     await context.setOffline(true);
     console.error("已离线，载入本地 VRM…");
@@ -258,7 +271,7 @@ export async function renderRig([file,output,...extra]) {
           const s=c.structure;
           if(!s) continue;
           if(c.poseMatrix) cases[i].matrix={columns:c.poseMatrix.columns.length,rows:c.poseMatrix.rows.length,
-            blocked:c.poseMatrix.blocked,status:c.poseMatrix.status,selected:c.poseMatrix.selected,
+            blocked:c.poseMatrix.blocked,status:c.poseMatrix.status,request:c.poseMatrix.request,
             steps:c.poseMatrix.diagnosis?.steps};
           cases[i].structure={points:s.points.length,missing:s.missing,
             focus:s.points.findIndex(p=>p.focus),point:c.weightTrial?.point,trials:c.weightTrial?.restored?1:0,

@@ -44,48 +44,46 @@ def next_checks(names, watch, risks):
     return result
 
 
-def pick(cases, names, paired, limit):
-    """Only a fresh selection can supply a patch, never a user-supplied index."""
+def requested_trial(cases, names, paired, limit, request):
+    """Bind the one explicitly replayed vector to the requested controls."""
     items = {q["frame"]: q for q in cases}
     frames = [int(q.split(":")[-1]) for q in names]
     require(len(items) == len(cases) and set(items) == set(frames), "试验取样不完整")
     c = items[frames[0]]
     m = c["poseMatrix"]
     require(m["source"] == c["structure"]["source"], "组合来源不一致")
-    i = m["selected"]
-    if i is None:
-        require(m["status"] in ("blocked", "review"), "未给出有效选择")
-        c["weightTrial"] = dict(limit=limit, plan=dict(status=m["status"], reasons=m.get("blocked") or
-                                                      sorted({r for d in m["decisions"] for r in d["stops"]})))
+    if m["status"] == "blocked" or request is None:
+        require(m["status"] in ("blocked", "review") and not m.get("request"), "未指定组合，不可执行")
+        c["weightTrial"] = dict(limit=limit, plan=dict(status=m["status"], reasons=m.get("blocked") or []))
         return c
-    require(m["status"] == "candidate" and m["protect"] == frames[1:] and paired == ("partner" in m),
-            "保护帧或区域与本次试验不一致")
+    require(m["status"] == "candidate" and m.get("request") == request and len(m["trials"]) == 1
+            and m["protect"] == frames[1:] and paired == ("partner" in m), "组合或保护帧与本次请求不一致")
 
-    def select(row, t, d):
-        p = t["plan"]
-        require(d.get("index", i) == i and not d["stops"] and d["gain"] > 0
-                and p["status"] == "candidate" and not p["reasons"] and not any(r["stop"] for r in p["checks"])
-                and not any(r["stop"] for r in d["changes"]) and t["restored"]
-                and t["limit"] == limit and t["source"] == p["source"] == row["structure"]["source"]
-                and t["source"]["frame"] == row["frame"] and t["patch"]["mix"] == t["mix"]
-                and bool(t["patch"].get("paired")) == paired
-                and [x*p["direction"]["sign"] for x in t["mix"]] == d["mix"], "组合未通过独立实测")
+    def validate(row, t, readings, mix):
+        plan = t["plan"]
+        require(plan["status"] == "candidate" and plan["direction"]["sign"] == 1 and t["restored"]
+                and t["limit"] == limit and t["source"] == plan["source"] == row["structure"]["source"]
+                and t["source"]["frame"] == row["frame"] and t["patch"]["mix"] == t["mix"] == mix
+                and bool(t.get("wide")) == request["wide"] and bool(t["patch"].get("paired")) == paired
+                and all(r["index"] == 0 and r["wide"] == request["wide"] for r in readings)
+                and [r["sign"] for r in readings] == [-1, 1]
+                and [r["mix"] for r in readings] == [[-x for x in mix], mix], "组合未按指定系数独立实测")
         controls = t["controls"]
         require([q["sign"] for q in controls] == [0, -1, 1, 0] and controls[0]["frames"] == controls[-1]["frames"]
                 and all(set(frames) <= {f["frame"] for f in q["frames"]} for q in controls),
                 "组合缺少保护帧或还原对照")
         row["weightTrial"] = t
 
-    t = _at(m["trials"], i)
-    select(c, t, _at(m["decisions"], i))
+    t, = m["trials"]
+    validate(c, t, m["readings"], request["mix"])
     if paired:
         b = items[frames[1]]
-        peers = [q for q in m["paired"] if q["index"] == i]
-        require(len(peers) == 1 and m["partner"] == b["structure"]["source"], "缺少第二处独立取样")
-        other = peers[0]["trial"]
-        select(b, other, peers[0]["decision"])
-        require(other["mix"] == t["mix"][::-1] and t["patch"]["roles"] == other["patch"]["roles"]
-                and t["patch"]["edits"] == other["patch"]["edits"]
+        require(len(m["paired"]) == 1 and m["paired"][0]["index"] == 0
+                and m["partner"] == b["structure"]["source"], "缺少第二处独立取样")
+        peer, = m["paired"]
+        other = peer["trial"]
+        validate(b, other, peer["readings"], request["mix"][::-1])
+        require(t["patch"]["roles"] == other["patch"]["roles"] and t["patch"]["edits"] == other["patch"]["edits"]
                 and t["plan"]["proposal"] == other["plan"]["proposal"]
                 and t["plan"]["direction"] == other["plan"]["direction"], "两处未复现同一改动")
         c["partner"] = b
@@ -140,7 +138,7 @@ def checked_vertices(c):
     p, rows, a, step = _field(c, patch["roles"], wide)
     if "partner" in c:
         q, other, b, second = _field(c["partner"], patch["roles"], False)
-        require(not wide and all(mix) and p["part"] == q["part"] and rows.keys() & other.keys()
+        require(not wide and p["part"] == q["part"] and rows.keys() & other.keys()
                 and not set(p["experiment"]["seeds"]).intersection(q["experiment"]["seeds"])
                 and all(rows[i] == other[i] for i in rows.keys() & other.keys()), "两处的编辑邻域不匹配")
         rows.update(other)

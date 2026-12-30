@@ -43,10 +43,11 @@ def sample():
     part = dict(node=5, meshIndex=0, primitive=0, name="cloth")
     proposal = dict(edits=edits, part=part)
     source = dict(physics=False, mode="crouch", shots=[dict(frame=7, angle=135)])
-    plan = dict(status="candidate", reasons=[], source=source, checks=[], proposal=proposal,
+    plan = dict(status="candidate", point=0, reasons=[], source=source, checks=[], proposal=proposal,
                 direction={"from": roles[1], "to": roles[0], "sign": 1})
     patch = dict(roles=roles, step=.02, edits=[dict(id=j, vertex=i, fraction=.02) for j, i in enumerate([0, 2])])
-    t = dict(plan=plan, patch=patch, source=source, point=0, restored=True, limit=.02)
+    t = dict(plan=plan, patch=patch, source=source, point=0, restored=True, limit=.02,
+             site=dict(point=0, bones=roles[:]))
     point = dict(part="5:0", primary=True, focus=True, limits=[], issue="support", metric="drop", view=0,
                  index=0, edge=[0, 2], t=.5,
                  experiment=dict(seeds=[0, 1], context=[], boundary=[2], transfers=[dict(roles=roles)]))
@@ -74,7 +75,7 @@ def roundtrip():
 class CandidateTests(unittest.TestCase):
     def test_only_tested_weights_survive_reexport(self):
         before = skin()
-        command, edits = prepare(sample(), before)
+        command, edits = prepare(sample(), before, 1)
         self.assertEqual((command["from"], command["to"]), ("bone_2", "leftHand"))
         self.assertEqual(list(edits), [0, 1])
         verify_models(before, skin(), skin(.02), "cloth", edits)
@@ -92,11 +93,21 @@ class CandidateTests(unittest.TestCase):
             c = sample()
             c["weightTrial"]["plan"]["proposal"]["edits"][0][key] = value
             with self.assertRaises(InvalidInput):
-                prepare(c, skin())
+                prepare(c, skin(), 1)
         c = sample()
         c["structure"]["points"][0]["experiment"]["boundary"].append(0)
         with self.assertRaises(InvalidInput):
-            prepare(c, skin())
+            prepare(c, skin(), 1)
+
+    def test_explicit_point_pair_and_direction_must_match_even_on_valid_data(self):
+        for sign in (None, -1, True, 0):
+            with self.assertRaises(InvalidInput):
+                prepare(sample(), skin(), sign)
+        for site in ({}, dict(point=1, bones=["leftUpperLeg", "hips"]), dict(point=0, bones=["hips", "leftUpperLeg"])):
+            c = sample()
+            c["weightTrial"]["site"] = site
+            with self.assertRaises(InvalidInput):
+                prepare(c, skin(), 1)
 
     def test_an_improved_target_does_not_erase_a_different_transition(self):
         c, pair = roundtrip()
@@ -155,7 +166,7 @@ class CandidateTests(unittest.TestCase):
                 return {"missing": []}, {"weightTrial": {"plan": dict(status="review", reasons=["weak"])}}
             with mock.patch.object(cli, "experiment", probe):
                 result = cli.run(a, b, root / "out", "weak")
-                self.assertEqual(result["status"], "noCandidate")
+                self.assertEqual(result["status"], "review")
                 self.assertFalse((root / "out/candidate").exists())
                 with self.assertRaises(InvalidInput):
                     cli.run(a, b, root / "bad", "stale")

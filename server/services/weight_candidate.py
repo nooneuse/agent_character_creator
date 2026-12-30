@@ -31,21 +31,23 @@ def _row_ids(m, part):
     raise InvalidInput("原图元缺失")
 
 
-def prepare(c, m):
+def prepare(c, m, requested_sign):
     """Translate VRM roles to the actual bone names, never to Blender indices."""
     s, trial = c["structure"], c["weightTrial"]
     plan = trial["plan"]
-    require(plan["status"] == "candidate" and not plan["reasons"] and trial["restored"]
+    require(plan["status"] == "candidate" and trial["restored"]
             and trial["source"] == plan["source"] == s["source"] and not s["source"]["physics"]
-            and not any(q["stop"] for q in plan["checks"]), "未获得可试做的方向")
+            and type(requested_sign) is int and requested_sign in (-1, 1)
+            and plan["direction"]["sign"] == requested_sign and plan["point"] == trial["point"],
+            "试验来源、还原或指定方向不一致")
     p = _at(s["points"], trial["point"])
     trial_patch, experiment = trial["patch"], p["experiment"]
     proposal, direction = plan["proposal"], plan["direction"]
     roles = [direction["from"], direction["to"]]
     sign = direction["sign"]
     site = trial.get("site", {})
-    require(not p["limits"] and experiment and site.get("point", trial["point"]) == trial["point"]
-            and site.get("bones", trial_patch["roles"]) == trial_patch["roles"]
+    require(not p["limits"] and experiment and site.get("point") == trial["point"]
+            and site.get("bones") == trial_patch["roles"]
             and sign in (-1, 1) and roles == (trial_patch["roles"][::-1] if sign > 0 else trial_patch["roles"])
             and roles[0] != roles[1] and all(k in s["expected"] for k in roles), "试验骨对与允许范围不符")
     part, edits = proposal["part"], proposal["edits"]

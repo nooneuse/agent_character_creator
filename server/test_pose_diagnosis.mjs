@@ -10,9 +10,8 @@ function sample(before=false,shift=false) {
   const controls=[0,-1,1,0].map(sign=>({sign,frames:[{frame:11,views:[{envelope:[
     {part:"top",edge:[1,2],bindM:[0,0,sign===1 && shift ? .02 : 0]}
   ]}]}]}));
-  const trial={source:s.source,point:0,controls,plan:{near:[{frame:11,probes:[{shifted:before}]}],reasons:[]}};
-  const decision={index:0,stops:[],changes:[]};
-  return {trials:[trial],decisions:[decision],selected:null};
+  const trial={source:s.source,point:0,controls,plan:{near:[{frame:11,probes:[{shifted:before}]}],responses:[{sign:1,checks:[]}]}};
+  return {trials:[trial],readings:[{index:0,sign:1,warnings:[],changes:[]}]};
 }
 
 test("distinguish neighbouring changes in the input from a support change in either dose",()=>{
@@ -31,16 +30,16 @@ test("distinguish neighbouring changes in the input from a support change in eit
 test("keep independent partner evidence, adverse changes and P00 risks without lowering priorities",()=>{
   const m=sample();
   const peer=sample(true,false);
-  peer.decisions[0].changes.push({frame:3,priority:"P0",reason:"increase",stop:true});
-  peer.trials[0].plan.checks=[{frame:8,priority:"P2",reason:"contact",stop:true}];
-  m.paired=[{index:0,trial:peer.trials[0],decision:peer.decisions[0]}];
+  peer.readings[0].changes.push({frame:3,priority:"P0",reason:"increase",risk:true});
+  peer.trials[0].plan.responses[0].checks=[{frame:8,priority:"P2",reason:"contact",risk:true}];
+  m.paired=[{index:0,trial:peer.trials[0],readings:peer.readings}];
   const d=diagnose(m,s,300,s);
   assert.ok(d.rows[1].peer);
   assert.equal(d.rows[1].changes[0].priority,"P0");
   assert.equal(d.rows[1].risks[0].frame,8);
   assert.deepEqual(d.steps,["baseline","risk","conflict","wider"]);
   assert.ok(d.steps.every(k=>guidance[k]));
-  assert.deepEqual(diagnose({...sample(),selected:0},s,300).steps,["verify"]);
+  assert.deepEqual(diagnose({...sample(),request:{mix:[1,0]}},s,300).steps,["verify"]);
 });
 
 test("ask for evidence on blocked cases, never prescribe a stronger dose",()=>{

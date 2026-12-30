@@ -128,11 +128,12 @@ function withPartner(s,partner) {
   return {...s,vertices,partner};
 }
 
-export async function weightTrial(sim,plan,result,i,signal,progress,limit=.02,mix,wide,partner,site={}) {
+export async function weightTrial(sim,plan,result,i,signal,options={}) {
+  const {progress,limit=.02,mix,wide,partner,site={},sign}=options;
   const trial=await runControls(sim,plan,result,i,signal,progress,limit,mix,wide,partner,site);
   if(wide) trial.wide=true;
   if(mix) trial.mix=mix;
   trial.limit=limit;
   const {structure,scaleMm}=result.report.cases[i];
-  return {...trial,plan:weightPlan({weightTrial:trial,structure:withPartner(structure,partner),scaleMm})};
+  return {...trial,plan:weightPlan({weightTrial:trial,structure:withPartner(structure,partner),scaleMm},sign)};
 }

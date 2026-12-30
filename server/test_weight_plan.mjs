@@ -49,10 +49,10 @@ test("both trial directions require local bind positions even on a shared or ide
     const c=fixture(),point=c.weightTrial.controls[control].frames[1].views[0].envelope[0];
     point.edge=edge;
     point.bindM=[.006,0,0];
-    assert.equal(weightPlan(c).status,"candidate");
+    assert.deepEqual(weightPlan(c).responses[1].reasons,[]);
     point.bindM=[.0061,0,0];
     const plan=weightPlan(c);
-    assert.ok(plan.reasons.includes("support") && !plan.proposal);
+    assert.ok(plan.responses[control-1].reasons.includes("support") && !plan.proposal);
     delete point.bindM;
     assert.equal(weightPlan(c).status,"review");
   }
@@ -67,7 +67,7 @@ test("neither adjacent frame may hide a changed or worsening support behind the 
     const c=fixture();
     change(c.weightTrial.controls[2].frames[f].views[0]);
     const plan=weightPlan(c);
-    assert.ok(plan.reasons.includes("neighbours") && !plan.proposal);
+    assert.ok(plan.responses[1].reasons.includes("neighbours") && !plan.proposal);
   }
 });
 
@@ -76,17 +76,21 @@ test("compare each neighbour to the original region and accept a single real nei
     const c=fixture(),t=c.weightTrial;
     const shots=t.controls[0].frames[f].views.map(v=>v.shot);
     c.structure.source=t.source={...t.source,frame:f,shots};
-    assert.equal(weightPlan(c).status,"candidate");
+    assert.deepEqual(weightPlan(c).responses[1].reasons,[]);
     // All controls agree locally, but the neighbouring peak is elsewhere.
     for(const row of t.controls) row.frames[f===0?1:2].views[0].envelope[0].bindM=[.05,0,0];
     const plan=weightPlan(c);
-    assert.ok(plan.reasons.includes("neighbours") && !plan.proposal);
+    assert.ok(plan.responses[1].reasons.includes("neighbours") && !plan.proposal);
   }
 });
 
 test("both signs are possible and a proposal preserves the exact tested deltas and original influences",()=>{
   for(const sign of [-1,1]) {
-    const c=fixture(sign),plan=weightPlan(c);
+    const c=fixture(sign),survey=weightPlan(c),plan=weightPlan(c,sign);
+    assert.equal(survey.status,"review");
+    assert.deepEqual(survey.responses.map(q=>q.sign),[-1,1]);
+    assert.ok(!survey.direction && !survey.proposal);
+    assert.deepEqual(plan.responses,survey.responses);
     assert.equal(plan.status,"candidate");
     assert.deepEqual(plan.direction,sign>0?{sign,from:"hips",to:"leftUpperLeg"}:
       {sign,from:"leftUpperLeg",to:"hips"});
@@ -97,7 +101,9 @@ test("both signs are possible and a proposal preserves the exact tested deltas a
 
 test("retain blocked and inconclusive evidence, refuse stale cameras, untested edits or failed restore",()=>{
   const c=fixture(0);
-  assert.equal(weightPlan(c).status,"inconclusive");
+  assert.equal(weightPlan(c).status,"review");
+  assert.ok(weightPlan(c).responses.every(q=>q.reasons.includes("unclear")));
+  assert.throws(()=>weightPlan(c,0),/方向/);
   c.weightTrial.blocked=["inner"];
   assert.deepEqual(weightPlan(c).reasons,["inner"]);
   for(const change of [t=>t.restored=false,t=>t.source.side="right",t=>t.controls[1].sign=1,
@@ -109,7 +115,7 @@ test("retain blocked and inconclusive evidence, refuse stale cameras, untested e
   }
 });
 
-test("an improved point cannot outweigh a support switch, contrary contour, weak response or a new P00 risk",()=>{
+test("support, contrary contour, weak response and P00 risks stay visible on an explicit trial",()=>{
   for(const [reason,change] of [
     ["visibility",v=>v.fixed[0].visibility="blocked"],["support",v=>v.envelope[0].edge=[7,8]],
     ["projection",v=>v.metrics.drop=9],["weak",v=>v.metrics.drop=7.7],
@@ -124,11 +130,14 @@ test("an improved point cannot outweigh a support switch, contrary contour, weak
     change(frames[1].views[0],frames);
     const plan=weightPlan(c);
     assert.equal(plan.status,"review");
-    assert.ok(plan.reasons.includes(reason));
+    assert.ok(plan.responses[1].reasons.includes(reason));
+    const specified=weightPlan(c,1);
+    assert.ok(specified.reasons.includes(reason));
+    assert.ok(specified.proposal);
     assert.ok(!plan.proposal);
   }
   const c=fixture();
   c.weightTrial.controls[2].frames[0].views[1].metrics.drop=12;
-  assert.deepEqual(weightPlan(c).checks,[{reason:"increase",frame:0,angle:110,metric:"drop",
-    priority:"P0",stop:false,beforeMm:8,afterMm:12}]);
+  assert.deepEqual(weightPlan(c,1).checks,[{reason:"increase",frame:0,angle:110,metric:"drop",
+    priority:"P0",risk:false,beforeMm:8,afterMm:12}]);
 });
