@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { traceCurve } from "./body_curves.js";
 import { envelope } from "./profile_metrics.js";
 
 // Transient chord readings for comparing the shared part of two branches.
@@ -32,7 +33,7 @@ export function bendShape(edges,x,y,base,angle) {
   }
   if (Math.abs(inner-mid)===reach) return {missing:"内折在测窗边缘"};
   if (Math.abs(outer-mid)===reach) return {missing:"外尖在测窗边缘"};
-  const branches=[];
+  const branches=[],curves=[];
   for (const [points,turn,sign] of [[high,inner,1],[low,outer,-1]]) {
     for (const direction of [-1,1]) {
       const at=d=>points[turn+direction*d];
@@ -52,6 +53,9 @@ export function bendShape(edges,x,y,base,angle) {
         if (h>dent) {dent=h;peak=d;}
       }
       const window=[grid(halfChord+1),grid(end-halfChord)].sort((a,b)=>a-b);
+      const mm=scale*1000;
+      const curve=traceCurve(Array.from({length:end+1},(_,d)=>[d*mm/density,sign*at(d)*mm]),.25*mm);
+      curves.push(curve);
       branches.push({samples:end,window,peak:peak ? grid(peak) : null,[profile]:heights,
         dentMm:dent*scale*1000,offsetMm:direction*peak*scale*1000/density});
     }
@@ -62,7 +66,7 @@ export function bendShape(edges,x,y,base,angle) {
   const recess=((high[inner-reach]+high[inner+reach])/2-high[inner])*mm;
   const prominence=((low[outer-reach]+low[outer+reach])/2-low[outer])*mm;
   const half=angle*Math.PI/360;
-  return {angle,dentMm:Math.max(...branches.map(b=>b.dentMm)),recessMm:recess,tipMm:prominence,
+  return {angle,curves,dentMm:Math.max(...branches.map(b=>b.dentMm)),recessMm:recess,tipMm:prominence,
     inside:high[inner]*scale/base.high, outside:low[outer]*scale/base.low,
     inset:recess/(.125*mm*Math.tan(half)),branches};
 }

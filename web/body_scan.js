@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { curveCues } from "./body_curves.js";
 import { bilateralReviews, shapeFrames, shapeText, shapeFlags, shapeConcern, targetStops } from "./body_shape.js";
 import { followGap } from "./body_evidence.js";
 import { changedParts, weights } from "./motion_delta.js";
@@ -211,11 +212,14 @@ export function bodySession(sims,options={}) {
         const r0=r.measure(region+"/"+kind,frame,false,true);
         const level=r0 ? cueLevel(region,kind,r0.value,r0.confirmations) : 0;
         const common={region,kind,frame,view:r0?.view,value:r0?.value,level};
-        if (kind==="support") return {...common,observation:r0 ?
-          "外缘投影 "+r0.currentMm.toFixed(1)+" mm" : "外缘缺测",flags:[],missing:!r0};
-        const flags=shapeFlags(region,r0), missing=!r0?.shape || !!r0.shape.missing;
-        return {...common,shape:r0?.shape,restMm:r0?.restMm,stops:targetStops(region,r0),flags,missing,
-          level:Math.max(level,flags.length && !missing ? 1 : 0),observation:shapeText(region,r0)};
+        const support=kind==="support", curve=curveCues(region,r0?.shape);
+        const missing=!r0?.shape || !!r0.shape.missing;
+        const flags=[...(support?[]:shapeFlags(region,r0)),...curve.flags];
+        const observation=support ? (r0?"外缘投影 "+r0.currentMm.toFixed(1)+" mm":"外缘缺测") :
+          shapeText(region,r0);
+        return {...common,shape:r0?.shape,restMm:r0?.restMm,stops:support?[]:targetStops(region,r0),flags,missing,
+          level:Math.max(level,flags.length && !missing ? 1 : 0),
+          observation:[observation,curve.text].filter(Boolean).join("，")};
       });
       versions.push({...r.report,shapes,postures:postures[i],focus:inspectFocus(r,targets),located:located[i],
         view:clip && deliveryView(models[i],r,clip,focus,picks,versions[0]?.view)});

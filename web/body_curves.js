@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { envelope } from "./profile_metrics.js";
+
 // One continuous projected branch in mm. Increasing x follows the branch,
 // increasing y points out of the body. Never interpolate across a missing edge.
 export function traceCurve(points, span) {
@@ -45,4 +47,40 @@ export function traceCurve(points, span) {
     concentration:turnDeg>1 ? Math.min(1,jumpDeg/turnDeg) : 0,
     bowMm:sag(samples[0],samples[n/2],samples[n]),
     entryDeg:angle(samples[0],samples[4]),exitDeg:angle(samples[n-4],samples[n])};
+}
+
+// The origin follows the same rest landmark. A moving maximum could
+// jump to the next bulge and conceal a notch at the original landmark.
+export function crestCurve(edges,x,y,span) {
+  const width=span*1.6;
+  const {high}=envelope(edges,x.map(a=>a/width),y.map(b=>b/width));
+  const n=high.length-1;
+  const points=[];
+  for (let i=n/2-100;i<=n/2+100;i++)
+    points.push([(i/n-.5)*width,high[i]*width]);
+  return traceCurve(points,span);
+}
+
+// Replay cues, not targets for a sculpt. A naturally flat or concave
+// rest panel is not required to become convex. Bend measurements never cross
+// the vertex between halves, so a sharp hinge is allowed.
+export function curveCues(region,shape) {
+  const bend=/Elbow$|Knee$/.test(region);
+  const labels=bend ? ["内近","内远","外近","外远"] : [region==="chest"?"胸前":"外缘"];
+  const flags=[], notes=[];
+  for (const [i,label] of labels.entries()) {
+    const c=shape?.curves?.[i], ref=c?.reference;
+    if (!c || c.missing || (!bend && (!ref || ref.missing))) {
+      flags.push(label+"弧线缺测");
+      continue;
+    }
+    notes.push(label+"反凹 "+c.hollowMm.toFixed(2)+" mm / 转角 "+Math.round(c.jumpDeg)+"°");
+    const convex=ref && ref.bowMm>.03*ref.spanMm && ref.hollowMm<.005*ref.spanMm;
+    if (convex && (c.bowMm<0 || c.hollowMm>ref.hollowMm+.004*c.spanMm))
+      flags.push(label+"原凸弧反凹");
+    if (bend && c.hollowMm>.012*c.spanMm && c.reversals) flags.push(label+"支线反折");
+    if (c.jumpDeg>Math.max(18,(ref?.jumpDeg || 0)+9) && (c.concentration>.56 || c.reversals>=2))
+      flags.push(label+"转折集中");
+  }
+  return {flags,text:notes.join("，")};
 }

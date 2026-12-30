@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Vector3, Quaternion } from "three";
-import { address, point } from "./body_surface.js";
+import { crestCurve } from "./body_curves.js";
+import { address, point, position } from "./body_surface.js";
 import { sectionWidths, trunkPairs, trunkOrder, bodyLayer, edgeAlert, seamAnchor } from "./body_metrics.js";
 import { bendShape, panelShape } from "./body_shape.js";
 import { sides } from "./body_regions.js";
@@ -56,12 +57,48 @@ function transported(bone, direction) {
   return ()=>local.clone().applyQuaternion(bone.getWorldQuaternion(q));
 }
 
+// Reuse the same primary skin edges in both poses. Extra skinning is
+// deferred to detailed replay, never paid for on the fast frame sweep.
+function contour(edges,accept,origin,axis,normal,span) {
+  const ids=new Map(),indices=[];
+  const id=p=>{
+    if (!ids.has(p)) ids.set(p,ids.size);
+    return ids.get(p);
+  };
+  for (const {a,b} of edges) {
+    if (bodyLayer(a) && bodyLayer(b) && accept(a) && accept(b)) indices.push(id(a),id(b));
+  }
+  const points=[...ids.keys()];
+  const anchor=points.reduce((best,p)=>!best ||
+    p.rest.distanceToSquared(origin)<best.rest.distanceToSquared(origin) ? p : best,null);
+  if (!anchor) return ()=>({missing:"无外缘参照"});
+  const v=new Vector3();
+  function project(rest,u,n) {
+    const x=[], y=[];
+    if (!rest) for (const p of points) position(p);
+    const key=rest?"rest":"now";
+    for (const p of points) {
+      v.subVectors(p[key],anchor[key]);
+      x.push(v.dot(u)*1000);
+      y.push(v.dot(n)*1000);
+    }
+    return crestCurve(indices,x,y,span*1000);
+  }
+  const reference=project(true,axis,normal);
+  return rotation=>({...project(false,axis.clone().applyQuaternion(rotation),
+    normal.clone().applyQuaternion(rotation)),reference});
+}
+
 function trunkProbes(surface,add) {
   const {frame,sim,zones,track,meta}=surface;
   const areas=["chest","back","abdomen","waist","leftFlank","rightFlank"];
   const pairs=trunkPairs(areas.flatMap(id=>zones[id].points));
   const upper=sim.rawBone("upperChest") || sim.rawBone("chest");
   if (!upper) meta.missing.push("缺少胸骨，未测胸背上下次序");
+  const anterior=p=>p.h>.24 && p.h<.84 && Math.abs(p.x)<.96 && p.z>0;
+  const crest=zones.chest.points.filter(p=>anterior(p) && bodyLayer(p)).sort((a,b)=>b.z-a.z)[0];
+  const trace=crest && contour([...zones.chest.edges,...zones.abdomen.edges],
+    p=>anterior(p) && p.part===crest.part,crest.rest,frame.up.clone().negate(),frame.front,.20*frame.height);
   for (const p of pairs) {
     p.length=p.b.rest.clone().sub(p.a.rest).dot(frame.up);
     track(p.a);track(p.b);
@@ -84,6 +121,8 @@ function trunkProbes(surface,add) {
       if (!r) return;
       const panel=shape && area==="chest" && upper ?
         panelShape(front,upper.getWorldQuaternion(new Quaternion()).multiply(inverse)) : undefined;
+      if (panel && !panel.missing) panel.curves=[trace ?
+        trace(upper.getWorldQuaternion(new Quaternion()).multiply(inverse)) : {missing:"缺少胸前同片轮廓"}];
       return {...describe(r),shape:panel,confirmations:r.confirmations,extreme:r.extreme && describe(r.extreme)};
     });
   }
@@ -184,7 +223,13 @@ function rootProbe(surface,side,area) {
   meta.coverage[region].landmarks=samples.length;
   if (samples.length<3) return;
   const along=transported(sim.rawBone(name),axis);
-  return ()=>{
+  // Only the outside, never the armpit or the anterior hip fold.
+  const bone=sim.rawBone(name), inverse=bone.getWorldQuaternion(new Quaternion()).invert();
+  const normal=outward.clone().addScaledVector(axis,-axis.dot(outward)).normalize();
+  const trace=contour(zones[region].edges,p=>p.region===region,
+    start.clone().addScaledVector(axis,.115*length).addScaledVector(normal,.18*length),
+    axis,normal,.15*length);
+  return (shape=false)=>{
     const center=point(sim.rawBone(name)), direction=along(), close=new Set();
     let value=Infinity, best;
     for (const t of samples) {
@@ -197,7 +242,7 @@ function rootProbe(surface,side,area) {
       if (n<value) {value=n;best=t;}
     }
     if (!best) return;
-    return {value,points:[address(best.p)],confirmations:close.size,
+    return {value,shape:shape ? {curves:[trace(bone.getWorldQuaternion(new Quaternion()).multiply(inverse))]} : undefined,points:[address(best.p)],confirmations:close.size,
       restMm:best.distance*1000,currentMm:value*best.distance*1000};
   };
 }
