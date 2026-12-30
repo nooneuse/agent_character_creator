@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { shapeConcern, bendShape, panelShape, bilateralReviews, shapeFrames, shapeWarnings, shapeFlags, targetStops } from "../web/body_shape.js";
 import { reviewRows } from "../web/body_queue.js";
-import { preferField } from "../web/body_fields.js";
+import { preferArc, preferField } from "../web/body_fields.js";
 import { stream } from "../web/body_metrics.js";
 
 // An analytic V with separate inner and outer radii. The optional pit
@@ -160,12 +160,21 @@ for (const [region,key] of [["leftElbow","LEFT"],["rightElbow","RIGHT"],["chest"
       assert.equal(replay.length,selected.checks.filter(t=>t.shapeRequired).length);
       assert.equal(replay.find(t=>t.target).frame,Number(frame));
       if (replay.some(t=>!t.reproduced)) assert.equal(r.status,"hold");
-      const parent=trial.variants[selected.parent];
+      const seed=selected.parent ?? trial.choice.index;
+      const parent=trial.variants[seed];
       assert.ok(parent && !parent.reasons.length);
-      const arcs=v=>v.checks.find(t=>t.target).after.shape.curves;
-      const a=arcs(parent), b=arcs(selected);
-      if (region==="chest") assert.ok(b[0].hollowMm<a[0].hollowMm);
-      else assert.ok(Math.max(b[0].jumpDeg,b[1].jumpDeg)<Math.max(a[0].jumpDeg,a[1].jumpDeg));
+      const attempts=trial.variants.filter(t=>t.parent===seed);
+      assert.ok(attempts.length>0);
+      // The structural pass must survive when every refinement loses a guard.
+      const winner=attempts.reduce((best,t)=>preferArc(t,best,parent)?t:best,parent);
+      assert.equal(trial.variants.indexOf(winner),trial.choice.index);
+      if (selected!==parent) {
+        for (const k of ["within","between"]) assert.ok(selected.contact[1][k]<=parent.contact[1][k]);
+        const arcs=v=>v.checks.find(t=>t.target).after.shape.curves;
+        const a=arcs(parent), b=arcs(selected);
+        if (region==="chest") assert.ok(b[0].hollowMm<a[0].hollowMm);
+        else assert.ok(Math.max(b[0].jumpDeg,b[1].jumpDeg)<Math.max(a[0].jumpDeg,a[1].jumpDeg));
+      }
     }
     assert.equal(m.excluded.length,0);
     const job=m.reports.find(t=>t.id===mode);

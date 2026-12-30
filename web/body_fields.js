@@ -287,8 +287,9 @@ export function preferArc(next,current,seed) {
   // Keep the structural tier intact even if a finer curve could win.
   if (residual(next) && !residual(seed) || imbalance(next) && !imbalance(seed)) return false;
   for (const key of ["within","between"]) {
-    const base=seed.contact[0][key];
-    if (next.contact[1][key]>base && seed.contact[1][key]<=base) return false;
+    // The first pass may already have incurred contact, or relieved some.
+    // Preserve its gains and never compound an outstanding regression.
+    if (next.contact[1][key]>seed.contact[1][key]) return false;
   }
   if (next.shapeRisks.some(r=>!seed.shapeRisks.some(s=>s.job===r.job && s.frame===r.frame &&
       r.flags.every(f=>s.flags.includes(f))))) return false;
@@ -300,12 +301,19 @@ export function preferArc(next,current,seed) {
     if (now?.level>base?.level) return false;
     if (!c.shapeRequired) continue;
     if (c.region && curveChanges(c.region,base?.shape,now?.shape).length) return false;
-    const u=arcReadings(base?.shape), v=arcReadings(now?.shape);
-    if (!u) continue;
     const tolerance=({P00:.001,P0:.004,P1:.005,P2:.006})[c.priority] ?? .004;
-    if (!v || v[0]>u[0]+tolerance || (now.shape.drift!=null ?
-        now.shape.drift>base.shape.drift+.035 || v[1]>u[1]+6 :
-        v[1]>u[1]+tolerance || v[2]>u[2]+5 || now.shape.inset>base.shape.inset+.07)) return false;
+    const panel=base?.shape?.drift!=null;
+    if (panel ? now?.shape?.drift>base.shape.drift+.035 :
+        now?.shape?.inset>base?.shape?.inset+.07) return false;
+    // Test each measurable branch against its own structural reading. The
+    // worst inner branch is only a ranking metric after these guards pass.
+    for (const [j,x] of (base?.shape?.curves || []).entries()) {
+      if (x.missing) continue;
+      const y=now?.shape?.curves?.[j];
+      if (!y || y.missing || y.hollowMm/y.spanMm>x.hollowMm/x.spanMm+tolerance ||
+          y.jumpDeg>x.jumpDeg+(panel?6:5)) return false;
+      if (!panel && y.bowMm<0 && y.bowMm/y.spanMm<x.bowMm/x.spanMm-tolerance) return false;
+    }
   }
   // Compare bands rather than accumulating tiny pairwise wins. Preserve
   // the resting bow before chasing smaller tangent changes within a band.

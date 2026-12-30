@@ -3,7 +3,7 @@ import { envelope } from "./profile_metrics.js";
 
 // One continuous projected branch in mm. Increasing x follows the branch,
 // increasing y points out of the body. Never interpolate across a missing edge.
-export function traceCurve(points, span) {
+export function traceCurve(points, span, centre=null) {
   const missing={missing:"连续弧长不足或投影断开"};
   if (!(span>0 && Number.isFinite(span)) || points.length<5) return missing;
   const arc=[0];
@@ -15,12 +15,13 @@ export function traceCurve(points, span) {
     if (x<=u || d>span/6) return missing;
     arc.push(arc[i-1]+d);
   }
-  if (arc.at(-1)<span-1e-6) return missing;
+  const start=centre===null ? 0 : arc[centre]-span/2;
+  if (!Number.isFinite(start) || start < -1e-6 || arc.at(-1)<start+span-1e-6) return missing;
   // Equal arc steps keep a near-vertical limb from dominating the result.
   const n=32, samples=[];
   let j=1;
   for (let i=0;i<=n;i++) {
-    const t=span*i/n;
+    const t=Math.min(arc.at(-1),Math.max(0,start+span*i/n));
     while (j<arc.length-1 && arc[j]<t) j++;
     const w=(t-arc[j-1])/(arc[j]-arc[j-1]);
     samples.push(points[j].map((v,k)=>points[j-1][k]*(1-w)+v*w));
@@ -55,10 +56,21 @@ export function crestCurve(edges,x,y,span) {
   const width=span*1.6;
   const {high}=envelope(edges,x.map(a=>a/width),y.map(b=>b/width));
   const n=high.length-1;
-  const points=[];
-  for (let i=n/2-100;i<=n/2+100;i++)
-    points.push([(i/n-.5)*width,high[i]*width]);
-  return traceCurve(points,span);
+  // Stop each side independently. Missing edges beyond the two half-arcs
+  // are irrelevant, but neither half can borrow length from the other.
+  const step=width/n, mid=n/2;
+  const half=dir=>{
+    const rows=[];
+    let length=0;
+    for (let d=1;d<=mid && length<span/2-1e-6;d++) {
+      const i=mid+dir*d;
+      length+=Math.hypot(step,(high[i]-high[i-dir])*width);
+      rows.push([dir*d*step,high[i]*width]);
+    }
+    return rows;
+  };
+  const left=half(-1), right=half(1);
+  return traceCurve([...left.reverse(),[0,high[mid]*width],...right],span,left.length);
 }
 
 // Replay cues, not targets for a sculpt. A naturally flat or concave
@@ -97,7 +109,7 @@ export function replayPriority(explicit,target,pinned,neighbour) {
 // original panels can become measurable again when a fold is unwrapped.
 export function curveChanges(region,a,b,required=false) {
   const previous=a?.curves || [], next=b?.curves || [];
-  const labels=/Elbow$|Knee$/.test(region) ? ["内近","内远","外近","外远"] : ["外缘"];
+  const labels=/Elbow$|Knee$/.test(region) ? ["内近","内远","外近","外远"] : [region==="chest"?"胸前":"外缘"];
   const flags=[];
   const measured=c=>c && !c.missing && (labels.length>1 || c.reference && !c.reference.missing);
   for (const [i,label] of labels.entries()) {
@@ -106,7 +118,10 @@ export function curveChanges(region,a,b,required=false) {
       if (required || measured(x)) flags.push(label+"弧线缺测");
       continue;
     }
-    if (!measured(x)) continue;
+    if (!measured(x)) {
+      flags.push(label+"原稿缺测，恢复可测，改善程度待确认");
+      continue;
+    }
     if (Math.abs(x.spanMm-y.spanMm)>.02*x.spanMm) flags.push(label+"弧长不可比");
     else {
       if (y.hollowMm>x.hollowMm+.006*x.spanMm) flags.push(label+"反凹加深");

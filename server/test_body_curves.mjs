@@ -33,6 +33,20 @@ test("rest convexity governs the front panel, unmeasured roots stay explicit",()
   assert.deepEqual(flags("chest",convex),["胸前原凸弧反凹"]);
   assert.deepEqual(flags("leftShoulder",undefined),["外缘弧线缺测"]);
 });
+test("crest sampling centres both half-arcs on the landmark and never borrows across a gap",()=>{
+  const x=Array.from({length:441},(_,i)=>i/10-22);
+  const edges=x.slice(1).map((_,i)=>[i,i+1]);
+  const read=(centre,omit=Infinity)=>crestCurve(edges.filter(([i])=>Math.abs(x[i]-omit)>.3).flat(),
+    x,x.map(v=>-.06*v*v-3*Math.max(0,1-Math.abs(v-centre)/3)),40);
+  const a=read(-10), b=read(10);
+  assert.ok(a.hollowMm>1 && Math.abs(a.hollowMm-b.hollowMm)<1e-8);
+  assert.ok(Math.abs(a.entryDeg+b.exitDeg)<1e-8);
+  for (const side of [-1,1]) {
+    assert.ok(read(10,side*8).missing);
+    assert.deepEqual(read(10,side*19),b);
+  }
+});
+
 test("a bend retains its hinge and identifies a single reversed branch",()=>{
   const line=traceCurve(path(x=>x*2),40);
   const notch=traceCurve(path(x=>-4*Math.exp(-((x+1)**2)/5)),40);
@@ -67,6 +81,52 @@ test("a smoother crest cannot win by losing a control or a structural guard",()=
     change(proposal);
     assert.equal(preferArc(proposal,seed,seed),false);
   }
+});
+
+function bendTrial(bow) {
+  const curve=height=>traceCurve(path(x=>-height*(x/20)**2),40);
+  const check=(target,heights)=>({region:"leftElbow",priority:target?"P0":"P00",
+    pinned:true,target,shapeRequired:true,after:{level:0,shape:{inset:1,curves:heights.map(curve)}}});
+  return {checks:[check(true,[bow,1,1,1]),check(false,[-1,.25,2,2])],
+    contact:[{within:0,between:0},{within:106,between:6}],risks:[],shapeRisks:[],reasons:[]};
+}
+
+test("refinement cannot trade one contact type for the other or spend earlier relief",()=>{
+  const seed=bendTrial(-1), next=bendTrial(.1);
+  assert.ok(preferArc(next,seed,seed));
+  for (const counts of [{within:92,between:7},{within:92,between:200},{within:107,between:5}]) {
+    next.contact[1]=counts;
+    assert.ok(!preferArc(next,seed,seed));
+  }
+  seed.contact[0].within=200;
+  assert.ok(!preferArc(next,seed,seed));
+});
+
+test("protect each inner and outer branch before comparing the two worst inner readings",()=>{
+  const seed=bendTrial(-1), next=bendTrial(.1);
+  const branch=next.checks[1].after.shape.curves;
+  branch[1]=traceCurve(path(x=>.32*(x/20)**2),40);
+  assert.ok(!preferArc(next,seed,seed));
+  for (const priority of ["P00","P0","P1","P2"]) {
+    const proposal=bendTrial(.1), c=proposal.checks[1];
+    seed.checks[1].priority=c.priority=priority;
+    c.after.shape.curves[3].hollowMm=.18; // 0.45% of this branch
+    assert.equal(preferArc(proposal,seed,seed),["P1","P2"].includes(priority));
+    c.after.shape.curves[3].jumpDeg+=6;
+    assert.ok(!preferArc(proposal,seed,seed));
+  }
+});
+
+test("recovered, lost and doubly missing protected arcs are distinct from comparable readings",()=>{
+  const arc=traceCurve(path(x=>-x*x/80),40);
+  const ok={curves:[{...arc,reference:arc}]}, missing={curves:[{missing:"hole"}]};
+  assert.deepEqual(curveChanges("chest",ok,ok,true),[]);
+  for (const required of [false,true]) {
+    assert.match(curveChanges("chest",missing,ok,required)[0],/胸前.*原稿缺测.*恢复可测/);
+    assert.match(curveChanges("chest",ok,missing,required)[0],/胸前弧线缺测/);
+    assert.equal(curveChanges("chest",missing,missing,required).length,Number(required));
+  }
+  assert.match(curveChanges("rightHip",{curves:[arc]},ok,true)[0],/外缘.*恢复可测/);
 });
 
 test("the strongest history entry survives overlap with the target and neighbours",()=>{
