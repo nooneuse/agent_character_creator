@@ -54,7 +54,11 @@ export const fields={
 export function lowerArmShare(w, radial, distance, field) {
   if (!(w>0 && w<1)) return w;
   const taper=(1-smooth(.24,.39,Math.abs(distance))) * smooth(0,field.carry ? .15 : .16,w)*smooth(0,.13,1-w);
-  const logit=Math.log(w/(1-w));
+  // Two overlapping lobes on the compression side. Keep the outside
+  // support and the pure endpoints of the structural pass unchanged.
+  const lobe=(c,width)=>Math.exp(-(((w-c)/width)**2));
+  const shift=field.arc ? smooth(0,.26,radial)*(field.arc[0]*lobe(.32,.22)+field.arc[1]*lobe(.64,.18)) : 0;
+  const logit=Math.log(w/(1-w))+shift;
   if (field.carry) {
     const bend=1/(1+Math.exp(-field.inner*(logit-field.bias)));
     const support=1/(1+Math.exp(-1.56*(logit-field.outer)));
@@ -95,12 +99,14 @@ export function chestShares(before,{x,h,z},clearance,field) {
   const mass=trunkRoles.reduce((s,b)=>s+(before[b]||0),0);
   const panel=smooth(.0,.18,z)*(1-smooth(.82,1.34,Math.abs(x)));
   const boundary=smooth(.12,field.anchor ? .30 : .32,h)*(1-smooth(.68,.81,h));
-  const k=field.strength*panel*boundary*clearance;
+  const front=smooth(.18,.35,z)*smooth(.30,.48,h)*(1-smooth(.64,.78,h));
+  const lift=(field.lift || 0)*front;
+  const k=(field.strength+(1-field.strength)*lift)*panel*boundary*clearance;
   if (k<1e-5) return before;
-  const rib=smooth(field.start,field.finish,h);
+  const rib=smooth(field.start,field.finish-.035*lift,h);
   const spine=.54+.18*smooth(.15,.46,h);
   const rise=smooth(.16,field.anchor ? .74 : .70,h);
-  const high=clamp(rise+field.carry*4*rise*(1-rise)*smooth(.34,.53,h));
+  const high=clamp(rise+(field.carry+.14*lift)*4*rise*(1-rise)*smooth(.34,.53,h));
   const spread=[(1-spine)*(1-rib),spine*(1-rib),rib*(1-high),rib*high];
   // Carry part of a compressed front panel with the pelvis, fading out
   // below the collar. Test this independently of the rib-only variants.
@@ -112,8 +118,9 @@ export function chestShares(before,{x,h,z},clearance,field) {
   }
   const shifts=trunkRoles.map((role,i)=>mass*spread[i]-(before[role]||0));
   // Smoothly limit the upper-chest gain. Leave the remainder on chest.
-  if (field.anchor && k*shifts[3]>.47) {
-    const limited=(.47+.16*Math.tanh((k*shifts[3]-.47)/.16))/k;
+  const onset=.47+.09*lift, range=.16-.09*lift;
+  if (field.anchor && k*shifts[3]>onset) {
+    const limited=(onset+range*Math.tanh((k*shifts[3]-onset)/range))/k;
     shifts[2]+=shifts[3]-limited;
     shifts[3]=limited;
   }
@@ -248,4 +255,61 @@ export function withField(sim,proposal,measure) {
   } finally {
     for (const [g,attrs] of originals) for (const [key,attr] of Object.entries(attrs)) g.setAttribute(key,attr);
   }
+}
+
+// Always derive from the source weights. Probe both sides of the chosen
+// field without accumulating edits or changing the protected bone set.
+export function refinements(pattern,seed) {
+  if (pattern==="chest") return [.6,1,1.5].flatMap(spread=>
+    [0,.4,.8].flatMap(lift=>[-.04,0].map(d=>({...seed,spread,lift,carry:seed.carry+d}))));
+  return [-.28,-.22,-.16,.10,.14,.20].flatMap(a=>[.14,.16,.18].map(b=>({...seed,arc:[a,b]})));
+}
+
+export function arcReadings(shape) {
+  const curves=shape?.curves;
+  if (!curves?.length || curves.some(c=>c.missing)) return null;
+  if (curves.length===1) {
+    const c=curves[0], ref=c.reference;
+    if (!ref || ref.missing || ref.bowMm<.03*ref.spanMm) return null;
+    return [c.hollowMm/c.spanMm, c.jumpDeg, Math.abs(c.bowMm-ref.bowMm)/c.spanMm];
+  }
+  if (curves.length!==4) return null;
+  const [a,b]=curves;
+  return [Math.max(0,-a.bowMm/a.spanMm,-b.bowMm/b.spanMm),
+    Math.max(a.hollowMm/a.spanMm,b.hollowMm/b.spanMm),
+    Math.max(a.jumpDeg,b.jumpDeg)];
+}
+
+export function preferArc(next,current,seed) {
+  if (next.reasons.length || next.risks.some(r=>r.after.level===2)) return false;
+  // Keep the structural tier intact even if a finer curve could win.
+  if (residual(next) && !residual(seed) || imbalance(next) && !imbalance(seed)) return false;
+  for (const key of ["within","between"]) {
+    const base=seed.contact[0][key];
+    if (next.contact[1][key]>base && seed.contact[1][key]<=base) return false;
+  }
+  if (next.shapeRisks.some(r=>!seed.shapeRisks.some(s=>s.job===r.job && s.frame===r.frame &&
+      r.flags.every(f=>s.flags.includes(f))))) return false;
+  const target=r=>r.checks.find(c=>c.target).after.shape;
+  const a=arcReadings(target(current)), b=arcReadings(target(next));
+  if (!a || !b) return false;
+  for (const [i,c] of seed.checks.entries()) {
+    const now=next.checks[i].after, base=c.after;
+    if (now?.level>base?.level) return false;
+    if (!c.shapeRequired) continue;
+    const u=arcReadings(base?.shape), v=arcReadings(now?.shape);
+    if (!u) continue;
+    if (!v || v[0]>u[0]+.004 || (now.shape.drift!=null ?
+        now.shape.drift>base.shape.drift+.035 || v[1]>u[1]+6 :
+        v[1]>u[1]+.004 || v[2]>u[2]+5 || now.shape.inset>base.shape.inset+.07)) return false;
+  }
+  // Compare bands rather than accumulating tiny pairwise wins. Preserve
+  // the resting bow before chasing smaller tangent changes within a band.
+  const panel=target(next).drift!=null;
+  const bands=panel ? [[0,.001],[2,.02],[1,1]] : [[0,.002],[1,.001],[2,1]];
+  for (const [i,step] of bands) {
+    const x=Math.floor(a[i]/step), y=Math.floor(b[i]/step);
+    if (x!==y) return y<x;
+  }
+  return false;
 }

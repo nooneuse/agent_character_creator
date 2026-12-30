@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
+import { fields, lowerArmShare, preferArc, refinements } from "../web/body_fields.js";
 import { crestCurve, curveCues, traceCurve } from "../web/body_curves.js";
 
 const path=(f,n=200)=>Array.from({length:n+1},(_,i)=>[i*40/n,f(i*40/n-20)]);
@@ -40,5 +41,30 @@ test("a bend retains its hinge and identifies a single reversed branch",()=>{
     assert.deepEqual(curveCues(region,{curves}).flags,[]);
     curves[1]=notch;
     assert.ok(curveCues(region,{curves}).flags.includes("内远支线反折"));
+  }
+});
+
+
+test("a second pass leaves the outer elbow and pure endpoints alone",()=>{
+  for (const seed of fields.elbow) for (const f of refinements("elbow",seed)) {
+    for (const w of [0,.3,.7,1]) assert.equal(lowerArmShare(w,-.1,0,f),lowerArmShare(w,-.1,0,seed));
+    for (const w of [0,1]) assert.equal(lowerArmShare(w,.25,0,f),w);
+  }
+});
+
+test("a smoother crest cannot win by losing a control or a structural guard",()=>{
+  const row=hollowMm=>({level:0,shape:{drift:.22,curves:[{spanMm:60,bowMm:9,hollowMm,
+    jumpDeg:24,reference:{spanMm:60,bowMm:9}}]}});
+  const trial=h=>({checks:[{target:true,shapeRequired:true,after:row(h)},
+    {pinned:true,shapeRequired:true,after:row(0)}],contact:[{within:1},{within:1}],
+    shapeRisks:[],risks:[],reasons:[]});
+  const seed=trial(.8);
+  assert.equal(preferArc(trial(.1),seed,seed),true);
+  for (const change of [t=>t.checks[1].after=row(1),t=>t.checks[1].after.shape=null,
+    t=>t.checks[1].after.level=1,t=>t.reasons.push("结构退步"),t=>t.contact[1].within++,
+    t=>t.shapeRisks.push({job:"run",frame:14,flags:["新凹陷"]})]) {
+    const proposal=trial(.1);
+    change(proposal);
+    assert.equal(preferArc(proposal,seed,seed),false);
   }
 });

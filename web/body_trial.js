@@ -6,7 +6,8 @@ import { transition } from "./body_transition.js";
 import { surfaceContact } from "./body_contact.js";
 import { regions } from "./body_regions.js";
 import { cueLevel } from "./body_metrics.js";
-import { trunkRoles, fields, editablePanel, chestShares, lowerArmShare, smooth, checkField, preferField, deltaWeight, withField } from "./body_fields.js";
+import { trunkRoles, fields, editablePanel, chestShares, lowerArmShare, smooth, checkField, preferField,
+  preferArc, refinements, deltaWeight, withField } from "./body_fields.js";
 
 // Save the exact animated transforms for the requested frame, neighbours,
 // protected shots and each action's worst reading. Do not retain every take.
@@ -95,8 +96,14 @@ function targets(model,region,reading) {
     for (const i of part.ids) {
       const p=part.refs[i];
       if (p.h<=.12 || p.h>=.81 || p.z<=0 || Math.abs(p.x)>=1.34) continue;
-      const fade=Math.min(seam(p.rest),fixed(p.rest));
-      if (fade>0) add(p,(before,f)=>chestShares(before,p,fade,f));
+      const border=seam(p.rest), lock=fixed(p.rest);
+      if (border>0 && lock>0) add(p,(before,f)=>{
+        // Change the falloff around fixed influences only at the front.
+        // Never cross the seam mask or edit a locked point.
+        const gain=(f.spread || 0)*smooth(.22,.34,p.z);
+        const support=lock*(1+gain)/(1+gain*lock);
+        return chestShares(before,p,Math.min(border,support),f);
+      });
     }
   } else {
     const side=regions[region].side, upper=side+"UpperArm", lower=side+"LowerArm";
@@ -171,9 +178,9 @@ export function tryBody(model,target,controls) {
   const selected=targets(model,region,before[index].main);
   const variants=[];
   let choice=null;
-  for (const field of fields[pattern]) {
+  function evaluate(field,parent) {
     const change=proposal(model,selected,field);
-    if (!change) {variants.push({field,reasons:["超出试验范围或缺少可动点"]});continue;}
+    if (!change) {variants.push({field,parent,reasons:["超出试验范围或缺少可动点"]});return;}
     const after=withField(model.sim,change,read);
     const checks=controls.map(({pose,...c},i)=>({...c,before:before[i].main,after:after[i].main}));
     const reasons=checkField(kind,checks);
@@ -201,11 +208,16 @@ export function tryBody(model,target,controls) {
     const stretch=boundary?.compare(before[index].edges,after[index].edges);
     if (!stretch || stretch.missing) reasons.push("缺少局部过渡边复查");
     else if (stretch.count) reasons.push("相邻点被拉开，查保护边界和局部尖折");
-    const result={field,size:change.size,maxStep:change.maxStep,checks,reasons,shapeRisks,risks,contact,stretch};
-    if (preferField(result,choice && variants[choice.index]))
+    const result={field,parent,size:change.size,maxStep:change.maxStep,checks,reasons,shapeRisks,risks,contact,stretch};
+    const incumbent=choice && variants[choice.index];
+    if (parent===undefined ? preferField(result,incumbent) : preferArc(result,incumbent,variants[parent]))
       choice={...change,index:variants.length};
     variants.push(result);
   }
+  for (const field of fields[pattern]) evaluate(field);
+  const seed=choice?.index;
+  if (seed!==undefined) for (const field of refinements(pattern,variants[seed].field))
+    evaluate(field,seed);
   if (JSON.stringify(read())!==JSON.stringify(before)) throw Error("原权重恢复后读数不符。");
   return {source,kind,variants,restored:true,status:choice?"candidate":"noCandidate",choice};
 }

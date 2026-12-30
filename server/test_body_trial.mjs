@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fields, lowerArmShare, chestShares, deltaWeight, checkField, preferField, sideRegression, withField } from "../web/body_fields.js";
+import { fields, refinements, lowerArmShare, chestShares, deltaWeight, checkField, preferField, sideRegression, withField } from "../web/body_fields.js";
 import { changeState } from "../web/body_plan.js";
 import { bodyOptions } from "./body_screen.mjs";
 
@@ -29,7 +29,7 @@ test("preserve both ends, separate inside contact and outside support",()=>{
 
 test("chest trial preserves total mass and shoulder influence and fades away at boundaries",()=>{
   const before={hips:.1,chest:.4,upperChest:.4,leftShoulder:.1},p={x:.5,z:.2,h:.42};
-  for (const f of fields.chest) {
+  for (const f of fields.chest.flatMap(seed=>[seed,...refinements("chest",seed)])) {
     const apply=(m,b=before)=>chestShares(b,{...p,...m},1,f);
     const after=apply({});
     assert.ok(deltaWeight(before,after)>0);
