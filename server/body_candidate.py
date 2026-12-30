@@ -54,7 +54,10 @@ def evidence(folder, manifest, names):
                 and _sha256_file(path) == sheet["imageSha256"], "复看图版本或摘要不符")
 
 
-def run(blend, vrm, output, target, watch=(), clip=None, project=None, revision=None):
+def run(blend, vrm, output, target, watch=(), clip=None, project=None, revision=None, *, seed=None, variant=None):
+    require(seed is None or (variant is None and type(seed) is int and seed >= 0), "请选择一个试验起点或一份试稿")
+    request = {"seed": seed} if seed is not None else ({"variant": variant} if variant is not None else {})
+    trial_args = [flag for key, value in request.items() for flag in ("--" + key, str(value))]
     names = [target, *watch]
     require(all(k and not k.startswith("-") for k in names) and len(set(names)) == len(names), "请指定不同的复查帧")
     require((not project and revision is None) or (project and revision is not None and revision >= 0),
@@ -77,7 +80,7 @@ def run(blend, vrm, output, target, watch=(), clip=None, project=None, revision=
     source = inputs()
     out.mkdir(mode=0o700)
     folder = out / "probe"
-    probe = render(vrm, folder, "--body", "--try", target, "--no-images", *args)
+    probe = render(vrm, folder, "--body", "--try", target, "--no-images", *trial_args, *args)
     evidence(folder, probe, names)
     require(probe["projectRevision"] == revision, "项目版本不符")
     trial = probe["trial"]
@@ -85,12 +88,18 @@ def run(blend, vrm, output, target, watch=(), clip=None, project=None, revision=
             _sha256_file(folder / "trial.json") == trial["sha256"], "试验期间输入或试验版本变化")
     data = json.loads((folder / "trial.json").read_bytes())
     require(data["source"] == trial["source"] and data["status"] == trial["status"], "试验来源不一致")
+    if data["status"] != "unsupported":
+        require(data.get("request") == trial.get("request") == request and
+                (variant is not None) == (data["status"] == "candidate") == bool(data.get("choice"))
+                and trial.get("selected") == variant, "指定试稿与实测回执不符")
     report = dict(schema=1, source=source, target=target, watch=list(watch), projectRevision=revision,
-                  status="noCandidate", trial=trial, probe=_sha256_file(folder / "manifest.json"),
-                  missing=probe["missing"], stops=[v["reasons"] for v in data.get("variants", [])])
-    if trial["status"] == "candidate" and not probe["missing"]:
+                  status="review" if trial["status"] == "review" else "unsupported", trial=trial, probe=_sha256_file(folder / "manifest.json"),
+                  missing=probe["missing"], variants=[{k: v[k] for k in
+                      ("id", "field", "parent", "size", "maxStep", "blocked", "reasons") if k in v}
+                      for v in data.get("variants", [])])
+    if variant is not None and trial["status"] == "candidate":
         original = model(vrm.read_bytes())
-        command, changes = prepare_trial(original, data, source["vrm"], target)
+        command, changes = prepare_trial(original, data, source["vrm"], target, variant)
         runner = BlenderRunner(find_blender_bin)
         with tempfile.TemporaryDirectory(dir=out) as tmp:
             stage = Path(tmp)
@@ -134,16 +143,19 @@ def main():
     parser.add_argument("--target", metavar="MODE:REGION:FRAME", required=True)
     parser.add_argument("--watch", action="append", default=[], metavar="MODE:REGION:FRAME")
     parser.add_argument("--clip", type=Path, help="指定原取景、物理和帧段，见 docs/body-motion.md")
+    pick = parser.add_mutually_exclusive_group()
+    pick.add_argument("--seed", type=int, help="仅展开这份结构稿的细调对照，不导出")
+    pick.add_argument("--variant", metavar="N[:M]", help="仅回导指定结构稿 N 或其细调 N:M，编号从 0 开始")
     parser.add_argument("--project")
     parser.add_argument("--expected-revision", type=int)
     args = parser.parse_args()
     try:
         r = run(args.blend, args.vrm, args.new_dir, args.target, args.watch, args.clip, args.project,
-                args.expected_revision)
+                args.expected_revision, seed=args.seed, variant=args.variant)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))
     review = r.get("review", {})
-    print(json.dumps(dict(status=r["status"], trial=r["trial"]["status"], missing=r["missing"],
+    print(json.dumps(dict(status=r["status"], trial=r["trial"]["status"], selected=r["trial"].get("selected"), missing=r["missing"],
                           target=review.get("target"), reasons=review.get("reasons", []),
                           first=review.get("followUp", [])[:5], report=str(args.new_dir / "report.json")),
                      ensure_ascii=False))

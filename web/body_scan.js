@@ -284,7 +284,7 @@ export function bodySession(sims,options={}) {
   }
   function trial() {
     if (summary.reports.length!==plan.jobs.length || models.length!==1 || !options.trial) throw Error("试验缺少单稿快查");
-    return tryBody(models[0],options.trial,controls);
+    return tryBody(models[0],options.trial,controls,options.request);
   }
   return {summary,run,trial};
 }

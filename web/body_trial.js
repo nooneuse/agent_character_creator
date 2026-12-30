@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { curveChanges, replayPriority } from "./body_curves.js";
 import { shapeWarnings, shapeState, targetStops } from "./body_shape.js";
 import { Vector3 } from "three";
 import { weights } from "./motion_delta.js";
@@ -6,7 +7,8 @@ import { transition } from "./body_transition.js";
 import { surfaceContact } from "./body_contact.js";
 import { regions } from "./body_regions.js";
 import { cueLevel } from "./body_metrics.js";
-import { trunkRoles, fields, editablePanel, chestShares, lowerArmShare, smooth, checkField, preferField, deltaWeight, withField } from "./body_fields.js";
+import { trunkRoles, fieldRecipes, editablePanel, chestShares, lowerArmShare, smooth, checkField,
+  guardChange, deltaWeight, withField } from "./body_fields.js";
 
 // Save the exact animated transforms for the requested frame, neighbours,
 // protected shots and each action's worst reading. Do not retain every take.
@@ -29,11 +31,12 @@ export function keepControls(controls,result,target,focus) {
     if (f>=job.start && f<=job.end) frames.add(f);
   }
   for (const frame of frames) {
-    const pinned=focus.some(t=>t.region===target.region && t.frame===frame);
-    const shapeRequired=pinned || (mode===target.mode && Math.abs(frame-target.frame)<=3);
+    const pin=focus.find(t=>t.region===target.region && t.frame===frame);
+    const pinned=!!pin, neighbour=mode===target.mode && Math.abs(frame-target.frame)<=3;
+    const primary=!job.clip && mode===target.mode && frame===target.frame;
+    const priority=replayPriority(pin?.priority,primary,pinned,neighbour);
     controls.push({job:job.id,region:target.region,mode,frame,physics,pose:result.take.frames[Number(physics)][frame],
-      pinned,shapeRequired,
-      target:!job.clip && mode===target.mode && frame===target.frame});
+      priority,pinned,shapeRequired:pinned || neighbour,target:primary});
   }
 }
 
@@ -95,8 +98,14 @@ function targets(model,region,reading) {
     for (const i of part.ids) {
       const p=part.refs[i];
       if (p.h<=.12 || p.h>=.81 || p.z<=0 || Math.abs(p.x)>=1.34) continue;
-      const fade=Math.min(seam(p.rest),fixed(p.rest));
-      if (fade>0) add(p,(before,f)=>chestShares(before,p,fade,f));
+      const border=seam(p.rest), lock=fixed(p.rest);
+      if (border>0 && lock>0) add(p,(before,f)=>{
+        // Change the falloff around fixed influences only at the front.
+        // Never cross the seam mask or edit a locked point.
+        const gain=(f.spread || 0)*smooth(.22,.34,p.z);
+        const support=lock*(1+gain)/(1+gain*lock);
+        return chestShares(before,p,Math.min(border,support),f);
+      });
     }
   } else {
     const side=regions[region].side, upper=side+"UpperArm", lower=side+"LowerArm";
@@ -141,7 +150,7 @@ function proposal(model,selected,field) {
   return {parts:[...parts.values()],size,maxStep};
 }
 
-export function tryBody(model,target,controls) {
+export function tryBody(model,target,controls,request={}) {
   const {region}=target, pattern=region==="chest"?"chest":"elbow";
   const kind=pattern==="chest"?"order":"width";
   const probe=model.probes.find(t=>t.region===region && t.kind===kind);
@@ -159,21 +168,27 @@ export function tryBody(model,target,controls) {
     const main=Number.isFinite(sample?.value) ?
       {...sample,level:cueLevel(region,kind,sample.value,sample.confirmations)} : null;
     const others=adjacent.map(t=>{
-      const {value,currentMm,confirmations,displacement}=t.sample();
-      return {region:t.region,kind:t.kind,value,currentMm,
+      const {value,currentMm,confirmations,displacement,points,secondary}=t.sample() || {};
+      return {region:t.region,kind:t.kind,value,currentMm,points,secondary,confirmations,
         level:cueLevel(t.region,t.kind,value,confirmations,displacement)};
     });
     const contact=target && surfaceContact(model,region);
     return {main,others,contact,edges:target && boundary?.read(model)};
   });
   const before=read();
-  if (before[index].main?.level!==2) return blocked("没有可复现的多点结构提示，先查原机位、骨心和覆盖层");
+  const anchor=before[index].main;
+  if (!anchor?.points?.length || (kind==="width" && (!anchor.restDirection || !(anchor.restMm>0))))
+    return blocked("缺少原始测量点或方向，无法定位试验范围");
+  const schedule=fieldRecipes(pattern,request);
   const selected=targets(model,region,before[index].main);
   const variants=[];
-  let choice=null;
-  for (const field of fields[pattern]) {
+  let choice=null, seedReadings;
+  function evaluate({id,field,parent},n) {
     const change=proposal(model,selected,field);
-    if (!change) {variants.push({field,reasons:["超出试验范围或缺少可动点"]});continue;}
+    if (!change) {
+      variants.push({id,field,parent,blocked:"超出试验范围或缺少可动点",reasons:[]});
+      return;
+    }
     const after=withField(model.sim,change,read);
     const checks=controls.map(({pose,...c},i)=>({...c,before:before[i].main,after:after[i].main}));
     const reasons=checkField(kind,checks);
@@ -183,29 +198,42 @@ export function tryBody(model,target,controls) {
     const shapeRisks=[];
     for (const {job,mode,frame,physics,target,shapeRequired,before:a,after:b} of checks) {
       if (!shapeRequired) continue;
-      const flags=shapeWarnings(region,a,b);
-      if (flags.length) shapeRisks.push({job,mode,frame,physics,target,flags,state:shapeState(flags)});
+      const flags=[...shapeWarnings(region,a,b),...curveChanges(region,a?.shape,b?.shape,true)];
+      if (flags.length) shapeRisks.push({job,mode,frame,physics,target,flags,state:flags.some(f=>/缺测|不可比/.test(f))?"unknown":shapeState(flags)});
     }
-    const risks=[];
+    // Both passes use the identical controls and probe order. Keep the
+    // requested parent in memory, including non-warning rows.
+    const risks=[],guardChanges=[];
     for (const [i,r] of after.entries()) for (const [j,b] of r.others.entries()) {
-      const a=before[i].others[j], {mode,frame,physics}=controls[i];
-      if (!Number.isFinite(a.value+b.value)) reasons.push(mode+" · "+b.region+" 未测");
-      if (b.level>a.level || b.level && (b.kind==="stretch" || b.kind==="gap" ?
-          b.currentMm-a.currentMm>.5 : a.currentMm-b.currentMm>.5)) {
-        risks.push({mode,frame,physics,before:a,after:b});
-        if (b.level===2) reasons.push(mode+" · "+b.region+" 产生优先复查项");
+      const {job,mode,frame,physics}=controls[i];
+      const where=[job,frame,b.region,b.kind].join("/");
+      const original=guardChange(before[i].others[j],b);
+      if (original) {
+        risks.push({job,mode,frame,physics,...original});
+        if (!original.reviewOnly && (b.level===2 || original.missing))
+          reasons.push(where+" · "+original.issue);
       }
+      if (parent===undefined || !seedReadings) continue;
+      const change=guardChange(seedReadings[i].others[j],b);
+      if (!change) continue;
+      guardChanges.push({job,mode,frame,physics,...change});
+      if (!change.reviewOnly) reasons.push(where+" · 相对结构稿"+change.issue);
     }
     const contact=[before[index].contact,after[index].contact];
     if (contact.some(t=>!t || t.missing)) reasons.push("局部三角面不足，需单独复看");
     const stretch=boundary?.compare(before[index].edges,after[index].edges);
     if (!stretch || stretch.missing) reasons.push("缺少局部过渡边复查");
     else if (stretch.count) reasons.push("相邻点被拉开，查保护边界和局部尖折");
-    const result={field,size:change.size,maxStep:change.maxStep,checks,reasons,shapeRisks,risks,contact,stretch};
-    if (preferField(result,choice && variants[choice.index]))
-      choice={...change,index:variants.length};
+    if (parent!==undefined && !seedReadings) reasons.push("结构稿无法试调，仅与原稿比较");
+    const result={id,field,parent,size:change.size,maxStep:change.maxStep,checks,reasons,shapeRisks,
+      risks,guardChanges,contact,stretch};
+    if (n===schedule.seed) seedReadings=after;
+    if (n===schedule.selected) choice={...change,index:n,id};
     variants.push(result);
   }
+  schedule.rows.forEach(evaluate);
   if (JSON.stringify(read())!==JSON.stringify(before)) throw Error("原权重恢复后读数不符。");
-  return {source,kind,variants,restored:true,status:choice?"candidate":"noCandidate",choice};
+  const reason=schedule.selected==null?undefined:variants[schedule.selected].blocked;
+  return {source,kind,variants,restored:true,request,choice,reason,
+    status:reason?"unsupported":choice?"candidate":"review"};
 }

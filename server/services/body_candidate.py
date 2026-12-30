@@ -19,7 +19,7 @@ def allowed_roles(region):
     return {ARMS[region]+key for key in ("UpperArm", "LowerArm")}
 
 
-def prepare_trial(m, data, sha, target):
+def prepare_trial(m, data, sha, target, requested):
     source = data["source"]
     region = source["region"]
     require(data["kind"] == ("order" if region == "chest" else "width"), "试验信号与部位不符")
@@ -27,12 +27,18 @@ def prepare_trial(m, data, sha, target):
             and data["restored"] and data["status"] == "candidate", "试验版本、部位或回退状态不符")
     choice = data["choice"]
     variant = _at(data["variants"], choice["index"])
-    require(not variant["reasons"] and choice["size"] == variant["size"] and 0 < choice["size"] <= 4096
-            and choice["maxStep"] == variant["maxStep"] and 0 < choice["maxStep"] <= .65, "试验范围或警告不符")
+    require(isinstance(requested, str) and data.get("request") == {"variant": requested}
+            and choice.get("id") == variant.get("id") == requested
+            and sum(v.get("id") == requested for v in data["variants"]) == 1 and not variant.get("blocked"),
+            "未明确指定唯一的可执行试稿")
+    require(choice["size"] == variant["size"] and 0 < choice["size"] <= 4096
+            and choice["maxStep"] == variant["maxStep"] and 0 < choice["maxStep"] <= .65, "试验范围不符")
     controls = [t for t in variant["checks"] if t["target"]]
     require(len(controls) == 1 and not controls[0]["physics"]
             and all(controls[0][k] == source[k] for k in ("mode", "region", "frame"))
-            and controls[0]["before"]["level"] == 2 and controls[0]["after"]["level"] == 0,
+            and all(isinstance(controls[0].get(stage), dict)
+                    and type(controls[0][stage].get("value")) in (int, float)
+                    and math.isfinite(controls[0][stage]["value"]) for stage in ("before", "after")),
             "试验目标证据不足")
     allowed = allowed_roles(region)
     bones = m.groups["skeleton"]["humanoid"]
@@ -163,8 +169,6 @@ def shape_reproduced(row, planned, only=None):
         match = [r for r in rows if r["region"] == planned["region"] and r["frame"] == planned["frame"]]
         if len(match) != 1 or match[0].get("missing"):
             return False
-        if planned["target"] and stage == "after" and match[0].get("stops") != []:
-            return False
         a, b = (planned[stage] or {}).get("shape") or {}, match[0].get("shape") or {}
         if any(not matches(a.get(k), b.get(k), t) for k, t in keys.items()):
             return False
@@ -229,9 +233,14 @@ def review_trial(probe, comparison, report, data):
     if unmeasured:
         hold.append("指定机位缺测，请核对部位或补充画面点位")
     target = checks[0]
-    if target["state"] != "replay" or persistent:
+    if target["state"] not in ("replay", "observe") or persistent:
         hold.append("原目标仍待处理")
     chosen = _at(data["variants"], data["choice"]["index"])
+    if chosen["reasons"]:
+        hold.append("所选试稿有测量提示，按帧复看")
+    if any(r.get("stops") for r in reports[source["mode"]].get("shapes", [[], []])[1]
+           if r["region"] == source["region"] and r["frame"] == source["frame"]):
+        hold.append("回导目标仍有形态提示")
     # Trial-only seam and support changes may be absent from the export's
     # automatic peaks. Preserve both comparisons without driving selection.
     guard_review = [dict(item, baseline=baseline)
@@ -258,7 +267,7 @@ def review_trial(probe, comparison, report, data):
             arcs.append(dict(job=name, frame=frame, priority=t["priority"], region=t["region"],
                              reproduced=replayed, target=t["target"], **stages))
         if not replayed:
-            state, reason = "unknown", "回导形态缺测、目标仍有提示或与试验不符"
+            state, reason = "unknown", "回导形态缺测或与试验不符"
         elif (name, frame) in warnings:
             # A small export drift can move a trial warning below threshold.
             if (*key, "unknown") in recorded:
@@ -274,7 +283,7 @@ def review_trial(probe, comparison, report, data):
         hold.append("回导目标、邻帧或保护帧的轮廓仍需复查")
         risks.extend(shape_issues)
     values = target.get("values", [])
-    if (target.get("levels") != [2, 0] or target.get("stops") != [] or len(values) != 2 or
+    if (target.get("levels") != [planned[k]["level"] for k in ("before", "after")] or len(values) != 2 or
             not math.isclose(values[0], planned["before"]["value"], abs_tol=1e-5) or
             not math.isclose(values[1], planned["after"]["value"], abs_tol=.02)):
         hold.append("回导后主测量未复现试验结果，复查实际截线与蒙皮")
@@ -296,7 +305,7 @@ def review_trial(probe, comparison, report, data):
         hold.append("有新风险或缺测")
     if any(t.get("missing") for t in comparison.get("history", [])):
         hold.append("姿态参照有待定位项")
-    if comparison["missing"]:
+    if probe.get("missing") or comparison["missing"]:
         hold.append("覆盖不全")
     # A repeated critical-pose defect may have no edge/width signal or
     # negative delta. A shared defect remains an independent reason to hold.
@@ -306,6 +315,6 @@ def review_trial(probe, comparison, report, data):
         hold.append("新稿仍有优先复查项")
     arcs.sort(key=lambda t: ("P00", "P0", "P1", "P2").index(t["priority"]))
     return dict(status="hold" if hold else "reviewRequired", reasons=hold, risks=risks, curveReplay=arcs,
-                target=checks[0], views=views, contact=contact, stretch=stretched, guardReview=guard_review,
+                trialWarnings=chosen["reasons"], target=checks[0], views=views, contact=contact, stretch=stretched, guardReview=guard_review,
                 persistent=persistent, missing=comparison["missing"], unmeasuredViews=unmeasured,
                 followUp=follow_up(comparison, unmeasured, shape_issues))

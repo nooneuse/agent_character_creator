@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { shapeConcern, bendShape, panelShape, bilateralReviews, shapeFrames, shapeWarnings, shapeFlags, targetStops } from "../web/body_shape.js";
 import { reviewRows } from "../web/body_queue.js";
-import { preferField } from "../web/body_fields.js";
 import { stream } from "../web/body_metrics.js";
 
 // An analytic V with separate inner and outer radii. The optional pit
@@ -110,14 +109,6 @@ test("each side and model contributes peaks and flexion, plus explicit history",
   assert.equal(bilateralReviews(reports,1).find(s=>s.region==="leftElbow").samples,0);
   const results=reports.map(({id,shapes})=>({job:{id,mode:id},versions:shapes.map(shapes=>({shapes}))}));
   assert.deepEqual(reviewRows(results,[],"shapes","leftElbow").map(r=>r.frame),[4]);
-});
-
-test("a fresh dent at target cannot win on a smaller weight step",()=>{
-  const choice={reasons:[],checks:[],risks:[],contact:[{},{}],maxStep:.4,
-    shapeRisks:[{target:false,flags:["分支出现新凹陷"]}]};
-  const worse={...choice,maxStep:.3,shapeRisks:[{target:true,flags:["分支出现新凹陷"]}]};
-  assert.equal(preferField(worse,choice),false);
-  assert.equal(preferField(choice,worse),true);
 });
 
 // Optional replays from three independent body_candidate output directories.

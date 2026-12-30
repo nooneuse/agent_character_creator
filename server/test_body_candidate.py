@@ -25,14 +25,14 @@ def elbow():
     for stage in ("before", "after"):
         check[stage]["shape"] = dict(inside=.95, outside=.92, inset=1.1, tipMm=2,
                                      branches=[dict(dentMm=.3, window=[23, 100], peak=60) for _ in range(4)])
-    variant = dict(size=2, maxStep=.02, checks=[check], reasons=[])
+    variant = dict(id="0", size=2, maxStep=.02, checks=[check], reasons=[])
     data = dict(source=source, restored=True, status="candidate", kind="width", variants=[variant],
-                choice=dict(index=0, parts=[part], maxStep=.02, size=2))
+                request=dict(variant="0"), choice=dict(id="0", index=0, parts=[part], maxStep=.02, size=2))
     return m, data
 
 
 def prepare(m, d):
-    return prepare_trial(m, d, "a", "lift:leftElbow:33")
+    return prepare_trial(m, d, "a", "lift:leftElbow:33", "0")
 
 
 def comparison():
@@ -210,12 +210,28 @@ class BodyCandidateTests(unittest.TestCase):
         with self.assertRaises(InvalidInput):
             verify_scene_parts(groups, ["sleeve"])
 
+    def test_requested_counterexample_keeps_warnings_and_only_checks_actual_replay(self):
+        args = comparison()
+        data = args[3]
+        v = data["variants"][0]
+        v["reasons"] = ["同一位置仍有折痕"]
+        t = v["checks"][0]
+        t["before"]["level"], t["after"]["level"] = 0, 1
+        row = args[1]["reports"][0]["concerns"][0]
+        row.update(levels=[0, 1], state="risk")
+        prepare(elbow()[0], data)
+        result = review_trial(*args)
+        self.assertEqual(result["status"], "hold")
+        self.assertEqual(result["trialWarnings"], v["reasons"])
+        self.assertFalse(any("未复现" in r for r in result["reasons"]))
+
     def test_refuse_out_of_scope_rows_and_missing_proofs(self):
         m, d = elbow()
         for path, value in [
             (["kind"], "order"), (["source", "sha"], "b"), (["source", "frame"], 34), (["restored"], False),
-            (["choice", "size"], 1), (["choice", "maxStep"], .7), (["variants", 0, "reasons"], ["blocked"]),
-            (["variants", 0, "checks", 0, "after", "level"], 1),
+            (["choice", "size"], 1), (["choice", "maxStep"], .7), (["variants", 0, "blocked"], "no anchors"),
+            (["request", "variant"], "1"), (["choice", "id"], "1"), (["variants", 0, "id"], "1"),
+            (["variants", 0, "checks", 0, "after", "value"], float("nan")),
             (["choice", "parts", 0, "part", "node"], 3),
             (["choice", "parts", 0, "edits", 0, "before"], {"leftUpperArm": .2, "leftLowerArm": .8}),
             (["choice", "parts", 0, "edits", 0, "after"], {"leftUpperArm": .23, "rightLowerArm": .77}),
@@ -248,11 +264,11 @@ class BodyCandidateTests(unittest.TestCase):
                     if new:
                         row["after"]["rightUpperLeg"] = new
                 if accept:
-                    command, _ = prepare_trial(m, data, "a", "lift:chest:33")
+                    command, _ = prepare_trial(m, data, "a", "lift:chest:33", "0")
                     self.assertEqual(command["allowed"], ["a", "b", "c", "d"])
                 else:
                     with self.assertRaises(InvalidInput):
-                        prepare_trial(m, data, "a", "lift:chest:33")
+                        prepare_trial(m, data, "a", "lift:chest:33", "0")
 
     def test_incomplete_proof_or_weak_result_cannot_be_promoted(self):
         args = comparison()
