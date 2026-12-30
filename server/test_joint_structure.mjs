@@ -58,8 +58,8 @@ test("check every support against the selected seed, even without inward loss",(
     assert.ok(run().points[primary].experiment);
     Object.assign(points[other],change);
     const p=run().points[primary];
-    assert.deepEqual(p.limits,["separate"]);
-    assert.equal(p.experiment,null);
+    assert.deepEqual(p.warnings,["separate"]);
+    assert.ok(p.experiment);
     assert.equal(p.trace.length,2);
     assert.deepEqual(p.supportGaps.map(g=>g.index),[other]);
     assert.equal(p.supportGaps[0].otherPart,!!change.part);
@@ -70,7 +70,7 @@ test("check every support against the selected seed, even without inward loss",(
   assert.ok(run().points[0].experiment);
 });
 
-test("a single self-intersecting current or reference section suspends trials but retains traces",()=>{
+test("a self-intersecting section stays visible in a bounded experiment",()=>{
   const {c,run}=fixture();
   c.flags.push("incomplete");
   c.cuts=[{area:1},{area:1},{area:null}];
@@ -79,8 +79,8 @@ test("a single self-intersecting current or reference section suspends trials bu
   const reference=run(invalid);
   c.cuts=invalid;
   for(const s of [reference,run()]) for(const p of s.points) {
-    assert.ok(p.limits.includes("selfIntersection"));
-    assert.equal(p.experiment,null);
+    assert.ok(p.warnings.includes("selfIntersection"));
+    assert.equal(!!p.experiment,!p.limits.length);
     assert.equal(p.trace.length,2);
   }
 });
@@ -154,7 +154,7 @@ test("catch a split already open at the reference pose, without welding or treat
   assert.equal(p.experiment,null);
 });
 
-test("uncertainty, natural folds and out-of-zone weights keep witnesses without proposing experiments",()=>{
+test("distinguish observation warnings from invalid geometry or weights",()=>{
   for(const [why,change] of [
     ["visibility",f=>f.points[0].visibility.status="blocked"],
     ["support",f=>f.points[1].visibility.status="unknown"],
@@ -172,11 +172,15 @@ test("uncertainty, natural folds and out-of-zone weights keep witnesses without 
   ]) {
     const f=fixture(); change(f);
     const p=f.run().points[0];
-    assert.ok(p.limits.includes(why),why);
-    assert.ok(!p.experiment,why);
+    const warning=["inner","layers","separate","compound","jointSeam"].includes(why);
+    assert.ok((warning?p.warnings:p.limits).includes(why),why);
+    assert.equal(!!p.experiment,warning,why);
   }
   const f=fixture(); f.c.issues=[];
-  assert.ok(f.run().points.every(p=>!p.experiment));
+  f.patch.refs.pop();
+  const points=f.run().points;
+  assert.ok(points.every(p=>p.experiment && !p.issue));
+  assert.ok(points.some(p=>!p.primary && !p.focus));
 });
 
 test("select both directions of the actual crouch and never invent adjacent frames",()=>{

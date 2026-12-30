@@ -56,7 +56,8 @@ export function widthJobs(scans,jobs) {
     for(const c of jobs) {
       if(c.side!==track.side || c.zone!==track.zone) continue;
       for(const [metric,when] of Object.entries(widthFrame)) {
-        if(!(track.frames[c.frame].values[metric]>=signals[metric].level)) continue;
+        const value=track.frames[c.frame].values[metric];
+        if(!Number.isFinite(value) || (!c.manual && value<signals[metric].level)) continue;
         const frame=when(c.frame), key=keyOf(c,frame);
         if(frame>=0 && !all.has(key))
           all.set(key,{side:c.side,zone:c.zone,frame,events:[],sources:["width"],priority:""});
@@ -234,7 +235,8 @@ export function jointChange(row,rigs,map) {
     const metrics=[];
     for(const key of Object.keys(signals)) {
       const active=views.some(v=>v.readings[key]?.value>=signals[key].level);
-      if(!active && key!=="fold" && key!=="drop") continue;
+      // An explicit trial may use a quiet flank. Retain both sets of anchors.
+      if(!row.manual && !active && key!=="fold" && key!=="drop") continue;
       if(!views.some(v=>v.readings[key])) continue;
       metrics.push(projection(views,rigs,key,map,limitReason));
     }

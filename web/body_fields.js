@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+
 // Trial fields in relative anatomical coordinates, for isolated copies
 // only. The existing small, single-edge experiments remain independent.
 export const trunkRoles=["hips","spine","chest","upperChest"];
@@ -54,7 +55,11 @@ export const fields={
 export function lowerArmShare(w, radial, distance, field) {
   if (!(w>0 && w<1)) return w;
   const taper=(1-smooth(.24,.39,Math.abs(distance))) * smooth(0,field.carry ? .15 : .16,w)*smooth(0,.13,1-w);
-  const logit=Math.log(w/(1-w));
+  // Two overlapping lobes on the compression side. Keep the outside
+  // support and the pure endpoints of the structural pass unchanged.
+  const lobe=(c,width)=>Math.exp(-(((w-c)/width)**2));
+  const shift=field.arc ? smooth(0,.26,radial)*(field.arc[0]*lobe(.32,.22)+field.arc[1]*lobe(.64,.18)) : 0;
+  const logit=Math.log(w/(1-w))+shift;
   if (field.carry) {
     const bend=1/(1+Math.exp(-field.inner*(logit-field.bias)));
     const support=1/(1+Math.exp(-1.56*(logit-field.outer)));
@@ -95,12 +100,14 @@ export function chestShares(before,{x,h,z},clearance,field) {
   const mass=trunkRoles.reduce((s,b)=>s+(before[b]||0),0);
   const panel=smooth(.0,.18,z)*(1-smooth(.82,1.34,Math.abs(x)));
   const boundary=smooth(.12,field.anchor ? .30 : .32,h)*(1-smooth(.68,.81,h));
-  const k=field.strength*panel*boundary*clearance;
+  const front=smooth(.18,.35,z)*smooth(.30,.48,h)*(1-smooth(.64,.78,h));
+  const lift=(field.lift || 0)*front;
+  const k=(field.strength+(1-field.strength)*lift)*panel*boundary*clearance;
   if (k<1e-5) return before;
-  const rib=smooth(field.start,field.finish,h);
+  const rib=smooth(field.start,field.finish-.035*lift,h);
   const spine=.54+.18*smooth(.15,.46,h);
   const rise=smooth(.16,field.anchor ? .74 : .70,h);
-  const high=clamp(rise+field.carry*4*rise*(1-rise)*smooth(.34,.53,h));
+  const high=clamp(rise+(field.carry+.14*lift)*4*rise*(1-rise)*smooth(.34,.53,h));
   const spread=[(1-spine)*(1-rib),spine*(1-rib),rib*(1-high),rib*high];
   // Carry part of a compressed front panel with the pelvis, fading out
   // below the collar. Test this independently of the rib-only variants.
@@ -112,8 +119,9 @@ export function chestShares(before,{x,h,z},clearance,field) {
   }
   const shifts=trunkRoles.map((role,i)=>mass*spread[i]-(before[role]||0));
   // Smoothly limit the upper-chest gain. Leave the remainder on chest.
-  if (field.anchor && k*shifts[3]>.47) {
-    const limited=(.47+.16*Math.tanh((k*shifts[3]-.47)/.16))/k;
+  const onset=.47+.09*lift, range=.16-.09*lift;
+  if (field.anchor && k*shifts[3]>onset) {
+    const limited=(onset+range*Math.tanh((k*shifts[3]-onset)/range))/k;
     shifts[2]+=shifts[3]-limited;
     shifts[3]=limited;
   }
@@ -145,8 +153,8 @@ export function sideRegression(before,after) {
     return "内外侧承托失衡";
 }
 
-// Each guard can veto independently. A larger gain on a second pose must
-// never cancel a new structural loss. Unavailable controls stay explicit.
+// Keep the observations for each control, including small changes and losses
+// on one side. A threshold does not determine which trial can be exported.
 export function checkField(kind,checks) {
   const reasons=[];
   if (checks.filter(c=>c.target).length!==1) reasons.push("目标缺失或重复");
@@ -162,7 +170,7 @@ export function checkField(kind,checks) {
       const issue=sideRegression(a,b);
       if (issue) reasons.push(where+" · "+issue);
     }
-    if (target && a.level!==2) reasons.push(where+" · 原目标未复现");
+    if (target && a.level!==2) reasons.push(where+" · 原目标未触发高等级提示");
     if (a.level===2 && b.level!==0) reasons.push(where+" · 同段结构提示尚未解除");
     if (target) {
       const min=kind==="width"?.89:.55, change=kind==="width"?.075:.2;
@@ -174,45 +182,6 @@ export function checkField(kind,checks) {
       reasons.push(where+" · 仍有明显收窄或出现退步");
   }
   return reasons;
-}
-
-// A softer variant can clear the trigger but leave a narrow wrist-side
-// transition or a new problem during a second motion. Prefer relief of
-// remaining cues, then support on BOTH sides of the target. These bins
-// break ties only. Neither a wider joint nor a rounder corner always wins.
-function residual(result) {
-  return result.checks.some(c=>c.after?.level);
-}
-
-// Do not fix just a single peak by moving pressure to a nearby frame.
-// Check the requested poses and repeated losses on the original high
-// priority interval. Two views of one frame are still one observation.
-function imbalance(result) {
-  const seen=new Map();
-  for (const {mode,frame,before,after,target,pinned} of result.checks) {
-    if (!target && !pinned && before?.level!==2) continue;
-    if (!sideRatios(after)?.some(r=>r<.85 || r>1.15)) continue;
-    if (target || pinned || (seen.has(mode) && seen.get(mode)!==frame)) return true;
-    seen.set(mode,frame);
-  }
-  return false;
-}
-
-export function preferField(proposal,incumbent) {
-  if (proposal.reasons.length) return false;
-  if (!incumbent) return true;
-  const newDent=r=>r.shapeRisks?.some(c=>c.target && c.flags.length) ?? false;
-  const panel=r=>r.checks.some(c=>c.target && c.after?.shape?.drift>.28);
-  const bothBranches=r=>r.checks.some(c=>c.target && c.after?.shape?.branches?.filter(
-    b=>b.dentMm>.02*c.after.restMm).length>1);
-  const contour=r=>r.shapeRisks?.some(c=>c.flags.some(f=>f!=="形态缺测")) ?? false;
-  const risk=r=>r.risks.length>0;
-  const contact=({contact:[a,b]})=>b.within>a.within || b.between>a.between;
-  const both=({contact:[a,b]})=>b.within>a.within && b.between>a.between;
-  for (const worse of [residual,newDent,bothBranches,contour,imbalance,risk,contact,both,panel]) {
-    if (worse(proposal)!==worse(incumbent)) return !worse(proposal);
-  }
-  return proposal.maxStep<incumbent.maxStep;
 }
 
 // Only CPU attributes on this private simulation are swapped. All original
@@ -248,4 +217,58 @@ export function withField(sim,proposal,measure) {
   } finally {
     for (const [g,attrs] of originals) for (const [key,attr] of Object.entries(attrs)) g.setAttribute(key,attr);
   }
+}
+
+// Always derive from the source weights. Probe both sides of the chosen
+// field without accumulating edits or changing the protected bone set.
+export function refinements(pattern,seed) {
+  if (pattern==="chest") return [.6,1,1.5].flatMap(spread=>
+    [0,.4,.8].flatMap(lift=>[-.04,0].map(d=>({...seed,spread,lift,carry:seed.carry+d}))));
+  return [-.28,-.22,-.16,.10,.14,.20].flatMap(a=>[.14,.16,.18].map(b=>({...seed,arc:[a,b]})));
+}
+
+// The schedule depends only on the explicit request and the field catalogue.
+// No measurements, warning flags, contacts or review priorities enter it.
+// Parent-qualified IDs keep two children numbered 0 unambiguous.
+export function fieldRecipes(pattern,{seed,variant}={}) {
+  const base=fields[pattern];
+  if(variant!=null) {
+    if(seed!=null || typeof variant!=="string" || !/^(0|[1-9]\d*)(:(0|[1-9]\d*))?$/.test(variant))
+      throw Error("请单独指定结构稿编号或 结构稿:细调编号。");
+    if(variant.includes(":")) seed=Number(variant.split(":")[0]);
+  }
+  const rows=base.map((field,i)=>({field,id:String(i)}));
+  if(seed!=null) {
+    if(!Number.isSafeInteger(seed) || !base[seed]) throw Error("指定的结构稿不存在。");
+    rows.push(...refinements(pattern,base[seed]).map((field,i)=>({field,id:seed+":"+i,parent:seed})));
+  }
+  const selected=variant==null?null:rows.findIndex(r=>r.id===variant);
+  if(selected===-1) throw Error("指定的试稿不存在。");
+  return {rows,seed,selected};
+}
+
+// A bind-space coincidence across primitives does not identify a body
+// seam. Primary contour edges (including fitted sleeves) remain protected.
+function bodyGuard({before,after,reviewOnly}) {
+  return !reviewOnly && after?.kind!=="gap" && !before?.secondary && !after?.secondary;
+}
+
+// Compare readings of the same probe on the same control pose. Its
+// extremum may switch edges, so only subtract mm on the same point pair.
+export function guardChange(before,after) {
+  const pair={before,after};
+  if (![before,after].every(r=>Number.isFinite(r.value) && Number.isFinite(r.currentMm)))
+    return {...pair,issue:"保护项缺测",missing:true,reviewOnly:!bodyGuard(pair)};
+  const same=before.points?.length===2 && after.points?.length===2 &&
+    before.points.every((p,i)=>p.part===after.points[i].part && p.vertex===after.points[i].vertex);
+  const order=after.kind==="order";
+  let issue;
+  if (after.level>before.level) issue="提示升级";
+  else if (same && order && before.value>=0 && after.value<0) issue="上下次序反转";
+  else if (after.level && !same) issue="取样点变化";
+  else if (after.level && (after.kind==="stretch" || after.kind==="gap" ?
+      after.currentMm-before.currentMm>.5 : before.currentMm-after.currentMm>.5))
+    issue="同点退步超过 0.5 mm";
+  if (issue) return {...pair,issue,samePoints:same,
+    reviewOnly:!bodyGuard(pair) || (!same && after.level<=before.level)};
 }

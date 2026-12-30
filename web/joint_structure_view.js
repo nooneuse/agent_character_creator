@@ -5,7 +5,7 @@ import { signals } from "./profile_metrics.js";
 
 const limits={
   format:"蒙皮格式待核",identity:"权重或部件身份不一致",tiny:"两向余量过小",
-  shared:"权重缓冲区共用",split:"完整网格发现重合点",noSignal:"没有可试的结构提示",
+  shared:"权重缓冲区共用",split:"完整网格发现重合点",pair:"此点不支持指定的骨对或联合范围",noSignal:"没有可做双向试验的共用骨对",
   separate:"支撑点跨件或距离过远",compound:"需联合复查两侧或邻帧",
   selfIntersection:"当前帧或平举参考截面自交，先复核",
   external:"含选区外骨骼",jointSeam:"本关节另有接缝提示",support:"支撑点可见性待核",
@@ -33,7 +33,7 @@ export function showStructure(box,c,onSelect,run) {
   list.setAttribute("aria-label","机位与实测点");
   for(const [i,p] of points.entries()) {
     const pos=p.loss?"持续内收点":p.primary?"主点":"旁点 "+(p.index+1);
-    list.add(new Option(source.shots[p.view].angle+"° · "+signals[p.metric].name+" · "+pos,i));
+    list.add(new Option("#"+i+" · "+source.shots[p.view].angle+"° · "+signals[p.metric].name+" · "+pos,i));
   }
   list.selectedIndex=Math.max(0,points.findIndex(p=>p.focus));
   const detail=element("div","");
@@ -41,7 +41,7 @@ export function showStructure(box,c,onSelect,run) {
   function update() {
     const p=points[list.selectedIndex];
     onSelect(p);
-    const notes=p.limits.map(k=>limits[k]).join(" · ");
+    const notes=[...p.limits,...(p.warnings||[])].map(k=>limits[k]||k).join(" · ");
     const summary=element("strong",s.parts[p.part]?.name+"  /  "+p.part+"  ·  边 "+p.edge.join("–"));
     detail.replaceChildren(summary);
     if(p.ids) {
@@ -64,7 +64,7 @@ export function showStructure(box,c,onSelect,run) {
         return (i?"第 "+i+" 圈":"端点")+"　"+r.vertex+"　"+mix(r.weights);
       }));
       for(const gap of p.supportGaps||[]) {
-        rows.push("旁点 "+(gap.index+1)+(gap.otherPart?"（跨件）":"")+"　距主点 "+gap.worldMm.toFixed(2)+
+        rows.push("测点 "+(gap.index+1)+(gap.otherPart?"（跨件）":"")+"　距所选点 "+gap.worldMm.toFixed(2)+
           " mm，平举 "+gap.restMm.toFixed(2)+" mm");
       }
       for(const k of p.seams||[]) {
@@ -77,16 +77,20 @@ export function showStructure(box,c,onSelect,run) {
       table.append(element("pre",rows.join("\n")));
       detail.append(table);
     }
-    if(!p.focus || !p.experiment) {
+    if(!p.experiment) {
       detail.append(element("p",notes || "对照点，仅供回查。"));
     } else {
-      const multi=!!c.weightTrial;
+      if(notes) detail.append(element("p","另查 · "+notes));
+      const pairs=p.experiment.transfers.map(t=>t.roles.join(" / ")).join("、");
+      detail.append(element("p","可试骨对 · "+pairs));
+      const point=list.selectedIndex;
+      const multi=c.weightTrial?.point===point;
       if(multi) {
         if(c.poseMatrix) detail.append(element("strong","单区对照"));
         showTrial(detail,c.weightTrial,p);
       }
-      if(c.weightTrial?.blocked) return;
-      if(c.poseMatrix) { showMatrix(detail,c.poseMatrix); return; }
+      if(multi && c.weightTrial.blocked) return;
+      if(multi && c.poseMatrix) { showMatrix(detail,c.poseMatrix); return; }
       const button=element("button",multi?"试算多姿态组合":"在内存中试调权重");
       button.className="ghost-btn";
       button.type="button";
@@ -95,7 +99,7 @@ export function showStructure(box,c,onSelect,run) {
         const steps={baseline:"复现基线",negative:"反向试验",positive:"正向试验",restore:"核对还原"};
         button.disabled=true;
         try {
-          await run((name,n)=>info.textContent="  "+(n?"第 "+n+" 组 · ":"")+steps[name]+"…",multi);
+          await run((name,n)=>info.textContent="  "+(n?"第 "+n+" 组 · ":"")+steps[name]+"…",multi,point);
           if(detail.isConnected) update();
         } catch(error) {
           info.textContent="  试验未完成 · "+error.message;
@@ -109,6 +113,11 @@ export function showStructure(box,c,onSelect,run) {
   update();
 }
 
+function transferText(row) {
+  if(!row.transfers) return row.from+" → "+row.to;
+  return row.transfers.map(q=>q.from+" → "+q.to+" ("+q.vertices+" 点)").join(" / ");
+}
+
 function showTrial(detail,trial,p) {
   if(trial.blocked) {
     detail.append(element("p","未试调 · "+trial.blocked.map(k=>limits[k]||k).join(" · ")));
@@ -116,7 +125,8 @@ function showTrial(detail,trial,p) {
   }
   const {roles,step,edits}=trial.patch, {plan}=trial;
   const chord=plan.basis==="chord";
-  detail.append(element("p","正向 "+roles[1]+" → "+roles[0]+"　端点 ±"+(step*100).toFixed(2)+
+  const control=trial.mix?"请求系数 ["+trial.mix.join(", ")+"]":"正向 "+roles[1]+" → "+roles[0];
+  detail.append(element("p",control+"　端点 ±"+(step*100).toFixed(2)+
     " 个百分点 · "+edits.length+" 个顶点 · 仅内存试验，已还原"));
   const table=element("table","");
   const head=table.createTHead().insertRow();
@@ -139,58 +149,59 @@ function showTrial(detail,trial,p) {
   }
   const basis=chord?"沿原投影轴追踪原来三个点的弦高。":"原点沿用原稿平举参照。";
   detail.append(table,element("p",basis+"轮廓逐次重测，换边或遮挡时需另查支撑。"));
-  const action=plan.proposal?"可在副本试修":plan.direction?"仅观察到方向，暂不试修":"未确定方向";
-  const direction=plan.direction?" · "+plan.direction.from+" → "+plan.direction.to:"";
-  detail.append(element("strong",action+direction));
-  if(plan.reasons.length) detail.append(element("p",plan.reasons.map(k=>reasons[k]||k).join(" · ")));
-  if(plan.checks?.length) {
+  if(plan.near?.some(q=>!q.sign)) detail.append(element("p","双向响应不明确的帧 · "+plan.near.filter(q=>!q.sign).map(q=>"F"+q.frame).join("、")));
+  for (const r of plan.responses||[]) {
+    const codes=r.reasons.map(k=>reasons[k]||limits[k]||k).join(" · ");
+    detail.append(element("p",transferText(r)+"　"+(codes||"仍需同帧复看")));
+  }
+  const checks=(plan.responses||[]).flatMap(r=>r.checks.map(c=>({...c,sign:r.sign})));
+  if(checks.length) {
     const extra=element("details","");
-    extra.append(element("summary","另查 "+plan.checks.length+" 项变化 · 含邻近姿态"));
+    extra.append(element("summary","另查 "+checks.length+" 项变化 · 含邻近姿态"));
     const describe=q=>{
-      const header=(q.priority||"待核")+" F"+q.frame+"  ";
+      const header=(q.sign>0?"正向 ":"反向 ")+(q.priority||"待核")+" F"+q.frame+"  ";
       if(q.metric) return header+q.angle+"°  "+signals[q.metric].name+"  "+
         (q.reason==="coverage"?"测量范围变化":q.beforeMm+" → "+q.afterMm+" mm");
       return header+({contact:"接触状态变化",section:"截面缺测",selfIntersection:"截面自交",
         layers:"分层待查",incomplete:"截面不完整",loss:"持续内收",twoViews:"双机位台阶",
         seam:"同位点分离",collapse:"截面与投影收窄"}[q.reason]||q.reason);
     };
-    extra.append(element("pre",plan.checks.map(describe).join("\n")));
+    extra.append(element("pre",checks.map(describe).join("\n")));
     detail.append(extra);
   }
 }
 
 function showMatrix(detail,m) {
   const {steps,rows}=m.diagnosis;
-  const header=m.selected==null?"未选出组合":"仅供试做 · 第 "+(m.selected+1)+" 组";
-  detail.append(element("strong","多姿态 · "+header));
+  detail.append(element("strong","多姿态 · 双向实测，按动作和机位复查"));
   if(m.blocked) detail.append(element("p",m.blocked.map(k=>limits[k]||k).join(" · ")));
-  if(m.selected!=null) {
-    const d=m.decisions[m.selected];
-    const t=m.trials[m.selected];
-    const peak=Math.max(...t.patch.edits.map(e=>Math.abs(e.fraction)));
-    detail.append(element("p","A / B  "+d.mix.join(" / ")+"　最大转移 "+(peak*100).toFixed(2)+
-      " 个百分点　目标减小 "+d.gain+" mm　保护帧微增 "+d.smallRises.length+" 项　仍需回导复核"));
-  }
   const notes=element("details","");
-  notes.open=m.selected==null;
+  notes.open=true;
   notes.append(element("summary","查看各组冲突和排查建议"));
-  if(m.selected!=null) notes.append(element("p","以下记录包含被排除的组合，各组独立核对。"));
   for(const k of steps) notes.append(element("p",guidance[k]));
   if(!m.blocked) {
     const more={increase:"保护帧增大",added:"保护帧新增提示",coverage:"覆盖变化",single:"单区暂缓",
       missingGuard:"缺少保护帧",extent:"范围待核"};
     const body=element("pre","");
-    body.textContent=rows.map(({index,codes,changes,risks,support})=>{
-      const d=m.decisions[index];
+    body.textContent=rows.map(({index,sign,peer,codes,changes,risks,support})=>{
+      const group=peer?m.paired.find(q=>q.index===index):m;
+      const d=group.readings.find(r=>r.index===index && r.sign===sign);
       const frames=new Set([...changes,...risks,...support].map(q=>"F"+q.frame));
-      const msg=codes.length?codes.map(k=>reasons[k]||more[k]||k).join(" · "):"待复查";
-      const gain=d.gain==null?"方向不明":(d.gain>=0?"目标减小 ":"目标增大 ")+Math.abs(d.gain)+" mm";
+      const msg=codes.length?codes.map(k=>reasons[k]||limits[k]||more[k]||k).join(" · "):"待复查";
+      const gain=targetText(d);
       const pair=d.mix?" ["+d.mix.join(", ")+"]":"";
-      return (index+1)+(d.wide?" 缓降":" 原衰减")+pair+"　"+gain+"　"+msg+" "+[...frames].join(" ")+"\n"+
+      return (index+1)+(peer?" 第二处":"")+(d.wide?" 缓降":" 原衰减")+pair+"　"+transferText(d)+"　"+gain+"　"+msg+" "+[...frames].join(" ")+"\n"+
         "  P1 / P2 另查 "+d.p1+" / "+d.p2+" 项，保护帧微增 "+d.smallRises.length+" 项";
     }).join("\n");
     notes.append(body);
     notes.append(element("p","向量为 A、B 两端的有符号系数。各组独立还原。按导出记录核对两机位和邻帧，跨动作另查。"));
   }
   detail.append(notes);
+}
+
+export function targetText({target,decreaseMm}) {
+  if(decreaseMm!=null) return (decreaseMm>=0?"目标减小 ":"目标增大 ")+Math.abs(decreaseMm)+" mm";
+  if(target.limitations.includes("reading")) return "目标缺测";
+  return "不可直接比较 ("+target.beforeMm+" / "+target.afterMm+" mm · "+
+    target.limitations.map(k=>reasons[k]).join(" · ")+")";
 }

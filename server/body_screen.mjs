@@ -2,7 +2,9 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scenarios } from "../web/skirt_motion.js";
+import { fieldRecipes } from "../web/body_fields.js";
 import { regions } from "../web/body_regions.js";
+import { coverageLabel } from "../web/body_queue.js";
 import { cueDescription, screenPages } from "../web/body_plan.js";
 
 function validFrame(mode,frame) {
@@ -31,7 +33,7 @@ export async function bodyOptions([command,...args]) {
   if (command==="--body-diff" && (!file || file.startsWith("--"))) throw Error("请指定修改后的 VRM。");
   const modes=[], clips=[], focus=[];
   let id,revision;
-  let images=true, trial, shapeReplay;
+  let images=true, trial, shapeReplay, request;
   for (let i=0;i<args.length;i++) {
     const arg=args[i];
     if (arg==="--project") {
@@ -67,12 +69,21 @@ export async function bodyOptions([command,...args]) {
         trial=target;
       }
       focus.push(target);
+    } else if (arg==="--variant" || arg==="--seed") {
+      const id=args[++i];
+      if(request || !id || (arg==="--seed" && !/^(0|[1-9]\d*)$/.test(id)))
+        throw Error("请指定一项有效试验参数。");
+      request=arg==="--seed"?{seed:Number(id)}:{variant:id};
     } else if (arg==="--no-images") images=false;
     else throw Error("未知的全身快查参数 · "+arg);
   }
+  if (request) {
+    if (!trial) throw Error("请用 --try 指定单稿试验。");
+    fieldRecipes(trial.region==="chest"?"chest":"elbow",request);
+  }
   if (modes.length && focus.some(t=>!modes.includes(t.mode))) throw Error("定点帧不在所选动作中。");
   if (Boolean(id)!==(revision!=null)) throw Error("调取姿态需同时指定项目名与版本。");
-  return {file,session:id?{id,revision}:null,options:{modes,clips,focus,images,trial,shapeReplay}};
+  return {file,session:id?{id,revision}:null,options:{modes,clips,focus,images,trial,request,shapeReplay}};
 }
 
 export async function runBody(page,plan,output,sha,start,{images,trial}) {
@@ -118,16 +129,16 @@ export async function runBody(page,plan,output,sha,start,{images,trial}) {
   }
   Object.assign(plan,await page.evaluate(()=>window.bodySummary()),{timing,files,sheets:[],
     status:"线索仅供定位。分区采样无法确认可见性、穿插或交付质量。"});
-  for (const [i,rows] of plan.bilateral.entries()) for (const {region,pick,samples,missing} of rows)
-    console.error("第"+(i+1)+"稿",regions[region].label,samples+" 处有形态记录，"+missing+" 处缺测",
+  for (const [i,rows] of plan.bilateral.entries()) for (const {region,pick,coverage} of rows)
+    console.error("第"+(i+1)+"稿",regions[region].label,coverageLabel(coverage),
       pick ? [pick.job,"F"+pick.frame,...pick.flags].join(" ") : "未取得独立读数");
   timing.screenMs=Math.round(performance.now()-start);
   if (trial) {
     const data=await page.evaluate(()=>window.bodyTrial());
-    const {source,status,choice,reason}=JSON.parse(data);
+    const {source,status,choice,reason,request,variants}=JSON.parse(data);
     if (source.sha!==plan.sha) throw Error("试验版本不符");
     await writeFile(join(output,"trial.json"),data,{flag:"wx"});
-    plan.trial={file:"trial.json",sha256:sha(data),source,status,selected:choice?.index,reason};
+    plan.trial={file:"trial.json",sha256:sha(data),source,status,request,selected:choice?.id,count:variants?.length,reason};
     console.error("独立权重试验",status,choice?.size || reason || "查看 trial.json");
   }
   if (images) for (const [i,sheet] of screenPages(plan).entries()) {

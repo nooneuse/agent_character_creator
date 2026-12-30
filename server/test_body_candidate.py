@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Offline trial contracts. Synthetic VRM roles and surfaces only."""
 import copy
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,7 +9,7 @@ from unittest import mock
 
 from server import body_candidate as cli
 from server.services import InvalidInput
-from server.services.body_candidate import prepare_trial, review_trial, verify_scene_parts
+from server.services.body_candidate import curves_reproduced, prepare_trial, review_trial, verify_scene_parts
 from server.services.weight_candidate import verify_parts
 from server.test_joint_candidate import skin
 
@@ -25,14 +26,14 @@ def elbow():
     for stage in ("before", "after"):
         check[stage]["shape"] = dict(inside=.95, outside=.92, inset=1.1, tipMm=2,
                                      branches=[dict(dentMm=.3, window=[23, 100], peak=60) for _ in range(4)])
-    variant = dict(size=2, maxStep=.02, checks=[check], reasons=[])
+    variant = dict(id="0", size=2, maxStep=.02, checks=[check], reasons=[])
     data = dict(source=source, restored=True, status="candidate", kind="width", variants=[variant],
-                choice=dict(index=0, parts=[part], maxStep=.02, size=2))
+                request=dict(variant="0"), choice=dict(id="0", index=0, parts=[part], maxStep=.02, size=2))
     return m, data
 
 
 def prepare(m, d):
-    return prepare_trial(m, d, "a", "lift:leftElbow:33")
+    return prepare_trial(m, d, "a", "lift:leftElbow:33", "0")
 
 
 def comparison():
@@ -55,6 +56,29 @@ def set_shapes(row, data):
 
 
 class BodyCandidateTests(unittest.TestCase):
+    def test_replay_checks_each_directed_branch_and_its_rest_reference(self):
+        curve = dict(spanMm=25, bowMm=2, hollowMm=.2, crestMm=.4, jumpDeg=14, entryDeg=52, exitDeg=32,
+                     turnDeg=22, reversals=1, concentration=.56)
+        panel = [dict(curve, reference=curve)]
+        self.assertTrue(curves_reproduced(panel, panel, True))
+        self.assertFalse(curves_reproduced(panel, [dict(curve, reference=dict(curve, bowMm=0))], True))
+        for change in (dict(missing="lost"), dict(entryDeg=42), dict(bowMm=-2), dict(jumpDeg=25),
+                       dict(hollowMm=float("nan")), dict(spanMm=30)):
+            args = comparison()
+            row = args[1]["reports"][0]
+            check = args[3]["variants"][0]["checks"][0]
+            check["priority"] = "P0"
+            for stage in ("before", "after"):
+                check[stage]["shape"]["curves"] = [curve.copy() for _ in range(4)]
+            set_shapes(row, args[3])
+            self.assertTrue(review_trial(*args)["curveReplay"][0]["reproduced"])
+            row["shapes"][1][0]["shape"]["curves"][2].update(change)
+            result = review_trial(*args)
+            self.assertEqual(result["status"], "hold")
+            self.assertFalse(result["curveReplay"][0]["reproduced"])
+            self.assertTrue(result["curveReplay"][0]["before"])
+            self.assertFalse(result["curveReplay"][0]["after"])
+
     def test_shape_loss_blocks_even_with_unchanged_width(self):
         for change in (dict(missing=True), dict(region="rightElbow"), dict(frame=34),
                        dict(stops=["内折过深"]), dict(shape={})):
@@ -92,6 +116,45 @@ class BodyCandidateTests(unittest.TestCase):
         self.assertFalse(missing_clip())
         checks[-1]["physics"] = False
         self.assertTrue(missing_clip())
+
+    def test_review_only_guards_survive_export_without_rejecting_the_body_trial(self):
+        args = comparison()
+        chosen = args[3]["variants"][0]
+        gap = dict(job="lift", frame=33, reviewOnly=True, after=dict(region="abdomen", kind="gap", secondary=True))
+        changed = dict(job="lift", frame=34, reviewOnly=True, after=dict(region="abdomen", kind="order"))
+        chosen.update(risks=[gap], guardChanges=[changed])
+        prepare(elbow()[0], args[3])
+        result = review_trial(*args)
+        self.assertEqual(result["status"], "hold")
+        self.assertEqual(result["guardReview"], [dict(gap, baseline="original"),
+                                                 dict(changed, baseline="structural")])
+
+    def test_every_guard_is_indexed_without_upgrading_a_trial_hint_or_merging_baselines(self):
+        args = comparison()
+        chosen = args[3]["variants"][0]
+        first = dict(job="lift", frame=31, mode="lift", physics=False, reviewOnly=False,
+                     before=dict(level=0), after=dict(region="abdomen", kind="order", level=1))
+        other = dict(first, frame=32)
+        parent = dict(first, before=dict(level=1))
+        chosen.update(risks=[first, other], guardChanges=[parent])
+        result = review_trial(*args)
+        self.assertEqual(result["status"], "reviewRequired")
+        self.assertEqual(result["risks"], [])
+        self.assertEqual(result["guardReview"], [
+            dict(first, baseline="original"), dict(other, baseline="original"), dict(parent, baseline="structural")])
+        self.assertEqual(result["followUp"], [dict(reason="试算保护项", region="abdomen", kind="order",
+                                                  job="lift", frames=[31, 32], guardIndices=[0, 1, 2])])
+        # Same frame on another shot or another metric is not the same location.
+        args[1]["reports"][0]["concerns"].extend([
+            dict(region="abdomen", frame=31, kind="order", state="risk"),
+            dict(region="abdomen", frame=32, kind="squeeze", state="risk")])
+        chosen["risks"].append(dict(first, job="clip-1", physics=True))
+        result = review_trial(*args)
+        rows = result["followUp"]
+        self.assertEqual(len(result["risks"]), 2)
+        self.assertEqual([(r["job"], r["kind"], r["frames"], r.get("guardIndices")) for r in rows], [
+            ("lift", "order", [31], [0, 3]), ("lift", "squeeze", [32], None),
+            ("lift", "order", [32], [1]), ("clip-1", "order", [31], [2])])
 
     def test_trial_warning_survives_small_export_drift_and_is_not_duplicated(self):
         args = comparison()
@@ -175,12 +238,68 @@ class BodyCandidateTests(unittest.TestCase):
         with self.assertRaises(InvalidInput):
             verify_scene_parts(groups, ["sleeve"])
 
+    def test_requested_counterexample_keeps_warnings_and_only_checks_actual_replay(self):
+        args = comparison()
+        data = args[3]
+        v = data["variants"][0]
+        v["reasons"] = ["同一位置仍有折痕"]
+        t = v["checks"][0]
+        t["before"]["level"], t["after"]["level"] = 0, 1
+        row = args[1]["reports"][0]["concerns"][0]
+        row.update(levels=[0, 1], state="risk")
+        prepare(elbow()[0], data)
+        result = review_trial(*args)
+        self.assertEqual(result["status"], "hold")
+        self.assertEqual(result["trialWarnings"], v["reasons"])
+        self.assertFalse(any("未复现" in r for r in result["reasons"]))
+
+    def test_reordering_and_reversing_visual_signals_never_changes_the_requested_command(self):
+        m, data = elbow()
+        expected = prepare(m, data)
+        other = copy.deepcopy(data["variants"][0])
+        other.update(id="6:2", reasons=[])
+        data["variants"].insert(0, other)
+        data["choice"]["index"] = 1
+        for i in (1, 0):
+            data["variants"][i]["reasons"] = ["内折幅度仍需复看"]
+            data["variants"][i]["checks"][0]["after"].update(level=2, value=.2)
+            self.assertEqual(prepare(m, data), expected)
+            data["variants"].reverse()
+            data["choice"]["index"] = 1-i
+        with self.assertRaises(InvalidInput):
+            prepare_trial(m, data, "a", "lift:leftElbow:33", None)
+        other["id"] = "0"
+        with self.assertRaises(InvalidInput):
+            prepare(m, data)
+
+    def test_unrequested_field_cannot_cross_the_render_boundary(self):
+        def render(vrm, folder, *args):
+            folder.mkdir()
+            data = elbow()[1]
+            data["source"]["sha"] = cli._sha256_file(vrm)
+            (folder/"trial.json").write_text(json.dumps(data))
+            trial = dict(status="candidate", source=data["source"], file="trial.json", selected="0",
+                         request=data["request"], sha256=cli._sha256_file(folder/"trial.json"))
+            return dict(projectRevision=None, sha=data["source"]["sha"], trial=trial)
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(cli, "BlenderRunner") as runner, \
+                mock.patch.object(cli, "render", render), mock.patch.object(cli, "evidence"):
+            root = Path(d)
+            a, b = root/"a.blend", root/"b.vrm"
+            a.touch()
+            b.touch()
+            for i, request in enumerate([{}, {"seed": 0}, {"variant": "1"}]):
+                with self.assertRaises(InvalidInput):
+                    cli.run(a, b, root/str(i), "lift:leftElbow:33", **request)
+            runner.assert_not_called()
+
     def test_refuse_out_of_scope_rows_and_missing_proofs(self):
         m, d = elbow()
         for path, value in [
             (["kind"], "order"), (["source", "sha"], "b"), (["source", "frame"], 34), (["restored"], False),
-            (["choice", "size"], 1), (["choice", "maxStep"], .7), (["variants", 0, "reasons"], ["blocked"]),
-            (["variants", 0, "checks", 0, "after", "level"], 1),
+            (["choice", "size"], 1), (["choice", "maxStep"], .7), (["variants", 0, "blocked"], "no anchors"),
+            (["request", "variant"], "1"), (["choice", "id"], "1"), (["variants", 0, "id"], "1"),
+            (["variants", 0, "checks", 0, "after", "value"], float("nan")),
             (["choice", "parts", 0, "part", "node"], 3),
             (["choice", "parts", 0, "edits", 0, "before"], {"leftUpperArm": .2, "leftLowerArm": .8}),
             (["choice", "parts", 0, "edits", 0, "after"], {"leftUpperArm": .23, "rightLowerArm": .77}),
@@ -213,11 +332,11 @@ class BodyCandidateTests(unittest.TestCase):
                     if new:
                         row["after"]["rightUpperLeg"] = new
                 if accept:
-                    command, _ = prepare_trial(m, data, "a", "lift:chest:33")
+                    command, _ = prepare_trial(m, data, "a", "lift:chest:33", "0")
                     self.assertEqual(command["allowed"], ["a", "b", "c", "d"])
                 else:
                     with self.assertRaises(InvalidInput):
-                        prepare_trial(m, data, "a", "lift:chest:33")
+                        prepare_trial(m, data, "a", "lift:chest:33", "0")
 
     def test_incomplete_proof_or_weak_result_cannot_be_promoted(self):
         args = comparison()

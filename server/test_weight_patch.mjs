@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
+import { transfers } from "../web/weight_plan.js";
 import { controls, prepareTransfers, transferPatch } from "../web/weight_patch.js";
-import { renderRig } from "./rig_views.mjs";
+import { renderRig, trialOptions } from "./rig_views.mjs";
 
 function fixture() {
   const bones=["A","B","C"].map(name=>({name})), roles=["leftUpperLeg","hips","spine"];
@@ -61,7 +62,7 @@ test("unsafe or stale rows do not become experiments",async()=>{
     f=>f.s.vertices[1].weights[0].value=.5,
     f=>f.skinWeight.normalized=true,
     f=>f.skinWeight.array[0]=NaN,
-    f=>f.p.limits.push("inner"),
+    f=>f.p.limits.push("clipped"),
     f=>f.p.experiment.transfers[0].maxSymmetricFraction=.00001,
     f=>f.part.mesh.geometry.attributes.weights_1={},
     f=>f.part.nodeName=null
@@ -112,4 +113,68 @@ test("the second falloff stays inside the same footprint and respects the reserv
   assert.ok(a[0]>old[0] && a[4]<old[4] && a[8]<old[8]);
   assert.ok(Math.abs(wide.patch.edits[2].fraction)<=old[9]/2);
   assert.deepEqual(old,skinWeight.array);
+});
+
+test("explicit measured point and ordered roles are independent of alert and maximum room",()=>{
+  const {s,p}=fixture();
+  Object.assign(p,{primary:false,issue:null,focus:false,warnings:["inner"]});
+  s.vertices[0].weights.push({role:"spine",value:.01});
+  s.vertices[0].weights[0].value-=.01;
+  p.experiment.transfers.push({roles:["hips","spine"],maxSymmetricFraction:.01});
+  const args=["--pose-pair","--point","4","--partner-point","0","--bones","spine","hips",
+    "--max-step-pp","1","crouch:right:hip:236"];
+  const {site,limit}=trialOptions(args,true);
+  assert.deepEqual(args,["--pose-pair","crouch:right:hip:236"]);
+  assert.deepEqual(site,{point:4,partnerPoint:0,bones:["spine","hips"]});
+  const patch=transferPatch(s,p,300,limit,undefined,false,site);
+  assert.equal(patch.step,.005);
+  assert.deepEqual(patch.roles,["spine","hips"]);
+  assert.deepEqual(patch.edits.map(t=>t.id),[0,1]);
+  assert.deepEqual(transferPatch(s,p,300,.02,null,false,{bones:["chest","hips"]}).blocked,["pair"]);
+  for(const options of [["--bones","hips","hips"],["--point","-1"],["--point","1","--point","2"],
+                       ["--partner-point","2"],["--point","0.5"]])
+    assert.throws(()=>trialOptions(["--weight-trial",...options],false));
+});
+
+test("a survey has no edit and an execution request has no implicit point, pair or sign",()=>{
+  const site=["--point","7","--bones","hips","spine"];
+  const survey=trialOptions(["--weight-trial",...site],false);
+  assert.equal(survey.sign,undefined);
+  assert.equal(survey.request,undefined);
+  for(const [name,sign] of [["positive",1],["negative",-1]]) {
+    const r=trialOptions(["--weight-trial",...site,"--direction",name],false);
+    assert.equal(r.sign,sign);
+    assert.deepEqual(r.site,survey.site);
+  }
+  const pair=["--pose-pair",...site,"--mix","-.125",".45"];
+  const explicit=trialOptions([...pair,"--partner-point","0"],true);
+  assert.deepEqual(explicit.request,{mix:[-.125,.45],wide:false});
+  assert.equal(explicit.site.partnerPoint,0);
+  for(const args of [pair,["--weight-trial","--direction","positive"],
+      ["--weight-trial","--point","0","--direction","positive"],
+      ["--weight-trial",...site,"--direction","auto"],["--pose-search",...site,"--wide"],
+      ["--pose-search",...site,"--mix","0","0"],["--pose-search",...site,"--mix","1.2","-1"],
+      ["--pose-search","--bones","hips","spine","--mix","1","0"]])
+    assert.throws(()=>trialOptions(args,args[0]==="--pose-pair"));
+});
+
+test("summarise signed transfers by actual changed vertices in both controls",()=>{
+  for(const mix of [[1,1],[-1,-1],[1,-1],[1,0]]) {
+    const {sim,s,p,skinWeight}=fixture();
+    const prepared=prepareTransfers(sim,s,p,300,.02,mix);
+    for(const sign of [-1,1]) {
+      const actual=prepared.fork(sign).tracker.parts[0].mesh.geometry.attributes.skinWeight.array;
+      const before=skinWeight.array;
+      const expected=[];
+      for(const [src,dst] of [[1,0],[0,1]]) {
+        let vertices=0;
+        for(let i=0;i<before.length;i+=4) {
+          if(actual[i+src]<before[i+src] && actual[i+dst]>before[i+dst]) vertices++;
+        }
+        const [from,to]=[src,dst].map(i=>prepared.patch.roles[i]);
+        if(vertices) expected.push({from,to,vertices});
+      }
+      assert.deepEqual(transfers(prepared.patch,sign),expected);
+    }
+  }
 });

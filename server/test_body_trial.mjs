@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fields, lowerArmShare, chestShares, deltaWeight, checkField, preferField, sideRegression, withField } from "../web/body_fields.js";
+import { fields, refinements, lowerArmShare, chestShares, deltaWeight, checkField, fieldRecipes, guardChange, sideRegression, withField } from "../web/body_fields.js";
 import { changeState } from "../web/body_plan.js";
 import { bodyOptions } from "./body_screen.mjs";
 
@@ -29,7 +29,7 @@ test("preserve both ends, separate inside contact and outside support",()=>{
 
 test("chest trial preserves total mass and shoulder influence and fades away at boundaries",()=>{
   const before={hips:.1,chest:.4,upperChest:.4,leftShoulder:.1},p={x:.5,z:.2,h:.42};
-  for (const f of fields.chest) {
+  for (const f of fields.chest.flatMap(seed=>[seed,...refinements("chest",seed)])) {
     const apply=(m,b=before)=>chestShares(b,{...p,...m},1,f);
     const after=apply({});
     assert.ok(deltaWeight(before,after)>0);
@@ -74,44 +74,27 @@ test("relief of a peak cannot outweigh damage elsewhere, one-sided relief or a n
   assert.ok(checkField("order",[]).length);
 });
 
-test("guards veto before risks, contact and field size break ties",()=>{
-  const a={within:7,between:3};
-  const clean={reasons:[],risks:[],maxStep:.52,contact:[a,a],checks:[]};
-  const blocked={...clean,reasons:["新结构风险"],maxStep:.01};
-  assert.equal(preferField(blocked,null),false);
-  assert.equal(preferField(clean,null),true);
-  const warning={...clean,maxStep:.01,risks:[{}]};
-  const level={level:1};
-  const offset={level:0,restInsideMm:19,insideMm:27,restOutsideMm:23,outsideMm:15};
-  for (const after of [level,offset]) {
-    const thin={...clean,checks:[{target:true,after}],maxStep:.005};
-    assert.equal(preferField(warning,thin),true);
-    assert.equal(preferField(thin,warning),false);
+test("structural and refinement requests are explicit, scoped to a parent and never ranked",async()=>{
+  for (const pattern of ["chest","elbow"]) {
+    const initial=fieldRecipes(pattern);
+    assert.equal(initial.selected,null);
+    assert.equal(initial.rows.length,fields[pattern].length);
+    for (const seed of [0,fields[pattern].length-1]) {
+      const survey=fieldRecipes(pattern,{seed});
+      assert.equal(survey.selected,null);
+      assert.deepEqual(survey.rows.slice(0,initial.rows.length),initial.rows);
+      const children=survey.rows.slice(initial.rows.length);
+      assert.equal(children.length,18);
+      assert.ok(children.every((r,i)=>r.parent===seed && r.id===seed+":"+i));
+      for (const variant of [String(seed),seed+":0",seed+":17"]) {
+        const {rows,selected}=fieldRecipes(pattern,{variant});
+        assert.equal(rows[selected].id,variant);
+      }
+    }
   }
-  for (const b of [{...a,within:8},{...a,between:4}]) {
-    const crossing={...clean,maxStep:.15,contact:[a,b]};
-    assert.equal(preferField(clean,crossing),true);
-    assert.equal(preferField(crossing,clean),false);
-    assert.equal(preferField(crossing,warning),true);
-  }
-  assert.equal(preferField({...clean,maxStep:.25},clean),true);
-  assert.equal(preferField(clean,clean),false);
-});
-
-test("protect the original shot and repeated side losses before counting sleeve contact",()=>{
-  const base={reasons:[],risks:[],checks:[],maxStep:.2,
-    contact:[{within:1,between:0},{within:1,between:0}]};
-  const arm={level:0,insideMm:22,outsideMm:20,restInsideMm:22,restOutsideMm:20};
-  const frame={mode:"grasp",frame:3,before:{level:2},after:{...arm,insideMm:16}};
-  const restore={...base,checks:[{target:true,after:arm}],maxStep:.4,
-    contact:[base.contact[0],{within:2,between:1}]};
-  const trial=extra=>({...base,checks:[...restore.checks,frame,extra]});
-  assert.equal(preferField(trial({...frame,physics:true}),restore),true);
-  assert.equal(preferField(trial({...frame,pinned:true}),restore),false);
-  assert.equal(preferField(trial({...frame,frame:4}),restore),false);
-  assert.equal(preferField(trial({...frame,mode:"wave",frame:4}),restore),true);
-  const within={...restore,contact:[base.contact[0],{within:3,between:0}]};
-  assert.equal(preferField(within,restore),true);
+  for (const args of [["--seed","-1"],["--variant","1:18"],["--variant","-1"],["--variant","01"],
+    ["--seed","4","--variant","4:3"],["--variant","100"]])
+    await assert.rejects(bodyOptions(["--body","--try","lift:chest:2",...args]));
 });
 
 test("a previously healthy pinned elbow cannot trade inside support for outside width",()=>{
@@ -119,9 +102,7 @@ test("a previously healthy pinned elbow cannot trade inside support for outside 
   const target={mode:"lift",region:"leftElbow",frame:197,target:true,
     before:{...arm(14,14),level:2,value:.7},after:arm(20,20)};
   const watch={...target,frame:190,target:false,pinned:true,before:arm(20,20),after:arm(14,26)};
-  const option=(check,maxStep)=>({checks:[target,check],maxStep,risks:[],reasons:[],contact:[{},{}]});
   const healthy={...watch,after:arm(20,20)};
-  assert.equal(preferField(option(watch,.30),option(healthy,.31)),false);
   assert.ok(checkField("width",[target,watch]).length);
   const sideIssue=sideRegression(watch.before,watch.after);
   assert.equal(changeState({...watch,kind:"width",delta:"negligible",sideIssue}),"risk");
@@ -148,4 +129,53 @@ test("CPU trial restores every original attribute reference on success, abort an
   parts[1].edits[0].after={c:1};
   assert.throws(()=>withField(sim,{parts},()=>{}));
   verify();
+});
+
+test("a second pass leaves the outer elbow and pure endpoints alone",()=>{
+  for (const seed of fields.elbow) for (const f of refinements("elbow",seed)) {
+    for (const w of [0,.3,.7,1]) assert.equal(lowerArmShare(w,-.1,0,f),lowerArmShare(w,-.1,0,seed));
+    for (const w of [0,1]) assert.equal(lowerArmShare(w,.25,0,f),w);
+  }
+});
+
+function guard(kind,currentMm,level=1,secondary=false) {
+  const points=[{part:"3:0",vertex:253},{part:"3:0",vertex:274}];
+  if (kind==="gap") points[1].part="9:0";
+  return {region:"rightElbow",kind,value:currentMm/4.345,currentMm,level,secondary,points};
+}
+
+test("cross-part separation and secondary signals stay reviewable without ranking either pass",()=>{
+  for (const [kind,secondary] of [["gap",true],["gap",false],["stretch",true],["squeeze",false]]) {
+    const change=guardChange(guard(kind,1,0,secondary),guard(kind,.2,2,secondary));
+    const review=kind==="gap" || secondary;
+    assert.equal(change.reviewOnly,review);
+    assert.equal(change.after.points[1].part,kind==="gap"?"9:0":"3:0");
+  }
+  assert.equal(guardChange(guard("gap",1),guard("gap",NaN)).reviewOnly,true);
+  assert.equal(guardChange(guard("order",1),guard("order",NaN)).reviewOnly,false);
+});
+
+test("right elbow F148 compares the same edge to the structural pass, not source warning sets",()=>{
+  const source=guard("squeeze",.772), base=guard("squeeze",.564), next=guard("squeeze",.254);
+  assert.ok(guardChange(source,next));
+  assert.equal(guardChange(source,base),undefined);
+  assert.equal(guardChange(base,next),undefined);
+  const walk=guardChange(guard("squeeze",1.747,0),guard("squeeze",1.523));
+  assert.equal(walk.reviewOnly,false);
+});
+
+test("a known warning can worsen on its own branch, but different points cannot be subtracted",()=>{
+  for (const [kind,a,b] of [["order",.2,-.1],["order",12.52,11.45],
+      ["squeeze",1.2,.4],["stretch",10,11]]) {
+    const base=guard(kind,a), next=guard(kind,b);
+    const change=guardChange(base,next);
+    assert.equal(change.reviewOnly,false);
+    for (const moved of [{part:"4:0"},{vertex:555}]) {
+      const other=structuredClone(next);
+      Object.assign(other.points[0],moved);
+      const switched=guardChange(base,other);
+      assert.equal(switched.samePoints,false);
+      assert.equal(switched.reviewOnly,true);
+    }
+  }
 });

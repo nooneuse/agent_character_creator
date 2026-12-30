@@ -15,8 +15,8 @@ const options=(select,items)=>select.replaceChildren(...items.map(([id,name])=>n
 const sources={
   historical:["有姿态记录",c=>c.entries.length],
   manual:["指定帧",c=>c.manual],
-  first:["仅基线自动选中",c=>c.selected[0] && !c.selected[1]],
-  second:["仅本稿自动选中",c=>!c.selected[0] && c.selected[1]],
+  first:["仅基线自动取样",c=>c.selected[0] && !c.selected[1]],
+  second:["仅本稿自动取样",c=>!c.selected[0] && c.selected[1]],
   urgent:["任一稿优先排查",c=>c.rigs.some(r=>r.outcome==="urgent")],
   ...Object.fromEntries(["P00","P0","P1","P2"].map(p=>[p,[p,c=>c.priority===p]])),
   ...Object.fromEntries(Object.entries(changes).map(([k,title])=>[k,[title,c=>c.tags.includes(k)]])),

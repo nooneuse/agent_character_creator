@@ -121,7 +121,7 @@ export function pairJobs(reports,{poses,extra},peakZones) {
     return rows.map((c,j)=>{
       const job=maps[i].get(keyOf(c))||phase[j];
       c.priority=priorities.find(p=>p===job.priority || p===c.priority)||"";
-      return job;
+      return c.manual ? {...job,manual:true} : job;
     });
   });
   return {rows,jobs};

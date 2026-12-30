@@ -47,22 +47,24 @@ function observation(c,p,anchors,bind,matrix) {
 
 // This entry point accepts only the live case, never an imported edit list.
 // Reconstruct the patch and verify its pose before allocating any trial.
-async function runControls(sim,plan,result,i,signal,progress=()=>{},limit,mix,wide,partner) {
+async function runControls(sim,plan,result,i,signal,progress=()=>{},limit,mix,wide,partner,site={}) {
   const {take,report}=result,c=report.cases[i],{mode}=report;
   let structure=inspectStructure(sim,plan,result,i,jointPatch);
   if(c.structure && JSON.stringify(c.structure)!==JSON.stringify(structure))
     throw Error("结构已变化，请重新取景。");
   c.structure??=structure;
   structure=withPartner(structure,partner);
-  const p=structure.points.find(q=>q.focus);
-  const out={schema:1,source:structure.source,point:structure.points.indexOf(p),controls:[]};
+  const point=site.point??structure.points.findIndex(q=>q.focus);
+  const p=structure.points[point];
+  if(site.point!=null && !p) throw Error("指定的取样点不存在。");
+  const out={schema:1,source:structure.source,point,site,controls:[],warnings:p?.warnings||[]};
   if(!p?.experiment) return {...out,blocked:p?.limits.length?p.limits:[structure.missing||"noSignal"]};
   if(!c.views[p.view].readings[p.metric].points.every(q=>q.reference))
     return {...out,blocked:["support"]};
   const tPose=mode==="raise"?take:sim.simulate("raise",false,true);
   try {
     sim.restore(tPose.frames[0][0]);
-    const prepared=prepareTransfers(sim,structure,p,c.scaleMm,limit,mix,wide);
+    const prepared=prepareTransfers(sim,structure,p,c.scaleMm,limit,mix,wide,site);
     if(prepared.blocked) return {...out,blocked:prepared.blocked};
     const {side,zone,frame}=c;
     const fixed=c.views[p.view].readings[p.metric].points;
@@ -126,11 +128,12 @@ function withPartner(s,partner) {
   return {...s,vertices,partner};
 }
 
-export async function weightTrial(sim,plan,result,i,signal,progress,limit=.02,mix,wide,partner) {
-  const trial=await runControls(sim,plan,result,i,signal,progress,limit,mix,wide,partner);
+export async function weightTrial(sim,plan,result,i,signal,options={}) {
+  const {progress,limit=.02,mix,wide,partner,site={},sign}=options;
+  const trial=await runControls(sim,plan,result,i,signal,progress,limit,mix,wide,partner,site);
   if(wide) trial.wide=true;
   if(mix) trial.mix=mix;
   trial.limit=limit;
   const {structure,scaleMm}=result.report.cases[i];
-  return {...trial,plan:weightPlan({weightTrial:trial,structure:withPartner(structure,partner),scaleMm})};
+  return {...trial,plan:weightPlan({weightTrial:trial,structure:withPartner(structure,partner),scaleMm},sign)};
 }

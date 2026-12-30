@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { curveChanges, curveCues } from "./body_curves.js";
 import { bilateralReviews, shapeFrames, shapeText, shapeFlags, shapeConcern, targetStops } from "./body_shape.js";
 import { followGap } from "./body_evidence.js";
 import { changedParts, weights } from "./motion_delta.js";
@@ -14,7 +15,7 @@ import { deliveryView } from "./body_projection.js";
 import { neighbours } from "./body_regions.js";
 import { FPS } from "./skirt_motion.js";
 import { cueLevel, stream } from "./body_metrics.js";
-import { bodyHistory, clipFocus, postureChanges, screeningPlan, findings, shortlist, brief,
+import { bodyHistory, mergeHistoryFocus, clipFocus, postureChanges, screeningPlan, findings, shortlist, brief,
   compareValue, samplePairs, changeState, projectionChange, coverageGaps } from "./body_plan.js";
 
 const round=ms=>Math.round(ms);
@@ -189,12 +190,7 @@ export function bodySession(sims,options={}) {
     const located=clip?.xy ? sims.map((sim,i)=>locateSurface(sim,clip,clip.xy,results[i].take)) : [];
     const focus=clip ? clipFocus(clip,located) :
       (options.focus || []).filter(t=>t.mode===job.mode).map(t=>({...t}));
-    if (!clip) for (const row of history) if (row.shot?.mode===job.mode) for (const region of row.regions) {
-      const frame=row.shot.frame;
-      let entry=focus.find(t=>t.frame===frame && t.region===region);
-      if (!entry) {entry={mode:job.mode,frame,region,historyOnly:true};focus.push(entry);}
-      (entry.history??=[]).push(row.id);
-    }
+    if (!clip) mergeHistoryFocus(focus,history,job.mode);
     if (clip && !focus.length) summary.missing.push(job.id+" · 原机位未定位到部位，请指定 focus 或有效 xy");
     if (options.trial) keepControls(controls,results[0],options.trial,focus);
     const picks=pairedPicks(located,pair);
@@ -211,11 +207,14 @@ export function bodySession(sims,options={}) {
         const r0=r.measure(region+"/"+kind,frame,false,true);
         const level=r0 ? cueLevel(region,kind,r0.value,r0.confirmations) : 0;
         const common={region,kind,frame,view:r0?.view,value:r0?.value,level};
-        if (kind==="support") return {...common,observation:r0 ?
-          "外缘投影 "+r0.currentMm.toFixed(1)+" mm" : "外缘缺测",flags:[],missing:!r0};
-        const flags=shapeFlags(region,r0), missing=!r0?.shape || !!r0.shape.missing;
-        return {...common,shape:r0?.shape,restMm:r0?.restMm,stops:targetStops(region,r0),flags,missing,
-          level:Math.max(level,flags.length && !missing ? 1 : 0),observation:shapeText(region,r0)};
+        const support=kind==="support", curve=curveCues(region,r0?.shape);
+        const missing=!r0?.shape || !!r0.shape.missing;
+        const flags=[...(support?[]:shapeFlags(region,r0)),...curve.flags];
+        const observation=support ? (r0?"外缘投影 "+r0.currentMm.toFixed(1)+" mm":"外缘缺测") :
+          shapeText(region,r0);
+        return {...common,shape:r0?.shape,restMm:r0?.restMm,stops:support?[]:targetStops(region,r0),flags,missing,
+          level:Math.max(level,flags.length && !missing ? 1 : 0),
+          observation:[observation,curve.text].filter(Boolean).join("，")};
       });
       versions.push({...r.report,shapes,postures:postures[i],focus:inspectFocus(r,targets),located:located[i],
         view:clip && deliveryView(models[i],r,clip,focus,picks,versions[0]?.view)});
@@ -261,10 +260,13 @@ export function bodySession(sims,options={}) {
     if (comparison) concerns.push(...comparison.posture.filter(e=>e.state!=="observe"));
     if (comparison) {
       comparison.shapes=versions[0].shapes.flatMap((a,i)=>{
-        if (a.kind==="support") return [];
         const b=versions[1].shapes[i];
         const pinned=required.some(t=>t.region===a.region && t.frame===a.frame);
-        return shapeConcern(a,b,pinned) || [];
+        const flags=curveChanges(a.region,a.shape,b.shape,pinned);
+        const changes=a.kind==="support" ? [] : [shapeConcern(a,b,pinned)].filter(Boolean);
+        if (flags.length) changes.push({region:a.region,frame:a.frame,kind:"curve",
+          state:flags.some(f=>/缺测|不可比/.test(f))?"unknown":"risk",sideIssue:flags.join("、")});
+        return changes;
       });
       concerns.push(...comparison.shapes);
     }
@@ -282,7 +284,7 @@ export function bodySession(sims,options={}) {
   }
   function trial() {
     if (summary.reports.length!==plan.jobs.length || models.length!==1 || !options.trial) throw Error("试验缺少单稿快查");
-    return tryBody(models[0],options.trial,controls);
+    return tryBody(models[0],options.trial,controls,options.request);
   }
   return {summary,run,trial};
 }

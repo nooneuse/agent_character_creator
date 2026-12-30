@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import subprocess
 import tempfile
 from pathlib import Path
@@ -43,16 +44,44 @@ def reports(folder, manifest):
         yield data
 
 
-def experiment(vrm, out, target, sha, limit, names=None, paired=False):
-    # Do not accept plans or indices from a previous Studio session.
+def experiment(vrm, out, target, sha, limit, names=None, paired=False, *, site=None, direction=None, request=None):
+    # Re-sample the original VRM. No patches or reports are accepted as input.
+    site = site or {}
     option = ("--pose-pair" if paired else "--pose-search") if names else "--weight-trial"
-    m = render(vrm, out, option, "--max-step-pp", str(limit), *(names or [target]))
+    args = ["--max-step-pp", str(limit)]
+    for key, flag in (("point", "--point"), ("partnerPoint", "--partner-point")):
+        if key in site:
+            args.extend([flag, str(site[key])])
+    if "bones" in site:
+        args.extend(["--bones", *site["bones"]])
+    if direction:
+        args.extend(["--direction", direction])
+    if request:
+        args.extend(["--mix", *map(str, request["mix"])])
+        if request["wide"]:
+            args.append("--wide")
+    m = render(vrm, out, option, *args, *(names or [target]))
     require(m["sha"] == sha and len(m["sheets"]) == 1, "试验版本不符")
     data, = reports(out, m)
     if names:
-        c = pose_candidate.pick(data["cases"], names, paired, limit/100)
+        c = pose_candidate.requested_trial(data["cases"], names, paired, limit/100, request)
     else:
         c, = data["cases"]
+    trial = c["weightTrial"]
+    plan = trial["plan"]
+    if plan["status"] == "candidate":
+        expected_sign = 1 if request else {"positive": 1, "negative": -1}.get(direction)
+        require(expected_sign and plan["direction"]["sign"] == expected_sign, "试验方向与请求不一致")
+        require(trial.get("site") == site and trial["point"] == site.get("point")
+                and trial["patch"]["roles"] == site.get("bones"), "试验取样点或骨对与请求不一致")
+        if paired:
+            other = c["partner"]["weightTrial"]
+            require(other["point"] == other["plan"]["point"] == site["partnerPoint"]
+                    and other["site"] == dict(bones=site["bones"], point=site["partnerPoint"], partnerPoint=site["point"]),
+                    "第二处试验取样点不一致")
+    else:
+        require(plan["status"] in ("review", "blocked") and not plan.get("proposal") and not plan.get("direction"),
+                "只读试验中出现未指定的改动")
     s = c["structure"]["source"]
     require(c["weightTrial"]["limit"] == limit/100, "试验步长上限不符")
     require(data["sha"] == s["sha"] == sha and data["mode"] == s["mode"]
@@ -93,7 +122,23 @@ def compare(vrm, out, preview, probe, c, sha, project, revision, watch):
 
 
 def run(blend, vrm, output, target, project=None, revision=None, limit=2, watch=(), *,
-        coordinate=False, partner=None, protect=()):
+        coordinate=False, partner=None, protect=(), point=None, partner_point=None, bones=None,
+        direction=None, mix=None, wide=False):
+    require(direction in (None, "positive", "negative") and not (coordinate and direction)
+            and (mix is None or coordinate) and (not wide or (mix is not None and not partner)),
+            "单区用 --direction，多姿态用 --mix，双区不支持 --wide")
+    require((partner_point is None or partner) and all(v is None or (type(v) is int and v >= 0)
+            for v in (point, partner_point)), "请核对取样点编号和联合目标")
+    require(bones is None or (len(bones) == len(set(bones)) == 2 and all(k.isalnum() for k in bones)),
+            "请提供两个不同的人形骨角色")
+    if mix is not None:
+        require(len(mix) == 2 and all(math.isfinite(v) and abs(v) <= 1 for v in mix) and any(mix),
+                "请提供两个 ±1 以内且不全为零的系数")
+    site = {k: v for k, v in (("point", point), ("partnerPoint", partner_point), ("bones", bones)) if v is not None}
+    request = dict(mix=mix, wide=wide) if mix is not None else None
+    sign = 1 if request or direction == "positive" else -1 if direction == "negative" else None
+    require(sign is None or (point is not None and bones and (not partner or partner_point is not None)),
+            "指定方向或组合时请明确点号和骨对，双区还需第二处点号")
     require(coordinate or (partner is None and not protect), "联合目标或保护帧须启用 --coordinate")
     names = pose_candidate.targets(target, partner, protect) if coordinate else None
     require(all(q and not q.startswith("-") for q in watch), "请提供完整的复查部位帧")
@@ -112,21 +157,26 @@ def run(blend, vrm, output, target, project=None, revision=None, limit=2, watch=
     source = inputs()
     out.mkdir(mode=0o700)
     options = dict(names=names, paired=partner is not None) if names else {}
+    if site or direction or request:
+        options.update(site=site, direction=direction, request=request)
     probe, c = experiment(vrm, out / "probe", target, source["vrm"], limit, **options)
     plan = c["weightTrial"]["plan"]
     report = dict(schema=1, source=source, target=target, maxStepPp=limit, watch=list(watch),
-                  projectRevision=revision, status="noCandidate",
+                  projectRevision=revision, site=site, status="review" if plan["status"] == "review" else "blocked",
                   plan=plan["status"], reasons=plan["reasons"], direction=plan.get("direction"),
                   checks=plan.get("checks", []), probe=_sha256_file(out / "probe/manifest.json"))
     if names:
         m = c["poseMatrix"]
-        i = m["selected"]
-        report["coordination"] = dict(partner=partner, protect=list(protect), selected=i, steps=m["diagnosis"]["steps"],
-                                      decision=None if i is None else m["decisions"][i])
+        report["coordination"] = dict(partner=partner, protect=list(protect), request=request,
+                                      steps=m["diagnosis"]["steps"], readings=m.get("readings", []),
+                                      partnerReadings=[r for p in m.get("paired", []) for r in p["readings"]])
+    else:
+        report["responses"] = plan.get("responses", [])
     require(inputs() == source, "试验期间原件变化")
-    if plan["status"] == "candidate" and not probe["missing"]:
+    report["missing"] = probe["missing"]
+    if sign is not None and plan["status"] == "candidate":
         original = model(vrm.read_bytes())
-        command, edits = prepare(c, original)
+        command, edits = prepare(c, original, sign)
         part = command["part"]
         runner = BlenderRunner(find_blender_bin)
         # Keep both files private until the control export, saved scene and
@@ -150,7 +200,13 @@ def run(blend, vrm, output, target, project=None, revision=None, limit=2, watch=
             require(inputs() == source, "回导期间原件变化")
             check = compare(vrm, out / "comparison", preview, probe, c, hashes["vrm"], project, revision, watch)
             hold = [key for key in ("risks", "unresolved", "unlocated", "missing") if check[key]]
+            if plan["reasons"] or probe["missing"]:
+                hold.append("trial")
             if names:
+                for group in [m, *m.get("paired", [])]:
+                    if any(r["sign"] == 1 and r["warnings"] for r in group["readings"]):
+                        hold.append("coordination")
+                        break
                 report["coordination"]["nextChecks"] = pose_candidate.next_checks(names, watch, check["risks"])
             if check.get("guards", {}).get("unconfirmed"):
                 hold.append("guards")
@@ -163,8 +219,6 @@ def run(blend, vrm, output, target, project=None, revision=None, limit=2, watch=
             require(inputs() == source and hashes == dict(blend=_sha256_file(saved), vrm=_sha256_file(preview)),
                     "复查期间版本变化")
             stage.rename(out / "candidate")
-    elif probe["missing"]:
-        report["missing"] = probe["missing"]
     write(out / "report.json", report)
     return report
 
@@ -178,6 +232,12 @@ def main():
     parser.add_argument("--max-step-pp", type=float, default=2, help="端点转移上限，单位为百分点，默认 2")
     parser.add_argument("--watch", action="append", default=[], metavar="MODE:SIDE:ZONE:FRAME",
                         help="导出后再查此帧，可重复指定，不参与试调选点")
+    parser.add_argument("--point", type=int, help="原实测点编号，从 0 开始")
+    parser.add_argument("--partner-point", type=int, help="第二处独立实测点编号")
+    parser.add_argument("--bones", nargs=2, metavar=("A", "B"), help="指定骨对，正向从 B 转给 A")
+    parser.add_argument("--direction", choices=("positive", "negative"), help="仅回导指定方向")
+    parser.add_argument("--mix", nargs=2, type=float, metavar=("X", "Y"), help="仅回导指定有符号组合")
+    parser.add_argument("--wide", action="store_true", help="单区组合采用原选区内缓降")
     parser.add_argument("--coordinate", action="store_true", help="在同一动作上试算并复测多姿态组合")
     parser.add_argument("--partner", metavar="MODE:SIDE:ZONE:FRAME", help="联合试调第二处，须同时指定 --coordinate")
     parser.add_argument("--protect", action="append", default=[], metavar="MODE:SIDE:ZONE:FRAME",
@@ -187,10 +247,13 @@ def main():
     args = parser.parse_args()
     try:
         r = run(args.blend, args.vrm, args.new_dir, args.target, args.project, args.expected_revision, args.max_step_pp,
-                args.watch, coordinate=args.coordinate, partner=args.partner, protect=args.protect)
+                args.watch, coordinate=args.coordinate, partner=args.partner, protect=args.protect,
+                point=args.point, partner_point=args.partner_point, bones=args.bones,
+                direction=args.direction, mix=args.mix, wide=args.wide)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))
     print(json.dumps(dict(status=r["status"], plan=r["plan"], direction=r["direction"], reasons=r["reasons"],
+                          request=r.get("coordination", {}).get("request"),
                           risks=len(r.get("review", {}).get("risks", [])), report=str(args.new_dir / "report.json")),
                      ensure_ascii=False))
 

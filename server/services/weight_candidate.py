@@ -31,32 +31,39 @@ def _row_ids(m, part):
     raise InvalidInput("原图元缺失")
 
 
-def prepare(c, m):
+def prepare(c, m, requested_sign):
     """Translate VRM roles to the actual bone names, never to Blender indices."""
     s, trial = c["structure"], c["weightTrial"]
     plan = trial["plan"]
-    require(plan["status"] == "candidate" and not plan["reasons"] and trial["restored"]
+    require(plan["status"] == "candidate" and trial["restored"]
             and trial["source"] == plan["source"] == s["source"] and not s["source"]["physics"]
-            and not any(q["stop"] for q in plan["checks"]), "未获得可试做的方向")
+            and type(requested_sign) is int and requested_sign in (-1, 1)
+            and plan["direction"]["sign"] == requested_sign and plan["point"] == trial["point"],
+            "试验来源、还原或指定方向不一致")
     p = _at(s["points"], trial["point"])
     trial_patch, experiment = trial["patch"], p["experiment"]
     proposal, direction = plan["proposal"], plan["direction"]
-    roles = [direction["from"], direction["to"]]
+    # In a coordinated trial each fraction already includes the signed mix.
+    # The write axes are fixed even when vertices move in opposite directions.
+    coordinated = "poseMatrix" in c
     sign = direction["sign"]
-    require(p["primary"] and p["focus"] and not p["limits"] and experiment and p["issue"]
-            and sign in (-1, 1) and roles == (trial_patch["roles"][::-1] if sign > 0 else trial_patch["roles"])
+    roles = trial_patch["roles"][::-1] if sign > 0 else trial_patch["roles"]
+    site = trial.get("site", {})
+    require(not p["limits"] and experiment and site.get("point") == trial["point"]
+            and site.get("bones") == trial_patch["roles"]
+            and len(roles) == 2 and sign in (-1, 1)
+            and (sign == 1 if coordinated else roles == [direction.get("from"), direction.get("to")])
             and roles[0] != roles[1] and all(k in s["expected"] for k in roles), "试验骨对与允许范围不符")
     part, edits = proposal["part"], proposal["edits"]
     require(part == s["parts"][p["part"]] and len(trial_patch["edits"]) == len(edits)
             and 2 <= len(edits) <= 128, "部位或试调范围不符")
     ids = {q["id"] for q in trial_patch["edits"]}
     seeds = set(experiment["seeds"])
-    coordinated = "poseMatrix" in c
     if coordinated:
-        # Recheck the actual winning pair and orientation for each site.
+        # Recheck the actual requested pair and orientation for each site.
         vertices = pose_candidate.checked_vertices(c)
     else:
-        require(any(q["roles"] == trial_patch["roles"] for q in experiment["transfers"]), "试验骨对与允许范围不符")
+        require(any(set(q["roles"]) == set(trial_patch["roles"]) for q in experiment["transfers"]), "试验骨对与允许范围不符")
         require(len(ids) == len(edits) and len(seeds) == 2 and seeds <= ids <= seeds.union(experiment["context"])
                 and not ids.intersection(experiment["boundary"]), "编辑超出原始端点和第一圈")
         vertices = s["vertices"]
@@ -82,6 +89,11 @@ def prepare(c, m):
         targets.append(dict(edit, before=old))
     command = {"part": part["name"], "from": source, "to": dest, "edits": targets}
     if coordinated:
+        # Verify the human-readable summary against the proposed weights.
+        forward = sum(new[source] < dict(rows[i])[source] for i, new in changed.items())
+        transfers = [{"from": a, "to": b, "vertices": n}
+                     for (a, b), n in [(roles, forward), (roles[::-1], len(changed)-forward)] if n]
+        require(direction == {"sign": sign, "transfers": transfers}, "实际权重转移与方向摘要不一致")
         command["coordinate"] = True
     return command, changed
 
@@ -125,36 +137,59 @@ def reproduction(c, pair):
     t = c["weightTrial"]
     p = c["structure"]["points"][t["point"]]
     frame = c["frame"]
+    shots = t["source"]["shots"]
+    angle = shots[p["view"]]["angle"]
+    where = f'{t["source"]["mode"]} {c["side"]} {c["zone"]} F{frame} {angle}° {p["metric"]}'
     require(pair["samePose"] and not pair["limitReason"]
-            and [v["shot"] for v in pair["views"]] == t["source"]["shots"], "试验姿态或机位未复现")
+            and [v["shot"] for v in pair["views"]] == shots, f"{where} 试验姿态或机位未复现")
     view = pair["views"][p["view"]]
-    metric, = [q for q in view["metrics"] if q["metric"] == p["metric"]]
-    anchors = metric["anchors"][0]
+    found = [q for q in view.get("metrics", []) if q["metric"] == p["metric"]]
+    require(len(found) == 1, f"{where} 追踪记录缺失或重复")
+    metric = found[0]
+    groups = metric.get("anchors")
+    require(groups and len(groups) == 2, f"{where} 缺少双向支撑点追踪")
+    for group in groups:
+        require(group and len(group) == len(groups[0]) and p["index"] < len(group), f"{where} 缺少支撑点")
+        for anchor in group:
+            states = anchor.get("states", [])
+            require(len(states) == 2 and all(s.get("visibility", {}).get("status") and not s.get("missing")
+                                             for s in states), f"{where} 缺少支撑点可见性或追踪")
+    anchors = groups[0]
     base = anchors[p["index"]]
     require((base["part"], base["edge"], base["t"]) == (p["part"], p["edge"], p["t"]),
             "原始测量点发生变化")
     decision = t["plan"]["direction"]
-    inward, common = [], []
+    inward, common, limitations = [], [], list(metric["reasons"])
+
+    def matches(a, b):
+        return all(type(x) in (int, float) and math.isfinite(x) for x in (a, b)) and abs(a-b) <= .005
+
     for i, control in enumerate([t["controls"][0], t["controls"][2 if decision["sign"] > 0 else 1]]):
         f, = [r for r in control["frames"] if r["frame"] == frame]
         v = f["views"][p["view"]]
         at, = [j for j, h in enumerate(pair["rigs"][i]["history"]) if h["frame"] == frame]
         require(len(v["fixed"]) == len(anchors)
-                and abs(metric["mm"][i]-v["metrics"][p["metric"]]) <= .005, "轮廓响应与试验不符")
+                and matches(metric["mm"][i], v["metrics"].get(p["metric"])), "轮廓响应与试验不符")
         for point, a in zip(v["fixed"], anchors):
             state = a["states"][i]
-            require(state.get("visibility", {}).get("status") == point["visibility"] == "visible"
+            visibility = state.get("visibility", {}).get("status")
+            require((visibility == "visible" or (i == 1 and visibility == "blocked"))
+                    and visibility == point.get("visibility")
                     and math.dist(point["worldM"], state["worldM"]) <= .000005
-                    and abs(point["inwardMm"]-state["inwardMm"][at]) <= .005, "原测量点或支撑响应与试验不符")
+                    and matches(point.get("inwardMm"), state["inwardMm"][at]), "原测量点或支撑响应与试验不符")
+            # The material point can be reproduced behind the silhouette.
+            # Preserve the draft and hold it for a different view.
+            if visibility == "blocked" and "visibility" not in limitations:
+                limitations.append("visibility")
         # Studio uses each rig's own T pose. The experiment also measures
         # both versions relative to the unedited rig's original T pose.
         state = base["states"][i]
         inward.append(state["inwardMm"][at])
         common.append(round(inward[-1]+base["states"][0]["restRadiusMm"]-state["restRadiusMm"], 3))
-        require(abs(common[-1]-v["fixed"][p["index"]]["fromBaselineMm"]) <= .005, "共同参照下的内收量不符")
+        require(matches(common[-1], v["fixed"][p["index"]].get("fromBaselineMm")), "共同参照下的内收量不符")
     return dict(metric=p["metric"], angle=view["shot"]["angle"], mm=metric["mm"], inwardMm=inward,
                 fromBaselineMm=common,
-                change=metric["change"], limitations=metric["reasons"])
+                change=metric["change"], limitations=limitations)
 
 
 def review(c, reports):

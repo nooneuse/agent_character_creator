@@ -54,8 +54,24 @@ function response(rows,frame,p,basis,limit,anchor) {
   return {frame,probes,sign};
 }
 
+// A signed field may move vertices in both directions in a single control.
+export function transfers({roles:[a,b],edits},sign) {
+  const count=direction=>edits.filter(e=>Math.sign(e.fraction)*sign===direction).length;
+  return [{from:b,to:a,vertices:count(1)},{from:a,to:b,vertices:count(-1)}].filter(q=>q.vertices);
+}
+
+export function compareProbes([base,negative,positive],sign) {
+  const changed=sign>0?positive:negative;
+  const pair=[base,changed], limitations=[];
+  if(pair.some(q=>!Number.isFinite(q.envelopeMm))) limitations.push("reading");
+  if(pair.some(q=>!q.visible)) limitations.push("visibility");
+  if(pair.some(q=>q.shifted || q.separate)) limitations.push("support");
+  return {beforeMm:base.envelopeMm,afterMm:changed.envelopeMm,limitations};
+}
+
 export const reasons={
-  changed:"来源、机位或对照不一致",unclear:"双向响应不明确",neighbours:"邻帧未一致支持",
+  reading:"目标缺测",
+  changed:"来源、机位或对照不一致",unclear:"原点响应不明确",neighbours:"邻帧未一致支持",
   visibility:"对照点遮挡或缺测",support:"支撑点换面、分离或绑定位置偏移过大",projection:"原点与轮廓走势冲突",
   weak:"轮廓响应不足半像素",overshoot:"固定点已越过参照",regression:"其他姿态出现结构风险"
 };
@@ -64,7 +80,7 @@ function watchFrames(base,next) {
   const checks=[];
   for(const a of base.frames) {
     const b=at(next,a.frame);
-    const add=(reason,stop,detail={})=>checks.push({frame:a.frame,priority:a.priority,reason,stop,...detail});
+    const add=(reason,risk,detail={})=>checks.push({frame:a.frame,priority:a.priority,reason,risk,...detail});
     for(const cue of [...Object.keys(concerns),"layers","incomplete"])
       if(b.flags.includes(cue) && !a.flags.includes(cue)) add(cue,true);
     for(const {key,...detail} of structuralRisks(a,b)) add(key,true,detail);
@@ -103,49 +119,59 @@ function consistent(t,s) {
 
 // Generated only from a fresh in-memory trial. This describes a bounded
 // experiment on a separate copy, never a score, a pass or an adoption.
-export function weightPlan({weightTrial:t,structure:s,scaleMm}) {
+export function weightPlan({weightTrial:t,structure:s,scaleMm},requestedSign) {
   const header={schema:1,source:s.source,point:t.point};
   if(t.blocked) return {...header,status:"blocked",reasons:t.blocked};
   const p=s.points[t.point],{frame}=s.source;
-  if(!p?.experiment || !p.focus || !consistent(t,s) || !same(t.patch,transferPatch(s,p,scaleMm,t.limit,t.mix,t.wide)))
+  if(!p?.experiment || (t.site?.point!=null && t.site.point!==t.point) || !consistent(t,s) || !same(t.patch,transferPatch(s,p,scaleMm,t.limit,t.mix,t.wide,t.site)))
     return {...header,status:"blocked",reasons:["changed"]};
-  const basis=p.loss || p.metric==="drop"?"inward":"chord";
+  const basis=p.loss || !p.primary || p.metric==="drop" || ["jump","narrow"].includes(p.metric)?"inward":"chord";
   const rows=t.controls.slice(0,3);
   const anchor=at(rows[0],frame).views[p.view].envelope;
   const near=[frame-1,frame,frame+1].filter(f=>at(rows[0],f))
     .map(f=>response(rows,f,p,basis,locationLimitMm(scaleMm),anchor));
-  const {sign,probes}=near.find(q=>q.frame===frame);
-  const notes=new Set();
-  if(!probes.every(q=>q.visible && Number.isFinite(q.envelopeMm))) notes.add("visibility");
-  if(probes.some(q=>q.separate || q.shifted)) notes.add("support");
-  if(!sign) return {...header,basis,near,status:"inconclusive",reasons:[...notes,"unclear"]};
+  const {probes}=near.find(q=>q.frame===frame);
   const [first,second]=t.patch.roles;
-  const direction={sign,from:sign>0?second:first,to:sign>0?first:second};
-  const index=sign>0?2:1;
-  // Every available neighbour must support the same local edit. Only the
-  // target must clear half a pixel. Other views remain separate observations.
-  if(near.length===1) notes.add("neighbours");
-  for(const q of near) {
-    if(q.frame===frame) continue;
-    const [original]=q.probes, trial=q.probes[index];
-    if(q.sign!==sign || q.probes.some(x=>!x.visible || x.separate || x.shifted || !Number.isFinite(x.envelopeMm)) ||
-       trial.fixedMm<0 || trial.envelopeMm>original.envelopeMm || q.probes[3-index].envelopeMm<original.envelopeMm)
-      notes.add("neighbours");
-  }
-  const [base]=probes, chosen=probes[index];
   const eps=at(rows[0],frame).views[p.view].mmPerPixel/2;
-  if(chosen.fixedMm<0) notes.add("overshoot");
-  if(chosen.envelopeMm>=base.envelopeMm || probes[3-index].envelopeMm<base.envelopeMm)
-    notes.add("projection");
-  else if(base.envelopeMm-chosen.envelopeMm<eps) notes.add("weak");
-  const checks=watchFrames(rows[0],rows[index]);
-  if(checks.some(q=>q.stop)) notes.add("regression");
-  const result={...header,basis,near,direction,checks,reasons:[...notes]};
-  if(notes.size) return {...result,status:"review"};
+  // near[].sign describes BOTH controls. Each response below depends
+  // only on the baseline and the control actually under review.
+  const responses=[-1,1].map(sign=>{
+    const notes=new Set(t.warnings);
+    const index=sign>0?2:1;
+    const {limitations}=compareProbes(probes,sign);
+    for(const reason of limitations) notes.add(reason);
+    if(near.length===1) notes.add("neighbours");
+    for(const q of near) {
+      if(q.frame===frame) continue;
+      const [original]=q.probes, trial=q.probes[index];
+      if(compareProbes(q.probes,sign).limitations.length || !Number.isFinite(original.fixedMm) ||
+         !Number.isFinite(trial.fixedMm) || trial.fixedMm<0 || trial.fixedMm>=original.fixedMm-.01 ||
+         trial.envelopeMm>original.envelopeMm)
+        notes.add("neighbours");
+    }
+    const [base]=probes, changed=probes[index];
+    if(changed.fixedMm<0) notes.add("overshoot");
+    if(!Number.isFinite(base.fixedMm) || !Number.isFinite(changed.fixedMm) ||
+       Math.abs(base.fixedMm-changed.fixedMm)<=.01) notes.add("unclear");
+    if(!limitations.length) {
+      if((Number.isFinite(base.fixedMm) && changed.fixedMm>base.fixedMm) || changed.envelopeMm>=base.envelopeMm) notes.add("projection");
+      else if(base.envelopeMm-changed.envelopeMm<eps) notes.add("weak");
+    }
+    const checks=watchFrames(rows[0],rows[index]);
+    const direction=t.mix?{transfers:transfers(t.patch,sign)}:{from:sign>0?second:first,to:sign>0?first:second};
+    if(checks.some(q=>q.risk)) notes.add("regression");
+    return {sign,...direction,checks,reasons:[...notes]};
+  });
+  const result={...header,basis,near,responses};
+  // A decrease is a measurement. Only an explicit sign can create an edit.
+  if(requestedSign==null) return {...result,status:"review",reasons:[]};
+  const chosen=responses.find(r=>r.sign===requestedSign);
+  if(!chosen) throw Error("试调方向必须为正向或反向。");
+  const {checks,reasons,...direction}=chosen;
   const edits=t.patch.edits.map(({id,fraction})=>{
     const {vertex,bindM,weights}=s.vertices[id];
     const before=Object.fromEntries(weights.map(w=>[w.role,w.value]));
     return {vertex,bindM,before,fraction};
   });
-  return {...result,status:"candidate",proposal:{part:s.parts[p.part],edits}};
+  return {...result,status:"candidate",checks,reasons,direction,proposal:{part:s.parts[p.part],edits}};
 }

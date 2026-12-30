@@ -43,10 +43,11 @@ def sample():
     part = dict(node=5, meshIndex=0, primitive=0, name="cloth")
     proposal = dict(edits=edits, part=part)
     source = dict(physics=False, mode="crouch", shots=[dict(frame=7, angle=135)])
-    plan = dict(status="candidate", reasons=[], source=source, checks=[], proposal=proposal,
+    plan = dict(status="candidate", point=0, reasons=[], source=source, checks=[], proposal=proposal,
                 direction={"from": roles[1], "to": roles[0], "sign": 1})
     patch = dict(roles=roles, step=.02, edits=[dict(id=j, vertex=i, fraction=.02) for j, i in enumerate([0, 2])])
-    t = dict(plan=plan, patch=patch, source=source, point=0, restored=True, limit=.02)
+    t = dict(plan=plan, patch=patch, source=source, point=0, restored=True, limit=.02,
+             site=dict(point=0, bones=roles[:]))
     point = dict(part="5:0", primary=True, focus=True, limits=[], issue="support", metric="drop", view=0,
                  index=0, edge=[0, 2], t=.5,
                  experiment=dict(seeds=[0, 1], context=[], boundary=[2], transfers=[dict(roles=roles)]))
@@ -64,7 +65,7 @@ def roundtrip():
         return dict(worldM=[0, 0, 0], restRadiusMm=80, visibility=dict(status="visible"), inwardMm=[x])
     c["weightTrial"]["controls"] = [dict(frames=[row(i)]) for i in [5, 7, 3, 5]]
     anchor = dict(part="5:0", edge=[0, 2], t=.5, states=[state(5), state(3)])
-    metric = dict(metric="drop", mm=[5, 3], anchors=[[anchor]], change="absent", reasons=[])
+    metric = dict(metric="drop", mm=[5, 3], anchors=[[anchor], [dict(anchor)]], change="absent", reasons=[])
     pair = dict(samePose=True, limitReason=None, manual=True, priority="P0", tags=["absent"], frame=7, side="left",
                 zone="hip", rigs=[dict(history=[dict(frame=7)], outcome="check")]*2, signals=[],
                 views=[dict(shot=dict(frame=7, angle=135), metrics=[metric])])
@@ -74,7 +75,7 @@ def roundtrip():
 class CandidateTests(unittest.TestCase):
     def test_only_tested_weights_survive_reexport(self):
         before = skin()
-        command, edits = prepare(sample(), before)
+        command, edits = prepare(sample(), before, 1)
         self.assertEqual((command["from"], command["to"]), ("bone_2", "leftHand"))
         self.assertEqual(list(edits), [0, 1])
         verify_models(before, skin(), skin(.02), "cloth", edits)
@@ -92,11 +93,21 @@ class CandidateTests(unittest.TestCase):
             c = sample()
             c["weightTrial"]["plan"]["proposal"]["edits"][0][key] = value
             with self.assertRaises(InvalidInput):
-                prepare(c, skin())
+                prepare(c, skin(), 1)
         c = sample()
         c["structure"]["points"][0]["experiment"]["boundary"].append(0)
         with self.assertRaises(InvalidInput):
-            prepare(c, skin())
+            prepare(c, skin(), 1)
+
+    def test_explicit_point_pair_and_direction_must_match_even_on_valid_data(self):
+        for sign in (None, -1, True, 0):
+            with self.assertRaises(InvalidInput):
+                prepare(sample(), skin(), sign)
+        for site in ({}, dict(point=1, bones=["leftUpperLeg", "hips"]), dict(point=0, bones=["hips", "leftUpperLeg"])):
+            c = sample()
+            c["weightTrial"]["site"] = site
+            with self.assertRaises(InvalidInput):
+                prepare(c, skin(), 1)
 
     def test_an_improved_target_does_not_erase_a_different_transition(self):
         c, pair = roundtrip()
@@ -113,6 +124,45 @@ class CandidateTests(unittest.TestCase):
                 reproduction(c, pair)
         c, pair = roundtrip()
         pair["views"][0]["metrics"][0]["anchors"][0][0]["states"][1]["visibility"]["status"] = "blocked"
+        with self.assertRaises(InvalidInput):
+            reproduction(c, pair)
+
+    def test_quiet_manual_target_and_partner_need_unique_bidirectional_evidence(self):
+        c, pair = roundtrip()
+        other, partner = roundtrip()
+        c["partner"] = other
+        other["frame"] = partner["frame"] = 9
+        other["weightTrial"]["source"]["shots"][0]["frame"] = partner["views"][0]["shot"]["frame"] = 9
+        for control in other["weightTrial"]["controls"]:
+            control["frames"][0]["frame"] = 9
+            v = control["frames"][0]["views"][0]
+            v["metrics"]["narrow"] = v["metrics"].pop("drop")
+        for rig in partner["rigs"]:
+            rig["history"][0]["frame"] = 9
+        other["structure"]["points"][0]["metric"] = "narrow"
+        view = partner["views"][0]
+        metric = view["metrics"][0]
+        metric.update(metric="narrow", active=[False, False], change="quiet")
+        view["readingsMm"] = [{"narrow": 5}, {"narrow": 3}]
+        reports = [dict(mode="crouch", cases=[pair, partner])]
+        self.assertEqual(review(c, reports)["partner"]["change"], "quiet")
+        for records in ([], [metric, metric], [dict(metric, anchors=[metric["anchors"][0], None])]):
+            view["metrics"] = records
+            with self.assertRaisesRegex(InvalidInput, "crouch left hip F9 135° narrow"):
+                review(c, reports)
+
+    def test_matching_occlusion_keeps_geometry_but_cannot_clear_review(self):
+        c, pair = roundtrip()
+        anchor = pair["views"][0]["metrics"][0]["anchors"][0][0]
+        trial = c["weightTrial"]["controls"][2]["frames"][0]["views"][0]
+        anchor["states"][1]["visibility"]["status"] = trial["fixed"][0]["visibility"] = "blocked"
+        self.assertEqual(reproduction(c, pair)["limitations"], ["visibility"])
+        for bad in (None, float("nan"), 3.2):
+            trial["metrics"]["drop"] = bad
+            with self.assertRaises(InvalidInput):
+                reproduction(c, pair)
+        trial["metrics"]["drop"] = 3
+        anchor["states"][1]["worldM"] = [0, 0, .01]
         with self.assertRaises(InvalidInput):
             reproduction(c, pair)
 
@@ -141,6 +191,23 @@ class CandidateTests(unittest.TestCase):
                     cli.run(a, b, root / "out", "target", **kw)
             renderer.assert_not_called()
 
+    def test_no_choice_or_changed_response_cannot_cross_the_render_boundary(self):
+        c = sample()
+        trial = c["weightTrial"]
+        trial["source"].update(sha="sha", frame=7, side="left", zone="hip")
+        data = dict(cases=[c], mode="crouch", sha="sha")
+        manifest = dict(sheets=[{}], sha="sha")
+        args = [Path("b.vrm"), Path("out"), "crouch:left:hip:7", "sha", 2]
+        with mock.patch.object(cli, "render", return_value=manifest), \
+                mock.patch.object(cli, "reports", return_value=[data]):
+            for options in ({}, {"site": trial["site"]}, {"site": trial["site"], "direction": "negative"}):
+                with self.assertRaises(InvalidInput):
+                    cli.experiment(*args, **options)
+            self.assertIs(cli.experiment(*args, site=trial["site"], direction="positive")[1], c)
+            trial["plan"]["status"] = "review"
+            with self.assertRaises(InvalidInput):
+                cli.experiment(*args)
+
     def test_no_proposal_no_blender_and_stale_input_no_report(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(cli, "BlenderRunner") as runner:
             root = Path(d)
@@ -155,7 +222,7 @@ class CandidateTests(unittest.TestCase):
                 return {"missing": []}, {"weightTrial": {"plan": dict(status="review", reasons=["weak"])}}
             with mock.patch.object(cli, "experiment", probe):
                 result = cli.run(a, b, root / "out", "weak")
-                self.assertEqual(result["status"], "noCandidate")
+                self.assertEqual(result["status"], "review")
                 self.assertFalse((root / "out/candidate").exists())
                 with self.assertRaises(InvalidInput):
                     cli.run(a, b, root / "bad", "stale")

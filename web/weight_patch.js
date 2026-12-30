@@ -63,24 +63,29 @@ export function pairedPatch(a,b,mix=[1,1]) {
   return {roles,step:Math.max(a.step,b.step),mix,paired:true,edits};
 }
 
-export function transferPatch(s,p,scaleMm,limit=.02,mix,wide) {
+// Explicit roles keep the requested order, including across two sites.
+// The largest symmetric allowance is only a starting probe when omitted.
+export function transferPatch(s,p,scaleMm,limit=.02,mix,wide,site={}) {
   if(s.partner) {
-    const b=s.partner.points.find(q=>q.focus);
+    const b=site.partnerPoint==null?s.partner.points.find(q=>q.focus):s.partner.points[site.partnerPoint];
     if(!p?.experiment || !b?.experiment || p.part!==b.part ||
        !p.rings[1].some(i=>b.rings[1].includes(i) || b.ids.includes(i)) ||
        p.ids.some(i=>b.ids.includes(i))) return {blocked:["pair"]};
-    return pairedPatch(transferPatch({...s,partner:null},p,scaleMm,limit),
-      transferPatch(s.partner,b,scaleMm,limit),mix);
+    const pair=pairedPatch(transferPatch({...s,partner:null},p,scaleMm,limit,undefined,false,site),
+      transferPatch(s.partner,b,scaleMm,limit,undefined,false,site),mix);
+    return !pair.blocked && site.bones ? {...pair,roles:site.bones} : pair;
   }
   if(!Number.isFinite(limit) || limit<.001 || limit>.02) throw Error("端点步长上限须在 0.1 至 2 个百分点之间。");
   const e=p?.experiment;
-  if(!e || p.limits.length || !p.primary || !p.issue)
+  if(!e || p.limits.length)
     return {blocked:p?.limits.length?p.limits:["noSignal"]};
-  // One factor per trial. Prefer the pair with the most room in BOTH
-  // directions. Keep all four original slots, including tiny influences.
-  const {roles,maxSymmetricFraction}=e.transfers.reduce((a,b)=>
-    b.maxSymmetricFraction>a.maxSymmetricFraction?b:a);
-  const step=Math.min(limit,maxSymmetricFraction/2);
+  const bones=site.bones;
+  const pair=bones==null ? e.transfers.reduce((a,b)=>
+    b.maxSymmetricFraction>a.maxSymmetricFraction?b:a) :
+    e.transfers.find(t=>Array.isArray(bones) && bones.length===2 && t.roles.every(r=>bones.includes(r)));
+  if(!pair) return {blocked:["pair"]};
+  const roles=bones??pair.roles;
+  const step=Math.min(limit,pair.maxSymmetricFraction/2);
   const radiusMm=Math.min(22,.08*scaleMm);
   if(!(step>=.001 && radiusMm>0)) return {blocked:["tiny"]};
   const seeds=e.seeds.map(i=>s.vertices[i]);
@@ -133,8 +138,8 @@ function splitOrShared(tracker,target,rows) {
   }
 }
 
-export function prepareTransfers(sim,s,p,scaleMm,limit,mix,wide) {
-  const patch=transferPatch(s,p,scaleMm,limit);
+export function prepareTransfers(sim,s,p,scaleMm,limit,mix,wide,site) {
+  const patch=transferPatch(s,p,scaleMm,limit,undefined,false,site);
   if(patch.blocked) return patch;
   const part=sim.tracker.parts.find(q=>q.id===p.part);
   if(!part?.mesh.isSkinnedMesh || !part.nodeName ||
@@ -149,7 +154,7 @@ export function prepareTransfers(sim,s,p,scaleMm,limit,mix,wide) {
   const rows=patch.edits.map(e=>s.vertices[e.id]);
   const unsafe=splitOrShared(sim.tracker,part,rows);
   if(unsafe) return {blocked:[unsafe]};
-  const selected=mix?transferPatch(s,p,scaleMm,limit,mix,wide):patch;
+  const selected=mix?transferPatch(s,p,scaleMm,limit,mix,wide,site):patch;
   if(selected.blocked) return selected;
   const fractions=new Map(selected.edits.map(e=>[e.id,e.fraction]));
   const changes=[];

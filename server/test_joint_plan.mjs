@@ -23,6 +23,7 @@ test("union preserves old-only and new-only peaks, strips, independent extrema a
   assert.deepEqual(rows[find(118)].selected,[false,true]);
   assert.deepEqual(rows[find(112)].selected,[true,false]);
   assert.equal(rows[find(236)].manual,true);
+  for(const list of jobs) assert.equal(list[find(236)].manual,true);
   for(let f=232;f<=237;f++) {
     assert.deepEqual(rows[find(f)].entries,["known"]);
     assert.equal(rows[find(f)].priority,"P00");
