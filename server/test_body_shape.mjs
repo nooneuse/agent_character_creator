@@ -40,8 +40,8 @@ test("a notch beyond the centre, a flat outer tip and missing samples are distin
   assert.ok(pit.shape.branches[1].dentMm>2);
   assert.ok(pit.shape.branches[0].dentMm<1e-9);
   assert.ok(targetStops("rightElbow",pit).includes("转折旁深坑"));
-  assert.deepEqual(shapeWarnings("rightElbow",plain,pit),["分支出现新凹陷"]);
-  assert.deepEqual(shapeWarnings("rightElbow",plain,bend({tip:0})),["外尖变平"]);
+  assert.deepEqual(shapeWarnings("rightElbow",plain,pit),["转折旁局部内陷","分支出现新凹陷"]);
+  assert.deepEqual(shapeWarnings("rightElbow",plain,bend({tip:0})),["外尖偏平","外尖变平"]);
   assert.ok(targetStops("leftElbow",bend({tip:0})).includes("外尖偏平"));
   assert.ok(bend({limit:35}).shape.missing);
   assert.ok(targetStops("rightElbow",bend({limit:35})).length);

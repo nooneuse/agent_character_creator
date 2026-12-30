@@ -76,23 +76,37 @@ export function crestCurve(edges,x,y,span) {
 // Replay cues, not targets for a sculpt. A naturally flat or concave
 // rest panel is not required to become convex. Bend measurements never cross
 // the vertex between halves, so a sharp hinge is allowed.
+function labelsFor(region) {
+  return /Elbow$|Knee$/.test(region) ? ["内近","内远","外近","外远"] : [region==="chest"?"胸前":"外缘"];
+}
+
+function measured(c,bend) {
+  return !!(c && !c.missing && (bend || c.reference && !c.reference.missing));
+}
+
+// Both solo replay and pairwise checks use these exact per-branch cues.
+function branchFlags(c,bend,label) {
+  const ref=c.reference, flags=[];
+  const convex=ref && ref.bowMm>.03*ref.spanMm && ref.hollowMm<.005*ref.spanMm;
+  if (convex && (c.bowMm<0 || c.hollowMm>ref.hollowMm+.004*c.spanMm))
+    flags.push(label+"原凸弧反凹");
+  if (bend && c.hollowMm>.012*c.spanMm && c.reversals) flags.push(label+"支线反折");
+  if (c.jumpDeg>Math.max(18,(ref?.jumpDeg || 0)+9) && (c.concentration>.56 || c.reversals>=2))
+    flags.push(label+"转折集中");
+  return flags;
+}
+
 export function curveCues(region,shape) {
-  const bend=/Elbow$|Knee$/.test(region);
-  const labels=bend ? ["内近","内远","外近","外远"] : [region==="chest"?"胸前":"外缘"];
+  const labels=labelsFor(region), bend=labels.length>1;
   const flags=[], notes=[];
   for (const [i,label] of labels.entries()) {
-    const c=shape?.curves?.[i], ref=c?.reference;
-    if (!c || c.missing || (!bend && (!ref || ref.missing))) {
+    const c=shape?.curves?.[i];
+    if (!measured(c,bend)) {
       flags.push(label+"弧线缺测");
       continue;
     }
     notes.push(label+"反凹 "+c.hollowMm.toFixed(2)+" mm / 转角 "+Math.round(c.jumpDeg)+"°");
-    const convex=ref && ref.bowMm>.03*ref.spanMm && ref.hollowMm<.005*ref.spanMm;
-    if (convex && (c.bowMm<0 || c.hollowMm>ref.hollowMm+.004*c.spanMm))
-      flags.push(label+"原凸弧反凹");
-    if (bend && c.hollowMm>.012*c.spanMm && c.reversals) flags.push(label+"支线反折");
-    if (c.jumpDeg>Math.max(18,(ref?.jumpDeg || 0)+9) && (c.concentration>.56 || c.reversals>=2))
-      flags.push(label+"转折集中");
+    flags.push(...branchFlags(c,bend,label));
   }
   return {flags,text:notes.join("，")};
 }
@@ -109,19 +123,20 @@ export function replayPriority(explicit,target,pinned,neighbour) {
 // original panels can become measurable again when a fold is unwrapped.
 export function curveChanges(region,a,b,required=false) {
   const previous=a?.curves || [], next=b?.curves || [];
-  const labels=/Elbow$|Knee$/.test(region) ? ["内近","内远","外近","外远"] : [region==="chest"?"胸前":"外缘"];
+  const labels=labelsFor(region), bend=labels.length>1;
   const flags=[];
-  const measured=c=>c && !c.missing && (labels.length>1 || c.reference && !c.reference.missing);
   for (const [i,label] of labels.entries()) {
     const x=previous[i],y=next[i];
-    if (!measured(y)) {
-      if (required || measured(x)) flags.push(label+"弧线缺测");
+    if (!measured(y,bend)) {
+      if (required || measured(x,bend)) flags.push(label+"弧线缺测");
       continue;
     }
-    if (!measured(x)) {
+    if (!measured(x,bend)) {
       flags.push(label+"原稿缺测，恢复可测，改善程度待确认");
       continue;
     }
+    const prior=branchFlags(x,bend,label);
+    flags.push(...branchFlags(y,bend,label).filter(f=>!prior.includes(f)));
     if (Math.abs(x.spanMm-y.spanMm)>.02*x.spanMm) flags.push(label+"弧长不可比");
     else {
       if (y.hollowMm>x.hollowMm+.006*x.spanMm) flags.push(label+"反凹加深");

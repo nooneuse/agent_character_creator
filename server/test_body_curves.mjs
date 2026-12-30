@@ -176,3 +176,28 @@ test("new loss on one branch stays visible despite an improvement on another",()
   assert.deepEqual(curveChanges("leftShoulder",noRest,noRest),[]);
   assert.equal(curveChanges("leftShoulder",noRest,noRest,true).length,1);
 });
+
+test("a new outer turn survives falling concentration and a nearly unchanged short chord",()=>{
+  const prev={spanMm:26.77,hollowMm:.041,jumpDeg:7.75,concentration:.812,reversals:0,bowMm:.65};
+  const turn={...prev,hollowMm:.155,jumpDeg:20.84,concentration:.55,reversals:2};
+  const before={curves:[prev,prev,prev,prev]}, after={curves:[prev,prev,prev,turn]};
+  assert.deepEqual(curveCues("leftElbow",after).flags,["外远转折集中"]);
+  assert.deepEqual(curveChanges("leftElbow",before,after,true),["外远转折集中"]);
+  assert.deepEqual(curveChanges("leftElbow",after,after,true),[]);
+  assert.deepEqual(curveChanges("leftElbow",after,before,true),[]);
+});
+
+test("a target gain cannot invert a shallow protected chest arc or deepen a negative P00 bow",()=>{
+  const x=Array.from({length:501},(_,i)=>(i-250)/5), edges=x.slice(1).flatMap((_,i)=>[i,i+1]);
+  const arc=h=>crestCurve(edges,x,x.map(t=>-h*(t/30)**2),60);
+  const check=(target,h)=>({target,shapeRequired:true,priority:target?"P0":"P00",region:"chest",
+    after:{level:0,shape:{drift:.12,curves:[{...arc(h),reference:arc(6)}]}}});
+  const trial=(h,k)=>({risks:[],shapeRisks:[],reasons:[],checks:[check(true,h),check(false,k)]});
+  const seed=trial(4,.3), next=trial(3,-.3);
+  assert.ok(preferArc(trial(3,.3),seed,seed));
+  assert.deepEqual(curveChanges("chest",seed.checks[1].after.shape,next.checks[1].after.shape),
+    ["胸前原凸弧反凹"]);
+  assert.ok(!preferArc(next,seed,seed));
+  const negative=trial(4,-.1);
+  assert.ok(!preferArc(next,negative,negative));
+});

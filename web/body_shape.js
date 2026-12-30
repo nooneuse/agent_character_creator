@@ -116,8 +116,12 @@ export function shapeText(region,r) {
 export function shapeWarnings(region,before,after) {
   const a=before?.shape,b=after?.shape;
   if (!a || !b || a.missing || b.missing) return ["形态缺测"];
-  if (region==="chest") return b.drift>.34 && b.drift>a.drift+.04 ? ["胸前形变加剧"] : [];
-  const flags=[];
+  const prior=shapeFlags(region,before);
+  const flags=shapeFlags(region,after).filter(f=>!prior.includes(f));
+  if (region==="chest") {
+    if (b.drift>.34 && b.drift>a.drift+.04) flags.push("胸前形变加剧");
+    return flags;
+  }
   if (b.inside<a.inside-.08 && b.inset>1.6) flags.push("内折加深");
   if (b.outside<a.outside-.08 && b.outside<.9) flags.push("外缘变薄");
   if (b.tipMm<a.tipMm-.02*before.restMm) flags.push("外尖变平");

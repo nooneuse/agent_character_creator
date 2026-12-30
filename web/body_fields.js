@@ -307,7 +307,7 @@ export function preferArc(next,current,seed) {
       const y=now?.shape?.curves?.[j];
       if (!y || y.missing || y.hollowMm/y.spanMm>x.hollowMm/x.spanMm+tolerance ||
           y.jumpDeg>x.jumpDeg+(panel?6:5)) return false;
-      if (!panel && y.bowMm<0 && y.bowMm/y.spanMm<x.bowMm/x.spanMm-tolerance) return false;
+      if (y.bowMm<0 && y.bowMm/y.spanMm<x.bowMm/x.spanMm-tolerance) return false;
     }
   }
   // On the chest, compare hollows and tangent jumps first. The distance
