@@ -120,14 +120,41 @@ class BodyCandidateTests(unittest.TestCase):
     def test_review_only_guards_survive_export_without_rejecting_the_body_trial(self):
         args = comparison()
         chosen = args[3]["variants"][0]
-        gap = dict(job="lift", frame=33, reviewOnly=True, after=dict(kind="gap", secondary=True))
-        changed = dict(job="lift", frame=34, reviewOnly=True, after=dict(kind="order"))
-        chosen.update(risks=[gap, dict(reviewOnly=False)], guardChanges=[changed])
+        gap = dict(job="lift", frame=33, reviewOnly=True, after=dict(region="abdomen", kind="gap", secondary=True))
+        changed = dict(job="lift", frame=34, reviewOnly=True, after=dict(region="abdomen", kind="order"))
+        chosen.update(risks=[gap], guardChanges=[changed])
         prepare(elbow()[0], args[3])
         result = review_trial(*args)
         self.assertEqual(result["status"], "hold")
         self.assertEqual(result["guardReview"], [dict(gap, baseline="original"),
                                                  dict(changed, baseline="structural")])
+
+    def test_every_guard_is_indexed_without_upgrading_a_trial_hint_or_merging_baselines(self):
+        args = comparison()
+        chosen = args[3]["variants"][0]
+        first = dict(job="lift", frame=31, mode="lift", physics=False, reviewOnly=False,
+                     before=dict(level=0), after=dict(region="abdomen", kind="order", level=1))
+        other = dict(first, frame=32)
+        parent = dict(first, before=dict(level=1))
+        chosen.update(risks=[first, other], guardChanges=[parent])
+        result = review_trial(*args)
+        self.assertEqual(result["status"], "reviewRequired")
+        self.assertEqual(result["risks"], [])
+        self.assertEqual(result["guardReview"], [
+            dict(first, baseline="original"), dict(other, baseline="original"), dict(parent, baseline="structural")])
+        self.assertEqual(result["followUp"], [dict(reason="试算保护项", region="abdomen", kind="order",
+                                                  job="lift", frames=[31, 32], guardIndices=[0, 1, 2])])
+        # Same frame on another shot or another metric is not the same location.
+        args[1]["reports"][0]["concerns"].extend([
+            dict(region="abdomen", frame=31, kind="order", state="risk"),
+            dict(region="abdomen", frame=32, kind="squeeze", state="risk")])
+        chosen["risks"].append(dict(first, job="clip-1", physics=True))
+        result = review_trial(*args)
+        rows = result["followUp"]
+        self.assertEqual(len(result["risks"]), 2)
+        self.assertEqual([(r["job"], r["kind"], r["frames"], r.get("guardIndices")) for r in rows], [
+            ("lift", "order", [31], [0, 3]), ("lift", "squeeze", [32], None),
+            ("lift", "order", [32], [1]), ("clip-1", "order", [31], [2])])
 
     def test_trial_warning_survives_small_export_drift_and_is_not_duplicated(self):
         args = comparison()

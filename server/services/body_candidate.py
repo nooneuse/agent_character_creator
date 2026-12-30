@@ -93,7 +93,7 @@ def verify_scene_parts(groups, names):
     require(sorted(changes) == sorted(expected), "场景有范围外修改或未命中")
 
 
-def follow_up(comparison, unmeasured=(), shape_issues=()):
+def follow_up(comparison, unmeasured=(), shape_issues=(), guards=()):
     """Index concrete replay locations. Keep the individual readings in each action."""
     groups = {}
 
@@ -106,6 +106,7 @@ def follow_up(comparison, unmeasured=(), shape_issues=()):
             groups[key] = dict(reason=reason, region=row["region"], kind=key[2], job=job, frames=[])
         if frame not in groups[key]["frames"]:
             groups[key]["frames"].append(frame)
+        return groups[key]
 
     for item in unmeasured:
         add(item["job"], item, "未能确认", "view")
@@ -125,7 +126,17 @@ def follow_up(comparison, unmeasured=(), shape_issues=()):
                 add(job, c, "优先复查")
             elif c["state"] in ("risk", "unknown"):
                 add(job, c, "可能退步" if c["state"] == "risk" else "未能确认")
-    order = ["过渡区拉伸", "原结构提示待查", "优先复查", "可能退步", "相交待查", "未能确认"]
+    order = ["过渡区拉伸", "原结构提示待查", "优先复查", "可能退步", "相交待查", "未能确认", "试算保护项"]
+    # Share a navigation location, never infer that an export peak verified
+    # the same material points or the structural parent of a refinement.
+    locations = {(g["job"], g["region"], g["kind"], f): g for g in groups.values() for f in g["frames"]}
+    for index, guard in enumerate(guards):
+        job, frame = guard["job"], guard["frame"]
+        region, kind = guard["after"]["region"], guard["after"]["kind"]
+        group = locations.get((job, region, kind, frame))
+        if group is None:
+            group = add(job, dict(frame=frame, region=region, kind=kind), "试算保护项")
+        group.setdefault("guardIndices", []).append(index)
     return sorted(groups.values(), key=lambda g: order.index(g["reason"]))
 
 
@@ -241,12 +252,12 @@ def review_trial(probe, comparison, report, data):
     if any(r.get("stops") for r in reports[source["mode"]].get("shapes", [[], []])[1]
            if r["region"] == source["region"] and r["frame"] == source["frame"]):
         hold.append("回导目标仍有形态提示")
-    # Trial-only seam and support changes may be absent from the export's
-    # automatic peaks. Preserve both comparisons without driving selection.
+    # Index every trial observation, independently of escalation thresholds.
+    # Keep the original and structural baselines separate even at one frame.
     guard_review = [dict(item, baseline=baseline)
                     for field, baseline in (("risks", "original"), ("guardChanges", "structural"))
-                    for item in chosen.get(field, []) if item.get("reviewOnly")]
-    if guard_review:
+                    for item in chosen.get(field, [])]
+    if any(item.get("reviewOnly") for item in guard_review):
         hold.append("保护项有跨件、附加层或取样点变化，单独复看")
     planned = next(t for t in chosen["checks"] if t["target"])
     shape_issues = []
@@ -317,4 +328,4 @@ def review_trial(probe, comparison, report, data):
     return dict(status="hold" if hold else "reviewRequired", reasons=hold, risks=risks, curveReplay=arcs,
                 trialWarnings=chosen["reasons"], target=checks[0], views=views, contact=contact, stretch=stretched, guardReview=guard_review,
                 persistent=persistent, missing=comparison["missing"], unmeasuredViews=unmeasured,
-                followUp=follow_up(comparison, unmeasured, shape_issues))
+                followUp=follow_up(comparison, unmeasured, shape_issues, guard_review))
