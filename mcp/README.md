@@ -4,6 +4,10 @@
 - 向 Codex、Antigravity 及其他支持 MCP / 终端的 Agent 暴露精简原子工具集；
 - 所有状态读写与外部任务均透传至 `server/`（Local Core），保持无状态极薄封装。
 
+## 对话授权
+
+`approvals` 使用与 CLI、Studio 相同的 [Local Core 账本](../docs/stage-approval.md)。先调用 `{"id":"demo","action":"list","expected_revision":17}`。仅凭用户明确答复登记授权。API 的 `run` 会实际提交，网页 `run` 占次后用 `settle` 核账。
+
 ## 姿态参照库
 
 `poses` 由 Agent 在制作对话中调取、留样并记录反馈。用 `{"id":"demo","action":"list","expected_revision":17,"data":{"area":"右髋"}}` 调取同部位记录。只读任务仅用 list 和 compare。见[姿态参照库与修复经验记录](../docs/pose-references.md)。

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { studioOrder } from "./approvals.js";
 import { issued, reviewOptions } from "./agent_review.js";
 
 import { approvableSlots, createFlow, referenceProgress, roleName } from "./flow_guide.js";
@@ -839,7 +840,7 @@ export function createRefsController({ navigate, getRevision, onMutated, openSet
   }
 
   async function requestImageGeneration(id, payload) {
-    const res = await fetch(`/api/projects/${encodeURIComponent(id)}/images/generate`, {
+    const res = await studioOrder(`/api/projects/${encodeURIComponent(id)}/images/generate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),

@@ -252,9 +252,9 @@ def agent_bundle(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> D
     standard = (not tokenhub and "model_seed" not in request
                 and all(request[k] == v for k, v in APPROVAL_PRESET.items()))
     approval = (
-        f"若实时授权覆盖当前输入、参数和通道，用 approvals 的 preview 和 submit，route=candidate.{provider}，"
+        f"仅旧版固定授权使用 approvals 的 preview 和 submit，route=candidate.{provider}，"
         f"target={role}，tasks=1，outputs=1。"
-        if standard else "所选通道或参数不适用阶段预授权的固定模板。保留用户选择，在本阶段无预授权时逐次确认。"
+        if standard else "这组设置不适用阶段预授权的旧版固定模板，仍可直接用对话授权。"
     )
     inputs = (
         "TokenHub 需要与这些视图一一对应、已获准使用的公开或预签名图片 URL。预检前按上述顺序补入 public_urls 数组。"
@@ -267,13 +267,13 @@ def agent_bundle(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -> D
         f"- {provider} · {endpoint} · 1 个任务 · 预计写入 {preview['target_slot']}\n"
         f"- 输入顺序 {'、'.join(preview['source_slots'])}。{inputs}\n"
         f"{profile_note}\n"
-        "先核对项目版本、视图与任务记录，中断先同步已有任务。按 docs/stage-approval.md 查 candidates 阶段实时授权。"
-        f"{approval}有待核实任务先核账。已有授权但不匹配时说明差异，不换通道或降级参数下单。\n"
+        "先核对项目版本、视图与任务记录，中断先同步已有任务。按 docs/stage-approval.md 用 approvals list 查角色和阶段额度，对话授权用 run。"
+        f"{approval}同一任务待核实先核账。尊重制作偏好，仅对缺口提问。\n"
         f"本地 POST /api/projects/{project_id}/candidates/generate 参数预检（不上传、不扣费）\n"
         f"{json.dumps(request, ensure_ascii=False)}\n"
         "核对预检返回的输入、目标槽位、凭据和参数。版本或输入变化后重新预检。"
-        "仅在本阶段无预授权和待核实任务时，向用户说明供应商、接口、输入版本、参数、任务数与总费用，取得上传和付费许可后，"
-        "在上述本地接口将同一请求的 confirmed 改为 true 提交一次。任务包本身不代表授权。\n"
+        "仅在缺少许可时，向用户说明供应商、接口、输入版本、参数、任务数与总费用，取得上传和付费许可后，"
+        "用 approvals 登记后只提交一次。模板不代表授权，随包明确许可有效。\n"
         f"{price_guidance(preview['agent_price_lookup'])}\n"
         "确认已记录 provider_task_id，使用本地 job_id 同步并下载，核对实际登记槽位。保留已有候选和定稿。"
     )
@@ -344,7 +344,7 @@ def generate_candidate(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]
             "核对版本和已有任务。用户已指定数量时直接用该数量。否则同一流程、站点、账号、订阅和计费配置下沿用已验证的数量和报价，"
             "切换头身无需重复比价。参数配好后首次只比 1 个与最大批次（通常 4 个）的整批总积分。同价即选最大批次，更贵时再看中间档，选与单个候选同价的最大批次。\n"
             "比价只决定推荐数量。已获准的批次无需再问，否则先问是否同意上传到该站点生成，说明输入版本、实际任务数、候选数量和总积分，费用条件和主要设置在同一消息下方单列。获准后才上传、生成。"
-            "需先上传才能查价时先取得上传许可。生成前核对一次数量、各模型设置和总积分，报价不明不提交，方案或报价变化时重新确认。\n"
+            "需先上传才能查价时先取得上传许可。生成前核对一次数量、各模型设置和总积分，报价不明不提交，方案或报价变化时重新确认是否在授权范围内，只问超出的部分。\n"
             "只提交一批，记录各任务号，中断先找回原任务。导出 FBX 或 GLB，对照原画检查印花是否误生成实体、立体饰件是否变平。"
             "修模时在副本上试修，复验后记录贴图和运动意图。由用户定稿。\n"
             "可在第 2 页批量导入。以下命令用于首个模型，后续用新槽位和返回的 revision。\n"

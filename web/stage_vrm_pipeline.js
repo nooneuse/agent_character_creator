@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { studioOrder } from "./approvals.js";
 import { issued, reviewOptions } from "./agent_review.js";
 
 import { createVrmGuide } from "./vrm_guide.js";
@@ -548,7 +549,7 @@ export function createVrmPipelineController({
     rigDryRunOutput.classList.remove("hidden");
     const id = projectId;
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(id)}/rig/run-api`, {
+      const res = await studioOrder(`/api/projects/${encodeURIComponent(id)}/rig/run-api`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -574,7 +575,7 @@ export function createVrmPipelineController({
     rigStatus.className = "save-status";
     const id = projectId;
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(id)}/rig/run-api`, {
+      const res = await studioOrder(`/api/projects/${encodeURIComponent(id)}/rig/run-api`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

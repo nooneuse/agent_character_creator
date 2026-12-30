@@ -11,7 +11,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { viewPose } from "./poses.js";
 import { setupRework, viewRework, request as requestRework } from "./rework.js";
-import { setupApprovals, syncApprovalButton } from "/approvals.js";
+import { setupApprovals } from "/approvals.js";
 import { setupHistory } from "/history.js";
 import { createVrmPreviewController } from "/vrm_preview.js";
 import { createRefsController } from "/stage_refs.js";
@@ -847,8 +847,7 @@ const historyContext = () => ({ id: currentProjectId, revision: currentRevision,
 setupAgentReview(historyContext);
 const openHistory = setupHistory(historyContext);
 setupImpact(historyContext, openHistory);
-setupApprovals(() => ({ id: currentProjectId, revision: currentRevision, tab: activeTab }),
-  vrmPipelineController.prepareRigInput);
+setupApprovals(historyContext);
 
 settingsBtn?.addEventListener("click", () => settingsController.open());
 
@@ -921,7 +920,6 @@ function setActiveTab(tab, pushUrl = true) {
   closeLighting();
   if (activeTab !== tab) resetChoices();
   activeTab = VALID_TABS.has(tab) ? tab : "proportion";
-  syncApprovalButton(activeTab);
   const activeWsEl = workspaces[activeTab];
   new Set(Object.values(workspaces)).forEach((el) => {
     if (el) el.classList.toggle("hidden", el !== activeWsEl);

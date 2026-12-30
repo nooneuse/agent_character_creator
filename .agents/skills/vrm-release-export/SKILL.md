@@ -6,6 +6,8 @@ description: Run Stage 7 formal VRM 1.0 release export: require explicit user-su
 
 # Stage 7: Formal VRM 1.0 Metadata, Portrait Thumbnail & Release Bundle (`vrm-release-export`)
 
+These steps are local. A [character-wide channel permission](../../../docs/stage-approval.md) never approves adoption, authorship, licensing or publication. For requested upstream paid rework, use that operation's stage and live project allowance. Ask interactively only for missing decisions and continue independent work.
+
 Use this skill after Stage 6 (`projects/<id>/work/character_vrm_ready.blend` has passed expression & lip-sync verification).
 
 ## 1. Strict User-Authorship & License Rules (Never Guess Metadata)

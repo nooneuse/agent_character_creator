@@ -46,6 +46,6 @@ python3 -m server.cli inspect-candidate --id demo --expected-revision 5 --slot c
 python3 -m server.cli segment-candidate --id demo --expected-revision 5 --role body --provider tripo_cn > preview.json
 ```
 
-阅读 `preview.json`，向用户展示供应商、接口、参数、输入版本和任务数。**仅在明确获准付费后**，给相同预检命令加上 `--preflight preview.json --confirmed`，去掉输出重定向。每次提交一个角色部位，记录返回的任务号，下一次使用最新项目版本重新预检。中断时先同步已有任务。
+阅读 `preview.json`。按[对话授权](stage-approval.md)查实时范围。已有额度时用 `approvals run`，指定 `stage=groups`、`operation=segment`、目标部位及 `options.expected_input`，使用副本时带 `options.copy_id`。只在缺少许可时向用户展示供应商、接口、参数、输入版本和任务数。**明确获准后**也可直接给相同预检命令加上 `--preflight preview.json --confirmed`，去掉输出重定向。每次提交一个角色部位，记录返回的任务号，下一次使用最新项目版本重新预检。中断时先同步已有任务。
 
-HTTP 客户端使用 `POST /api/projects/<id>/candidates/inspect`，传入 `expected_revision`、`slot` 及可选的 `copy`。对 `POST /api/projects/<id>/parts/segment` 先传 `expected_revision`、`role`、`provider` 及可选的 `copy_id`、`input_mode`。确认付费时保持参数一致，附上 `confirmed: true` 和 `expected_input`（完整的预检响应字段 `input_check`）。项目版本、输入或副本变化时，重新预检并确认。
+HTTP 客户端使用 `POST /api/projects/<id>/candidates/inspect`，传入 `expected_revision`、`slot` 及可选的 `copy`。对 `POST /api/projects/<id>/parts/segment` 先传 `expected_revision`、`role`、`provider` 及可选的 `copy_id`、`input_mode`。确认付费时保持参数一致，附上 `confirmed: true` 和 `expected_input`（完整的预检响应字段 `input_check`）。项目版本、输入或副本变化时，重新预检，仅超出范围才追加确认。
