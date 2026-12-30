@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { curveChanges, curveCues, firstPriority } from "./body_curves.js";
+import { curveChanges, curveCues } from "./body_curves.js";
 import { bilateralReviews, shapeFrames, shapeText, shapeFlags, shapeConcern, targetStops } from "./body_shape.js";
 import { followGap } from "./body_evidence.js";
 import { changedParts, weights } from "./motion_delta.js";
@@ -15,7 +15,7 @@ import { deliveryView } from "./body_projection.js";
 import { neighbours } from "./body_regions.js";
 import { FPS } from "./skirt_motion.js";
 import { cueLevel, stream } from "./body_metrics.js";
-import { bodyHistory, clipFocus, postureChanges, screeningPlan, findings, shortlist, brief,
+import { bodyHistory, mergeHistoryFocus, clipFocus, postureChanges, screeningPlan, findings, shortlist, brief,
   compareValue, samplePairs, changeState, projectionChange, coverageGaps } from "./body_plan.js";
 
 const round=ms=>Math.round(ms);
@@ -190,13 +190,7 @@ export function bodySession(sims,options={}) {
     const located=clip?.xy ? sims.map((sim,i)=>locateSurface(sim,clip,clip.xy,results[i].take)) : [];
     const focus=clip ? clipFocus(clip,located) :
       (options.focus || []).filter(t=>t.mode===job.mode).map(t=>({...t}));
-    if (!clip) for (const row of history) if (row.shot?.mode===job.mode) for (const region of row.regions) {
-      const frame=row.shot.frame;
-      let entry=focus.find(t=>t.frame===frame && t.region===region);
-      if (!entry) {entry={mode:job.mode,frame,region,historyOnly:true};focus.push(entry);}
-      (entry.history??=[]).push(row.id);
-      entry.priority=firstPriority(entry.priority,row.priority);
-    }
+    if (!clip) mergeHistoryFocus(focus,history,job.mode);
     if (clip && !focus.length) summary.missing.push(job.id+" · 原机位未定位到部位，请指定 focus 或有效 xy");
     if (options.trial) keepControls(controls,results[0],options.trial,focus);
     const picks=pairedPicks(located,pair);

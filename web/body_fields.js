@@ -282,8 +282,17 @@ export function arcReadings(shape) {
     Math.max(a.jumpDeg,b.jumpDeg)];
 }
 
+// A better target cannot pay for a new warning on another motion.
+// Keep the full observations for review even if the seed is retained.
+export function addedGuardRisks(next,seed) {
+  const key=r=>[r.job ?? r.mode,r.mode,r.physics,r.frame,r.after.region,r.after.kind].join("/");
+  const known=new Set(seed.risks.map(key));
+  return next.risks.filter(r=>!known.has(key(r)));
+}
+
 export function preferArc(next,current,seed) {
   if (next.reasons.length || next.risks.some(r=>r.after.level===2)) return false;
+  if (addedGuardRisks(next,seed).length) return false;
   // Keep the structural tier intact even if a finer curve could win.
   if (residual(next) && !residual(seed) || imbalance(next) && !imbalance(seed)) return false;
   if (next.shapeRisks.some(r=>!seed.shapeRisks.some(s=>s.job===r.job && s.frame===r.frame &&

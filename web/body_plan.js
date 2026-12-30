@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { firstPriority } from "./body_curves.js";
 import { observation, nextCheck } from "./body_evidence.js";
 import { referenceFrames } from "./joint_plan.js";
 import { scenarios } from "./skirt_motion.js";
@@ -61,6 +62,24 @@ export function bodyHistory(entries,jobs) {
     if (!row.regions.length) row.missing=record.skip || "位置需在原机位确定";
   }
   return result;
+}
+
+// A current watch and a historical pin can refer to the same frame.
+// Apply the watch default before merging, never promote history alone.
+export function mergeHistoryFocus(focus,history,mode) {
+  for (const row of history) {
+    if (row.shot?.mode!==mode) continue;
+    for (const region of row.regions) {
+      const frame=row.shot.frame;
+      let entry=focus.find(t=>t.frame===frame && t.region===region);
+      if (!entry) {
+        entry={mode,frame,region,historyOnly:true};
+        focus.push(entry);
+      }
+      (entry.history??=[]).push(row.id);
+      entry.priority=firstPriority(entry.priority,row.priority,entry.historyOnly ? undefined : "P0");
+    }
+  }
 }
 
 export function postureChanges(a,b) {

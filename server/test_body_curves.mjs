@@ -201,3 +201,31 @@ test("a target gain cannot invert a shallow protected chest arc or deepen a nega
   const negative=trial(4,-.1);
   assert.ok(!preferArc(next,negative,negative));
 });
+
+test("watch defaults survive weaker history without promoting unrelated history",async()=>{
+  const {mergeHistoryFocus}=await import("../web/body_plan.js");
+  const watch={mode:"lift",region:"leftElbow",frame:190};
+  const entry=(region,priority)=>({regions:[region],priority,shot:watch,id:region+priority});
+  const focus=[{...watch}];
+  mergeHistoryFocus(focus,[entry("leftElbow","P2"),entry("rightElbow","P2")],"lift");
+  assert.deepEqual(focus.map(f=>f.priority),["P0","P2"]);
+  assert.ok(focus[1].historyOnly && !focus[0].historyOnly);
+  mergeHistoryFocus(focus,[entry("leftElbow","P00"),entry("leftElbow","P1")],"lift");
+  assert.equal(focus[0].priority,"P00");
+  assert.equal(focus[0].history.length,3);
+});
+
+test("an equal count of risks cannot hide a new motion, shot, frame, side or signal",()=>{
+  const seed=bendTrial(-1), gain=bendTrial(.1);
+  const risk={job:"walk",mode:"walk",frame:33,physics:false,after:{region:"rightElbow",kind:"squeeze",level:1}};
+  seed.risks=[risk];
+  gain.risks=[structuredClone(risk)];
+  assert.ok(preferArc(gain,seed,seed));
+  for (const delta of [{mode:"wide"},{job:"clip-1"},{frame:34},{physics:true},
+    {after:{...risk.after,region:"leftElbow"}},{after:{...risk.after,kind:"stretch"}}]) {
+    gain.risks=[{...risk,...delta}];
+    assert.ok(!preferArc(gain,seed,seed));
+  }
+  gain.risks=[];
+  assert.ok(preferArc(gain,seed,seed));
+});
