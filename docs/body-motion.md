@@ -34,7 +34,23 @@ node server/rig_views.mjs "$vrm" "$scratch/first" --body --project "$id" --expec
 - **屈曲承托**。五条截线总宽恢复后，比较内折和外尖相对静置的距离、折入深度与外尖突出量。内外两侧不能互相抵消。轻挥时上臂一侧有深槽，即使中心宽度足够也要回看。弯曲平面与画面横截线方向可能不同。投影缺测时保留缺测提示。
 - **胸前衣片**。将同片上下两点的静置向量随胸廓转动，对照弯腰时的相对向量。按纵列取最大偏移比例，另保留最差列和次高读数 `drift`。至少两列偏离才触发此项。顺序正常也要看下缘是否变尖、削平或缩进。宽松衣料、挤压和遮挡须独立判断。
 
-肩、髋沿用外缘支撑测量。以上比值与距离只用于定位和筛选局部试稿，不能给自然度打分。缺测、测窗边缘和未屈曲都不能算通过。复测时看试稿的 `shapeRisks` 和目标 `stops`，核对回导模型同一部位的形态。只要轮廓仍不对，就保留问题记录。
+肩、髋还对照静置的外缘弧线。分开看结构与形态的覆盖。记录中的 `stops` 是需要复看的形态提示，不能决定是否生成试稿。
+
+### 结构恢复后再看弧线
+
+在同一角色的静置形态、动作稿和回导稿之间比较。先看完整动作，再用灰模在同一机位检查以下位置。
+
+| 位置 | 读法 | 容易误判的地方 |
+| --- | --- | --- |
+| 胸前下缘 | 跟随前片最突出的静置点和胸骨方向，核对原凸弧是否变成双峰。侧面另看下缘位置和衣边 | 整段很圆也可能局部反凹。平胸、硬甲和本来就凹的设计不强求凸出 |
+| 肘、膝 | 在实际内折和外尖处分支，按内近、内远、外近、外远分别查切向突变和反折 | 保留关节折角。内侧接触、外侧支撑和两端弧线要分开看 |
+| 肩、髋 | 跟随上臂或大腿观察外缘，与同片静置轮廓对比 | 腋下和髋前弯折时可自然内收。这项测量只覆盖外侧 |
+
+动作报告的 `shape.curves` 沿网格投影边等弧长取样。肘膝每支取静置直径的一半，胸前取躯干长的 20%，肩髋取近端骨长的 15%。`bowMm` 为整弧中点到弦的有向距离，正值向外。`hollowMm` 为短弦最大反凹。看 `jumpDeg` 还要结合转角是否集中、两端切向和反转次数。两条相交衣片可能切换前景，投影包络也可能不在指定镜头里。缺测时换角度复核，禁止跨缺口插值补证据。标记只定位问题。
+
+胸前和肩髋的弧线以随动参照点为中点，沿投影轮廓向两端各走半段弧长。任一侧不足就保留缺测。肘膝仍从关节折点向外取样。双稿对比中，原稿缺测而试稿恢复可测会标为「未能确认」，只能说明恢复了观察条件。修后丢失读数也要复查。两稿均缺测时保留指定帧的提示。单稿新出现的提示也会进入双稿复查。例如转角超过提示线时，即使转角集中度下降，也要保留这条提示。
+
+分侧报告的 `bilateral[].coverage` 分开列出复查样本总数、结构读数、完整弧线和静置参照。肘膝要四支齐全才计入完整弧线，静置参照计数不适用。肩髋参照点留在原分区。排除附加层后，从参照点沿同一分件的网格边走到邻近上臂或大腿，只取与该点连通的部分。投影重叠的独立网格不能补齐断口。旧字段 `samples` 和 `missing` 仍表示总体形态取样情况，不能用来推断弧线齐全。
 
 ## “手臂有坑”怎么定位
 
@@ -82,20 +98,38 @@ node server/rig_views.mjs "$vrm" "$scratch/compare" --body-diff "$after" --clip 
 
 - 肩、髋、肘、膝可用已有的[结构定位](joint-structure.md)、[小步权重试验](weight-trial.md)和[多姿态协调](multi-pose.md)。只改权重无法兼顾所有 P0 时，回到动作、骨心、拓扑和形变方式，逐项查因。
 - **肘部收窄**和**胸前反折**另有局部试调。肘部只改同侧上下臂混合点，分别试内侧转折和外侧承托。胸前只在目标所在衣片内重分配躯干四骨，保护肩臂和少量腿部影响，接近其他分件或同片中受保护的顶点时逐渐减弱。非标准骨、纯单骨、复杂遮盖或采样不足时可能无方案。其余部位不能套用这两种方法。
-- 先试目标、邻帧、峰值、其他动作与保护帧。结构退步不能用其他姿态的改善抵消。原画面、主目标或同一动作多处仍然内外失衡的稿子排在后面。先保住结构，再处理袖片交叠。保留所有试验的 `checks`、`risks`、`contact`、`stretch` 和停止原因。可用 `--try` 单独做内存试验，回导命令会重新测量，不读取旧试验指令。
+
+### 按问题选试稿
+
+从实际画面提出假设。测量点可靠时，即使没有明显提示也能试。以下为同一左肘案例的三种操作，任选需要的一步，每次使用新目录。编号从 0 开始，只在同一套试验配置中有效，不能跨角色照用。
 
 ```sh
-node server/rig_views.mjs "$vrm" "$scratch/probe" --body --try lift:chest:124 --focus pickup:chest:122 --no-images
+# 看各结构稿。未指定操作时只保留证据
+node server/rig_views.mjs "$vrm" "$scratch/probe" --body --try lift:leftElbow:197 \
+  --focus lift:leftElbow:190 --focus lift:leftElbow:240 --clip "$shots" --no-images \
+  --project "$id" --expected-revision "$revision"
+
+# Agent 选择一个起点，另查这份结构稿的细调
+node server/rig_views.mjs "$vrm" "$scratch/refine" --body --try lift:leftElbow:197 --seed 8 \
+  --focus lift:leftElbow:190 --focus lift:leftElbow:240 --clip "$shots" --no-images \
+  --project "$id" --expected-revision "$revision"
+
+# 从同一输入重测并回导指定的一稿
 python3 -m server.body_candidate "$blend" "$vrm" "$scratch/elbow" --target lift:leftElbow:197 \
-  --watch lift:leftElbow:190 --watch lift:leftElbow:240 --clip "$shots" \
+  --variant 8:3 --watch lift:leftElbow:190 --watch lift:leftElbow:240 --clip "$shots" \
   --project "$id" --expected-revision "$revision"
 ```
+
+- `trial.json` 按固定编号列出 `variants`。先核对可动范围和方向，再逐稿看目标帧、邻帧、峰值、其他动作及保护帧。用 `checks`、`shapeRisks`、`contact`、`stretch` 和 `risks` 看具体变化。读数改善不能抵消其他姿态的结构错误。
+- `--seed N` 展开 N 的细调。`parent` 指向结构稿，`guardChanges` 留下相对结构稿的变化。每份都从原始权重独立计算。`--variant N` 明确指定结构稿，`--variant N:M` 指定它的第 M 个细调，可直接重测。两种参数互斥。Node 命令只在内存中试验。Python 未给 `--variant` 也不会启动 Blender。
+- 先看真实转折、体积和位置，再看弧线。肘部关节中心变宽仍可能在内侧留下尖槽。胸前恢复上下次序也可能整片抬高。Agent 说明为什么值得试、还要保护什么，可以换稿或不改。风险随稿保留，执行时不会按指标替换选择。
 
 只在获准的制作或修形任务中回导，使用同版 `work/character_vrm_ready.blend` 和 `exports/avatar_preview.vrm`。Blender 单独运行，先导出未改动的对照，核对原权重、绑定位置和分件。检查新场景与导出 VRM 的修改范围，再按全部动作重测。看 `report.json`、`probe/trial.json` 和 `comparison/manifest.json`。只有生成并成功回读时才有 `candidate/`。命令不写原项目、不登记、不接回。
 
 | 状态 | 下一步 |
 | --- | --- |
-| `noCandidate` | 查看缺测、试验范围和不满足的姿态。核实选点、骨心、动作和材料，不用同一办法反复尝试 |
+| `review` | 仅测量。查看各稿和原稿，按假设决定是否指定一稿回导 |
+| `unsupported` | 缺少测量基础或该稿无法在限定范围内试调。检查原因，不自动换稿 |
 | `hold` | 先看 `review.target` 和 `review.views`，再按 `review.followUp` 的动作、部位和帧号查原问题、退步、相交和缺测。回原动作分辨真实结构问题、衣片接触与遮挡。未解决的 P00 不能交付 |
 | `reviewRequired` | 仍须独立目视两版、检查完整动作、物理重置和表情。按原任务完成正式验收，交创作者决定 |
 
