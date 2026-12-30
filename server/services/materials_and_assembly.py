@@ -976,6 +976,8 @@ def inspection_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]
     project = checked_project(store, project_id, body)
     settings = body.get("settings")
     prompts = {
+        "body": "先看完整造型正侧背，再同位看肩腋到肘腕手、胸背腰腹、髋膝到踝足。"
+                "记录静态已有的断口、压扁、接缝和衣物遮挡，区分原画设计。按 docs/body-motion.md 移交换姿复查，未绑骨不判动态通过。",
         "face": "检查仰视眼缘、斜侧嘴鼻阴影和半身观感。",
         "hair": "对照参考图检查发根、弧线、发尖和侧面遮挡。黑边可用「同帧诊断」对照底色与法线偏离，先核实是否影响实际观感。",
         "neck": "对照耳下、后颈和领口，区分真实开缝和临时隐藏导致的露底。"
@@ -983,7 +985,7 @@ def inspection_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]
                 "截面估测和未命中处请结合完整造型仰视复核。" + _NECK_PROFILE_CHECK,
     }
     if not isinstance(settings, dict) or str(settings.get("area")) not in prompts:
-        raise InvalidInput("请选择面部、发型或头颈检查。")
+        raise InvalidInput("请选择全身、面部、发型或头颈检查。")
     try:
         image = decode_base64_bytes(body.get("png"))
     except ValueError as exc:
@@ -1059,6 +1061,7 @@ def proportion_agent_bundle(store: ProjectStore, project_id: str, body: Dict[str
         + (f"\n{prof_block}" if prof_block else "")
         + "\n## 对照与交付\n"
         "对照正、侧、背面和原画，说明目标部位与应保留的特征。用第 4 页「局部视觉检查」对比已保存与当前比例，"
+        "先用「全身」对照肩肘腕手、胸腰、髋膝与踝足的静态轮廓，已有凹陷、衣物遮挡和接缝记入交接。"
         "复查面部、发型、耳下、后颈和领口。用「头颈接合」对照调整前后的间隔与重叠，再关掉测线看两侧后颈曲线和仰视遮挡。只请求评估时停在建议。\n"
         "保存会从基准重建当前场景。先核实基准、比例状态和未回写的局部修补。基准或状态缺失时停止保存。"
         "将改动合入最新保存的全部 12 个参数，漏项会恢复默认值。按 `docs/stage-impact.md` 预览影响。"

@@ -256,7 +256,7 @@ def _instruction(task, directory, revision):
                   "核对共图保护区、重存比例后的效果，交付同机位对照。\n")
     elif task["stage"] == "rig":
         review = ("按 docs/rig-first-pass.md 选取目标及受牵连部位的关键姿态回看，限本次范围。"
-                  "实际改动区可能远离修复目标。\n" + rigging.BODY_REVIEW + "\n含两份预览时可在同帧对照的动作中打开「动态退步对照」。"
+                  "实际改动区可能远离修复目标。\n" + rigging.BODY_FIRST + rigging.BODY_REVIEW + "\n含两份预览时可在同帧对照的动作中打开「动态退步对照」。"
                   "先独立看完整造型与连续动作，再结合目标、实际变化和邻接关系复查。清单不限定检查或修复范围，空清单不代表合格。"
                   "范围内的明确缺陷一并处理并复测，范围外问题记录交接。\n")
     elif task["stage"] == "expressions":

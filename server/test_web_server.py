@@ -7,12 +7,14 @@ import base64
 import io
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from unittest import mock
@@ -62,6 +64,26 @@ class TestWebServerRelease(unittest.TestCase):
                 return resp.status, json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             return exc.code, json.loads(exc.read().decode("utf-8"))
+
+    def test_studio_serves_local_module_graph(self):
+        origin = f"http://127.0.0.1:{self.port}"
+        with urllib.request.urlopen(origin + "/") as response:
+            html = response.read().decode()
+        pending = re.findall(r'<script type="module" src="(/[^"]+)"', html)
+        self.assertIn("/app.js", pending)
+        imports = re.compile(
+            r'''(?:\bfrom\s*|\bimport\s*(?:\(\s*)?)["']((?:\.\.?/|/(?!/))[^"']+\.m?js)["']''')
+        seen = set()
+        while pending:
+            path = pending.pop()
+            if path in seen:
+                continue
+            seen.add(path)
+            with self.subTest(module=path), urllib.request.urlopen(origin + path) as response:
+                self.assertIn(response.headers.get_content_type(), ("application/javascript", "text/javascript"))
+                for ref in imports.findall(response.read().decode()):
+                    pending.append(urllib.parse.urljoin(path, ref))
+        self.assertIn("/body_probes.js", seen)
 
     def _confirmed_build(self, path, payload):
         revision = payload["expected_revision"]

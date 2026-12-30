@@ -43,6 +43,14 @@ function layout(i,cols) {
   return {x:gap+(i%cols)*(gap+size),y:top+Math.floor(i/cols)*(gap+size+caption)};
 }
 
+export function sheetCell(sheet,index) {
+  const canvas=document.createElement("canvas");
+  canvas.width=canvas.height=size;
+  const {x,y}=layout(index,(sheet.width-gap)/(size+gap));
+  canvas.getContext("2d").drawImage(sheet,x,y,size,size,0,0,size,size);
+  return canvas;
+}
+
 export function sheetIndex(canvas,event,offset=0) {
   const cols = (canvas.width-gap)/(size+gap);
   const box = canvas.getBoundingClientRect();

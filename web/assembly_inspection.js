@@ -6,6 +6,11 @@ import * as THREE from "three";
 // Camera azimuth follows the proportion viewport: +X is character left.
 const front = ["正面", 0, 0], left = ["左侧", 90, 0], right = ["右侧", -90, 0], back = ["背面", 180, 0];
 const views = {
+  body: [
+    left, front, right,
+    ["左斜前肩肘", 35, 0, "upper"], back, ["右斜后肩肘", -145, 0, "upper"],
+    ["左斜前髋膝足", 35, 0, "lower"], ["侧面胸腰髋", -90, 0, "trunk"], ["右斜后髋膝足", -145, 0, "lower"],
+  ],
   face: [
     ["左斜面", 45, 0], front, ["右斜面", -45, 0],
     left, ["仰视", 0, -30], right,
@@ -23,6 +28,7 @@ const views = {
   ],
 };
 const hints = {
+  body: "先看全身正侧背与两侧肩肘，再看胸腰、髋膝、腕手与踝足。记录静态已有的凹陷和遮挡，绑骨后换姿复查。",
   face: "观察仰视眼缘、嘴鼻阴影与半身观感。",
   hair: "对照原画检查发根、发尖和两侧轮廓。可切换灰模查看几何走向。",
   neck: "测量阶段 4 预览，后续修补可能未同步。测线只看竖直贴合。关掉测线，恢复完整造型，复查两侧后颈曲线和仰视遮挡。",
@@ -50,6 +56,22 @@ function meshesOf(root) {
 function framing(models, area, metrics, pivot) {
   const focus = new THREE.Box3();
   const full = new THREE.Box3();
+  if (area === "body") {
+    const bodyBounds = new THREE.Box3();
+    for (const { head, body } of models) {
+      for (const part of [head, body]) part.updateMatrixWorld(true);
+      bodyBounds.expandByObject(body, true);
+      full.expandByObject(head, true);
+    }
+    full.union(bodyBounds);
+    const size = full.getSize(new THREE.Vector3());
+    const height = bodyBounds.getSize(new THREE.Vector3()).y;
+    if (!(height > 0 && Number.isFinite(size.length()))) throw Error("预览中缺少有效身体网格。");
+    // The four uncropped views look down X or Z. Keep a common scale
+    // across variants, including outstretched hands and tall accessories.
+    return { center: full.getCenter(new THREE.Vector3()), span: 1.08 * Math.max(size.x, size.y, size.z),
+      height, bodyCenter: bodyBounds.getCenter(new THREE.Vector3()) };
+  }
   let height = 0;
   for (const { head } of models) {
     head.updateMatrixWorld(true);
@@ -80,11 +102,17 @@ function framing(models, area, metrics, pivot) {
 
 function cameraFor([, yaw, elevation, mode], frame, settings) {
   const { height, center } = frame;
-  const span = (mode === "full" ? frame.fullSpan : mode === "portrait" ? 4.6 * height :
+  const detail = frame.bodyCenter && mode;
+  const span = (detail ? height * (mode === "trunk" ? .66 : .76) :
+    mode === "full" ? frame.fullSpan : mode === "portrait" ? 4.6 * height :
     mode === "eyes" ? 0.72 * frame.span : frame.span) / settings.zoom;
   const half = span / 2;
   const camera = new THREE.OrthographicCamera(-half, half, half, -half, 0.001, 40 * height + span * 4);
   const target = (mode === "full" ? frame.fullCenter : center).clone();
+  if (detail) {
+    target.copy(frame.bodyCenter);
+    target.y += height * { upper: .16, lower: -.16, trunk: .19 }[mode];
+  }
   if (mode === "portrait") target.y -= 1.42 * height;
   const direction = new THREE.Vector3().setFromSphericalCoords(
     1, THREE.MathUtils.degToRad(90 - elevation), THREE.MathUtils.degToRad(yaw),
@@ -112,6 +140,9 @@ function drawSheet(ctx, preview, settings, state, neck) {
   if (area === "neck") settings.neck = neck.inspect(models, state, settings);
   const frame = framing(models, area, state.metrics, state.pivot_three);
   const cameras = views[area].map(view => cameraFor(view, frame, settings));
+  if (area === "body") settings.framing = cameras.map(camera => ({
+    position: camera.position.toArray(), rotation: camera.quaternion.toArray(), span: camera.right-camera.left,
+  }));
   const columns = variants.length === 2 ? 2 : 3;
   ctx.canvas.width = columns * variants.length * tile;
   ctx.canvas.height = Math.ceil(cameras.length / columns) * row;
@@ -206,6 +237,7 @@ function referenceControls(container, references) {
   select.setAttribute("aria-label", "查看原画");
   select.add(new Option("查看参考图", ""));
   const titles = { concept_three_view: "全身三视图", head_front: "头部正面", head_back: "头部背面",
+    body_front: "身体正面", body_back: "身体背面", body_left: "身体左侧", body_right: "身体右侧",
     head_left: "头部左侧", head_right: "头部右侧", concept: "角色原画" };
   for (const ref of references) {
     if (ref.url && titles[ref.slot]) select.add(new Option(titles[ref.slot], ref.url));
@@ -295,7 +327,7 @@ export function createAssemblyInspection(preview) {
     referenceControls(get("acRefs"), snapshot.references);
     dialog.showModal();
     dialog.scrollTop = 0;
-    selectArea("face");
+    selectArea("body");
   };
   for (const tab of tabs) tab.onclick = () => selectArea(tab.dataset.area);
   for (const control of [zoom, x, y, gray, compare]) control.onchange = refresh;

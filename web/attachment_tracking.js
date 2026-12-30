@@ -131,7 +131,7 @@ export function createTracker(gltf, restore) {
       tip: c ? { c: c.info, ...pair("tip") } : undefined };
   }
 
-  function pick(camera, pointer, selected) {
+  function pick(camera, pointer, selected, surface = false) {
     const ray = new THREE.Raycaster();
     ray.setFromCamera(pointer, camera);
     const targets = selected || parts;
@@ -141,6 +141,14 @@ export function createTracker(gltf, restore) {
     if (!hit?.face) return null;
     const part = targets.find(p => p.mesh === hit.object);
     const { a, b, c } = hit.face;
+    if (surface) {
+      const face = [a,b,c];
+      const triangle = new THREE.Triangle(...face.map(vertex => position({part,vertex})));
+      const bary = triangle.getBarycoord(hit.point, new THREE.Vector3());
+      if (!bary) return null;
+      const target = {part, face, barycentric:bary.toArray()};
+      return {...target, info:describe(target)};
+    }
     const distance = vertex => position({ part, vertex }).distanceToSquared(hit.point);
     return anchor(part, [a, b, c].sort((i, j) => distance(i) - distance(j))[0]);
   }

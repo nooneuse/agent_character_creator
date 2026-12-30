@@ -87,17 +87,23 @@ def prepare(c, m):
 
 
 def verify_models(before, control, after, part, changed):
+    verify_parts(before, control, after, {part: changed})
+
+
+def verify_parts(before, control, after, edits):
+    """A single checked export, even when the target crosses a sewn seam."""
+    require(edits and edits.keys() <= before.weights.keys(), "试验分件不完整")
     require(before.groups == control.groups, "未改动的场景回导与原预览不一致，请核对母版及导出环境")
     require(before.bindings == after.bindings and before.weights.keys() == after.weights.keys()
             and all(before.groups[k] == after.groups[k] for k in before.groups if k != "skin"),
             "导出后的网格、绑定或非权重通道发生变化")
-    hits = set()
     for name, old in before.weights.items():
         new = after.weights[name]
         require(len(old) == len(new), "蒙皮顶点数量变化")
-        if name != part:
+        if name not in edits:
             require(old == new, "其他分件权重发生变化")
             continue
+        hits, changed = set(), edits[name]
         for i, (a, b) in enumerate(zip(old, new)):
             if i not in changed:
                 require(a == b, "范围外顶点权重发生变化")
@@ -106,7 +112,7 @@ def verify_models(before, control, after, part, changed):
             require(a != b and want.keys() == got.keys() and all(abs(got[k]-v) < 1e-6 for k, v in want.items()),
                     "导出权重与试验份额不符")
             hits.add(i)
-    require(hits and hits == changed.keys(), "试验顶点未完整导出")
+        require(hits and hits == changed.keys(), "试验顶点未完整导出")
 
 
 def verify_scene(groups, part):

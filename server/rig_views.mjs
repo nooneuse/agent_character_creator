@@ -6,6 +6,7 @@ import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { bodyOptions, runBody } from "./body_screen.mjs";
 import { checkPoses } from "../web/joint_plan.js";
 import { diffOptions, diffSummary, imagePicks, readPoses } from "./joint_diff.mjs";
 import { matrixTarget } from "../web/pose_matrix.js";
@@ -24,6 +25,8 @@ async function readModel(file) {
 }
 
 export async function renderRig([file,output,...extra]) {
+  const start=performance.now();
+  const body=["--body","--body-diff"].includes(extra[0])?await bodyOptions(extra):null;
   const profiles = extra.length===1 && extra[0]==="--profiles";
   const pair=extra[0]==="--pose-pair";
   const search=pair || extra[0]==="--pose-search";
@@ -39,14 +42,15 @@ export async function renderRig([file,output,...extra]) {
   if(structure && extra.length<2) throw Error("结构定位需要指定动作、侧别、关节和帧号。");
   const joints = structure || extra[0]==="--joints";
   const diff = extra[0]==="--joint-diff" ? diffOptions(extra.slice(1)) : null;
-  if (!file || !output || (extra.length && !profiles && !joints && !diff))
-    throw Error("node server/rig_views.mjs MODEL.vrm NEW_DIR [--profiles | --joints [MODE:SIDE:ZONE:FRAME ...] | --structure MODE:SIDE:ZONE:FRAME ... | --weight-trial [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --pose-pair TARGET OTHER [GUARD ...] | --pose-search [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --pose-matrix [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --joint-diff AFTER.vrm [--risk-images] [--pin-manual] [--project ID --expected-revision N] [--mode MODE] [MODE:SIDE:ZONE:FRAME ...]]");
-  if(diff) diff.options.entries=await readPoses(diff.session);
+  if (!file || !output || (extra.length && !profiles && !joints && !diff && !body))
+    throw Error("node server/rig_views.mjs MODEL.vrm NEW_DIR [--body | --body-diff AFTER.vrm | --profiles | --joints [MODE:SIDE:ZONE:FRAME ...] | --structure MODE:SIDE:ZONE:FRAME ... | --weight-trial [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --pose-pair TARGET OTHER [GUARD ...] | --pose-search [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --pose-matrix [--max-step-pp N] MODE:SIDE:ZONE:FRAME ... | --joint-diff AFTER.vrm [--risk-images] [--pin-manual] [--project ID --expected-revision N] [--mode MODE] [MODE:SIDE:ZONE:FRAME ...]]");
+  const compareSession=body || diff;
+  if(compareSession) compareSession.options.entries=await readPoses(compareSession.session);
   const targets = joints ? extra.slice(1).map(parseJoint) : [];
   const focus=matrix?matrixTarget(targets):null;
   if(pair && (targets.length<2 || targets[1].frame===focus.frame)) throw Error("双区域需要两个不同目标帧。");
   const other=pair?targets[1]:null;
-  const files=diff?[file,diff.file]:[file];
+  const files=diff?[file,diff.file]:body?.file?[file,body.file]:[file];
   const models=await Promise.all(files.map(readModel));
   const hashes=models.map(sha);
   let chromium;
@@ -82,7 +86,8 @@ export async function renderRig([file,output,...extra]) {
     page.on("crash",()=>console.error("浏览器渲染进程退出。"));
     page.on("requestfailed",r=>console.error("未载入",new URL(r.url()).pathname.slice(-50)));
     await page.goto(origin);
-    await page.evaluate(async ({profiles,joints,targets,structure,trial,limit,focus,search,other,compare})=>{
+    await page.evaluate(async ({profiles,joints,targets,structure,trial,limit,focus,search,other,compare,body})=>{
+      const screen=body && await import("/body_scan.js");
       const THREE = await import("three");
       const {RoomEnvironment} = await import("three/addons/environments/RoomEnvironment.js");
       const {loadSimulation} = await import("/skirt_simulation.js");
@@ -110,6 +115,19 @@ export async function renderRig([file,output,...extra]) {
         blocks.length = 0;
         const sim = await loadSimulation(url,{environment},signal,true);
         URL.revokeObjectURL(url);
+        if(body) {
+          sims.push(sim);
+          if(body.pair && sims.length===1) return {sha:sim.sha256};
+          const session=screen.bodySession(sims,body);
+          window.bodyJob=async i=>JSON.stringify(await session.run(i,signal));
+          window.bodySummary=()=>session.summary;
+          if(body.trial) window.bodyTrial=()=>JSON.stringify(session.trial());
+          window.bodyImage=async ({model,sheet})=>{
+            const {canvas,light}=await drawRigSheet(sims[model],renderer,sheet,signal);
+            return {png:canvas.toDataURL("image/png").split(",")[1],light};
+          };
+          return {sha:body.pair?sims.map(s=>s.sha256):sim.sha256,...session.summary};
+        }
         if(compare) {
           sims.push(sim);
           if(sims.length===1) return {sha:sim.sha256};
@@ -175,7 +193,7 @@ export async function renderRig([file,output,...extra]) {
         };
         return plan;
       };
-    },{profiles,joints,targets,structure,trial,limit,focus,search,other,compare:diff?.options});
+    },{profiles,joints,targets,structure,trial,limit,focus,search,other,compare:diff?.options,body:body && {...body.options,pair:!!body.file}});
     ready = true;
     await context.setOffline(true);
     console.error("已离线，载入本地 VRM…");
@@ -194,7 +212,8 @@ export async function renderRig([file,output,...extra]) {
       await writeFile(join(output,name),image,{flag:"wx"});
       Object.assign(entry,{image:name,imageSha256:sha(image),light});
     }
-    if(diff) {
+    if(body) await runBody(page,plan,output,sha,start,body.options);
+    else if(diff) {
       plan.projectRevision=diff.session?.revision??null;
       for(const mode of plan.modes) {
         const bytes=await page.evaluate(mode=>window.compare(mode),mode);
@@ -262,7 +281,10 @@ export async function renderRig([file,output,...extra]) {
       Object.assign(sheet,{file:name,sha256:sha(bytes),light});
       console.error(name,sheet.title);
     }
-    if(diff) checkPoses(diff.options.entries,await readPoses(diff.session));
+    if(compareSession) {
+      checkPoses(compareSession.options.entries,await readPoses(compareSession.session));
+      plan.projectRevision=compareSession.session?.revision??null;
+    }
     for(const [i,path] of files.entries())
       if (sha(await readFile(path))!==hashes[i]) throw Error("出图期间 VRM 变动，请重新取景。");
     await writeFile(join(output,"manifest.json"),JSON.stringify({...plan,banks},null,2)+"\n",{flag:"wx"});

@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: Apache-2.0
+// Trial fields in relative anatomical coordinates, for isolated copies
+// only. The existing small, single-edge experiments remain independent.
+export const trunkRoles=["hips","spine","chest","upperChest"];
+const clamp=x=>Math.max(0,Math.min(1,x));
+export function smooth(lo,hi,x) {
+  const u=clamp((x-lo)/(hi-lo));
+  return u*u*(3-2*u);
+}
+
+export const fields={
+  elbow:[
+    // Two strengths of outside support with gentler inside transitions.
+    // A widening section alone can come from overlapping sleeve panels.
+    {strength:0.7,outer:1.5,inner:1.44,bias:0.27},
+    {strength:1,outer:2.12,inner:1.58,bias:0.17},
+    {strength:0.7,outer:1.45,inner:1.85,bias:0.16},
+    {strength:0.76,outer:1.24,inner:1.37,bias:-0.2},
+    {strength:0.8,outer:1.44,inner:1.45,bias:0.15},
+    {strength:0.9,outer:1.56,inner:1.6,bias:0.16},
+    {strength:0.9,outer:1.65,inner:2.65,bias:0.16},
+    {strength:1,outer:2.14,inner:1.5,bias:0.18},
+    {strength:1,outer:2.14,inner:1.68,bias:0.46},
+    {strength:1,outer:1.7,inner:3.3,bias:0.16},
+    {strength:1,outer:1.85,inner:3.8,bias:0.16},
+  ],
+  chest:[
+    {strength:0.62,finish:0.56,carry:0.1,start:0.03},
+    {strength:0.72,finish:0.54,carry:0.14,start:-0.15},
+    {strength:0.72,finish:0.54,carry:0.14,start:-0.15,lumbar:0.20},
+    {strength:0.78,finish:0.54,carry:0.14,start:-0.15,lumbar:0.18},
+    {strength:0.84,finish:0.54,carry:0.14,start:-0.15,lumbar:0.24},
+    {strength:0.76,finish:0.54,carry:0.14,start:0.105},
+    {strength:0.85,finish:0.52,carry:0.2,start:0.05},
+    {strength:1,finish:0.53,carry:0.16,start:-0.08},
+  ],
+};
+
+// Hold the outside of the bend with the upper arm longer. On the
+// compression side let the two bones carry distinct sides of the turn.
+// Existing pure weights and points away from the pivot remain fixed.
+export function lowerArmShare(w, radial, distance, field) {
+  if (!(w>0 && w<1)) return w;
+  const taper=(1-smooth(.24,.39,Math.abs(distance))) * smooth(0,.16,w)*smooth(0,.13,1-w);
+  const logit=Math.log(w/(1-w));
+  const upper=1/(1+Math.exp(-1.6*(logit-field.outer)));
+  const lower=1/(1+Math.exp(-field.inner*(logit-field.bias)));
+  const inner=smooth(-.04,.33,radial), outer=smooth(.0,.34,-radial);
+  const desired=outer*(upper-w)+inner*(lower-w);
+  return Math.max(.0002,Math.min(.9998,w+taper*field.strength*desired));
+}
+
+// The trunk mass may move along the four spine roles only. Never discard
+// a protected shoulder, limb or accessory in order to fit a fifth slot.
+export function editablePanel(before) {
+  const fixed=Object.entries(before).filter(([role])=>!trunkRoles.includes(role));
+  const mass=trunkRoles.reduce((s,b)=>s+(before[b]||0),0);
+  // A trace from the thigh on a belly vertex must stay exactly fixed.
+  // Freezing the entire vertex, while moving its neighbours, can produce
+  // a spike. Substantial leg influence still belongs outside this trial.
+  const keep=([b,w])=>/^(left|right)(Shoulder|UpperArm)$/.test(b) ||
+    w<.005 && /^(left|right)UpperLeg$/.test(b);
+  return mass>=.78 && fixed.length<=1 && fixed.every(keep);
+}
+
+export function chestShares(before,{x,h,z},clearance,field) {
+  if (!editablePanel(before)) return before;
+  const fixed=Object.entries(before).filter(([role])=>!trunkRoles.includes(role));
+  const mass=trunkRoles.reduce((s,b)=>s+(before[b]||0),0);
+  const panel=smooth(.0,.18,z)*(1-smooth(.82,1.34,Math.abs(x)));
+  const boundary=smooth(.12,.32,h)*(1-smooth(.68,.81,h));
+  const k=field.strength*panel*boundary*clearance;
+  if (k<1e-5) return before;
+  const rib=smooth(field.start,field.finish,h);
+  const spine=.54+.18*smooth(.15,.46,h);
+  const rise=smooth(.16,.70,h);
+  const high=clamp(rise+field.carry*4*rise*(1-rise)*smooth(.34,.53,h));
+  const spread=[(1-spine)*(1-rib),spine*(1-rib),rib*(1-high),rib*high];
+  // Carry part of a compressed front panel with the pelvis, fading out
+  // below the collar. Test this independently of the rib-only variants.
+  if (field.lumbar) {
+    const lumbar=field.lumbar*smooth(.18,.54,h)*(1-smooth(.50,.62,h));
+    const shift=Math.min(lumbar,spread[2]);
+    spread[0]+=shift;
+    spread[2]-=shift;
+  }
+  const shifts=trunkRoles.map((role,i)=>mass*spread[i]-(before[role]||0));
+  const blend=Math.min(k,.63/Math.max(...shifts.map(Math.abs)));
+  const slots=trunkRoles.map((role,i)=>[role,(before[role]||0)+blend*shifts[i]])
+    .filter(([,w])=>w>.00016).sort((a,b)=>b[1]-a[1]).slice(0,4-fixed.length);
+  const sum=slots.reduce((s,[,v])=>s+v,0);
+  return Object.fromEntries([...fixed,...slots.map(([b,v])=>[b,mass*v/sum])]);
+}
+
+export function deltaWeight(before,after) {
+  return Math.max(...[...new Set([...Object.keys(before),...Object.keys(after)])]
+    .map(k=>Math.abs((before[k]||0)-(after[k]||0))));
+}
+
+function sideRatios(r) {
+  if (!(r?.restInsideMm>0 && r.restOutsideMm>0) ||
+      ![r.restInsideMm,r.restOutsideMm,r.insideMm,r.outsideMm].every(Number.isFinite)) return;
+  const ratios=[r.insideMm/r.restInsideMm,r.outsideMm/r.restOutsideMm];
+  if (ratios.every(Number.isFinite)) return ratios;
+}
+
+// A previously healthy pinned frame can keep exactly the same total
+// width while losing support on one side. Allow recovery of existing folds.
+export function sideRegression(before,after) {
+  const a=sideRatios(before), b=sideRatios(after);
+  if (!a || !b) return "内外侧承托缺测";
+  if (b.some((v,i)=>(v<.85 || v>1.15) && Math.abs(v-1)>Math.abs(a[i]-1)+.04))
+    return "内外侧承托失衡";
+}
+
+// Each guard can veto independently. A larger gain on a second pose must
+// never cancel a new structural loss. Unavailable controls stay explicit.
+export function checkField(kind,checks) {
+  const reasons=[];
+  if (checks.filter(c=>c.target).length!==1) reasons.push("目标缺失或重复");
+  for (const {before:a,after:b,region,mode,frame,target,pinned,missing} of checks) {
+    const where=[mode,region,frame].join("/");
+    if (missing) {reasons.push(where+" · "+missing);continue;}
+    if (!a && !b && !target && !pinned) continue;
+    if (![a,b].every(r=>r && Number.isFinite(r.value) && [0,1,2].includes(r.level) &&
+        (kind!=="width" || [r.insideMm,r.outsideMm].every(Number.isFinite)))) {
+      reasons.push(where+" · 取样不完整");continue;
+    }
+    if (pinned && kind==="width") {
+      const issue=sideRegression(a,b);
+      if (issue) reasons.push(where+" · "+issue);
+    }
+    if (target && a.level!==2) reasons.push(where+" · 原目标未复现");
+    if (a.level===2 && b.level!==0) reasons.push(where+" · 同段结构提示尚未解除");
+    if (target) {
+      const min=kind==="width"?.89:.55, change=kind==="width"?.075:.2;
+      if (b.value<min || b.value-a.value<change) reasons.push(where+" · 变化不足");
+      if (kind==="width" && (b.insideMm<a.insideMm || b.outsideMm<a.outsideMm))
+        reasons.push(where+" · 只改善一侧");
+    }
+    if (b.value<Math.min(a.value,.90)-.04 || b.level===2 && (target || a.level!==2))
+      reasons.push(where+" · 仍有明显收窄或出现退步");
+  }
+  return reasons;
+}
+
+// A softer variant can clear the trigger but leave a narrow wrist-side
+// transition or a new problem during a second motion. Prefer relief of
+// remaining cues, then support on BOTH sides of the target. These bins
+// break ties only. Neither a wider joint nor a rounder corner always wins.
+function residual(result) {
+  return result.checks.some(c=>c.after?.level);
+}
+
+// Do not fix just a single peak by moving pressure to a nearby frame.
+// Check the requested poses and repeated losses on the original high
+// priority interval. Two views of one frame are still one observation.
+function imbalance(result) {
+  const seen=new Map();
+  for (const {mode,frame,before,after,target,pinned} of result.checks) {
+    if (!target && !pinned && before?.level!==2) continue;
+    if (!sideRatios(after)?.some(r=>r<.85 || r>1.15)) continue;
+    if (target || pinned || (seen.has(mode) && seen.get(mode)!==frame)) return true;
+    seen.set(mode,frame);
+  }
+  return false;
+}
+
+export function preferField(proposal,incumbent) {
+  if (proposal.reasons.length) return false;
+  if (!incumbent) return true;
+  const risk=r=>r.risks.length>0;
+  const contact=({contact:[a,b]})=>b.within>a.within || b.between>a.between;
+  const both=({contact:[a,b]})=>b.within>a.within && b.between>a.between;
+  for (const worse of [residual,imbalance,risk,contact,both]) {
+    if (worse(proposal)!==worse(incumbent)) return !worse(proposal);
+  }
+  return proposal.maxStep<incumbent.maxStep;
+}
+
+// Only CPU attributes on this private simulation are swapped. All original
+// references are restored, including on exceptions and cancellation.
+export function withField(sim,proposal,measure) {
+  const originals=new Map();
+  try {
+    for (const {part,edits} of proposal.parts) {
+      const {mesh}=sim.tracker.parts.find(p=>p.node===part.node && p.primitive===part.primitive);
+      const g=mesh.geometry;
+      if (sim.tracker.parts.filter(p=>p.mesh.geometry===g).length!==1)
+        throw Error("共享蒙皮网格，无法独立试调。");
+      const {skinWeight,skinIndex}=g.attributes;
+      if (skinWeight.isInterleavedBufferAttribute || skinIndex.isInterleavedBufferAttribute ||
+          !(skinWeight.array instanceof Float32Array)) throw Error("试调需要独立浮点蒙皮通道。");
+      originals.set(g,{skinWeight,skinIndex});
+      const w=skinWeight.clone(), idx=skinIndex.clone();
+      const roles=mesh.skeleton.bones.map(b=>sim.boneRoles.get(b));
+      for (const {vertex,after} of edits) {
+        const entries=Object.entries(after);
+        for (let i=0;i<4;i++) {
+          const item=entries[i], index=item ? roles.indexOf(item[0]) : 0;
+          if (index<0) throw Error("分件缺少试验骨");
+          idx.setComponent(vertex,i,index);
+          if (idx.getComponent(vertex,i)!==index) throw Error("骨骼索引溢出");
+          w.setComponent(vertex,i,item?.[1] || 0);
+        }
+      }
+      g.setAttribute("skinWeight",w);
+      g.setAttribute("skinIndex",idx);
+    }
+    return measure();
+  } finally {
+    for (const [g,attrs] of originals) for (const [key,attr] of Object.entries(attrs)) g.setAttribute(key,attr);
+  }
+}

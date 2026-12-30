@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { bindBodyReview } from "./body_review.js";
 import { bindJointDiff } from "./joint_diff_view.js";
 import { bindRigViews } from "./rig_views.js";
 import { setupPin } from "./poses.js";
@@ -71,7 +72,7 @@ export async function showRegression(renderer, lighting, links, initial, project
   const pose = links[0].pose, triple = links.length === 3;
   const poseRange = ui("PoseRange");
   let loopShot = pose, loopBase = 0;
-  ui("DiffOpen").hidden = ui("PoseBookOpen").hidden = ui("Mark").hidden = poseRange.hidden = true;
+  ui("BodyOpen").hidden = ui("DiffOpen").hidden = ui("PoseBookOpen").hidden = ui("Mark").hidden = poseRange.hidden = true;
   ui("Loop").checked = !!pose;
   ui("LoopLabel").textContent = "循环参照段";
   ui("Loop").onchange = pause;
@@ -621,6 +622,9 @@ export async function showRegression(renderer, lighting, links, initial, project
         }
       }
     };
+    bindBodyReview({...navigation,sims,labels,project:links[0].poseSession || pinSession,
+      currentShot:()=>items ? null : {...currentShot(),physics:physics.checked,
+        layer:record?.silhouette?"ink":["base","clay"].includes(record?.surface)?record.surface:"studio"}});
     if (single) bindRigViews({...navigation,sim:sims[0]});
     else bindJointDiff({...navigation,sims,links,labels,currentShot});
     setupPin(pinSession, () => {

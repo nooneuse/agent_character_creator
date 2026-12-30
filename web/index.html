@@ -613,7 +613,7 @@
     </div>
     <div class="ac-row">
       <div class="btn-group" role="group" aria-label="检查区域">
-        <button data-area="face">面部</button><button data-area="hair">发型</button><button data-area="neck">头颈接合</button>
+        <button data-area="body">全身</button><button data-area="face">面部</button><button data-area="hair">发型</button><button data-area="neck">头颈接合</button>
       </div>
       <select id="acCompare" aria-label="比例对照">
         <option value="current">当前比例</option>
@@ -1182,6 +1182,48 @@
       <button id="exRestore" class="ghost-btn">恢复全部</button>
     </footer>
   </dialog>
+  <dialog id="rgBody" class="impact-dialog" aria-labelledby="rgBodyTitle">
+    <div class="hist-head">
+      <strong id="rgBodyTitle">全身快查</strong>
+      <select id="rgBodyPair" aria-label="受检版本"></select>
+      <button type="button" id="rgBodyCurrent" class="ghost-btn">看当前帧</button>
+      <button type="button" id="rgBodyRun" class="ghost-btn">开始快查</button>
+      <button type="button" id="rgBodyPause" class="ghost-btn" hidden>暂停</button>
+      <button type="button" id="rgBodyExport" class="ghost-btn" disabled>导出记录</button>
+      <button type="button" id="rgBodyClose" class="ghost-btn">关闭</button>
+    </div>
+    <section>
+      <div class="body-progress"><progress id="rgBodyProgress" max="1" value="0" aria-label="全身快查进度"></progress>
+        <span id="rgBodyMessage" role="status"></span></div>
+      <div class="body-grid">
+        <div class="body-sidebar">
+          <div class="body-filters">
+            <select id="rgBodyFilter" aria-label="查看范围">
+              <option value="first">先看这里</option><option value="risk">变化与缺测</option>
+              <option value="points">关键姿态</option><option value="history">姿态参照</option>
+              <option value="all">全部提示</option>
+            </select>
+            <select id="rgBodyArea" aria-label="身体部位"></select>
+          </div>
+          <div id="rgBodyList" role="group" aria-label="复查帧段"></div>
+        </div>
+        <div class="body-inspector">
+          <div class="body-tools">
+            <strong id="rgBodyCaption"></strong>
+            <button type="button" id="rgBodyJump" class="ghost-btn" disabled>回到原动作</button>
+            <button type="button" id="rgBodySave" class="ghost-btn" disabled>导出本页</button>
+          </div>
+          <div id="rgBodyPage"></div>
+          <div id="rgBodyViews" role="group" aria-label="机位与帧"></div>
+          <p id="rgBodyCheck"></p>
+          <div id="rgBodyPick" role="status"></div>
+        </div>
+      </div>
+      <details id="rgBodyDetails"><summary>覆盖范围与待查项</summary><div id="rgBodyCoverage"></div></details>
+      <small>只读检查。提示用于定位，需独立看完整动作。自然接触、衣物束压、遮挡和被覆盖的身体要另行判断。</small>
+    </section>
+  </dialog>
+
   <dialog id="rgPoseBook" class="impact-dialog" aria-label="全身关键姿态">
     <div class="hist-head">
       <strong>全身关键姿态</strong>
@@ -1251,6 +1293,7 @@
   <dialog id="rgDialog" class="impact-dialog" aria-labelledby="rgHeading">
     <div class="hist-head">
       <strong id="rgHeading">同帧对照</strong><small id="rgTitle"></small>
+      <button type="button" class="ghost-btn" id="rgBodyOpen" hidden>全身快查</button>
       <button type="button" class="ghost-btn" id="rgPoseBookOpen" hidden>全身关键姿态</button>
       <button type="button" class="ghost-btn" id="rgDiffOpen" hidden>关节变化</button>
       <button type="button" id="rgLight" data-lighting="vrm"></button>

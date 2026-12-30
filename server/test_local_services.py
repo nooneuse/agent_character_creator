@@ -311,7 +311,11 @@ class TestLocalServices(unittest.TestCase):
         self.assertIn("恢复完整造型", first["agent_instruction"])
         self.assertNotIn("后颈", second["agent_instruction"])
         self.assertNotIn("settings.neck", second["agent_instruction"])
-        for sheet in (first, second):
+        whole = materials.inspection_bundle(self.store, "demo", {**body, "settings": {"area": "body"}})
+        for term in ("完整造型", "肘腕手", "胸背腰腹", "髋膝", "已有", "未绑骨", "docs/body-motion.md"):
+            self.assertIn(term, whole["agent_instruction"])
+        self.assertNotIn("settings.neck", whole["agent_instruction"])
+        for sheet in (first, second, whole):
             self.assertIn(materials.ASSEMBLY_SKILL, sheet["agent_instruction"])
             self.assertIn("settings.json", sheet["agent_instruction"])
             self.assertIn("只报告观察结果", sheet["agent_instruction"])
