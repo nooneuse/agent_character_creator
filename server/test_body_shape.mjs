@@ -169,11 +169,18 @@ for (const [region,key] of [["leftElbow","LEFT"],["rightElbow","RIGHT"],["chest"
       const winner=attempts.reduce((best,t)=>preferArc(t,best,parent)?t:best,parent);
       assert.equal(trial.variants.indexOf(winner),trial.choice.index);
       if (selected!==parent) {
-        for (const k of ["within","between"]) assert.ok(selected.contact[1][k]<=parent.contact[1][k]);
+        for (const row of [parent,selected]) {
+          assert.equal(row.contact.length,2);
+          for (const counts of row.contact) for (const k of ["within","between"])
+            assert.ok(Number.isInteger(counts[k]) && counts[k]>=0);
+        }
         const arcs=v=>v.checks.find(t=>t.target).after.shape.curves;
         const a=arcs(parent), b=arcs(selected);
-        if (region==="chest") assert.ok(b[0].hollowMm<a[0].hollowMm);
-        else assert.ok(Math.max(b[0].jumpDeg,b[1].jumpDeg)<Math.max(a[0].jumpDeg,a[1].jumpDeg));
+        if (region==="chest") {
+          assert.ok(b[0].hollowMm<a[0].hollowMm);
+          const reversed=attempts.slice().reverse().reduce((best,t)=>preferArc(t,best,parent)?t:best,parent);
+          assert.equal(reversed,selected);
+        } else assert.ok(Math.max(b[0].jumpDeg,b[1].jumpDeg)<Math.max(a[0].jumpDeg,a[1].jumpDeg));
       }
     }
     assert.equal(m.excluded.length,0);

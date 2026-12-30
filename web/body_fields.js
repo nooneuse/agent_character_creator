@@ -216,9 +216,9 @@ export function preferField(proposal,incumbent) {
     b=>b.dentMm>.02*c.after.restMm).length>1);
   const contour=r=>r.shapeRisks?.some(c=>c.flags.some(f=>f!=="形态缺测")) ?? false;
   const risk=r=>r.risks.length>0;
-  const contact=({contact:[a,b]})=>b.within>a.within || b.between>a.between;
-  const both=({contact:[a,b]})=>b.within>a.within && b.between>a.between;
-  for (const worse of [residual,newDent,bothBranches,contour,imbalance,risk,contact,both,panel]) {
+  // Contact counts include clothing. Report them separately in both passes
+  // so garment clearance cannot decide the body's shape.
+  for (const worse of [residual,newDent,bothBranches,contour,imbalance,risk,panel]) {
     if (worse(proposal)!==worse(incumbent)) return !worse(proposal);
   }
   return proposal.maxStep<incumbent.maxStep;
@@ -286,11 +286,6 @@ export function preferArc(next,current,seed) {
   if (next.reasons.length || next.risks.some(r=>r.after.level===2)) return false;
   // Keep the structural tier intact even if a finer curve could win.
   if (residual(next) && !residual(seed) || imbalance(next) && !imbalance(seed)) return false;
-  for (const key of ["within","between"]) {
-    // The first pass may already have incurred contact, or relieved some.
-    // Preserve its gains and never compound an outstanding regression.
-    if (next.contact[1][key]>seed.contact[1][key]) return false;
-  }
   if (next.shapeRisks.some(r=>!seed.shapeRisks.some(s=>s.job===r.job && s.frame===r.frame &&
       r.flags.every(f=>s.flags.includes(f))))) return false;
   const target=r=>r.checks.find(c=>c.target).after.shape;
@@ -315,13 +310,13 @@ export function preferArc(next,current,seed) {
       if (!panel && y.bowMm<0 && y.bowMm/y.spanMm<x.bowMm/x.spanMm-tolerance) return false;
     }
   }
-  // Compare bands rather than accumulating tiny pairwise wins. Preserve
-  // the resting bow before chasing smaller tangent changes within a band.
+  // On the chest, compare hollows and tangent jumps first. The distance
+  // to resting bow breaks ties within those bands without a second cutoff.
   const panel=target(next).drift!=null;
-  const bands=panel ? [[0,.001],[2,.02],[1,1]] : [[0,.002],[1,.001],[2,1]];
+  const bands=panel ? [[0,.001],[1,1]] : [[0,.002],[1,.001],[2,1]];
   for (const [i,step] of bands) {
     const x=Math.floor(a[i]/step), y=Math.floor(b[i]/step);
     if (x!==y) return y<x;
   }
-  return false;
+  return panel && b[2]<a[2];
 }

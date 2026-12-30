@@ -75,7 +75,7 @@ test("a smoother crest cannot win by losing a control or a structural guard",()=
   const seed=trial(.8);
   assert.equal(preferArc(trial(.1),seed,seed),true);
   for (const change of [t=>t.checks[1].after=row(1),t=>t.checks[1].after.shape=null,
-    t=>t.checks[1].after.level=1,t=>t.reasons.push("结构退步"),t=>t.contact[1].within++,
+    t=>t.checks[1].after.level=1,t=>t.reasons.push("结构退步"),
     t=>t.shapeRisks.push({job:"run",frame:14,flags:["新凹陷"]})]) {
     const proposal=trial(.1);
     change(proposal);
@@ -91,15 +91,43 @@ function bendTrial(bow) {
     contact:[{within:0,between:0},{within:106,between:6}],risks:[],shapeRisks:[],reasons:[]};
 }
 
-test("refinement cannot trade one contact type for the other or spend earlier relief",()=>{
+test("contact counts cannot veto better elbow support or rescue a worse bend",()=>{
   const seed=bendTrial(-1), next=bendTrial(.1);
-  assert.ok(preferArc(next,seed,seed));
-  for (const counts of [{within:92,between:7},{within:92,between:200},{within:107,between:5}]) {
+  for (const counts of [{within:92,between:7},{within:107,between:5},{within:107,between:7}]) {
     next.contact[1]=counts;
-    assert.ok(!preferArc(next,seed,seed));
+    assert.ok(preferArc(next,seed,seed));
+    assert.ok(!preferArc(seed,next,seed));
   }
-  seed.contact[0].within=200;
-  assert.ok(!preferArc(next,seed,seed));
+  const collapsed=bendTrial(.1);
+  collapsed.contact[1]={within:0,between:0};
+  collapsed.checks[0].after.level=2;
+  assert.ok(!preferArc(collapsed,seed,seed));
+});
+
+test("chest ranks hollow then tangent band then unrounded resting bow error, in any order",()=>{
+  function panel(hollowMm,jumpDeg,bowMm) {
+    const curve={spanMm:67,bowMm,hollowMm,jumpDeg,reference:{spanMm:67,bowMm:12.84}};
+    const after={level:0,shape:{drift:.26,curves:[curve]}};
+    return {checks:[{target:true,region:"chest",shapeRequired:true,after}],
+      reasons:[],risks:[],shapeRisks:[]};
+  }
+  const seed=panel(.31,28.31,13.91);
+  const smooth=panel(0,24.83,14.41);
+  const closer=panel(0,25.62,13.96);
+  const sameBand=panel(0,24.44,15.31);
+  const hollow=panel(.12,22,12.84);
+  const alternatives=[closer,sameBand,hollow];
+  for (const other of alternatives) {
+    assert.ok(preferArc(other,seed,seed));
+    assert.ok(preferArc(smooth,other,seed));
+    assert.ok(!preferArc(other,smooth,seed));
+  }
+  for (let i=0;i<=alternatives.length;i++) {
+    const candidates=[...alternatives];
+    candidates.splice(i,0,smooth);
+    const pick=candidates.reduce((best,t)=>preferArc(t,best,seed)?t:best,seed);
+    assert.equal(pick,smooth);
+  }
 });
 
 test("protect each inner and outer branch before comparing the two worst inner readings",()=>{

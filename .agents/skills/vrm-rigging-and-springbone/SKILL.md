@@ -18,6 +18,8 @@ Identify the project, requested result and features to preserve. Use the latest 
 
 ## Preserve plausible body motion first
 
+Body shape and natural motion take precedence over all other P00 criteria. In both structural and refinement passes, use intersection counts to locate issues for review. Never use those counts to rank or reject a body shape. Keep the sound body and address garment conflicts separately.
+
 Use the [pose library](../../../docs/pose-references.md) for builds and repairs. Retrieve relevant observations with `poses list`, capture previews before overwriting them and use `poses compare` to revisit each pose. Record scoped feedback and repair evidence via `poses add` directly from the conversation. Never require manual labels or infer a pin from encouragement, relative progress or adoption. Read-only checks only list and compare.
 
 Start and finish with the complete outfit visible. Could a plausibly posed body fit inside it throughout the motion? Correct faulty body deformation when in scope. Never sacrifice the character’s intended shape, limb contours or natural range of motion for garment fit, fewer intersections or steadier physics. Protect fitted clothing that defines a limb when no inner body mesh exists. Allow soft-tissue compression, intentional shaping and stylization.

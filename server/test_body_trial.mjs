@@ -74,7 +74,7 @@ test("relief of a peak cannot outweigh damage elsewhere, one-sided relief or a n
   assert.ok(checkField("order",[]).length);
 });
 
-test("guards veto before risks, contact and field size break ties",()=>{
+test("structural guards and risks outrank step size, contact counts do not",()=>{
   const a={within:7,between:3};
   const clean={reasons:[],risks:[],maxStep:.52,contact:[a,a],checks:[]};
   const blocked={...clean,reasons:["新结构风险"],maxStep:.01};
@@ -88,17 +88,18 @@ test("guards veto before risks, contact and field size break ties",()=>{
     assert.equal(preferField(warning,thin),true);
     assert.equal(preferField(thin,warning),false);
   }
-  for (const b of [{...a,within:8},{...a,between:4}]) {
+  for (const b of [{...a,within:8},{...a,between:4},{within:8,between:4}]) {
     const crossing={...clean,maxStep:.15,contact:[a,b]};
-    assert.equal(preferField(clean,crossing),true);
-    assert.equal(preferField(crossing,clean),false);
+    assert.equal(preferField(clean,crossing),false);
+    assert.equal(preferField(crossing,clean),true);
     assert.equal(preferField(crossing,warning),true);
+    assert.equal(preferField(blocked,crossing),false);
   }
   assert.equal(preferField({...clean,maxStep:.25},clean),true);
   assert.equal(preferField(clean,clean),false);
 });
 
-test("protect the original shot and repeated side losses before counting sleeve contact",()=>{
+test("protect the original shot and repeated side losses regardless of sleeve contact",()=>{
   const base={reasons:[],risks:[],checks:[],maxStep:.2,
     contact:[{within:1,between:0},{within:1,between:0}]};
   const arm={level:0,insideMm:22,outsideMm:20,restInsideMm:22,restOutsideMm:20};
@@ -111,7 +112,8 @@ test("protect the original shot and repeated side losses before counting sleeve 
   assert.equal(preferField(trial({...frame,frame:4}),restore),false);
   assert.equal(preferField(trial({...frame,mode:"wave",frame:4}),restore),true);
   const within={...restore,contact:[base.contact[0],{within:3,between:0}]};
-  assert.equal(preferField(within,restore),true);
+  assert.equal(preferField(within,restore),false);
+  assert.equal(preferField(restore,within),false);
 });
 
 test("a previously healthy pinned elbow cannot trade inside support for outside width",()=>{
