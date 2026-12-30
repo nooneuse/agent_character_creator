@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { traceCurve } from "./body_curves.js";
 import { envelope } from "./profile_metrics.js";
 
 // Transient chord readings for comparing the shared part of two branches.
@@ -32,7 +33,7 @@ export function bendShape(edges,x,y,base,angle) {
   }
   if (Math.abs(inner-mid)===reach) return {missing:"内折在测窗边缘"};
   if (Math.abs(outer-mid)===reach) return {missing:"外尖在测窗边缘"};
-  const branches=[];
+  const branches=[],curves=[];
   for (const [points,turn,sign] of [[high,inner,1],[low,outer,-1]]) {
     for (const direction of [-1,1]) {
       const at=d=>points[turn+direction*d];
@@ -52,6 +53,9 @@ export function bendShape(edges,x,y,base,angle) {
         if (h>dent) {dent=h;peak=d;}
       }
       const window=[grid(halfChord+1),grid(end-halfChord)].sort((a,b)=>a-b);
+      const mm=scale*1000;
+      const curve=traceCurve(Array.from({length:end+1},(_,d)=>[d*mm/density,sign*at(d)*mm]),.25*mm);
+      curves.push(curve);
       branches.push({samples:end,window,peak:peak ? grid(peak) : null,[profile]:heights,
         dentMm:dent*scale*1000,offsetMm:direction*peak*scale*1000/density});
     }
@@ -62,7 +66,7 @@ export function bendShape(edges,x,y,base,angle) {
   const recess=((high[inner-reach]+high[inner+reach])/2-high[inner])*mm;
   const prominence=((low[outer-reach]+low[outer+reach])/2-low[outer])*mm;
   const half=angle*Math.PI/360;
-  return {angle,dentMm:Math.max(...branches.map(b=>b.dentMm)),recessMm:recess,tipMm:prominence,
+  return {angle,curves,dentMm:Math.max(...branches.map(b=>b.dentMm)),recessMm:recess,tipMm:prominence,
     inside:high[inner]*scale/base.high, outside:low[outer]*scale/base.low,
     inset:recess/(.125*mm*Math.tan(half)),branches};
 }
@@ -112,8 +116,12 @@ export function shapeText(region,r) {
 export function shapeWarnings(region,before,after) {
   const a=before?.shape,b=after?.shape;
   if (!a || !b || a.missing || b.missing) return ["形态缺测"];
-  if (region==="chest") return b.drift>.34 && b.drift>a.drift+.04 ? ["胸前形变加剧"] : [];
-  const flags=[];
+  const prior=shapeFlags(region,before);
+  const flags=shapeFlags(region,after).filter(f=>!prior.includes(f));
+  if (region==="chest") {
+    if (b.drift>.34 && b.drift>a.drift+.04) flags.push("胸前形变加剧");
+    return flags;
+  }
   if (b.inside<a.inside-.08 && b.inset>1.6) flags.push("内折加深");
   if (b.outside<a.outside-.08 && b.outside<.9) flags.push("外缘变薄");
   if (b.tipMm<a.tipMm-.02*before.restMm) flags.push("外尖变平");
@@ -181,7 +189,13 @@ export function bilateralReviews(reports,model) {
       .map(s=>({...s,job:r.id})));
     const measured=rows.filter(s=>!s.missing && Number.isFinite(s.value));
     const best=measured.sort((a,b)=>b.level-a.level || a.value-b.value)[0];
-    entries.push({region,samples:measured.length,missing:rows.length-measured.length,
+    const bend=area==="Elbow" || area==="Knee";
+    const complete=c=>Number.isFinite(c?.spanMm) && !c.missing;
+    const curves=rows.filter(({shape})=>shape?.curves?.length===(bend?4:1) && shape.curves.every(complete));
+    const references=bend ? null : rows.filter(({shape})=>complete(shape?.curves?.[0]?.reference)).length;
+    const structure=rows.filter(r=>Number.isFinite(r.value)).length;
+    const coverage={total:rows.length,structure,curves:curves.length,references};
+    entries.push({region,coverage,samples:measured.length,missing:rows.length-measured.length,
       pick:best && {job:best.job,frame:best.frame,level:best.level,flags:best.flags,value:best.value}});
   }
   return entries;

@@ -8,7 +8,7 @@ from unittest import mock
 
 from server import body_candidate as cli
 from server.services import InvalidInput
-from server.services.body_candidate import prepare_trial, review_trial, verify_scene_parts
+from server.services.body_candidate import curves_reproduced, prepare_trial, review_trial, verify_scene_parts
 from server.services.weight_candidate import verify_parts
 from server.test_joint_candidate import skin
 
@@ -55,6 +55,29 @@ def set_shapes(row, data):
 
 
 class BodyCandidateTests(unittest.TestCase):
+    def test_replay_checks_each_directed_branch_and_its_rest_reference(self):
+        curve = dict(spanMm=25, bowMm=2, hollowMm=.2, crestMm=.4, jumpDeg=14, entryDeg=52, exitDeg=32,
+                     turnDeg=22, reversals=1, concentration=.56)
+        panel = [dict(curve, reference=curve)]
+        self.assertTrue(curves_reproduced(panel, panel, True))
+        self.assertFalse(curves_reproduced(panel, [dict(curve, reference=dict(curve, bowMm=0))], True))
+        for change in (dict(missing="lost"), dict(entryDeg=42), dict(bowMm=-2), dict(jumpDeg=25),
+                       dict(hollowMm=float("nan")), dict(spanMm=30)):
+            args = comparison()
+            row = args[1]["reports"][0]
+            check = args[3]["variants"][0]["checks"][0]
+            check["priority"] = "P0"
+            for stage in ("before", "after"):
+                check[stage]["shape"]["curves"] = [curve.copy() for _ in range(4)]
+            set_shapes(row, args[3])
+            self.assertTrue(review_trial(*args)["curveReplay"][0]["reproduced"])
+            row["shapes"][1][0]["shape"]["curves"][2].update(change)
+            result = review_trial(*args)
+            self.assertEqual(result["status"], "hold")
+            self.assertFalse(result["curveReplay"][0]["reproduced"])
+            self.assertTrue(result["curveReplay"][0]["before"])
+            self.assertFalse(result["curveReplay"][0]["after"])
+
     def test_shape_loss_blocks_even_with_unchanged_width(self):
         for change in (dict(missing=True), dict(region="rightElbow"), dict(frame=34),
                        dict(stops=["内折过深"]), dict(shape={})):
@@ -92,6 +115,18 @@ class BodyCandidateTests(unittest.TestCase):
         self.assertFalse(missing_clip())
         checks[-1]["physics"] = False
         self.assertTrue(missing_clip())
+
+    def test_review_only_guards_survive_export_without_rejecting_the_body_trial(self):
+        args = comparison()
+        chosen = args[3]["variants"][0]
+        gap = dict(job="lift", frame=33, reviewOnly=True, after=dict(kind="gap", secondary=True))
+        changed = dict(job="lift", frame=34, reviewOnly=True, after=dict(kind="order"))
+        chosen.update(risks=[gap, dict(reviewOnly=False)], guardChanges=[changed])
+        prepare(elbow()[0], args[3])
+        result = review_trial(*args)
+        self.assertEqual(result["status"], "hold")
+        self.assertEqual(result["guardReview"], [dict(gap, baseline="original"),
+                                                 dict(changed, baseline="structural")])
 
     def test_trial_warning_survives_small_export_drift_and_is_not_duplicated(self):
         args = comparison()
