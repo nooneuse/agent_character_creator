@@ -277,7 +277,7 @@ export function bindRigViews({ui,sim,renderer,signal,prepare,jump,download}) {
             if(structure.hidden) { paint(); return; }
             c.structure??=inspectStructure(sim,plan,result,index,jointPatch);
             json.textContent=c.weightTrial?"导出试验记录":"导出测量与结构";
-            showStructure(structure,c,paint,async (progress,multi)=>{
+            showStructure(structure,c,paint,async (progress,multi,point)=>{
               const busy=[controls,menu,structure,box,json,focus];
               busy.forEach(el=>el.inert=true);
               try {
@@ -285,9 +285,12 @@ export function bindRigViews({ui,sim,renderer,signal,prepare,jump,download}) {
                   let count=0;
                   c.poseMatrix=await coordinate((mix,wide)=>{
                     count++;
-                    return weightTrial(sim,plan,result,index,local.signal,name=>progress(name,count),.02,mix,wide);
+                    return weightTrial(sim,plan,result,index,local.signal,name=>progress(name,count),.02,mix,wide,null,{point});
                   },()=>c.structure,c.scaleMm);
-                } else c.weightTrial=await weightTrial(sim,plan,result,index,local.signal,progress);
+                } else {
+                  c.weightTrial=await weightTrial(sim,plan,result,index,local.signal,progress,.02,undefined,false,null,{point});
+                  delete c.poseMatrix;
+                }
                 json.textContent="导出试验记录";
               } finally {
                 busy.forEach(el=>el.inert=false);

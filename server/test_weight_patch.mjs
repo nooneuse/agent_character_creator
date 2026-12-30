@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { controls, prepareTransfers, transferPatch } from "../web/weight_patch.js";
-import { renderRig } from "./rig_views.mjs";
+import { renderRig, trialOptions } from "./rig_views.mjs";
 
 function fixture() {
   const bones=["A","B","C"].map(name=>({name})), roles=["leftUpperLeg","hips","spine"];
@@ -61,7 +61,7 @@ test("unsafe or stale rows do not become experiments",async()=>{
     f=>f.s.vertices[1].weights[0].value=.5,
     f=>f.skinWeight.normalized=true,
     f=>f.skinWeight.array[0]=NaN,
-    f=>f.p.limits.push("inner"),
+    f=>f.p.limits.push("clipped"),
     f=>f.p.experiment.transfers[0].maxSymmetricFraction=.00001,
     f=>f.part.mesh.geometry.attributes.weights_1={},
     f=>f.part.nodeName=null
@@ -112,4 +112,25 @@ test("the second falloff stays inside the same footprint and respects the reserv
   assert.ok(a[0]>old[0] && a[4]<old[4] && a[8]<old[8]);
   assert.ok(Math.abs(wide.patch.edits[2].fraction)<=old[9]/2);
   assert.deepEqual(old,skinWeight.array);
+});
+
+test("explicit measured point and ordered roles are independent of alert and maximum room",()=>{
+  const {s,p}=fixture();
+  Object.assign(p,{primary:false,issue:null,focus:false,warnings:["inner"]});
+  s.vertices[0].weights.push({role:"spine",value:.01});
+  s.vertices[0].weights[0].value-=.01;
+  p.experiment.transfers.push({roles:["hips","spine"],maxSymmetricFraction:.01});
+  const args=["--pose-pair","--point","4","--partner-point","0","--bones","spine","hips",
+    "--max-step-pp","1","crouch:right:hip:236"];
+  const {site,limit}=trialOptions(args,true);
+  assert.deepEqual(args,["--pose-pair","crouch:right:hip:236"]);
+  assert.deepEqual(site,{point:4,partnerPoint:0,bones:["spine","hips"]});
+  const patch=transferPatch(s,p,300,limit,undefined,false,site);
+  assert.equal(patch.step,.005);
+  assert.deepEqual(patch.roles,["spine","hips"]);
+  assert.deepEqual(patch.edits.map(t=>t.id),[0,1]);
+  assert.deepEqual(transferPatch(s,p,300,.02,null,false,{bones:["chest","hips"]}).blocked,["pair"]);
+  for(const options of [["--bones","hips","hips"],["--point","-1"],["--point","1","--point","2"],
+                       ["--partner-point","2"],["--point","0.5"]])
+    assert.throws(()=>trialOptions(["--weight-trial",...options],false));
 });

@@ -96,13 +96,17 @@ def _field(c, roles, wide):
     s, t = c["structure"], c["weightTrial"]
     p = _at(s["points"], t["point"])
     e = p["experiment"]
-    require(p["primary"] and p["focus"] and p["issue"] and not p["limits"] and e
-            and all(k in s["expected"] for k in roles), "原始选区不允许试调")
-    transfer = max(e["transfers"], key=lambda r: r["maxSymmetricFraction"])
+    site = t.get("site", {})
+    require(not p["limits"] and e and all(k in s["expected"] for k in roles)
+            and site.get("point", t["point"]) == t["point"], "原始选区不允许试调")
+    pairs = [r for r in e["transfers"] if sorted(r["roles"]) == sorted(roles)]
+    require(len(pairs) == 1 and len(set(roles)) == 2, "指定骨对不在两端的共同影响内")
+    transfer = pairs[0]
     step = min(t["limit"], transfer["maxSymmetricFraction"]/2)
-    # Only paired fields orient their symmetric allowances by VRM role.
-    expected = sorted(transfer["roles"]) if t["patch"].get("paired") else transfer["roles"]
-    require(expected == roles and .001 <= step <= .02, "两处的骨对或余量不一致")
+    # Explicit probes preserve the order across sites. Legacy paired controls
+    # use canonical ordering because each seed may list the roles differently.
+    default = sorted(transfer["roles"]) if t["patch"].get("paired") else transfer["roles"]
+    require(site.get("bones", default) == roles and .001 <= step <= .02, "两处的骨对或余量不一致")
     seeds, allowed = e["seeds"], e["seeds"] + e["context"]
     require(len(set(seeds)) == 2 and len(set(allowed)) == len(allowed)
             and not set(allowed).intersection(e["boundary"]), "第一圈与冻结边界重合")

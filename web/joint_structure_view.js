@@ -5,7 +5,7 @@ import { signals } from "./profile_metrics.js";
 
 const limits={
   format:"蒙皮格式待核",identity:"权重或部件身份不一致",tiny:"两向余量过小",
-  shared:"权重缓冲区共用",split:"完整网格发现重合点",noSignal:"没有可试的结构提示",
+  shared:"权重缓冲区共用",split:"完整网格发现重合点",pair:"此点不支持指定的骨对或联合范围",noSignal:"没有可做双向试验的共用骨对",
   separate:"支撑点跨件或距离过远",compound:"需联合复查两侧或邻帧",
   selfIntersection:"当前帧或平举参考截面自交，先复核",
   external:"含选区外骨骼",jointSeam:"本关节另有接缝提示",support:"支撑点可见性待核",
@@ -41,7 +41,7 @@ export function showStructure(box,c,onSelect,run) {
   function update() {
     const p=points[list.selectedIndex];
     onSelect(p);
-    const notes=p.limits.map(k=>limits[k]).join(" · ");
+    const notes=[...p.limits,...p.warnings||[]].map(k=>limits[k]||k).join(" · ");
     const summary=element("strong",s.parts[p.part]?.name+"  /  "+p.part+"  ·  边 "+p.edge.join("–"));
     detail.replaceChildren(summary);
     if(p.ids) {
@@ -77,16 +77,18 @@ export function showStructure(box,c,onSelect,run) {
       table.append(element("pre",rows.join("\n")));
       detail.append(table);
     }
-    if(!p.focus || !p.experiment) {
+    if(!p.experiment) {
       detail.append(element("p",notes || "对照点，仅供回查。"));
     } else {
-      const multi=!!c.weightTrial;
+      if(notes) detail.append(element("p","另查 · "+notes));
+      const point=list.selectedIndex;
+      const multi=c.weightTrial?.point===point;
       if(multi) {
         if(c.poseMatrix) detail.append(element("strong","单区对照"));
         showTrial(detail,c.weightTrial,p);
       }
-      if(c.weightTrial?.blocked) return;
-      if(c.poseMatrix) { showMatrix(detail,c.poseMatrix); return; }
+      if(multi && c.weightTrial.blocked) return;
+      if(multi && c.poseMatrix) { showMatrix(detail,c.poseMatrix); return; }
       const button=element("button",multi?"试算多姿态组合":"在内存中试调权重");
       button.className="ghost-btn";
       button.type="button";
@@ -95,7 +97,7 @@ export function showStructure(box,c,onSelect,run) {
         const steps={baseline:"复现基线",negative:"反向试验",positive:"正向试验",restore:"核对还原"};
         button.disabled=true;
         try {
-          await run((name,n)=>info.textContent="  "+(n?"第 "+n+" 组 · ":"")+steps[name]+"…",multi);
+          await run((name,n)=>info.textContent="  "+(n?"第 "+n+" 组 · ":"")+steps[name]+"…",multi,point);
           if(detail.isConnected) update();
         } catch(error) {
           info.textContent="  试验未完成 · "+error.message;

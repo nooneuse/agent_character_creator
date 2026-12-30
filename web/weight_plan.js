@@ -107,9 +107,9 @@ export function weightPlan({weightTrial:t,structure:s,scaleMm}) {
   const header={schema:1,source:s.source,point:t.point};
   if(t.blocked) return {...header,status:"blocked",reasons:t.blocked};
   const p=s.points[t.point],{frame}=s.source;
-  if(!p?.experiment || !p.focus || !consistent(t,s) || !same(t.patch,transferPatch(s,p,scaleMm,t.limit,t.mix,t.wide)))
+  if(!p?.experiment || (t.site?.point!=null && t.site.point!==t.point) || !consistent(t,s) || !same(t.patch,transferPatch(s,p,scaleMm,t.limit,t.mix,t.wide,t.site)))
     return {...header,status:"blocked",reasons:["changed"]};
-  const basis=p.loss || p.metric==="drop"?"inward":"chord";
+  const basis=p.loss || !p.primary || p.metric==="drop" || ["jump","narrow"].includes(p.metric)?"inward":"chord";
   const rows=t.controls.slice(0,3);
   const anchor=at(rows[0],frame).views[p.view].envelope;
   const near=[frame-1,frame,frame+1].filter(f=>at(rows[0],f))

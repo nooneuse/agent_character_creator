@@ -105,19 +105,19 @@ function targets(c) {
     for(const [metric,r] of Object.entries(v.readings)) {
       const issue=c.issues.find(q=>q.angle===v.shot.angle && q.metric===metric);
       const selected=issue?.lossPoint??(r.points.length===3?1:0);
-      // Loss attribution may stop at the first inward point. A trial needs
-      // the entire chord, including non-inward supports and hollow readings.
-      const gaps=[];
-      for(const [index,p] of r.points.entries()) {
-        if(index===selected) continue;
-        const gap=supportGap(r.points[selected],p,c.scaleMm);
-        if(gap) gaps.push({index,...gap});
-      }
+      // Describe every seed against its own supports. The initial camera
+      // focus is a navigation hint, never a restriction on an experiment.
       for(const [index,p] of r.points.entries()) {
         const {part,edge,t,visibility}=p;
+        const gaps=[];
+        for(const [i,q] of r.points.entries()) {
+          if(i===index) continue;
+          const gap=supportGap(p,q,c.scaleMm);
+          if(gap) gaps.push({index:i,...gap});
+        }
         result.push({view,metric,index,part,edge,t,visibility,
           issue:issue?.tag??null,separate:!!(gaps.length || issue?.separate?.length),
-          ...(index===selected && gaps.length?{supportGaps:gaps}:{}),
+          ...(gaps.length?{supportGaps:gaps}:{}),
           primary:index===selected,loss:issue?.lossPoint===index,
           focus:index===selected && (focus?issue===focus:metric===(v.readings.drop?"drop":"fold"))});
       }
@@ -131,16 +131,16 @@ function localPoint(p,index,c,selfIntersection) {
   const ids=p.edge.map(i=>lookup.get(vertexKey(p.part,i)));
   if(!graph[ids[0]]?.has(ids[1]) || !Number.isFinite(p.t) || p.t<0 || p.t>1)
     return {...p,limits:["edge"]};
-  const ring=neighbourhood(graph,ids), limits=new Set();
+  const ring=neighbourhood(graph,ids), limits=new Set(), warnings=[];
   const nearby=pairs?.filter(([a,b])=>ring.has(a)||ring.has(b))??null;
   if(!nearby) limits.add("seams");
   if(p.visibility.status!=="visible") limits.add("visibility");
-  if(c.outcome==="unknown" || c.flags.includes("layers")) limits.add("layers");
-  if(selfIntersection) limits.add("selfIntersection");
-  if(p.metric==="inner" || c.outcome==="fold") limits.add("inner");
-  if(p.separate) limits.add("separate");
-  if(p.metric==="jump" || p.metric==="narrow") limits.add("compound");
-  if(p.issue && c.flags.includes("seam")) limits.add("jointSeam");
+  if(c.outcome==="unknown" || c.flags.includes("layers")) warnings.push("layers");
+  if(selfIntersection) warnings.push("selfIntersection");
+  if(p.metric==="inner" || c.outcome==="fold") warnings.push("inner");
+  if(p.separate) warnings.push("separate");
+  if(p.metric==="jump" || p.metric==="narrow") warnings.push("compound");
+  if(c.flags.includes("seam")) warnings.push("jointSeam");
   if(c.views[p.view].readings[p.metric].points.some(q=>q.visibility.status!=="visible"))
     limits.add("support");
   const other=c.side==="left"?"right":"left";
@@ -156,13 +156,13 @@ function localPoint(p,index,c,selfIntersection) {
   const [a,b]=ids.map(i=>rows[i].weights);
   const influences=ambiguous(a)||ambiguous(b)?null:blend(a,b,p.t);
   return {...p,ids,influences,rings:[0,1,2].map(n=>[...ring.keys()].filter(i=>ring.get(i)===n)),
-    pairs:nearby,limits:[...limits]};
+    pairs:nearby,limits:[...limits],warnings};
 }
 
 // Record the exact baseline and controls for a later, single-variable
 // experiment. Do not infer a direction, mutate a buffer or issue a plan.
 export function experimentFor(p,rows) {
-  if(!p.ids || !p.primary || !p.issue || p.limits.length) return null;
+  if(!p.ids || p.limits.length) return null;
   const [a,b]=p.ids.map(i=>rows[i].weights);
   const common=a.filter(x=>b.some(y=>y.bone===x.bone && y.role===x.role));
   const transfers=[];

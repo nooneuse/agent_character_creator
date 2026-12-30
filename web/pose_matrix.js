@@ -27,7 +27,7 @@ export function responseMatrix(trials) {
   const base=first.controls[0]?.frames;
   const rows=base?poseRows(base).map(({value,...q})=>({...q,baseline:value,values:[]})):[];
   for(const t of trials) {
-    if(!same(first.source,t.source) || t.point!==first.point || t.limit!==first.limit ||
+    if(!same(first.source,t.source) || t.point!==first.point || !same(t.site,first.site) || t.limit!==first.limit ||
        !same(t.blocked,first.blocked)) throw Error("试调来源或范围变化。");
     if(t.blocked) continue;
     if(!t.restored || !same(t.patch.roles,first.patch.roles) || !same(t.patch.mix,t.mix) ||

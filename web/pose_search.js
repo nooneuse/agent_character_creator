@@ -129,7 +129,8 @@ export async function coordinate(run,structureAt,scaleMm,protect=[],partner) {
   const explain=result=>({...result,diagnosis:diagnose(result,structureAt(),scaleMm,partner?.structure)});
   if(m.blocked) return explain({...m,status:"blocked",selected:null});
   const p=structureAt().points[m.trials[0].point], tests=[], trials=[], decisions=[];
-  const second=partner?.structure.points.find(q=>q.focus);
+  const j=m.trials[0].site?.partnerPoint;
+  const second=j==null?partner?.structure.points.find(q=>q.focus):partner?.structure.points[j];
   const other=second && m.rows.find(q=>q.frame===partner.structure.source.frame &&
     q.angle===partner.structure.source.shots[second.view].angle && q.metric===second.metric);
   if(partner && !other) throw Error("第二处目标读数缺失。");

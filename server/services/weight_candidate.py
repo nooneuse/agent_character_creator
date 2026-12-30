@@ -43,7 +43,9 @@ def prepare(c, m):
     proposal, direction = plan["proposal"], plan["direction"]
     roles = [direction["from"], direction["to"]]
     sign = direction["sign"]
-    require(p["primary"] and p["focus"] and not p["limits"] and experiment and p["issue"]
+    site = trial.get("site", {})
+    require(not p["limits"] and experiment and site.get("point", trial["point"]) == trial["point"]
+            and site.get("bones", trial_patch["roles"]) == trial_patch["roles"]
             and sign in (-1, 1) and roles == (trial_patch["roles"][::-1] if sign > 0 else trial_patch["roles"])
             and roles[0] != roles[1] and all(k in s["expected"] for k in roles), "试验骨对与允许范围不符")
     part, edits = proposal["part"], proposal["edits"]
@@ -53,10 +55,10 @@ def prepare(c, m):
     seeds = set(experiment["seeds"])
     coordinated = "poseMatrix" in c
     if coordinated:
-        # Recheck the actual winning pair and orientation for each site.
+        # Recheck the actual requested pair and orientation for each site.
         vertices = pose_candidate.checked_vertices(c)
     else:
-        require(any(q["roles"] == trial_patch["roles"] for q in experiment["transfers"]), "试验骨对与允许范围不符")
+        require(any(set(q["roles"]) == set(trial_patch["roles"]) for q in experiment["transfers"]), "试验骨对与允许范围不符")
         require(len(ids) == len(edits) and len(seeds) == 2 and seeds <= ids <= seeds.union(experiment["context"])
                 and not ids.intersection(experiment["boundary"]), "编辑超出原始端点和第一圈")
         vertices = s["vertices"]

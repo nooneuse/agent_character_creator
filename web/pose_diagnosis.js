@@ -39,8 +39,8 @@ function switches(trial,s,scaleMm) {
   });
 }
 
-function site(s) {
-  const p=s?.points.find(q=>q.focus);
+function site(s,index) {
+  const p=index==null?s?.points.find(q=>q.focus):s?.points[index];
   if(!p?.extremes) return null;
   const at=s.poses.findIndex(q=>q.frame===s.source.frame);
   const edges={};
@@ -55,7 +55,8 @@ function site(s) {
 }
 
 export function diagnose(m,s,scaleMm,second) {
-  const steps=new Set(), sites=[site(s),site(second)].filter(Boolean);
+  const trial=m.trials?.[0];
+  const steps=new Set(), sites=[site(s,trial?.point),site(second,trial?.site?.partnerPoint)].filter(Boolean);
   const rows=[];
   function add(index,t,d,structure,peer) {
     const codes=unique([...d.stops,...t.plan.reasons]);
