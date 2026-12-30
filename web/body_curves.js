@@ -50,6 +50,15 @@ export function traceCurve(points, span, centre=null) {
     entryDeg:angle(samples[0],samples[4]),exitDeg:angle(samples[n-4],samples[n])};
 }
 
+// Extend over actual edges of the same mesh only. Cross-region edges
+// belong to both zones. Do not introduce a chord over a split or a hole.
+export function rootEdges(root,adjacent,near) {
+  const parts=new Set(root.points.map(p=>p.part));
+  const accepts=p=>p.region===root.id || (p.region===adjacent.id && parts.has(p.part) && near(p));
+  const inside=adjacent.edges.filter(({a,b})=>a.region===adjacent.id && b.region===adjacent.id);
+  return [...root.edges,...inside].filter(({a,b})=>accepts(a) && accepts(b));
+}
+
 // The origin follows the same rest landmark. A moving maximum could
 // jump to the next bulge and conceal a notch at the original landmark.
 export function crestCurve(edges,x,y,span) {

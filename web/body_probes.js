@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Vector3, Quaternion } from "three";
-import { crestCurve } from "./body_curves.js";
+import { crestCurve, rootEdges } from "./body_curves.js";
 import { address, point, position } from "./body_surface.js";
 import { sectionWidths, trunkPairs, trunkOrder, bodyLayer, edgeAlert, seamAnchor } from "./body_metrics.js";
 import { bendShape, panelShape } from "./body_shape.js";
@@ -59,7 +59,7 @@ function transported(bone, direction) {
 
 // Reuse the same primary skin edges in both poses. Extra skinning is
 // deferred to detailed replay, never paid for on the fast frame sweep.
-function contour(edges,accept,origin,axis,normal,span) {
+function contour(edges,accept,origin,axis,normal,span,anchorRegion) {
   const ids=new Map(),indices=[];
   const id=p=>{
     if (!ids.has(p)) ids.set(p,ids.size);
@@ -69,7 +69,8 @@ function contour(edges,accept,origin,axis,normal,span) {
     if (bodyLayer(a) && bodyLayer(b) && accept(a) && accept(b)) indices.push(id(a),id(b));
   }
   const points=[...ids.keys()];
-  const anchor=points.reduce((best,p)=>!best ||
+  const anchors=anchorRegion ? points.filter(p=>p.region===anchorRegion) : points;
+  const anchor=anchors.reduce((best,p)=>!best ||
     p.rest.distanceToSquared(origin)<best.rest.distanceToSquared(origin) ? p : best,null);
   if (!anchor) return ()=>({missing:"无外缘参照"});
   const v=new Vector3();
@@ -226,9 +227,14 @@ function rootProbe(surface,side,area) {
   // Only the outside, never the armpit or the anterior hip fold.
   const bone=sim.rawBone(name), inverse=bone.getWorldQuaternion(new Quaternion()).invert();
   const normal=outward.clone().addScaledVector(axis,-axis.dot(outward)).normalize();
-  const trace=contour(zones[region].edges,p=>p.region===region,
+  // Cutting off every edge at the region boundary can create a false
+  // step on a continuous sleeve. Keep the landmark in the original zone.
+  const adjacent=side+(arm?"UpperArm":"Thigh");
+  const edges=rootEdges(zones[region],zones[adjacent],p=>
+    p.rest.clone().sub(start).dot(axis)<.38*length);
+  const trace=contour(edges,()=>true,
     start.clone().addScaledVector(axis,.115*length).addScaledVector(normal,.18*length),
-    axis,normal,.15*length);
+    axis,normal,.15*length,region);
   return (shape=false)=>{
     const center=point(sim.rawBone(name)), direction=along(), close=new Set();
     let value=Infinity, best;

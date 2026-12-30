@@ -189,7 +189,13 @@ export function bilateralReviews(reports,model) {
       .map(s=>({...s,job:r.id})));
     const measured=rows.filter(s=>!s.missing && Number.isFinite(s.value));
     const best=measured.sort((a,b)=>b.level-a.level || a.value-b.value)[0];
-    entries.push({region,samples:measured.length,missing:rows.length-measured.length,
+    const bend=area==="Elbow" || area==="Knee";
+    const complete=c=>Number.isFinite(c?.spanMm) && !c.missing;
+    const curves=rows.filter(({shape})=>shape?.curves?.length===(bend?4:1) && shape.curves.every(complete));
+    const references=bend ? null : rows.filter(({shape})=>complete(shape?.curves?.[0]?.reference)).length;
+    const structure=rows.filter(r=>Number.isFinite(r.value)).length;
+    const coverage={total:rows.length,structure,curves:curves.length,references};
+    entries.push({region,coverage,samples:measured.length,missing:rows.length-measured.length,
       pick:best && {job:best.job,frame:best.frame,level:best.level,flags:best.flags,value:best.value}});
   }
   return entries;

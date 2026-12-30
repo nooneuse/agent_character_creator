@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scenarios } from "../web/skirt_motion.js";
 import { regions } from "../web/body_regions.js";
+import { coverageLabel } from "../web/body_queue.js";
 import { cueDescription, screenPages } from "../web/body_plan.js";
 
 function validFrame(mode,frame) {
@@ -118,8 +119,8 @@ export async function runBody(page,plan,output,sha,start,{images,trial}) {
   }
   Object.assign(plan,await page.evaluate(()=>window.bodySummary()),{timing,files,sheets:[],
     status:"线索仅供定位。分区采样无法确认可见性、穿插或交付质量。"});
-  for (const [i,rows] of plan.bilateral.entries()) for (const {region,pick,samples,missing} of rows)
-    console.error("第"+(i+1)+"稿",regions[region].label,samples+" 处有形态记录，"+missing+" 处缺测",
+  for (const [i,rows] of plan.bilateral.entries()) for (const {region,pick,coverage} of rows)
+    console.error("第"+(i+1)+"稿",regions[region].label,coverageLabel(coverage),
       pick ? [pick.job,"F"+pick.frame,...pick.flags].join(" ") : "未取得独立读数");
   timing.screenMs=Math.round(performance.now()-start);
   if (trial) {

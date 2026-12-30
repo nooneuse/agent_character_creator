@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { shapeConcern, bendShape, panelShape, bilateralReviews, shapeFrames, shapeWarnings, shapeFlags, targetStops } from "../web/body_shape.js";
 import { reviewRows } from "../web/body_queue.js";
-import { preferArc, preferField } from "../web/body_fields.js";
+import { addedGuardRisks, preferArc, preferField } from "../web/body_fields.js";
 import { stream } from "../web/body_metrics.js";
 
 // An analytic V with separate inner and outer radii. The optional pit
@@ -168,6 +168,11 @@ for (const [region,key] of [["leftElbow","LEFT"],["rightElbow","RIGHT"],["chest"
       // The structural pass must survive when every refinement loses a guard.
       const winner=attempts.reduce((best,t)=>preferArc(t,best,parent)?t:best,parent);
       assert.equal(trial.variants.indexOf(winner),trial.choice.index);
+      assert.deepEqual(addedGuardRisks(selected,parent),[]);
+      for (const attempt of attempts.filter(t=>t.risks)) {
+        if (addedGuardRisks(attempt,parent).length)
+          assert.ok(attempt.reasons.some(f=>f.includes("新增保护项风险")));
+      }
       if (selected!==parent) {
         for (const row of [parent,selected]) {
           assert.equal(row.contact.length,2);
@@ -183,6 +188,21 @@ for (const [region,key] of [["leftElbow","LEFT"],["rightElbow","RIGHT"],["chest"
         } else assert.ok(Math.max(b[0].jumpDeg,b[1].jumpDeg)<Math.max(a[0].jumpDeg,a[1].jumpDeg));
       }
     }
+    for (const [i,rows] of m.bilateral.entries()) {
+      assert.deepEqual(rows,bilateralReviews(m.reports,i));
+      for (const side of ["leftShoulder","rightShoulder"]) {
+        const c=rows.find(r=>r.region===side).coverage;
+        assert.ok(c.total>0 && c.references>0 && c.curves>0);
+      }
+    }
+    for (const row of m.reports) {
+      const [before,after]=row.shapes;
+      for (const [i,b] of after.entries()) for (const f of b.flags) {
+        if (before[i].flags.includes(f) || !/转折集中|支线反折|原凸弧反凹/.test(f)) continue;
+        assert.ok(r.review.risks.some(t=>t.kind==="curve" && t.job===row.id && t.region===b.region &&
+          t.frame===b.frame && (t.state==="unknown" || t.sideIssue.includes(f))));
+      }
+    }
     assert.equal(m.excluded.length,0);
     const job=m.reports.find(t=>t.id===mode);
     const [a,b]=job.shapes.map(rows=>rows.find(t=>t.region===region && t.frame===Number(frame)));
@@ -193,8 +213,7 @@ for (const [region,key] of [["leftElbow","LEFT"],["rightElbow","RIGHT"],["chest"
     if (region==="chest") {
       assert.ok(a.shape.drift>.34 && b.shape.drift<=.34);
     } else {
-      for (const [i,rows] of m.bilateral.entries()) {
-        assert.deepEqual(rows,bilateralReviews(m.reports,i));
+      for (const rows of m.bilateral) {
         for (const side of ["leftElbow","rightElbow"]) assert.ok(rows.find(row=>row.region===side).pick);
       }
       assert.ok(b.shape.inside>a.shape.inside && b.shape.outside>a.shape.outside);
@@ -203,3 +222,19 @@ for (const [region,key] of [["leftElbow","LEFT"],["rightElbow","RIGHT"],["chest"
     }
   });
 }
+
+test("structure, live curves and neutral references have independent coverage",async()=>{
+  const {coverageText}=await import("../web/body_queue.js");
+  const arc={spanMm:20}, missing={missing:"断开"};
+  const row=(region,curves)=>({region,kind:"support",level:1,value:.8,frame:1,shape:{curves}});
+  const rows=[row("leftShoulder",[{...arc,reference:missing}]),
+    row("rightShoulder",[{...missing,reference:arc}]),row("leftElbow",[arc,arc,missing,arc])];
+  const bilateral=bilateralReviews([{id:"lift",shapes:[rows]}],0);
+  const coverage=r=>bilateral.find(t=>t.region===r).coverage;
+  assert.deepEqual(coverage("leftShoulder"),{total:1,structure:1,curves:1,references:0});
+  assert.deepEqual(coverage("rightShoulder"),{total:1,structure:1,curves:0,references:1});
+  assert.deepEqual(coverage("leftElbow"),{total:1,structure:1,curves:0,references:null});
+  const text=coverageText({models:[{sha:"test",coverage:{},ignored:[],missing:[]}],
+    counts:[{}],bilateral:[bilateral],missing:[],excluded:[],reports:[],jobs:[],history:[]});
+  assert.match(text,/左肩腋 · 结构 1\/1，完整弧线 1\/1，静置弧线 0\/1/);
+});

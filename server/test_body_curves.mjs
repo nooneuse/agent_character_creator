@@ -229,3 +229,28 @@ test("an equal count of risks cannot hide a new motion, shot, frame, side or sig
   gain.risks=[];
   assert.ok(preferArc(gain,seed,seed));
 });
+
+test("an arm zoning cut must not turn a continuous sleeve into a shoulder step",async()=>{
+  const {rootEdges}=await import("../web/body_curves.js");
+  const part={}, root={id:"leftShoulder",points:[],edges:[]}, arm={id:"leftUpperArm",edges:[]};
+  const points=[];
+  function add(x,y,zone,mesh=part) {
+    const p={x,y,region:zone.id,part:mesh,i:points.length};
+    points.push(p);
+    if (zone===root) root.points.push(p);
+    return p;
+  }
+  const a=add(-25,11,root), b=add(7,11,root), c=add(12,11,arm), d=add(25,11,arm);
+  const bridge={a:b,b:c};
+  root.edges=[{a,b},bridge,{a:add(-25,0,root),b:add(25,0,root)}];
+  const other={};
+  arm.edges=[bridge,{a:c,b:d},{a:add(-20,22,arm,other),b:add(20,22,arm,other)},
+    {a:d,b:add(55,22,arm)}];
+  const measure=edges=>crestCurve(edges.flatMap(e=>[e.a.i,e.b.i]),
+    points.map(p=>p.x),points.map(p=>p.y),28);
+  assert.ok(measure(root.edges.filter(e=>e!==bridge)).missing);
+  const edges=rootEdges(root,arm,p=>p.x<30);
+  assert.equal(edges.length,4);
+  assert.equal(measure(edges).bowMm,0);
+  assert.ok(measure(edges.filter(e=>e!==bridge)).missing);
+});

@@ -73,6 +73,12 @@ export function reviewRows(results,history,filter,area) {
   return rows;
 }
 
+export function coverageLabel(c) {
+  if (!c?.total) return "无复查样本";
+  const reference=c.references==null ? "" : "，静置弧线 "+c.references+"/"+c.total;
+  return "结构 "+c.structure+"/"+c.total+"，完整弧线 "+c.curves+"/"+c.total+reference;
+}
+
 export function coverageText(plan) {
   const lines=[];
   for (const [i,m] of plan.models.entries()) {
@@ -84,6 +90,8 @@ export function coverageText(plan) {
     const bilateral=plan.bilateral?.[i];
     if (bilateral) lines.push("分侧复看 · "+bilateral.map(({region,pick})=>label(region)+" "+
       (pick ? pick.job+" F"+pick.frame : "缺测")).join("、"));
+    for (const {region,coverage} of bilateral || [])
+      if (coverage) lines.push(label(region)+" · "+coverageLabel(coverage));
     const excluded=read.filter(r=>m.coverage[r].excludedSecondaryEdges);
     if (excluded.length) lines.push("测关节宽度时已排除附加骨影响的采样边 · "+excluded.map(label).join("、"));
     if (m.missing.length) lines.push(m.missing.join("、"));
