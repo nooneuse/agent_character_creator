@@ -46,6 +46,7 @@ STATIC_FILES: Dict[str, Tuple[str, str]] = {
     "/body_review.js": ("body_review.js", "application/javascript; charset=utf-8"),
     "/body_sampling.js": ("body_sampling.js", "application/javascript; charset=utf-8"),
     "/body_shape.js": ("body_shape.js", "application/javascript; charset=utf-8"),
+    "/body_curves.js": ("body_curves.js", "application/javascript; charset=utf-8"),
     "/body_scan.js": ("body_scan.js", "application/javascript; charset=utf-8"),
     "/body_surface.js": ("body_surface.js", "application/javascript; charset=utf-8"),
     "/body_transition.js": ("body_transition.js", "application/javascript; charset=utf-8"),
