@@ -230,11 +230,11 @@ function rootProbe(surface,side,area) {
   // Cutting off every edge at the region boundary can create a false
   // step on a continuous sleeve. Keep the landmark in the original zone.
   const adjacent=side+(arm?"UpperArm":"Thigh");
-  const edges=rootEdges(zones[region],zones[adjacent],p=>
-    p.rest.clone().sub(start).dot(axis)<.38*length);
-  const trace=contour(edges,()=>true,
-    start.clone().addScaledVector(axis,.115*length).addScaledVector(normal,.18*length),
-    axis,normal,.15*length,region);
+  const origin=start.clone().addScaledVector(axis,.115*length).addScaledVector(normal,.18*length);
+  const edges=rootEdges(zones[region],zones[adjacent],
+    p=>p.rest.clone().sub(start).dot(axis)<.38*length,
+    p=>p.rest.distanceToSquared(origin),bodyLayer);
+  const trace=contour(edges,()=>true,origin,axis,normal,.15*length,region);
   return (shape=false)=>{
     const center=point(sim.rawBone(name)), direction=along(), close=new Set();
     let value=Infinity, best;

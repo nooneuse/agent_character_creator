@@ -215,7 +215,7 @@ export function preferField(proposal,incumbent) {
   const bothBranches=r=>r.checks.some(c=>c.target && c.after?.shape?.branches?.filter(
     b=>b.dentMm>.02*c.after.restMm).length>1);
   const contour=r=>r.shapeRisks?.some(c=>c.flags.some(f=>f!=="形态缺测")) ?? false;
-  const risk=r=>r.risks.length>0;
+  const risk=r=>r.risks.some(bodyGuard);
   // Contact counts include clothing. Report them separately in both passes
   // so garment clearance cannot decide the body's shape.
   for (const worse of [residual,newDent,bothBranches,contour,imbalance,risk,panel]) {
@@ -282,17 +282,35 @@ export function arcReadings(shape) {
     Math.max(a.jumpDeg,b.jumpDeg)];
 }
 
-// A better target cannot pay for a new warning on another motion.
-// Keep the full observations for review even if the seed is retained.
-export function addedGuardRisks(next,seed) {
-  const key=r=>[r.job ?? r.mode,r.mode,r.physics,r.frame,r.after.region,r.after.kind].join("/");
-  const known=new Set(seed.risks.map(key));
-  return next.risks.filter(r=>!known.has(key(r)));
+// A bind-space coincidence across primitives does not identify a body
+// seam. Primary contour edges (including fitted sleeves) remain protected.
+function bodyGuard({before,after,reviewOnly}) {
+  return !reviewOnly && after?.kind!=="gap" && !before?.secondary && !after?.secondary;
+}
+
+// Compare readings of the same probe on the same control pose. Its
+// extremum may switch edges, so only subtract mm on the same point pair.
+export function guardChange(before,after) {
+  const pair={before,after};
+  if (![before,after].every(r=>Number.isFinite(r.value) && Number.isFinite(r.currentMm)))
+    return {...pair,issue:"保护项缺测",missing:true,reviewOnly:!bodyGuard(pair)};
+  const same=before.points?.length===2 && after.points?.length===2 &&
+    before.points.every((p,i)=>p.part===after.points[i].part && p.vertex===after.points[i].vertex);
+  const order=after.kind==="order";
+  let issue;
+  if (after.level>before.level) issue="提示升级";
+  else if (same && order && before.value>=0 && after.value<0) issue="上下次序反转";
+  else if (after.level && !same) issue="取样点变化";
+  else if (after.level && (after.kind==="stretch" || after.kind==="gap" ?
+      after.currentMm-before.currentMm>.5 : before.currentMm-after.currentMm>.5))
+    issue="同点退步超过 0.5 mm";
+  if (issue) return {...pair,issue,samePoints:same,
+    reviewOnly:!bodyGuard(pair) || (!same && after.level<=before.level)};
 }
 
 export function preferArc(next,current,seed) {
-  if (next.reasons.length || next.risks.some(r=>r.after.level===2)) return false;
-  if (addedGuardRisks(next,seed).length) return false;
+  if (next.reasons.length || next.risks.some(r=>bodyGuard(r) && r.after.level===2)) return false;
+  if (next.guardChanges?.some(bodyGuard)) return false;
   // Keep the structural tier intact even if a finer curve could win.
   if (residual(next) && !residual(seed) || imbalance(next) && !imbalance(seed)) return false;
   if (next.shapeRisks.some(r=>!seed.shapeRisks.some(s=>s.job===r.job && s.frame===r.frame &&

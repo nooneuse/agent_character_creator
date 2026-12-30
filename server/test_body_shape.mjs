@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { shapeConcern, bendShape, panelShape, bilateralReviews, shapeFrames, shapeWarnings, shapeFlags, targetStops } from "../web/body_shape.js";
 import { reviewRows } from "../web/body_queue.js";
-import { addedGuardRisks, preferArc, preferField } from "../web/body_fields.js";
+import { guardChange, preferArc, preferField } from "../web/body_fields.js";
 import { stream } from "../web/body_metrics.js";
 
 // An analytic V with separate inner and outer radii. The optional pit
@@ -168,10 +168,15 @@ for (const [region,key] of [["leftElbow","LEFT"],["rightElbow","RIGHT"],["chest"
       // The structural pass must survive when every refinement loses a guard.
       const winner=attempts.reduce((best,t)=>preferArc(t,best,parent)?t:best,parent);
       assert.equal(trial.variants.indexOf(winner),trial.choice.index);
-      assert.deepEqual(addedGuardRisks(selected,parent),[]);
+      assert.ok(selected.guardChanges.every(t=>t.reviewOnly));
       for (const attempt of attempts.filter(t=>t.risks)) {
-        if (addedGuardRisks(attempt,parent).length)
-          assert.ok(attempt.reasons.some(f=>f.includes("新增保护项风险")));
+        for (const {job,mode,frame,physics,...delta} of attempt.guardChanges) {
+          assert.deepEqual(guardChange(delta.before,delta.after),delta);
+          assert.ok(parent.checks.some(t=>t.job===job && t.mode===mode &&
+            t.frame===frame && t.physics===physics));
+          const code=[job,frame,delta.after.region,delta.after.kind].join("/");
+          assert.equal(attempt.reasons.includes(code+" · 相对结构稿"+delta.issue),!delta.reviewOnly);
+        }
       }
       if (selected!==parent) {
         for (const row of [parent,selected]) {

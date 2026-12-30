@@ -116,6 +116,18 @@ class BodyCandidateTests(unittest.TestCase):
         checks[-1]["physics"] = False
         self.assertTrue(missing_clip())
 
+    def test_review_only_guards_survive_export_without_rejecting_the_body_trial(self):
+        args = comparison()
+        chosen = args[3]["variants"][0]
+        gap = dict(job="lift", frame=33, reviewOnly=True, after=dict(kind="gap", secondary=True))
+        changed = dict(job="lift", frame=34, reviewOnly=True, after=dict(kind="order"))
+        chosen.update(risks=[gap, dict(reviewOnly=False)], guardChanges=[changed])
+        prepare(elbow()[0], args[3])
+        result = review_trial(*args)
+        self.assertEqual(result["status"], "hold")
+        self.assertEqual(result["guardReview"], [dict(gap, baseline="original"),
+                                                 dict(changed, baseline="structural")])
+
     def test_trial_warning_survives_small_export_drift_and_is_not_duplicated(self):
         args = comparison()
         v = args[3]["variants"][0]

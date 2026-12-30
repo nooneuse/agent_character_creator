@@ -8,7 +8,7 @@ import { surfaceContact } from "./body_contact.js";
 import { regions } from "./body_regions.js";
 import { cueLevel } from "./body_metrics.js";
 import { trunkRoles, fields, editablePanel, chestShares, lowerArmShare, smooth, checkField, preferField,
-  addedGuardRisks, preferArc, refinements, deltaWeight, withField } from "./body_fields.js";
+  guardChange, preferArc, refinements, deltaWeight, withField } from "./body_fields.js";
 
 // Save the exact animated transforms for the requested frame, neighbours,
 // protected shots and each action's worst reading. Do not retain every take.
@@ -168,8 +168,8 @@ export function tryBody(model,target,controls) {
     const main=Number.isFinite(sample?.value) ?
       {...sample,level:cueLevel(region,kind,sample.value,sample.confirmations)} : null;
     const others=adjacent.map(t=>{
-      const {value,currentMm,confirmations,displacement}=t.sample();
-      return {region:t.region,kind:t.kind,value,currentMm,
+      const {value,currentMm,confirmations,displacement,points,secondary}=t.sample() || {};
+      return {region:t.region,kind:t.kind,value,currentMm,points,secondary,confirmations,
         level:cueLevel(t.region,t.kind,value,confirmations,displacement)};
     });
     const contact=target && surfaceContact(model,region);
@@ -179,7 +179,7 @@ export function tryBody(model,target,controls) {
   if (before[index].main?.level!==2) return blocked("没有可复现的多点结构提示，先查原机位、骨心和覆盖层");
   const selected=targets(model,region,before[index].main);
   const variants=[];
-  let choice=null;
+  let choice=null, seedReadings;
   function evaluate(field,parent) {
     const change=proposal(model,selected,field);
     if (!change) {variants.push({field,parent,reasons:["超出试验范围或缺少可动点"]});return;}
@@ -195,29 +195,36 @@ export function tryBody(model,target,controls) {
       const flags=shapeWarnings(region,a,b);
       if (flags.length) shapeRisks.push({job,mode,frame,physics,target,flags,state:shapeState(flags)});
     }
-    const risks=[];
+    // Both passes use the identical controls and probe order. Keep the
+    // winning structural readings in memory, including non-warning rows.
+    const risks=[],guardChanges=[];
     for (const [i,r] of after.entries()) for (const [j,b] of r.others.entries()) {
-      const a=before[i].others[j], {job,mode,frame,physics}=controls[i];
-      if (!Number.isFinite(a.value+b.value)) reasons.push(mode+" · "+b.region+" 未测");
-      if (b.level>a.level || b.level && (b.kind==="stretch" || b.kind==="gap" ?
-          b.currentMm-a.currentMm>.5 : a.currentMm-b.currentMm>.5)) {
-        risks.push({job,mode,frame,physics,before:a,after:b});
-        if (b.level===2) reasons.push(mode+" · "+b.region+" 产生优先复查项");
+      const {job,mode,frame,physics}=controls[i];
+      const where=[job,frame,b.region,b.kind].join("/");
+      const original=guardChange(before[i].others[j],b);
+      if (original) {
+        risks.push({job,mode,frame,physics,...original});
+        if (!original.reviewOnly && (b.level===2 || original.missing))
+          reasons.push(where+" · "+original.issue);
       }
+      if (parent===undefined) continue;
+      const change=guardChange(seedReadings[i].others[j],b);
+      if (!change) continue;
+      guardChanges.push({job,mode,frame,physics,...change});
+      if (!change.reviewOnly) reasons.push(where+" · 相对结构稿"+change.issue);
     }
     const contact=[before[index].contact,after[index].contact];
     if (contact.some(t=>!t || t.missing)) reasons.push("局部三角面不足，需单独复看");
     const stretch=boundary?.compare(before[index].edges,after[index].edges);
     if (!stretch || stretch.missing) reasons.push("缺少局部过渡边复查");
     else if (stretch.count) reasons.push("相邻点被拉开，查保护边界和局部尖折");
-    const result={field,parent,size:change.size,maxStep:change.maxStep,checks,reasons,shapeRisks,risks,contact,stretch};
-    if (parent!==undefined) {
-      for (const r of addedGuardRisks(result,variants[parent]))
-        reasons.push([r.job,r.frame,r.after.region,r.after.kind].join("/")+" · 相对结构稿新增保护项风险");
-    }
+    const result={field,parent,size:change.size,maxStep:change.maxStep,checks,reasons,shapeRisks,
+      risks,guardChanges,contact,stretch};
     const incumbent=choice && variants[choice.index];
-    if (parent===undefined ? preferField(result,incumbent) : preferArc(result,incumbent,variants[parent]))
+    if (parent===undefined ? preferField(result,incumbent) : preferArc(result,incumbent,variants[parent])) {
       choice={...change,index:variants.length};
+      if (parent===undefined) seedReadings=after;
+    }
     variants.push(result);
   }
   for (const field of fields[pattern]) evaluate(field);

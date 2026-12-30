@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fields, lowerArmShare, preferArc, refinements } from "../web/body_fields.js";
+import { fields, guardChange, lowerArmShare, preferArc, preferField, refinements } from "../web/body_fields.js";
 import { crestCurve, curveCues, curveChanges, firstPriority, replayPriority, traceCurve } from "../web/body_curves.js";
 
 const path=(f,n=200)=>Array.from({length:n+1},(_,i)=>[i*40/n,f(i*40/n-20)]);
@@ -215,19 +215,78 @@ test("watch defaults survive weaker history without promoting unrelated history"
   assert.equal(focus[0].history.length,3);
 });
 
-test("an equal count of risks cannot hide a new motion, shot, frame, side or signal",()=>{
+function guard(kind,currentMm,level=1,secondary=false) {
+  const points=[{part:"3:0",vertex:253},{part:"3:0",vertex:274}];
+  if (kind==="gap") points[1].part="9:0";
+  return {region:"rightElbow",kind,value:currentMm/4.345,currentMm,level,secondary,points};
+}
+
+test("cross-part separation and secondary signals stay reviewable without ranking either pass",()=>{
+  const seed={...bendTrial(-1),maxStep:.6};
+  for (const [kind,secondary] of [["gap",true],["gap",false],["stretch",true],["squeeze",false]]) {
+    const change=guardChange(guard(kind,1,0,secondary),guard(kind,.2,2,secondary));
+    const proposal={...bendTrial(.1),maxStep:.4,risks:[change],guardChanges:[change]};
+    const review=kind==="gap" || secondary;
+    assert.equal(change.reviewOnly,review);
+    assert.equal(preferField(proposal,seed),review);
+    assert.equal(preferArc(proposal,seed,seed),review);
+    assert.equal(change.after.points[1].part,kind==="gap"?"9:0":"3:0");
+  }
+  assert.equal(guardChange(guard("gap",1),guard("gap",NaN)).reviewOnly,true);
+  assert.equal(guardChange(guard("order",1),guard("order",NaN)).reviewOnly,false);
+});
+
+test("right elbow F148 compares the same edge to the structural pass, not source warning sets",()=>{
+  const source=guard("squeeze",.772), base=guard("squeeze",.564), next=guard("squeeze",.254);
+  assert.ok(guardChange(source,next));
+  assert.equal(guardChange(source,base),undefined);
+  assert.equal(guardChange(base,next),undefined);
+  const walk=guardChange(guard("squeeze",1.747,0),guard("squeeze",1.523));
+  assert.equal(walk.reviewOnly,false);
   const seed=bendTrial(-1), gain=bendTrial(.1);
-  const risk={job:"walk",mode:"walk",frame:33,physics:false,after:{region:"rightElbow",kind:"squeeze",level:1}};
-  seed.risks=[risk];
-  gain.risks=[structuredClone(risk)];
+  gain.risks=[guardChange(source,next)];
+  gain.guardChanges=[];
   assert.ok(preferArc(gain,seed,seed));
+  gain.guardChanges.push(walk);
+  assert.ok(!preferArc(gain,seed,seed));
+});
+
+test("an improvement on one control cannot offset a regression on another",()=>{
+  const seed=bendTrial(-1), gain=bendTrial(.1);
+  const old={job:"walk",mode:"walk",frame:33,physics:false};
+  const low=guard("squeeze",1.7,0), high=guard("squeeze",1.5,1);
+  seed.risks=[{...old,...guardChange(low,high)}];
   for (const delta of [{mode:"wide"},{job:"clip-1"},{frame:34},{physics:true},
-    {after:{...risk.after,region:"leftElbow"}},{after:{...risk.after,kind:"stretch"}}]) {
-    gain.risks=[{...risk,...delta}];
+    {region:"leftElbow"},{kind:"stretch"}]) {
+    const control={...old,...delta};
+    const change=guardChange({...low,...delta},{...high,...delta});
+    gain.risks=[{...control,...change}];
+    gain.guardChanges=[{...control,...change}];
+    assert.equal(gain.risks.length,seed.risks.length);
     assert.ok(!preferArc(gain,seed,seed));
   }
-  gain.risks=[];
-  assert.ok(preferArc(gain,seed,seed));
+});
+
+test("a known warning can worsen on its own branch, but different points cannot be subtracted",()=>{
+  const seed=bendTrial(-1), gain=bendTrial(.1);
+  seed.risks=gain.risks=[{after:guard("order",.2)}];
+  for (const [kind,a,b] of [["order",.2,-.1],["order",12.52,11.45],
+      ["squeeze",1.2,.4],["stretch",10,11]]) {
+    const base=guard(kind,a), next=guard(kind,b);
+    const change=guardChange(base,next);
+    assert.equal(change.reviewOnly,false);
+    gain.guardChanges=[change];
+    assert.ok(!preferArc(gain,seed,seed));
+    for (const moved of [{part:"4:0"},{vertex:555}]) {
+      const other=structuredClone(next);
+      Object.assign(other.points[0],moved);
+      const switched=guardChange(base,other);
+      assert.equal(switched.samePoints,false);
+      assert.equal(switched.reviewOnly,true);
+      gain.guardChanges=[switched];
+      assert.ok(preferArc(gain,seed,seed));
+    }
+  }
 });
 
 test("an arm zoning cut must not turn a continuous sleeve into a shoulder step",async()=>{
@@ -249,8 +308,23 @@ test("an arm zoning cut must not turn a continuous sleeve into a shoulder step",
   const measure=edges=>crestCurve(edges.flatMap(e=>[e.a.i,e.b.i]),
     points.map(p=>p.x),points.map(p=>p.y),28);
   assert.ok(measure(root.edges.filter(e=>e!==bridge)).missing);
-  const edges=rootEdges(root,arm,p=>p.x<30);
-  assert.equal(edges.length,4);
+  const connected=()=>rootEdges(root,arm,p=>p.x<30,p=>Math.abs(p.x),p=>!p.secondary);
+  const edges=connected();
+  assert.equal(edges.length,3);
   assert.equal(measure(edges).bowMm,0);
-  assert.ok(measure(edges.filter(e=>e!==bridge)).missing);
+  // The upper arm and a disconnected island overlap the original zone
+  // in projection. The island cannot stand in for a missing bridge.
+  const island={a:add(5,11,arm),b:add(25,11,arm)};
+  arm.edges.push(island);
+  assert.ok(!connected().includes(island));
+  root.edges=root.edges.filter(e=>e!==bridge);
+  assert.ok(!measure([root.edges[0],island]).missing);
+  assert.ok(measure(connected()).missing);
+  const mid=add(9,11,arm);
+  mid.secondary=true;
+  root.edges.push({a:b,b:mid});
+  arm.edges.push({a:mid,b:c});
+  assert.ok(measure(connected()).missing);
+  mid.secondary=false;
+  assert.equal(measure(connected()).bowMm,0);
 });

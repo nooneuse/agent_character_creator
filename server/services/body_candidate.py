@@ -232,6 +232,13 @@ def review_trial(probe, comparison, report, data):
     if target["state"] != "replay" or persistent:
         hold.append("原目标仍待处理")
     chosen = _at(data["variants"], data["choice"]["index"])
+    # Trial-only seam and support changes may be absent from the export's
+    # automatic peaks. Preserve both comparisons without driving selection.
+    guard_review = [dict(item, baseline=baseline)
+                    for field, baseline in (("risks", "original"), ("guardChanges", "structural"))
+                    for item in chosen.get(field, []) if item.get("reviewOnly")]
+    if guard_review:
+        hold.append("保护项有跨件、附加层或取样点变化，单独复看")
     planned = next(t for t in chosen["checks"] if t["target"])
     shape_issues = []
     jobs = {job["id"]: job for job in comparison["jobs"]}
@@ -299,6 +306,6 @@ def review_trial(probe, comparison, report, data):
         hold.append("新稿仍有优先复查项")
     arcs.sort(key=lambda t: ("P00", "P0", "P1", "P2").index(t["priority"]))
     return dict(status="hold" if hold else "reviewRequired", reasons=hold, risks=risks, curveReplay=arcs,
-                target=checks[0], views=views, contact=contact, stretch=stretched,
+                target=checks[0], views=views, contact=contact, stretch=stretched, guardReview=guard_review,
                 persistent=persistent, missing=comparison["missing"], unmeasuredViews=unmeasured,
                 followUp=follow_up(comparison, unmeasured, shape_issues))

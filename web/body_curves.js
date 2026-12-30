@@ -50,13 +50,23 @@ export function traceCurve(points, span, centre=null) {
     entryDeg:angle(samples[0],samples[4]),exitDeg:angle(samples[n-4],samples[n])};
 }
 
-// Extend over actual edges of the same mesh only. Cross-region edges
-// belong to both zones. Do not introduce a chord over a split or a hole.
-export function rootEdges(root,adjacent,near) {
-  const parts=new Set(root.points.map(p=>p.part));
-  const accepts=p=>p.region===root.id || (p.region===adjacent.id && parts.has(p.part) && near(p));
+// Projection overlap is not a mesh connection. Flood only the component
+// containing the original landmark, after filtering out secondary layers.
+export function rootEdges(root,adjacent,near,distance,primary) {
+  const accepts=p=>primary(p) && (p.region===root.id || p.region===adjacent.id && near(p));
   const inside=adjacent.edges.filter(({a,b})=>a.region===adjacent.id && b.region===adjacent.id);
-  return [...root.edges,...inside].filter(({a,b})=>accepts(a) && accepts(b));
+  const edges=[...root.edges,...inside].filter(({a,b})=>a.part===b.part && accepts(a) && accepts(b));
+  const links=new Map();
+  let anchor;
+  for (const {a,b} of edges) for (const [p,q] of [[a,b],[b,a]]) {
+    if (!links.has(p)) links.set(p,[]);
+    links.get(p).push(q);
+    if (p.region===root.id && (!anchor || distance(p)<distance(anchor))) anchor=p;
+  }
+  if (!anchor) return [];
+  const reached=new Set([anchor]);
+  for (const p of reached) for (const q of links.get(p)) reached.add(q);
+  return edges.filter(e=>reached.has(e.a));
 }
 
 // The origin follows the same rest landmark. A moving maximum could
