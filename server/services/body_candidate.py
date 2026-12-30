@@ -121,6 +121,33 @@ def follow_up(comparison, unmeasured=()):
     return sorted(groups.values(), key=lambda g: order.index(g["reason"]))
 
 
+def shape_reproduced(row, source, planned):
+    """Same side, same pose, both exported contours. Width alone can hide a notch."""
+    versions = row.get("shapes", [])
+    if len(versions) != 2:
+        return False
+    chest = source["region"] == "chest"
+    keys = {"drift": .02} if chest else {"inside": .02, "outside": .02, "inset": .05, "tipMm": .5}
+
+    def matches(a, b, tolerance):
+        return (isinstance(a, (float, int)) and isinstance(b, (float, int))
+                and math.isfinite(a) and math.isfinite(b) and abs(a-b) <= tolerance)
+
+    for rows, stage in zip(versions, ("before", "after")):
+        match = [r for r in rows if r["region"] == source["region"] and r["frame"] == source["frame"]]
+        if len(match) != 1 or match[0].get("missing") or (stage == "after" and match[0].get("stops") != []):
+            return False
+        a, b = planned[stage].get("shape") or {}, match[0].get("shape") or {}
+        if any(not matches(a.get(k), b.get(k), t) for k, t in keys.items()):
+            return False
+        if not chest:
+            left, right = a.get("branches", []), b.get("branches", [])
+            if len(left) != 4 or len(right) != 4 or any(
+                    not matches(u.get("dentMm"), v.get("dentMm"), .5) for u, v in zip(left, right)):
+                return False
+    return True
+
+
 def review_trial(probe, comparison, report, data):
     """Keep all regressions and missing checks separate from target relief."""
     source = data["source"]
@@ -167,6 +194,8 @@ def review_trial(probe, comparison, report, data):
         hold.append("原目标仍待处理")
     chosen = _at(data["variants"], data["choice"]["index"])
     planned = next(t for t in chosen["checks"] if t["target"])
+    if not shape_reproduced(reports[source["mode"]], source, planned):
+        hold.append("回导目标轮廓缺测、仍有结构提示或与试验不符")
     values = target.get("values", [])
     if (target.get("levels") != [2, 0] or target.get("stops") != [] or len(values) != 2 or
             not math.isclose(values[0], planned["before"]["value"], abs_tol=1e-5) or

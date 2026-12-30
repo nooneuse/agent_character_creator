@@ -22,6 +22,9 @@ def elbow():
     part = dict(part=dict(name="cloth", node=5, primitive=0, meshIndex=0), edits=edits)
     check = dict(**source, target=True, physics=False, before=dict(level=2, value=.70, points=[dict(part="5:0")]),
                  after=dict(level=0, value=.95))
+    for stage in ("before", "after"):
+        check[stage]["shape"] = dict(inside=.95, outside=.92, inset=1.1, tipMm=2,
+                                     branches=[dict(dentMm=.3) for _ in range(4)])
     variant = dict(size=2, maxStep=.02, checks=[check], reasons=[])
     data = dict(source=source, restored=True, status="candidate", kind="width", variants=[variant],
                 choice=dict(index=0, parts=[part], maxStep=.02, size=2))
@@ -40,10 +43,28 @@ def comparison():
     pair = dict(**{**probe, "sha": ["a", "b"]}, pairing=dict(missing=[], changed=2),
                 reports=[row], excluded=[], missing=[])
     result = dict(candidate=dict(vrm="b"), rows=2)
-    return probe, pair, result, elbow()[1]
+    data = elbow()[1]
+    set_shapes(row, data)
+    return probe, pair, result, data
+
+
+def set_shapes(row, data):
+    check = data["variants"][0]["checks"][0]
+    row["shapes"] = [[dict(region=data["source"]["region"], frame=33, stops=[],
+                           shape=copy.deepcopy(check[stage]["shape"]))] for stage in ("before", "after")]
 
 
 class BodyCandidateTests(unittest.TestCase):
+    def test_shape_loss_blocks_even_with_unchanged_width(self):
+        for change in (dict(missing=True), dict(region="rightElbow"), dict(frame=34),
+                       dict(stops=["内折过深"]), dict(shape={})):
+            args = comparison()
+            args[1]["reports"][0]["shapes"][1][0].update(change)
+            self.assertEqual(review_trial(*args)["status"], "hold")
+        args = comparison()
+        args[1]["reports"][0]["shapes"][1][0]["shape"]["branches"][1]["dentMm"] += 2
+        self.assertEqual(review_trial(*args)["status"], "hold")
+
     def test_each_requested_camera_needs_its_own_measurement(self):
         args = comparison()
         for index in (1, 2):
@@ -66,6 +87,9 @@ class BodyCandidateTests(unittest.TestCase):
         probe, pair, report, data = comparison()
         data["source"]["region"] = "chest"
         data["kind"] = "order"
+        for key in ("before", "after"):
+            data["variants"][0]["checks"][0][key]["shape"] = dict(drift=.27)
+        set_shapes(pair["reports"][0], data)
         pair["reports"][0]["concerns"][0].update(region="chest", kind="order")
         probe["jobs"].append(dict(id="clip-1", clip=dict(frame=33, region="torso", focus="chest")))
         view = dict(region="chest")

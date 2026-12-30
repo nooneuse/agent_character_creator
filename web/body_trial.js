@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { shapeWarnings, targetStops } from "./body_shape.js";
 import { Vector3 } from "three";
 import { weights } from "./motion_delta.js";
 import { transition } from "./body_transition.js";
@@ -150,9 +151,9 @@ export function tryBody(model,target,controls) {
   const watch=guards(region);
   const adjacent=model.probes.filter(p=>watch.includes(p.region+"/"+p.kind));
   const boundary=transition(model.surface,region);
-  const read=()=>controls.map(({pose,target})=>{
+  const read=()=>controls.map(({pose,target,pinned,mode,frame})=>{
     model.update(pose);
-    const sample=probe.sample();
+    const sample=probe.sample(target || pinned || (mode===source.mode && Math.abs(frame-source.frame)<=3));
     const main=Number.isFinite(sample?.value) ?
       {...sample,level:cueLevel(region,kind,sample.value,sample.confirmations)} : null;
     const others=adjacent.map(t=>{
@@ -174,6 +175,15 @@ export function tryBody(model,target,controls) {
     const after=withField(model.sim,change,read);
     const checks=controls.map(({pose,...c},i)=>({...c,before:before[i].main,after:after[i].main}));
     const reasons=checkField(kind,checks);
+    const baseline=before[index].main?.shape;
+    if (!baseline || baseline.missing) reasons.push("原目标形态缺测");
+    reasons.push(...targetStops(region,after[index].main));
+    const shapeRisks=[];
+    for (const {mode,frame,physics,target,before:a,after:b} of checks) {
+      if (!a?.shape || a.shape.missing) continue;
+      const flags=shapeWarnings(region,a,b);
+      if (flags.length) shapeRisks.push({mode,frame,physics,target,flags});
+    }
     const risks=[];
     for (const [i,r] of after.entries()) for (const [j,b] of r.others.entries()) {
       const a=before[i].others[j], {mode,frame,physics}=controls[i];
@@ -189,7 +199,7 @@ export function tryBody(model,target,controls) {
     const stretch=boundary?.compare(before[index].edges,after[index].edges);
     if (!stretch || stretch.missing) reasons.push("缺少局部过渡边复查");
     else if (stretch.count) reasons.push("相邻点被拉开，查保护边界和局部尖折");
-    const result={field,size:change.size,maxStep:change.maxStep,checks,reasons,risks,contact,stretch};
+    const result={field,size:change.size,maxStep:change.maxStep,checks,reasons,shapeRisks,risks,contact,stretch};
     if (preferField(result,choice && variants[choice.index]))
       choice={...change,index:variants.length};
     variants.push(result);

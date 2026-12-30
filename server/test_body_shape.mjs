@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import test from "node:test";
+import { bendShape, panelShape, bilateralReviews, shapeFrames, shapeWarnings, shapeFlags, targetStops } from "../web/body_shape.js";
+import { reviewRows } from "../web/body_queue.js";
+import { preferField } from "../web/body_fields.js";
+import { stream } from "../web/body_metrics.js";
+
+// An analytic V with separate inner and outer radii. The optional pit
+// stays well away from the central five section readings.
+function bend({scale=1,pit=0,offset=0,tip=.32,limit=160}={}) {
+  const edges=[], x=[], y=[];
+  for (const side of [1,-1]) {
+    for (let i=-limit;i<=limit;i++) {
+      const t=i/320;
+      const h=side===1 ? .25+Math.abs(t-offset)-pit*Math.max(0,1-Math.abs(t-.19)/.045)
+        : -.25+tip*Math.abs(t);
+      if (i!==-limit) edges.push(x.length-1,x.length);
+      x.push(h*.1*scale);
+      y.push(t*.1*scale);
+    }
+  }
+  return {restMm:50*scale,shape:bendShape(edges,x,y,
+    {low:-.025*scale,high:.025*scale,width:.05*scale},90)};
+}
+
+test("natural turn is not a dent, even away from centre and at different scales",()=>{
+  for (const scale of [.1,1,8]) {
+    const v=bend({scale,offset:.05});
+    assert.ok(v.shape.dentMm<1e-9);
+    assert.ok(Math.abs(v.shape.inside-1)<1e-9);
+    assert.deepEqual(shapeFlags("leftElbow",v),[]);
+    assert.deepEqual(targetStops("rightElbow",v),[]);
+  }
+});
+
+test("a notch beyond the centre, a flat outer tip and missing samples are distinct",()=>{
+  const plain=bend(), pit=bend({pit:.033});
+  assert.equal(pit.shape.inside,plain.shape.inside);
+  assert.ok(pit.shape.branches[1].dentMm>2);
+  assert.ok(pit.shape.branches[0].dentMm<1e-9);
+  assert.ok(targetStops("rightElbow",pit).includes("转折旁深坑"));
+  assert.deepEqual(shapeWarnings("rightElbow",plain,pit),["分支出现新凹陷"]);
+  assert.deepEqual(shapeWarnings("rightElbow",plain,bend({tip:0})),["外尖变平"]);
+  assert.ok(targetStops("leftElbow",bend({tip:0})).includes("外尖偏平"));
+  assert.ok(bend({limit:35}).shape.missing);
+  assert.ok(targetStops("rightElbow",bend({limit:35})).length);
+});
+
+function point(x,y) {
+  return {x,y,clone(){return point(this.x,this.y);},
+    sub(v){return point(this.x-v.x,this.y-v.y);},
+    length(){return Math.hypot(this.x,this.y);},
+    applyQuaternion(){return point(-this.y,this.x);},
+    distanceTo(v){return this.sub(v).length();}};
+}
+function column(column,delta=0) {
+  return {column,a:{rest:point(0,0),now:point(3,4)},b:{rest:point(1,0),now:point(3+delta,5)}};
+}
+
+test("rib motion cancels, one outlier is insufficient, two displaced columns flag even at constant height",()=>{
+  const good=panelShape([column(0,.8),column(1)]);
+  assert.equal(good.drift,0);
+  assert.ok(panelShape([column(1),column(1,.9)]).missing);
+  const bad=panelShape([column(0,.91),column(1,.6),column(2)]);
+  assert.ok(targetStops("chest",{shape:bad}).length);
+  assert.ok(shapeWarnings("chest",{shape:good},{shape:bad}).length);
+});
+
+test("each side and model contributes peaks and flexion, plus explicit history",()=>{
+  const track=stream("rightElbow","width",()=>({angle:angles.shift(),value:widths.shift(),confirmations:4}));
+  const angles=[45,90,75], widths=[.7,.95,.62];
+  [0,1,2].forEach(track.read);
+  const probes=shapeFrames([{tracks:[track.report()]},{tracks:[
+    {kind:"width",region:"leftElbow",peak:{frame:4}},
+    {kind:"width",region:"rightElbow",peak:{frame:5}}]}],[{region:"leftElbow",frame:3}]);
+  assert.deepEqual(probes.map(x=>x.frame).sort(),[0,1,2,3,4,5]);
+  const row=(region,frame,value)=>({region,frame,value,level:1,kind:"width",flags:[]});
+  const reports=[{id:"wave",shapes:[[row("rightElbow",2,.6)],[row("rightElbow",3,.8)]]},
+    {id:"lift",shapes:[[row("leftElbow",4,.5),row("rightElbow",1,.7)],[]]}];
+  const picks=bilateralReviews(reports,0);
+  assert.equal(picks.length,8);
+  assert.equal(picks.find(s=>s.region==="leftElbow").pick.job,"lift");
+  assert.equal(picks.find(s=>s.region==="rightElbow").pick.job,"wave");
+  assert.equal(bilateralReviews(reports,1).find(s=>s.region==="rightElbow").pick.frame,3);
+  assert.equal(bilateralReviews(reports,1).find(s=>s.region==="leftElbow").samples,0);
+  const results=reports.map(({id,shapes})=>({job:{id,mode:id},versions:shapes.map(shapes=>({shapes}))}));
+  assert.deepEqual(reviewRows(results,[],"shapes","leftElbow").map(r=>r.frame),[4]);
+});
+
+test("a fresh dent at target cannot win on a smaller weight step",()=>{
+  const choice={reasons:[],checks:[],risks:[],contact:[{},{}],maxStep:.4,
+    shapeRisks:[{target:false,flags:["分支出现新凹陷"]}]};
+  const worse={...choice,maxStep:.3,shapeRisks:[{target:true,flags:["分支出现新凹陷"]}]};
+  assert.equal(preferField(worse,choice),false);
+  assert.equal(preferField(choice,worse),true);
+});
+
+// Optional replays from three independent body_candidate output directories.
+// No assets in git. They must exercise actual export and reload, including
+// cases where a wider bend still has residual or unrelated review holds.
+for (const [region,key] of [["leftElbow","LEFT"],["rightElbow","RIGHT"],["chest","CHEST"]]) {
+  const root=process.env["ACC_SHAPE_"+key];
+  test("round trip contour evidence for "+region,{skip:!root},async()=>{
+    const {readFile}=await import("node:fs/promises");
+    const {createHash}=await import("node:crypto");
+    const {join}=await import("node:path");
+    const load=async(file,sha)=>{
+      const bytes=await readFile(join(root,file));
+      assert.equal(createHash("sha256").update(bytes).digest("hex"),sha);
+      return bytes;
+    };
+    const r=JSON.parse(await readFile(join(root,"report.json")));
+    const [mode,part,frame]=r.target.split(":");
+    assert.equal(part,region);
+    await load("candidate/exports/avatar_preview.vrm",r.candidate.vrm);
+    const m=JSON.parse(await load("comparison/manifest.json",r.comparison));
+    assert.deepEqual(m.sha,[r.source.vrm,r.candidate.vrm]);
+    assert.equal(m.excluded.length,0);
+    const job=m.reports.find(t=>t.id===mode);
+    const [a,b]=job.shapes.map(rows=>rows.find(t=>t.region===region && t.frame===Number(frame)));
+    assert.equal(a.missing,false);
+    assert.equal(b.missing,false);
+    assert.deepEqual(b.stops,[]);
+    assert.equal(r.review.target.state,"replay");
+    if (region==="chest") {
+      assert.ok(a.shape.drift>.34 && b.shape.drift<=.34);
+    } else {
+      for (const [i,rows] of m.bilateral.entries()) {
+        assert.deepEqual(rows,bilateralReviews(m.reports,i));
+        for (const side of ["leftElbow","rightElbow"]) assert.ok(rows.find(row=>row.region===side).pick);
+      }
+      assert.ok(b.shape.inside>a.shape.inside && b.shape.outside>a.shape.outside);
+      assert.ok(b.shape.inset<a.shape.inset && b.shape.tipMm>a.shape.tipMm);
+      assert.ok(b.shape.branches[1].dentMm<.02*b.restMm);
+    }
+  });
+}

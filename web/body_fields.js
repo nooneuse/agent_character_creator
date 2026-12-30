@@ -10,6 +10,13 @@ export function smooth(lo,hi,x) {
 
 export const fields={
   elbow:[
+    ...[.70,.78].map(strength=>({strength,outer:1.48,inner:1.95,bias:.15,wrap:true})),
+    ...[.74,.81].flatMap(strength=>[.19,.26].map(bias=>({
+      strength,outer:1.48,inner:2.25,bias,wrap:true,
+    }))),
+    ...[1.73,1.86,1.96].flatMap(outer=>[.28,.37].flatMap(bias=>[.26,.43].map(carry=>({
+      strength:1,outer,inner:2.85,bias,carry,
+    })))),
     // Two strengths of outside support with gentler inside transitions.
     // A widening section alone can come from overlapping sleeve panels.
     {strength:0.7,outer:1.5,inner:1.44,bias:0.27},
@@ -25,6 +32,11 @@ export const fields={
     {strength:1,outer:1.85,inner:3.8,bias:0.16},
   ],
   chest:[
+    // Carry the anterior panel on adjacent rib bones, without making
+    // the entire torso rigid or transferring shoulder influences.
+    ...[1,.94].flatMap(strength=>[.45,.53].flatMap(finish=>[.04,.12].map(carry=>({
+      strength,finish,carry,start:.06,anchor:true,
+    })))),
     {strength:0.62,finish:0.56,carry:0.1,start:0.03},
     {strength:0.72,finish:0.54,carry:0.14,start:-0.15},
     {strength:0.72,finish:0.54,carry:0.14,start:-0.15,lumbar:0.20},
@@ -41,8 +53,22 @@ export const fields={
 // Existing pure weights and points away from the pivot remain fixed.
 export function lowerArmShare(w, radial, distance, field) {
   if (!(w>0 && w<1)) return w;
-  const taper=(1-smooth(.24,.39,Math.abs(distance))) * smooth(0,.16,w)*smooth(0,.13,1-w);
+  const taper=(1-smooth(.24,.39,Math.abs(distance))) * smooth(0,field.carry ? .15 : .16,w)*smooth(0,.13,1-w);
   const logit=Math.log(w/(1-w));
+  if (field.carry) {
+    const bend=1/(1+Math.exp(-field.inner*(logit-field.bias)));
+    const support=1/(1+Math.exp(-1.56*(logit-field.outer)));
+    const front=smooth(-.24,.2,radial)*(1-(1-field.carry)*smooth(.43,.7,w));
+    const back=1-smooth(-.39,.0,radial);
+    return Math.max(.0002,Math.min(.9998,w+taper*((bend-w)*front+(support-w)*back)));
+  }
+  if (field.wrap) {
+    const t=smooth(-.18,.27,radial);
+    const slope=1.56+(field.inner-1.56)*t;
+    const offset=field.outer+(field.bias-field.outer)*t;
+    const goal=1/(1+Math.exp(-slope*(logit-offset)));
+    return Math.max(.0002,Math.min(.9998,w+taper*field.strength*(goal-w)));
+  }
   const upper=1/(1+Math.exp(-1.6*(logit-field.outer)));
   const lower=1/(1+Math.exp(-field.inner*(logit-field.bias)));
   const inner=smooth(-.04,.33,radial), outer=smooth(.0,.34,-radial);
@@ -68,12 +94,12 @@ export function chestShares(before,{x,h,z},clearance,field) {
   const fixed=Object.entries(before).filter(([role])=>!trunkRoles.includes(role));
   const mass=trunkRoles.reduce((s,b)=>s+(before[b]||0),0);
   const panel=smooth(.0,.18,z)*(1-smooth(.82,1.34,Math.abs(x)));
-  const boundary=smooth(.12,.32,h)*(1-smooth(.68,.81,h));
+  const boundary=smooth(.12,field.anchor ? .30 : .32,h)*(1-smooth(.68,.81,h));
   const k=field.strength*panel*boundary*clearance;
   if (k<1e-5) return before;
   const rib=smooth(field.start,field.finish,h);
   const spine=.54+.18*smooth(.15,.46,h);
-  const rise=smooth(.16,.70,h);
+  const rise=smooth(.16,field.anchor ? .74 : .70,h);
   const high=clamp(rise+field.carry*4*rise*(1-rise)*smooth(.34,.53,h));
   const spread=[(1-spine)*(1-rib),spine*(1-rib),rib*(1-high),rib*high];
   // Carry part of a compressed front panel with the pelvis, fading out
@@ -85,6 +111,12 @@ export function chestShares(before,{x,h,z},clearance,field) {
     spread[2]-=shift;
   }
   const shifts=trunkRoles.map((role,i)=>mass*spread[i]-(before[role]||0));
+  // Smoothly limit the upper-chest gain. Leave the remainder on chest.
+  if (field.anchor && k*shifts[3]>.47) {
+    const limited=(.47+.16*Math.tanh((k*shifts[3]-.47)/.16))/k;
+    shifts[2]+=shifts[3]-limited;
+    shifts[3]=limited;
+  }
   const blend=Math.min(k,.63/Math.max(...shifts.map(Math.abs)));
   const slots=trunkRoles.map((role,i)=>[role,(before[role]||0)+blend*shifts[i]])
     .filter(([,w])=>w>.00016).sort((a,b)=>b[1]-a[1]).slice(0,4-fixed.length);
@@ -169,10 +201,15 @@ function imbalance(result) {
 export function preferField(proposal,incumbent) {
   if (proposal.reasons.length) return false;
   if (!incumbent) return true;
+  const newDent=r=>r.shapeRisks?.some(c=>c.target && c.flags.length) ?? false;
+  const panel=r=>r.checks.some(c=>c.target && c.after?.shape?.drift>.28);
+  const bothBranches=r=>r.checks.some(c=>c.target && c.after?.shape?.branches?.filter(
+    b=>b.dentMm>.02*c.after.restMm).length>1);
+  const contour=r=>r.shapeRisks?.some(c=>c.flags.some(f=>f!=="形态缺测")) ?? false;
   const risk=r=>r.risks.length>0;
   const contact=({contact:[a,b]})=>b.within>a.within || b.between>a.between;
   const both=({contact:[a,b]})=>b.within>a.within && b.between>a.between;
-  for (const worse of [residual,imbalance,risk,contact,both]) {
+  for (const worse of [residual,newDent,bothBranches,contour,imbalance,risk,contact,both,panel]) {
     if (worse(proposal)!==worse(incumbent)) return !worse(proposal);
   }
   return proposal.maxStep<incumbent.maxStep;

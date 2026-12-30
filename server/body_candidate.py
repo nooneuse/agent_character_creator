@@ -40,6 +40,7 @@ def evidence(folder, manifest, names):
         raw = json.loads(path.read_bytes())
         require(raw["job"] == job and raw["stats"] == row["stats"] and raw["contact"] == row["contact"]
                 and [v["sha"] for v in raw["versions"]] == versions
+                and [v["shapes"] for v in raw["versions"]] == row["shapes"]
                 and all(v["job"] == job and v["tracks"] for v in raw["versions"]), "动作报告与清单不符")
         require(all(s["frames"] == job["end"]-job["start"]+1 and
                     all(t["measured"]+sum(t["missing"].values()) == s["frames"] for t in v["tracks"])
