@@ -547,7 +547,7 @@ def texture_agent_bundle(
     if review_uv:
         uv_steps += (
             f"{'、'.join(review_uv)} 已有贴图，不计入待展开任务。自行核对来源和效果，可用且无需重绘时跳过。"
-            "若需重绘，先找回匹配的 UV 文件或任务，确需重新展开时另行确认费用。\n"
+            "若需重绘，先找回匹配的 UV 文件或任务，只在超出许可时询问增量费用。\n"
         )
     if pending_uv or review_uv:
         uv_steps += (
@@ -569,16 +569,16 @@ def texture_agent_bundle(
 
     if managed:
         instructions = (
-            "按实时预授权选择通道，只为需要的组占次。仅在允许切换且另有对应额度时可直接换用 API。\n"
+            "按用户制作偏好选择已授权通道，只为需要的组占次。网页和 API 分开计次。\n"
             f"待核对 UV 的组\n{pending_steps or '没有缺少 UV 和贴图的组'}\n"
             "展开前检查面数和上限。找回已有结果，网页产物按组导入。贴图前验证本地 UV 与正面参考图，"
             "head 仅用正面，其他组检查背面。每次提交后核对任务号，同步下载并刷新版本。\n"
         )
     else:
         instructions = (
-            "网页授权不含 API 上传或付费。先预检再另行确认。\n"
+            "网页授权不含 API 上传或付费。先预检，只问缺少的许可。\n"
             "先同步已有任务。API 经 Local Core，带当前 `expected_revision` 和 `confirmed=false` 预检。"
-            "已知任务一次问清站点、输入版本、任务数、已知总费用和重大风险，费用条件、接口与参数在同一消息下方单列。获准后逐项核对并用 `confirmed=true` 提交。"
+            "仅在缺少许可时一次问清站点、输入版本、任务数、已知总费用和重大风险，费用条件、接口与参数在同一消息下方单列。获准后逐项核对并用 `confirmed=true` 提交。"
             "核对 `provider_task_id` 并同步下载，每步刷新版本。\n"
             "\n## Smart UV\n"
             + uv_steps
@@ -590,8 +590,8 @@ def texture_agent_bundle(
     notes_block = f"\n## 用户补充要求\n{notes}\n" if notes else ""
     instruction = (
         f"# Agent 分组 Smart UV 与 4K 贴图 ({project_id} · rev {proj['revision']})\n"
-        + ("" if managed else f"- UV 通道 {uv_label} (`{uv_provider}`)\n"
-           f"- 贴图通道 {uv_routes[texture_provider][0]} (`{texture_provider}`)\n")
+        + f"- UV 通道 {uv_label} (`{uv_provider}`) · {'手选' if body.get('uv_provider') else '默认建议'}\n"
+        + ("" if managed else f"- 贴图通道 {uv_routes[texture_provider][0]} (`{texture_provider}`)\n")
         + f"- 按 `{ASSEMBLY_SKILL}` 执行，导入与任务恢复见其中的 texture-delivery.md。\n\n"
         "## 现有分组资产\n"
         + "\n".join(lines)

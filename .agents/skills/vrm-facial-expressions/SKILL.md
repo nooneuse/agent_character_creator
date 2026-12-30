@@ -8,6 +8,8 @@ description: >-
 
 # Stage 6 facial expressions
 
+These steps are local. A [character-wide channel permission](../../../docs/stage-approval.md) never approves adoption, authorship, licensing or publication. For requested upstream paid rework, use that operation's stage and live project allowance. Ask interactively only for missing decisions and continue independent work.
+
 Start after Stage 5 rigging, weights and physics have passed review. Use the user's request, character profile and approved previews to identify what should change and what should stay. Work inside `projects/<id>/`. In a Studio rework workspace, follow the task's file list, scratch directory and handoff rules throughout. Never register assets or replace the original from that workspace.
 
 When a [Stage 3 topology handoff](../mesh-segmentation-and-grouping/references/face-topology.md) is present, verify the actual assembled version and identify the loops after UV seams, renaming and triangulation. Resolve stale sources before reusing old correspondences. Compare rest, quarter, half, three-quarter, peak and return on both sides. Test blink with emotional eye shapes, iris motion and fixed socket lines. Check each vowel, smile and low-angle lip shading. Tune keys and bindings on the current expression copy. If base loops need rebuilding, report the affected upstream pieces and downstream work separately.

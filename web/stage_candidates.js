@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { studioOrder } from "./approvals.js";
 import { issued, reviewOptions } from "./agent_review.js";
 import { candidateLabel, comparisonSlots, comparisonGroups, chooseSlot } from "./candidate_comparison.js";
 import { createFlow, candidateProgress, roleName, unfinishedJob } from "./flow_guide.js";
@@ -924,9 +925,9 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
       apiModelSelect.replaceChildren(...models.map(([value, title]) => new Option(title, value)));
       if (models.some(([value]) => value === previous)) apiModelSelect.value = previous;
       apiHint.textContent = tokenhub
-        ? agent ? "执行时由 Agent 核对公开或预签名图片链接。任务包不包含链接，TokenHub 需逐次确认。"
+        ? agent ? "执行时由 Agent 核对公开或预签名图片链接。任务包不包含链接，核对 TokenHub 授权范围。"
           : "请按视图顺序提供对应链接。TokenHub 使用这些链接生成，不上传本地图片。"
-        : agent ? "每个任务生成 1 个候选。阶段预授权适用于 P2、四边面、25,000 面、贴图与 PBR、随机种子留空。"
+        : agent ? "每个任务生成 1 个候选。按本次参数和实时授权执行。"
           : "每次生成 1 个候选。确认后上传当前部位的参考图。";
     } else {
       const global = route.provider === "tripo_web_global";
@@ -1076,7 +1077,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
     output.textContent = agent ? "正在准备任务包…" : "正在预检参数…";
     try {
       const endpoint = agent ? "agent-bundle" : "generate";
-      const res = await fetch("/api/projects/" + encodeURIComponent(projectId) + "/candidates/" + endpoint, {
+      const res = await studioOrder("/api/projects/" + encodeURIComponent(projectId) + "/candidates/" + endpoint, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
@@ -1192,7 +1193,7 @@ export function createCandidatesController({ navigate, onSelected, getRevision, 
     selectStatus.textContent = "正在提交云端 3D 候选生成任务…";
     selectStatus.className = "save-status";
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/candidates/generate`, {
+      const res = await studioOrder(`/api/projects/${encodeURIComponent(projectId)}/candidates/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),

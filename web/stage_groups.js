@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { studioOrder } from "./approvals.js";
 import { issued, reviewOptions } from "./agent_review.js";
 import { createFlow, groupProgress, roleName, unfinishedJob } from "./flow_guide.js";
 import { isSegmentApi, segmentChannels, segmentRoute } from "./candidate_channels.js";
@@ -1386,7 +1387,7 @@ export function createGroupsController({ navigate, chooseCandidate, getRevision,
   }
 
   async function requestSegment(payload, route = "segment") {
-    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/parts/${route}`, {
+    const res = await studioOrder(`/api/projects/${encodeURIComponent(projectId)}/parts/${route}`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });

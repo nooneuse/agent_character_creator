@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT))
 from server.project_store import ProjectStore, RevisionConflictError
 from server.blender_runner import BlenderRunner
 from server.release_service import find_blender_bin
-from server.services import InvalidInput, hair_design, history, impact, notebook, poses, review_policy, rework
+from server.services import hair_design, history, impact, notebook, permissions, poses, review_policy, rework
 
 
 TOOL = {
@@ -186,7 +186,32 @@ POSES = {
         "required": ["id", "action", "expected_revision"], "additionalProperties": False,
     },
 }
-SERVICES = {"poses": poses, "review": review_policy, "history": history, "impact": impact, "rework": rework, "notebook": notebook}
+APPROVALS = {
+    "name": "approvals",
+    "description": ("List project and stage grants. Record only explicit user consent with the user's words "
+                    "and stable decision ID. See docs/stage-approval.md. check previews, run pays once "
+                    "or reserves web use, settle records the receipt. Never retry an uncertain order."),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"}, "expected_revision": {"type": "integer"},
+            "action": {"type": "string", "enum": sorted(permissions.ACTIONS)},
+            "stage": {"type": "string", "enum": ["project", *permissions.ledger.STAGES]},
+            "only_stage": {"type": "string", "enum": list(permissions.ledger.STAGES)},
+            "provider": {"type": "string", "enum": list(permissions.CHANNELS)},
+            **{k: {"type": "string"} for k in ("evidence", "request_id", "grant_id", "preference",
+                                               "operation", "target", "cost_source", "item", "repeat_reason", "preview_token")},
+            **{k: {"type": "boolean"} for k in ("confirmed", "allow_upload", "upper_bound", "no_order", "no_charge")},
+            **{k: {"type": "integer"} for k in ("limit", "cap", "delta", "cap_delta", "tasks", "outputs", "cost", "no_order_tasks")},
+            **{k: {"type": "array", "items": {"type": "string"}} for k in ("targets", "operations", "task_ids")},
+            "work": {"type": "object"}, "options": {"type": "object"},
+        },
+        "required": ["id", "expected_revision", "action"], "additionalProperties": False,
+    },
+}
+
+
+SERVICES = {"approvals": permissions, "poses": poses, "review": review_policy, "history": history, "impact": impact, "rework": rework, "notebook": notebook}
 
 
 def dispatch(store, request):
@@ -197,7 +222,7 @@ def dispatch(store, request):
     if method == "ping":
         return {"result": {}}
     if method == "tools/list":
-        return {"result": {"tools": [TOOL, IMPACT, REWORK, NOTEBOOK, REVIEW, POSES]}}
+        return {"result": {"tools": [TOOL, IMPACT, REWORK, NOTEBOOK, REVIEW, POSES, APPROVALS]}}
     if method != "tools/call":
         return {"error": {"code": -32601, "message": "Method not found"}}
     params = request.get("params")
@@ -206,11 +231,13 @@ def dispatch(store, request):
         return {"error": {"code": -32602, "message": "Invalid tool call"}}
     try:
         service = SERVICES[params["name"]]
-        if service is rework and args.get("action") in ("reduce", "avatar-reduce", "expression-reduce"):
+        if service is permissions:
+            data = permissions.local(store, args["id"], {k: v for k, v in args.items() if k != "id"})
+        elif service is rework and args.get("action") in ("reduce", "avatar-reduce", "expression-reduce"):
             data = service.execute(store, args["id"], args, BlenderRunner(lambda: find_blender_bin(None)))
         else:
             data = service.execute(store, args["id"], args)
-    except (InvalidInput, RevisionConflictError, FileNotFoundError) as exc:
+    except (ValueError, RevisionConflictError, FileNotFoundError, RuntimeError) as exc:
         return {"result": {"isError": True, "content": [{"type": "text", "text": str(exc)}]}}
     return {"result": {"content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}]}}
 

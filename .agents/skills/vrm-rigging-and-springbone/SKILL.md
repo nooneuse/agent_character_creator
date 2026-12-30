@@ -6,7 +6,7 @@ description: Build or review Stage 5 VRM 1.0 skeletons, skin weights and SpringB
 
 # Stage 5 rigging and motion review
 
-With a [Studio stage approval](../../../docs/stage-approval.md), check live scope and use `approvals` for covered uploads and paid tasks without asking again. The ordinary approval and submission steps below apply when this stage has no active grant or unresolved order.
+Follow [conversation permissions](../../../docs/stage-approval.md). Check `approvals list` for this character and stage. Record explicit user instructions accompanying a brief or a yes to a concrete proposal. Honor them without asking twice. A channel without a count covers only definite work from the request. Respect route preferences. Ask an interactive yes/no question only for the shortfall and continue independent work. Use `approvals run` once per order. For web work reserve before upload and `settle` the receipt. Reconcile uncertain orders before repeating the same task.
 
 Identify the project, requested result and features to preserve. Use the latest `expected_revision` for writes. Pause writes and reconcile conflicts.
 
@@ -28,7 +28,7 @@ For hip, leg or skirt work inspect [body shape in motion](references/deformation
 
 ## Build from verified inputs
 
-Reuse matching FBX and alignment metadata. For missing inputs or job recovery see [rig delivery](references/rig-delivery.md). Route external APIs and keys through Local Core. Preflight with `confirmed=false`. Show provider, endpoint, input version, parameters and task count. Submit only with user approval and `confirmed=true`. Verify the recorded `provider_task_id` and sync before retrying.
+Reuse matching FBX and alignment metadata. For missing inputs or job recovery see [rig delivery](references/rig-delivery.md). Route external APIs and keys through Local Core. Preflight with `confirmed=false`. When requesting new scope, show provider, endpoint, input version, parameters and task count. Submit only with user approval and `confirmed=true`. Verify the recorded `provider_task_id` and sync before retrying.
 
 Use only bone positions from the external rig. Preserve local geometry, UVs, materials and groups. Run [skeleton checks](references/skeleton-checks.md) against the body, hands and feet **before** transfer. Resolve missing or ambiguous matches and investigate mesh issues. For a build, correct verified alignment problems on copies, recheck and proceed to transfer. Use the CC0 donor and standard VRM humanoid mapping.
 

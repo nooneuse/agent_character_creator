@@ -272,8 +272,8 @@ def run_texture_api(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -
 
     polys = int(g_row.get("polygons") or 0)
     uv_warning = ""
+    measured = g_row.get("measured_triangles")
     if stage == "uv":
-        measured = g_row.get("measured_triangles")
         if measured is None:
             uv_warning = "未能读取任务文件的三角面数，请在提交前核对 Smart UV 上限。"
         elif measured > UV_POLYGON_WARNING:
@@ -314,6 +314,7 @@ def run_texture_api(jobs: ProviderJobs, project_id: str, body: Dict[str, Any]) -
             "stage": stage,
             "target_slot": target_slot,
             "polygons": polys,
+            "uv_over_limit": stage == "uv" and measured is not None and measured > UV_POLYGON_WARNING,
             "resolved_input": resolved_input,
             "ref_front": ref_f_rel,
             "ref_back": ref_b_rel,

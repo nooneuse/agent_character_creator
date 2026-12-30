@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { studioOrder } from "./approvals.js";
 import { issued, reviewOptions } from "./agent_review.js";
 import { createStepNav, textureProgress } from "./stage_guide.js";
 import { openBatches } from "./texture_batches.js";
@@ -817,7 +818,7 @@ export function createMaterialsController({
     dryRunOutput.textContent = "正在参数预检…";
     dryRunOutput.classList.remove("hidden");
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/textures/run-api`, {
+      const res = await studioOrder(`/api/projects/${encodeURIComponent(projectId)}/textures/run-api`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(buildTextureApiPayload(false)),
@@ -836,7 +837,7 @@ export function createMaterialsController({
     texStatus.textContent = "正在提交云端 UV / 贴图任务…";
     texStatus.className = "save-status";
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/textures/run-api`, {
+      const res = await studioOrder(`/api/projects/${encodeURIComponent(projectId)}/textures/run-api`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(buildTextureApiPayload(true)),

@@ -23,7 +23,7 @@ from server.project_store import ProjectNotFoundError, ProjectStore, RevisionCon
 from server.release_service import save_release_meta, preview_textures
 from server.services import (
     SAFE_SLOT_RE, BlenderStepError, ImageProviderError, InvalidInput, MissingAsset, ProjectResult, StaleRevision,
-    approvals, candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, notebook, part_assembly, parts, references, review_policy, rework, rigging, skirt_weights, texture_advice, texture_batches, texture_check,
+    approvals, permissions, candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, notebook, part_assembly, parts, references, review_policy, rework, rigging, skirt_weights, texture_advice, texture_batches, texture_check,
 )
 from server.services.pricing import lookup_enabled
 from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
@@ -238,16 +238,23 @@ def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
                 name = operation.__name__
                 if name in PAID_STEPS and ("grant_id" in body or "preview_token" in body):
                     raise InvalidInput("请通过 approvals 接口使用预授权。")
+                metered = False
                 if name in PAID_STEPS and body.get("confirmed") is True:
                     web = body.get("provider") in (*approvals.WEB, "manual_web")
                     # Generic jobs resolve the operation inside submit_job.
                     if PAID_STEPS[name] and (not web or name in ("_handle_run_texture_api", "_handle_rig_run_api")):
-                        approvals.check_direct(self.store.project_dir(project_id), PAID_STEPS[name])
+                        root = self.store.project_dir(project_id)
+                        metered = (getattr(self, "headers", {}).get("X-Studio-Approval") in ("direct", "once")
+                                   or permissions.managed(root, PAID_STEPS[name]))
+                        if not metered:
+                            approvals.check_direct(root, PAID_STEPS[name])
                 kind = review_policy.BUNDLES.get(name)
                 if kind and "review_mode" in body:
                     review_policy.mode(body["review_mode"])
                 route = BUILD_ROUTES.get(operation.__name__)
-                if route in impact.OPERATIONS:
+                if metered:
+                    fields = permissions.direct(self, project_id, PAID_STEPS[name], body)
+                elif route in impact.OPERATIONS:
                     fields = impact.run(self.store, project_id, body, route, lambda: operation(self, project_id, body))
                 else:
                     fields = operation(self, project_id, body)
@@ -333,8 +340,13 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         route = "/".join(parts[3:])
         if (parts[:2] == ("api", "projects") and len(parts) >= 4
                 and route not in ("history", "impact", "notebook", "poses", "review", "rework", "parts/prepare", "approvals", "textures/batches", "release-textures") and route not in impact.OPERATIONS):
-            with project_access(getattr(self, "store", None), parts[2]):
-                routes.dispatch_post(self, path, parts)
+            paid = route in ("images/generate", "candidates/generate", "parts/segment",
+                             "textures/run-api", "rig/run-api")
+            try:
+                with project_access(getattr(self, "store", None), parts[2], exclusive=paid):
+                    routes.dispatch_post(self, path, parts)
+            except BlockingIOError:
+                self._send_json(HTTPStatus.CONFLICT, {"error": "项目正在读写，请稍后重试。"})
         else:
             routes.dispatch_post(self, path, parts)
 
@@ -734,7 +746,8 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     @local_endpoint()
     def _handle_generate_candidate(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         result = candidates.generate_candidate(self.provider_jobs, project_id, body)
-        if result.get("dry_run"):
+        if (result.get("dry_run") and getattr(self, "headers", {}).get("X-Studio-Approval") != "direct"
+                and not permissions.managed(self.store.project_dir(project_id), "candidates")):
             try:
                 approvals.check_direct(self.store.project_dir(project_id), "candidates")
             except InvalidInput as exc:
@@ -923,8 +936,8 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     def _handle_approvals(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         if self.headers.get_content_type() != "application/json":
             raise InvalidInput("请使用 application/json。")
-        if body.get("action") == "grant" and self.headers.get("X-Studio-Approval") != "confirm":
-            raise InvalidInput("请由用户在 Studio 预授权窗口确认。")
+        if body.get("action") in ("grant", *permissions.CHANGES) and getattr(self, "headers", {}).get("X-Studio-Approval") != "confirm":
+            raise InvalidInput("需要明确的用户确认和授权来源。")
         return approvals.execute(self, project_id, body)
 
     @local_endpoint()

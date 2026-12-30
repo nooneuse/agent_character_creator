@@ -6,7 +6,7 @@ description: Prepare, repair, review or register Stage 1 character concept art a
 
 # Stage 1 modeling references
 
-With a [Studio stage approval](../../../docs/stage-approval.md), check live scope and use `approvals` for covered uploads and paid tasks without asking again. The ordinary approval and submission steps below apply when this stage has no active grant or unresolved order.
+Follow [conversation permissions](../../../docs/stage-approval.md). Check `approvals list` for this character and stage. Record explicit user instructions accompanying a brief or a yes to a concrete proposal. Honor them without asking twice. A channel without a count covers only definite work from the request. Respect route preferences. Ask an interactive yes/no question only for the shortfall and continue independent work. Use `approvals run` once per order. For web work reserve before upload and `settle` the receipt. Reconcile uncertain orders before repeating the same task.
 
 Check the current project and requested slots with `python3 -m server.cli project-get --id <id>`. For a new project use `python3 -m server.cli project-create --id <id>` and register the supplied concept. Use the approved concept (`concept_three_view`), user notes and any accepted views. For a profile-only task, inspect the available images and fill the supplied schema without generating views.
 
@@ -16,7 +16,7 @@ Check the current project and requested slots with `python3 -m server.cli projec
 - Use a clean white background and consistent orthographic scale within each set. Show the head with hair, neutral closed mouth and no neck or clothing. Show the entire headless body with a clean neck cut and no hair. Match the agreed arm pose across projections.
 - Before generating profiles, check the [side silhouette and arm projection](references/view-consistency.md) against the design. Watch for long hair filling the space under the chin or an A-pose projecting forward.
 - Use the requested route. For Agent generation use available built-in tools. Work on copies and iterate on the affected views until they agree. Try [local cleanup and alignment](references/reference-delivery.md) for a stray chin, framing or side mismatch. Preserve the original design, asymmetry and accepted views outside scope.
-- Keep external APIs and keys in Local Core. Preview with `confirmed=false`. Show provider, endpoint, parameters, input revision and task count. Submit approved calls only with `confirmed=true`. Check asynchronous `provider_task_id` records and sync interrupted jobs before considering another paid call.
+- Keep external APIs and keys in Local Core. Preview with `confirmed=false`. When requesting new scope, show provider, endpoint, parameters, input revision and task count. Submit approved calls only with `confirmed=true`. Check asynchronous `provider_task_id` records and sync interrupted jobs before considering another paid call.
 
 ## Review and hand off
 

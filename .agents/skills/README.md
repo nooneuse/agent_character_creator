@@ -2,6 +2,8 @@
 
 Codex 与 Antigravity 共享的工程化 Skill 目录，按阶段组织工作流指引（如 `SKILL.md`）。
 
+跨阶段沿用[对话授权](../../docs/stage-approval.md)。授权只涉及许可内的上传与付费，定稿、采用和发布另按各阶段要求处理。
+
 ## 已上线 Skills
 
 - [阶段 1 · 参考图](character-multiview-refs/SKILL.md) — 原画、单图返修、头身四视图一致性与登记
