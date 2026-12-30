@@ -128,7 +128,24 @@ def shape_checks(data):
     return [t for t in chosen["checks"] if t["target"] or t.get("pinned") or t.get("shapeRequired")]
 
 
-def shape_reproduced(row, planned):
+def curves_reproduced(a, b, chest):
+    """Compare the same directed arc, including the neutral reference for a panel."""
+    tolerances = {"spanMm": .25, "bowMm": .25, "hollowMm": .15, "crestMm": .15,
+                  "jumpDeg": 3, "entryDeg": 3, "exitDeg": 3, "turnDeg": 6,
+                  "reversals": 1, "concentration": .12}
+
+    def close(u, v):
+        if not isinstance(u, dict) or not isinstance(v, dict) or u.get("missing") or v.get("missing"):
+            return False
+        return all(type(u.get(k)) in (int, float) and type(v.get(k)) in (int, float)
+                   and abs(u[k]-v[k]) <= tolerance for k, tolerance in tolerances.items())
+
+    return (isinstance(a, list) and isinstance(b, list) and len(a) == len(b) == (1 if chest else 4)
+            and all(close(u, v) and (not chest or close(u.get("reference"), v.get("reference")))
+                    for u, v in zip(a, b)))
+
+
+def shape_reproduced(row, planned, only=None):
     """Same side, same pose, both exported contours. Width alone can hide a notch."""
     versions = row.get("shapes", [])
     if len(versions) != 2:
@@ -141,6 +158,8 @@ def shape_reproduced(row, planned):
                 and math.isfinite(a) and math.isfinite(b) and abs(a-b) <= tolerance)
 
     for rows, stage in zip(versions, ("before", "after")):
+        if only is not None and only != stage:
+            continue
         match = [r for r in rows if r["region"] == planned["region"] and r["frame"] == planned["frame"]]
         if len(match) != 1 or match[0].get("missing"):
             return False
@@ -148,6 +167,9 @@ def shape_reproduced(row, planned):
             return False
         a, b = (planned[stage] or {}).get("shape") or {}, match[0].get("shape") or {}
         if any(not matches(a.get(k), b.get(k), t) for k, t in keys.items()):
+            return False
+        if ("priority" in planned or "curves" in a or "curves" in b) and not curves_reproduced(
+                a.get("curves"), b.get("curves"), chest):
             return False
         if not chest:
             left, right = a.get("branches", []), b.get("branches", [])
@@ -215,13 +237,20 @@ def review_trial(probe, comparison, report, data):
     jobs = {job["id"]: job for job in comparison["jobs"]}
     recorded = {(r["job"], r["region"], r["frame"], r["state"]) for r in risks if r["kind"] == "shape"}
     warnings = {(r["job"], r["frame"]): r for r in chosen.get("shapeRisks", [])}
+    arcs = []
     for t in shape_checks(data):
         name, frame = t["job"], t["frame"]
         job = jobs.get(name, {})
         same_pose = (job.get("mode") == t["mode"] and job.get("physics") == t["physics"]
                      and t["region"] == source["region"] and (not t["target"] or name == source["mode"]))
         key = (name, source["region"], frame)
-        if not same_pose or not shape_reproduced(reports.get(name, {}), t):
+        stages = {k: same_pose and shape_reproduced(reports.get(name, {}), t, only=k)
+                  for k in ("before", "after")}
+        replayed = all(stages.values())
+        if "priority" in t:
+            arcs.append(dict(job=name, frame=frame, priority=t["priority"], region=t["region"],
+                             reproduced=replayed, target=t["target"], **stages))
+        if not replayed:
             state, reason = "unknown", "回导形态缺测、目标仍有提示或与试验不符"
         elif (name, frame) in warnings:
             # A small export drift can move a trial warning below threshold.
@@ -268,7 +297,8 @@ def review_trial(probe, comparison, report, data):
            any(c.get("kind") == "posture" and c.get("after") == "urgent" for c in r["concerns"])
            for r in comparison["reports"]):
         hold.append("新稿仍有优先复查项")
-    return dict(status="hold" if hold else "reviewRequired", reasons=hold, risks=risks,
+    arcs.sort(key=lambda t: ("P00", "P0", "P1", "P2").index(t["priority"]))
+    return dict(status="hold" if hold else "reviewRequired", reasons=hold, risks=risks, curveReplay=arcs,
                 target=checks[0], views=views, contact=contact, stretch=stretched,
                 persistent=persistent, missing=comparison["missing"], unmeasuredViews=unmeasured,
                 followUp=follow_up(comparison, unmeasured, shape_issues))

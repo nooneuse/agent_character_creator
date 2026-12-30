@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fields, lowerArmShare, preferArc, refinements } from "../web/body_fields.js";
-import { crestCurve, curveCues, traceCurve } from "../web/body_curves.js";
+import { crestCurve, curveCues, curveChanges, firstPriority, replayPriority, traceCurve } from "../web/body_curves.js";
 
 const path=(f,n=200)=>Array.from({length:n+1},(_,i)=>[i*40/n,f(i*40/n-20)]);
 test("outward bow, local reversal and tangent concentration stay separate",()=>{
@@ -67,4 +67,24 @@ test("a smoother crest cannot win by losing a control or a structural guard",()=
     change(proposal);
     assert.equal(preferArc(proposal,seed,seed),false);
   }
+});
+
+test("the strongest history entry survives overlap with the target and neighbours",()=>{
+  assert.equal(firstPriority("P0","P00","P2"),"P00");
+  assert.equal(replayPriority("P00",true,true,true),"P00");
+  assert.equal(replayPriority("P2",true,true,true),"P0");
+  assert.equal(replayPriority(undefined,false,true,false),"P0");
+  assert.equal(replayPriority(undefined,false,false,true),"P1");
+  assert.equal(replayPriority(undefined,false,false,false),"P2");
+});
+test("new loss on one branch stays visible despite an improvement on another",()=>{
+  const arc=traceCurve(path(x=>-x*x/80),40);
+  const a={curves:[arc,arc,arc,{...arc,hollowMm:2}]};
+  const b={curves:[arc,{...arc,hollowMm:1},{missing:"lost"},arc]};
+  assert.deepEqual(curveChanges("leftElbow",a,b),["内远反凹加深","外近弧线缺测"]);
+  assert.equal(curveChanges("chest",null,null,true).length,1);
+  assert.deepEqual(curveChanges("chest",null,null),[]);
+  const noRest={curves:[{...arc,reference:{missing:"lost"}}]};
+  assert.deepEqual(curveChanges("leftShoulder",noRest,noRest),[]);
+  assert.equal(curveChanges("leftShoulder",noRest,noRest,true).length,1);
 });

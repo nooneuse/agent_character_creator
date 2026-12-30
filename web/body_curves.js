@@ -84,3 +84,36 @@ export function curveCues(region,shape) {
   }
   return {flags,text:notes.join("，")};
 }
+
+const tiers=["P00","P0","P1","P2"];
+export const firstPriority=(...values)=>tiers.find(p=>values.includes(p));
+export function replayPriority(explicit,target,pinned,neighbour) {
+  const fallback=target ? "P0" : neighbour ? "P1" : "P2";
+  const protectedPose=pinned && !tiers.includes(explicit) ? "P0" : explicit;
+  return firstPriority(protectedPose,fallback);
+}
+
+// A gain on one branch must never hide a loss on another. Unobserved
+// original panels can become measurable again when a fold is unwrapped.
+export function curveChanges(region,a,b,required=false) {
+  const previous=a?.curves || [], next=b?.curves || [];
+  const labels=/Elbow$|Knee$/.test(region) ? ["内近","内远","外近","外远"] : ["外缘"];
+  const flags=[];
+  const measured=c=>c && !c.missing && (labels.length>1 || c.reference && !c.reference.missing);
+  for (const [i,label] of labels.entries()) {
+    const x=previous[i],y=next[i];
+    if (!measured(y)) {
+      if (required || measured(x)) flags.push(label+"弧线缺测");
+      continue;
+    }
+    if (!measured(x)) continue;
+    if (Math.abs(x.spanMm-y.spanMm)>.02*x.spanMm) flags.push(label+"弧长不可比");
+    else {
+      if (y.hollowMm>x.hollowMm+.006*x.spanMm) flags.push(label+"反凹加深");
+      if (y.jumpDeg>Math.max(18,x.jumpDeg+9) && y.concentration>x.concentration+.1)
+        flags.push(label+"切向突变");
+      if (x.bowMm>.015*x.spanMm && y.bowMm<-.01*y.spanMm) flags.push(label+"凸弧反转");
+    }
+  }
+  return flags;
+}

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { curveCues } from "./body_curves.js";
+import { curveChanges, curveCues, firstPriority } from "./body_curves.js";
 import { bilateralReviews, shapeFrames, shapeText, shapeFlags, shapeConcern, targetStops } from "./body_shape.js";
 import { followGap } from "./body_evidence.js";
 import { changedParts, weights } from "./motion_delta.js";
@@ -195,6 +195,7 @@ export function bodySession(sims,options={}) {
       let entry=focus.find(t=>t.frame===frame && t.region===region);
       if (!entry) {entry={mode:job.mode,frame,region,historyOnly:true};focus.push(entry);}
       (entry.history??=[]).push(row.id);
+      entry.priority=firstPriority(entry.priority,row.priority);
     }
     if (clip && !focus.length) summary.missing.push(job.id+" · 原机位未定位到部位，请指定 focus 或有效 xy");
     if (options.trial) keepControls(controls,results[0],options.trial,focus);
@@ -265,10 +266,13 @@ export function bodySession(sims,options={}) {
     if (comparison) concerns.push(...comparison.posture.filter(e=>e.state!=="observe"));
     if (comparison) {
       comparison.shapes=versions[0].shapes.flatMap((a,i)=>{
-        if (a.kind==="support") return [];
         const b=versions[1].shapes[i];
         const pinned=required.some(t=>t.region===a.region && t.frame===a.frame);
-        return shapeConcern(a,b,pinned) || [];
+        const flags=curveChanges(a.region,a.shape,b.shape,pinned);
+        const changes=a.kind==="support" ? [] : [shapeConcern(a,b,pinned)].filter(Boolean);
+        if (flags.length) changes.push({region:a.region,frame:a.frame,kind:"curve",
+          state:flags.some(f=>/缺测|不可比/.test(f))?"unknown":"risk",sideIssue:flags.join("、")});
+        return changes;
       });
       concerns.push(...comparison.shapes);
     }

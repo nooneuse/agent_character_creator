@@ -155,6 +155,18 @@ for (const [region,key] of [["leftElbow","LEFT"],["rightElbow","RIGHT"],["chest"
           assert.equal(rows.filter(s=>s.region===region && s.frame===t.frame).length,1);
       }
     }
+    if (selected.checks.some(t=>t.priority)) {
+      const replay=r.review.curveReplay;
+      assert.equal(replay.length,selected.checks.filter(t=>t.shapeRequired).length);
+      assert.equal(replay.find(t=>t.target).frame,Number(frame));
+      if (replay.some(t=>!t.reproduced)) assert.equal(r.status,"hold");
+      const parent=trial.variants[selected.parent];
+      assert.ok(parent && !parent.reasons.length);
+      const arcs=v=>v.checks.find(t=>t.target).after.shape.curves;
+      const a=arcs(parent), b=arcs(selected);
+      if (region==="chest") assert.ok(b[0].hollowMm<a[0].hollowMm);
+      else assert.ok(Math.max(b[0].jumpDeg,b[1].jumpDeg)<Math.max(a[0].jumpDeg,a[1].jumpDeg));
+    }
     assert.equal(m.excluded.length,0);
     const job=m.reports.find(t=>t.id===mode);
     const [a,b]=job.shapes.map(rows=>rows.find(t=>t.region===region && t.frame===Number(frame)));

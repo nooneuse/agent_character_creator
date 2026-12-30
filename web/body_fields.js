@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { curveChanges } from "./body_curves.js";
+
 // Trial fields in relative anatomical coordinates, for isolated copies
 // only. The existing small, single-edge experiments remain independent.
 export const trunkRoles=["hips","spine","chest","upperChest"];
@@ -297,11 +299,13 @@ export function preferArc(next,current,seed) {
     const now=next.checks[i].after, base=c.after;
     if (now?.level>base?.level) return false;
     if (!c.shapeRequired) continue;
+    if (c.region && curveChanges(c.region,base?.shape,now?.shape).length) return false;
     const u=arcReadings(base?.shape), v=arcReadings(now?.shape);
     if (!u) continue;
-    if (!v || v[0]>u[0]+.004 || (now.shape.drift!=null ?
+    const tolerance=({P00:.001,P0:.004,P1:.005,P2:.006})[c.priority] ?? .004;
+    if (!v || v[0]>u[0]+tolerance || (now.shape.drift!=null ?
         now.shape.drift>base.shape.drift+.035 || v[1]>u[1]+6 :
-        v[1]>u[1]+.004 || v[2]>u[2]+5 || now.shape.inset>base.shape.inset+.07)) return false;
+        v[1]>u[1]+tolerance || v[2]>u[2]+5 || now.shape.inset>base.shape.inset+.07)) return false;
   }
   // Compare bands rather than accumulating tiny pairwise wins. Preserve
   // the resting bow before chasing smaller tangent changes within a band.

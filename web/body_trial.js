@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { replayPriority } from "./body_curves.js";
 import { shapeWarnings, shapeState, targetStops } from "./body_shape.js";
 import { Vector3 } from "three";
 import { weights } from "./motion_delta.js";
@@ -30,11 +31,12 @@ export function keepControls(controls,result,target,focus) {
     if (f>=job.start && f<=job.end) frames.add(f);
   }
   for (const frame of frames) {
-    const pinned=focus.some(t=>t.region===target.region && t.frame===frame);
-    const shapeRequired=pinned || (mode===target.mode && Math.abs(frame-target.frame)<=3);
+    const pin=focus.find(t=>t.region===target.region && t.frame===frame);
+    const pinned=!!pin, neighbour=mode===target.mode && Math.abs(frame-target.frame)<=3;
+    const primary=!job.clip && mode===target.mode && frame===target.frame;
+    const priority=replayPriority(pin?.priority,primary,pinned,neighbour);
     controls.push({job:job.id,region:target.region,mode,frame,physics,pose:result.take.frames[Number(physics)][frame],
-      pinned,shapeRequired,
-      target:!job.clip && mode===target.mode && frame===target.frame});
+      priority,pinned,shapeRequired:pinned || neighbour,target:primary});
   }
 }
 
