@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { shapeWarnings, shapeState, targetStops } from "./body_shape.js";
 import { Vector3 } from "three";
 import { weights } from "./motion_delta.js";
 import { transition } from "./body_transition.js";
@@ -23,13 +24,15 @@ export function keepControls(controls,result,target,focus) {
     for (let i=0;i<=6;i++) frames.add(Math.round(e.start+i*(e.end-e.start)/6));
   }
   if (job.clip) frames.add(job.clip.frame);
-  if (!job.clip && mode===target.mode) for (const offset of [-3,-1,0,1,3]) {
+  if (!job.clip && mode===target.mode) for (const offset of [-3,-2,-1,0,1,2,3]) {
     const f=target.frame+offset;
     if (f>=job.start && f<=job.end) frames.add(f);
   }
   for (const frame of frames) {
-    controls.push({region:target.region,mode,frame,physics,pose:result.take.frames[Number(physics)][frame],
-      pinned:focus.some(t=>t.region===target.region && t.frame===frame),
+    const pinned=focus.some(t=>t.region===target.region && t.frame===frame);
+    const shapeRequired=pinned || (mode===target.mode && Math.abs(frame-target.frame)<=3);
+    controls.push({job:job.id,region:target.region,mode,frame,physics,pose:result.take.frames[Number(physics)][frame],
+      pinned,shapeRequired,
       target:!job.clip && mode===target.mode && frame===target.frame});
   }
 }
@@ -150,9 +153,9 @@ export function tryBody(model,target,controls) {
   const watch=guards(region);
   const adjacent=model.probes.filter(p=>watch.includes(p.region+"/"+p.kind));
   const boundary=transition(model.surface,region);
-  const read=()=>controls.map(({pose,target})=>{
+  const read=()=>controls.map(({pose,target,shapeRequired})=>{
     model.update(pose);
-    const sample=probe.sample();
+    const sample=probe.sample(shapeRequired);
     const main=Number.isFinite(sample?.value) ?
       {...sample,level:cueLevel(region,kind,sample.value,sample.confirmations)} : null;
     const others=adjacent.map(t=>{
@@ -174,6 +177,15 @@ export function tryBody(model,target,controls) {
     const after=withField(model.sim,change,read);
     const checks=controls.map(({pose,...c},i)=>({...c,before:before[i].main,after:after[i].main}));
     const reasons=checkField(kind,checks);
+    const baseline=before[index].main?.shape;
+    if (!baseline || baseline.missing) reasons.push("原目标形态缺测");
+    reasons.push(...targetStops(region,after[index].main));
+    const shapeRisks=[];
+    for (const {job,mode,frame,physics,target,shapeRequired,before:a,after:b} of checks) {
+      if (!shapeRequired) continue;
+      const flags=shapeWarnings(region,a,b);
+      if (flags.length) shapeRisks.push({job,mode,frame,physics,target,flags,state:shapeState(flags)});
+    }
     const risks=[];
     for (const [i,r] of after.entries()) for (const [j,b] of r.others.entries()) {
       const a=before[i].others[j], {mode,frame,physics}=controls[i];
@@ -189,7 +201,7 @@ export function tryBody(model,target,controls) {
     const stretch=boundary?.compare(before[index].edges,after[index].edges);
     if (!stretch || stretch.missing) reasons.push("缺少局部过渡边复查");
     else if (stretch.count) reasons.push("相邻点被拉开，查保护边界和局部尖折");
-    const result={field,size:change.size,maxStep:change.maxStep,checks,reasons,risks,contact,stretch};
+    const result={field,size:change.size,maxStep:change.maxStep,checks,reasons,shapeRisks,risks,contact,stretch};
     if (preferField(result,choice && variants[choice.index]))
       choice={...change,index:variants.length};
     variants.push(result);

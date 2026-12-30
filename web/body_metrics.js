@@ -153,7 +153,7 @@ export function cueLevel(region,kind,value,confirmations=1,displacement=0) {
 
 export function stream(region, kind, sample) {
   const events=[], missing={};
-  let active=null, peak=null, measured=0;
+  let active=null, peak=null, flexion, measured=0;
   function read(frame) {
     const result=sample();
     if (!Number.isFinite(result?.value)) {
@@ -164,6 +164,7 @@ export function stream(region, kind, sample) {
     }
     const {value,confirmations}=result;
     measured++;
+    if (kind==="width" && result.angle>(flexion?.angle ?? 0)) flexion={frame,angle:result.angle};
     const level=cueLevel(region,kind,value,confirmations,result.displacement);
     const record=()=>({frame,level,...result});
     if (!peak || moreExtreme(kind,value,peak.value)) peak=record();
@@ -176,5 +177,5 @@ export function stream(region, kind, sample) {
     if (level>active.peak.level || (level===active.peak.level && moreExtreme(kind,value,active.peak.value)))
       active.peak=record();
   }
-  return {region,kind,read,report:()=>({region,kind,measured,missing,peak,events})};
+  return {region,kind,read,report:()=>({region,kind,measured,missing,peak,events,...(flexion?{flexion}:{})})};
 }

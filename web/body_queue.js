@@ -31,7 +31,7 @@ export function reviewRows(results,history,filter,area) {
         push({...head,region:c.region,frame:c.frame,kind:"contact",level:1,description:c.missing || "局部相交增加",
           check:"分开核对内侧接触、表面自交与整体承托。交叠数量无法说明穿入深度。"});
       }
-      for (const c of [...(comparison?.entries || []),...(comparison?.posture || [])]) {
+      for (const c of [...(comparison?.entries || []),...(comparison?.posture || []),...(comparison?.shapes || [])]) {
         if (c.state==="observe") continue;
         push({...head,...c,description:changes[c.state]+" · "+(c.sideIssue || cues[c.kind]?.label || c.phase),
           level:c.state==="risk"?2:c.state==="unknown"?1:0});
@@ -39,7 +39,11 @@ export function reviewRows(results,history,filter,area) {
       continue;
     }
     for (const [model,v] of versions.entries()) {
-      if (filter==="points") {
+      if (filter==="shapes") {
+        for (const r of v.shapes || []) push({...head,model,...r,
+          clip:job.clip?.frame===r.frame && job.clip.focus===r.region ? job.clip : undefined,
+          description:r.flags.join("、") || (r.missing?"缺测":r.kind==="support"?"外缘承托":"形态复查")});
+      } else if (filter==="points") {
         for (const t of v.postures?.rows || []) push({...head,model,...t,level:t.outcome==="urgent"?2:1,
           description:[t.phase,t.priority,outcomes[t.outcome]].filter(Boolean).join(" · "),
           check:t.flags.map(k=>labels[k]).join("。")});
@@ -77,6 +81,9 @@ export function coverageText(plan) {
     lines.push(m.sha.slice(0,12)+" · "+read.length+"/"+Object.keys(regions).length+" 个分区有采样边 · "+
       m.vertices+" 个采样点 · "+m.ignored.length+" 条排除记录");
     lines.push(read.map(label).join("、"));
+    const bilateral=plan.bilateral?.[i];
+    if (bilateral) lines.push("分侧复看 · "+bilateral.map(({region,pick})=>label(region)+" "+
+      (pick ? pick.job+" F"+pick.frame : "缺测")).join("、"));
     const excluded=read.filter(r=>m.coverage[r].excludedSecondaryEdges);
     if (excluded.length) lines.push("测关节宽度时已排除附加骨影响的采样边 · "+excluded.map(label).join("、"));
     if (m.missing.length) lines.push(m.missing.join("、"));

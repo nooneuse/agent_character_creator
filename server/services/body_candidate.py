@@ -87,7 +87,7 @@ def verify_scene_parts(groups, names):
     require(sorted(changes) == sorted(expected), "场景有范围外修改或未命中")
 
 
-def follow_up(comparison, unmeasured=()):
+def follow_up(comparison, unmeasured=(), shape_issues=()):
     """Index concrete replay locations. Keep the individual readings in each action."""
     groups = {}
 
@@ -103,6 +103,8 @@ def follow_up(comparison, unmeasured=()):
 
     for item in unmeasured:
         add(item["job"], item, "未能确认", "view")
+    for item in shape_issues:
+        add(item["job"], item, "未能确认" if item["state"] == "unknown" else "可能退步")
     for row in comparison["reports"]:
         job = row["id"]
         for c in row.get("contact", []):
@@ -119,6 +121,48 @@ def follow_up(comparison, unmeasured=()):
                 add(job, c, "可能退步" if c["state"] == "risk" else "未能确认")
     order = ["过渡区拉伸", "原结构提示待查", "优先复查", "可能退步", "相交待查", "未能确认"]
     return sorted(groups.values(), key=lambda g: order.index(g["reason"]))
+
+
+def shape_checks(data):
+    chosen = _at(data["variants"], data["choice"]["index"])
+    return [t for t in chosen["checks"] if t["target"] or t.get("pinned") or t.get("shapeRequired")]
+
+
+def shape_reproduced(row, planned):
+    """Same side, same pose, both exported contours. Width alone can hide a notch."""
+    versions = row.get("shapes", [])
+    if len(versions) != 2:
+        return False
+    chest = planned["region"] == "chest"
+    keys = {"drift": .02} if chest else {"inside": .02, "outside": .02, "inset": .05, "tipMm": .5}
+
+    def matches(a, b, tolerance):
+        return (isinstance(a, (float, int)) and isinstance(b, (float, int))
+                and math.isfinite(a) and math.isfinite(b) and abs(a-b) <= tolerance)
+
+    for rows, stage in zip(versions, ("before", "after")):
+        match = [r for r in rows if r["region"] == planned["region"] and r["frame"] == planned["frame"]]
+        if len(match) != 1 or match[0].get("missing"):
+            return False
+        if planned["target"] and stage == "after" and match[0].get("stops") != []:
+            return False
+        a, b = (planned[stage] or {}).get("shape") or {}, match[0].get("shape") or {}
+        if any(not matches(a.get(k), b.get(k), t) for k, t in keys.items()):
+            return False
+        if not chest:
+            left, right = a.get("branches", []), b.get("branches", [])
+            if len(left) != 4 or len(right) != 4 or any(
+                    not matches(u.get("dentMm"), v.get("dentMm"), .5) for u, v in zip(left, right)):
+                return False
+            for u, v in zip(left, right):
+                if u["dentMm"] <= .02 * planned[stage].get("restMm", 0):
+                    continue
+                # Normalised chord centres must still cover the original peak.
+                window = v.get("window", [])
+                if (not matches(u.get("peak"), v.get("peak"), 2) or len(window) != 2 or
+                        not window[0] <= u["peak"] <= window[1]):
+                    return False
+    return True
 
 
 def review_trial(probe, comparison, report, data):
@@ -167,6 +211,32 @@ def review_trial(probe, comparison, report, data):
         hold.append("原目标仍待处理")
     chosen = _at(data["variants"], data["choice"]["index"])
     planned = next(t for t in chosen["checks"] if t["target"])
+    shape_issues = []
+    jobs = {job["id"]: job for job in comparison["jobs"]}
+    recorded = {(r["job"], r["region"], r["frame"], r["state"]) for r in risks if r["kind"] == "shape"}
+    warnings = {(r["job"], r["frame"]): r for r in chosen.get("shapeRisks", [])}
+    for t in shape_checks(data):
+        name, frame = t["job"], t["frame"]
+        job = jobs.get(name, {})
+        same_pose = (job.get("mode") == t["mode"] and job.get("physics") == t["physics"]
+                     and t["region"] == source["region"] and (not t["target"] or name == source["mode"]))
+        key = (name, source["region"], frame)
+        if not same_pose or not shape_reproduced(reports.get(name, {}), t):
+            state, reason = "unknown", "回导形态缺测、目标仍有提示或与试验不符"
+        elif (name, frame) in warnings:
+            # A small export drift can move a trial warning below threshold.
+            if (*key, "unknown") in recorded:
+                continue
+            warning = warnings[name, frame]
+            state, reason = warning.get("state", "risk"), "、".join(warning["flags"])
+        else:
+            continue
+        if (*key, state) not in recorded:
+            shape_issues.append(dict(job=name, frame=frame, region=source["region"], kind="shape",
+                                     state=state, sideIssue=reason))
+    if shape_issues:
+        hold.append("回导目标、邻帧或保护帧的轮廓仍需复查")
+        risks.extend(shape_issues)
     values = target.get("values", [])
     if (target.get("levels") != [2, 0] or target.get("stops") != [] or len(values) != 2 or
             not math.isclose(values[0], planned["before"]["value"], abs_tol=1e-5) or
@@ -201,4 +271,4 @@ def review_trial(probe, comparison, report, data):
     return dict(status="hold" if hold else "reviewRequired", reasons=hold, risks=risks,
                 target=checks[0], views=views, contact=contact, stretch=stretched,
                 persistent=persistent, missing=comparison["missing"], unmeasuredViews=unmeasured,
-                followUp=follow_up(comparison, unmeasured))
+                followUp=follow_up(comparison, unmeasured, shape_issues))

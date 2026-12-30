@@ -13,7 +13,7 @@ from server.joint_candidate import render, write
 from server.project_store import ProjectStore, _sha256_file
 from server.release_service import find_blender_bin
 from server.services import poses
-from server.services.body_candidate import prepare_trial, require, review_trial, verify_scene_parts
+from server.services.body_candidate import prepare_trial, require, review_trial, shape_checks, verify_scene_parts
 from server.services.rework_diff import compare_blend
 from server.services.weight_candidate import model, verify_parts
 
@@ -40,6 +40,7 @@ def evidence(folder, manifest, names):
         raw = json.loads(path.read_bytes())
         require(raw["job"] == job and raw["stats"] == row["stats"] and raw["contact"] == row["contact"]
                 and [v["sha"] for v in raw["versions"]] == versions
+                and [v["shapes"] for v in raw["versions"]] == row["shapes"]
                 and all(v["job"] == job and v["tracks"] for v in raw["versions"]), "动作报告与清单不符")
         require(all(s["frames"] == job["end"]-job["start"]+1 and
                     all(t["measured"]+sum(t["missing"].values()) == s["frames"] for t in v["tracks"])
@@ -109,7 +110,11 @@ def run(blend, vrm, output, target, watch=(), clip=None, project=None, revision=
             control.unlink()
             require(inputs() == source, "回导期间原件变化")
             folder = out / "comparison"
-            comparison = render(vrm, folder, "--body-diff", str(preview), "--focus", target, *args)
+            replay = stage / "shape-replay.json"
+            write(replay, [{k: t[k] for k in ("job", "mode", "physics", "region", "frame")}
+                           for t in shape_checks(data)])
+            comparison = render(vrm, folder, "--body-diff", str(preview), "--focus", target,
+                                "--shape-replay", str(replay), *args)
             evidence(folder, comparison, names)
             require(comparison["sheets"], "没有获得复查图")
             check = review_trial(probe, comparison, report, data)

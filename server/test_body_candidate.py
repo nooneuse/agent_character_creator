@@ -20,8 +20,11 @@ def elbow():
     edits = [dict(vertex=i, bindM=pos, before=dict(leftUpperArm=.25, leftLowerArm=.75),
                   after=dict(leftUpperArm=.23, leftLowerArm=.77)) for i, pos in [(0, [0, 0, 0]), (2, [1, 1, 0])]]
     part = dict(part=dict(name="cloth", node=5, primitive=0, meshIndex=0), edits=edits)
-    check = dict(**source, target=True, physics=False, before=dict(level=2, value=.70, points=[dict(part="5:0")]),
+    check = dict(**source, job="lift", target=True, physics=False, before=dict(level=2, value=.70, points=[dict(part="5:0")]),
                  after=dict(level=0, value=.95))
+    for stage in ("before", "after"):
+        check[stage]["shape"] = dict(inside=.95, outside=.92, inset=1.1, tipMm=2,
+                                     branches=[dict(dentMm=.3, window=[23, 100], peak=60) for _ in range(4)])
     variant = dict(size=2, maxStep=.02, checks=[check], reasons=[])
     data = dict(source=source, restored=True, status="candidate", kind="width", variants=[variant],
                 choice=dict(index=0, parts=[part], maxStep=.02, size=2))
@@ -36,14 +39,82 @@ def comparison():
     row = dict(id="lift", concerns=[dict(kind="width", region="leftElbow", frame=33, state="replay",
                                          levels=[2, 0], values=[.7, .95], stops=[])],
                stats=[dict(urgent=1), dict(urgent=0)], view=[])
-    probe = dict(sha="a", banks={"a.bin": "x"}, jobs=[dict(id="lift")])
+    probe = dict(sha="a", banks={"a.bin": "x"}, jobs=[dict(id="lift", mode="lift", physics=False)])
     pair = dict(**{**probe, "sha": ["a", "b"]}, pairing=dict(missing=[], changed=2),
                 reports=[row], excluded=[], missing=[])
     result = dict(candidate=dict(vrm="b"), rows=2)
-    return probe, pair, result, elbow()[1]
+    data = elbow()[1]
+    set_shapes(row, data)
+    return probe, pair, result, data
+
+
+def set_shapes(row, data):
+    check = data["variants"][0]["checks"][0]
+    row["shapes"] = [[dict(region=data["source"]["region"], frame=33, stops=[],
+                           shape=copy.deepcopy(check[stage]["shape"]))] for stage in ("before", "after")]
 
 
 class BodyCandidateTests(unittest.TestCase):
+    def test_shape_loss_blocks_even_with_unchanged_width(self):
+        for change in (dict(missing=True), dict(region="rightElbow"), dict(frame=34),
+                       dict(stops=["内折过深"]), dict(shape={})):
+            args = comparison()
+            args[1]["reports"][0]["shapes"][1][0].update(change)
+            self.assertEqual(review_trial(*args)["status"], "hold")
+        args = comparison()
+        args[1]["reports"][0]["shapes"][1][0]["shape"]["branches"][1]["dentMm"] += 2
+        self.assertEqual(review_trial(*args)["status"], "hold")
+
+    def test_recheck_each_neighbour_and_protected_shot(self):
+        args = comparison()
+        probe, pair, _, data = args
+        row = pair["reports"][0]
+        checks = data["variants"][0]["checks"]
+        for frame in (32, 34):
+            checks.append(dict(checks[0], job="lift", target=False, frame=frame, shapeRequired=True))
+            for rows in row["shapes"]:
+                rows.append(dict(copy.deepcopy(rows[0]), frame=frame))
+        self.assertEqual(review_trial(*args)["status"], "reviewRequired")
+        row["shapes"][1][1]["shape"]["branches"][0]["dentMm"] += 1
+        row["shapes"][0].pop()
+        review = review_trial(*args)
+        self.assertEqual(review["status"], "hold")
+        self.assertEqual(review["followUp"][0]["frames"], [32, 34])
+        probe["jobs"].append(dict(id="clip-1", mode="lift", physics=True, clip=dict(frame=33)))
+        pair["reports"].append(dict(id="clip-1", concerns=[], stats=[{}, dict(urgent=0)],
+                                    view=[dict(region="leftElbow", status="changed", deltaMm=2)]))
+        checks.append(dict(checks[0], job="clip-1", physics=True, target=False, pinned=True))
+        def missing_clip():
+            return any(r["job"] == "clip-1" and r["kind"] == "shape"
+                       for r in review_trial(*args)["followUp"])
+        self.assertTrue(missing_clip())
+        set_shapes(pair["reports"][-1], data)
+        self.assertFalse(missing_clip())
+        checks[-1]["physics"] = False
+        self.assertTrue(missing_clip())
+
+    def test_trial_warning_survives_small_export_drift_and_is_not_duplicated(self):
+        args = comparison()
+        v = args[3]["variants"][0]
+        v["shapeRisks"] = [dict(job="lift", frame=33, state="unknown", flags=["原凹陷测窗缺失"])]
+        result = review_trial(*args)
+        self.assertEqual(result["status"], "hold")
+        self.assertEqual(result["followUp"][0]["reason"], "未能确认")
+        args[1]["reports"][0]["concerns"].append(dict(
+            kind="shape", region="leftElbow", frame=33, state="unknown"))
+        result = review_trial(*args)
+        self.assertEqual(len(result["risks"]), 1)
+        self.assertEqual(result["followUp"][0]["reason"], "未能确认")
+
+    def test_reloaded_dent_needs_same_position_and_window(self):
+        for change in (dict(peak=78), dict(window=[23, 55])):
+            args = comparison()
+            for entry in (args[3]["variants"][0]["checks"][0]["before"], args[1]["reports"][0]["shapes"][0][0]):
+                entry.update(restMm=50)
+                entry["shape"]["branches"][0]["dentMm"] = 2
+            args[1]["reports"][0]["shapes"][0][0]["shape"]["branches"][0].update(change)
+            self.assertEqual(review_trial(*args)["status"], "hold")
+
     def test_each_requested_camera_needs_its_own_measurement(self):
         args = comparison()
         for index in (1, 2):
@@ -65,7 +136,11 @@ class BodyCandidateTests(unittest.TestCase):
     def test_chest_camera_requires_a_surface_witness(self):
         probe, pair, report, data = comparison()
         data["source"]["region"] = "chest"
+        data["variants"][0]["checks"][0]["region"] = "chest"
         data["kind"] = "order"
+        for key in ("before", "after"):
+            data["variants"][0]["checks"][0][key]["shape"] = dict(drift=.27)
+        set_shapes(pair["reports"][0], data)
         pair["reports"][0]["concerns"][0].update(region="chest", kind="order")
         probe["jobs"].append(dict(id="clip-1", clip=dict(frame=33, region="torso", focus="chest")))
         view = dict(region="chest")
