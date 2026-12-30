@@ -65,7 +65,7 @@ def roundtrip():
         return dict(worldM=[0, 0, 0], restRadiusMm=80, visibility=dict(status="visible"), inwardMm=[x])
     c["weightTrial"]["controls"] = [dict(frames=[row(i)]) for i in [5, 7, 3, 5]]
     anchor = dict(part="5:0", edge=[0, 2], t=.5, states=[state(5), state(3)])
-    metric = dict(metric="drop", mm=[5, 3], anchors=[[anchor]], change="absent", reasons=[])
+    metric = dict(metric="drop", mm=[5, 3], anchors=[[anchor], [dict(anchor)]], change="absent", reasons=[])
     pair = dict(samePose=True, limitReason=None, manual=True, priority="P0", tags=["absent"], frame=7, side="left",
                 zone="hip", rigs=[dict(history=[dict(frame=7)], outcome="check")]*2, signals=[],
                 views=[dict(shot=dict(frame=7, angle=135), metrics=[metric])])
@@ -126,6 +126,30 @@ class CandidateTests(unittest.TestCase):
         pair["views"][0]["metrics"][0]["anchors"][0][0]["states"][1]["visibility"]["status"] = "blocked"
         with self.assertRaises(InvalidInput):
             reproduction(c, pair)
+
+    def test_quiet_manual_target_and_partner_need_unique_bidirectional_evidence(self):
+        c, pair = roundtrip()
+        other, partner = roundtrip()
+        c["partner"] = other
+        other["frame"] = partner["frame"] = 9
+        other["weightTrial"]["source"]["shots"][0]["frame"] = partner["views"][0]["shot"]["frame"] = 9
+        for control in other["weightTrial"]["controls"]:
+            control["frames"][0]["frame"] = 9
+            v = control["frames"][0]["views"][0]
+            v["metrics"]["narrow"] = v["metrics"].pop("drop")
+        for rig in partner["rigs"]:
+            rig["history"][0]["frame"] = 9
+        other["structure"]["points"][0]["metric"] = "narrow"
+        view = partner["views"][0]
+        metric = view["metrics"][0]
+        metric.update(metric="narrow", active=[False, False], change="quiet")
+        view["readingsMm"] = [{"narrow": 5}, {"narrow": 3}]
+        reports = [dict(mode="crouch", cases=[pair, partner])]
+        self.assertEqual(review(c, reports)["partner"]["change"], "quiet")
+        for records in ([], [metric, metric], [dict(metric, anchors=[metric["anchors"][0], None])]):
+            view["metrics"] = records
+            with self.assertRaisesRegex(InvalidInput, "crouch left hip F9 135° narrow"):
+                review(c, reports)
 
     def test_matching_occlusion_keeps_geometry_but_cannot_clear_review(self):
         c, pair = roundtrip()

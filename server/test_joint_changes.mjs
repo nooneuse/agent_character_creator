@@ -193,3 +193,31 @@ test("width deltas also require support in the previous or start frame, without 
     assert.deepEqual(item().reference.reasons,["visibility"]);
   }
 });
+
+test("explicit quiet widths retain both anchor groups and reference frames without extra alerts",()=>{
+  const frames=Array.from({length:21},()=>({values:{narrow:-.005,jump:.001}}));
+  const scans=[{report:{tracks:[{...row,frames}]}}];
+  assert.equal(widthJobs(scans,[row]).length,1);
+  const job={...row,manual:true};
+  const expanded=widthJobs(scans,[job]);
+  assert.deepEqual(expanded.map(c=>c.frame),[0,19,20]);
+  for(const [key,reference] of [["narrow",0],["jump",19]]) {
+    const rigs=[-.005,-.003].map(x=>withWidths(expanded.map(({frame})=>{
+      const c=sample(x,[],"check",44,key);
+      c.frame=frame;
+      for(const v of c.views) {
+        v.shot.frame=frame;
+        v.widthMm=40;
+      }
+      return c;
+    }),[job])[0]);
+    const result=jointChange(job,rigs,match);
+    assert.deepEqual(result.tags,["quiet"]);
+    for(const view of result.views) {
+      const [m]=view.metrics;
+      assert.equal(m.reference.shot.frame,reference);
+      assert.deepEqual(m.active,[false,false]);
+      assert.deepEqual(m.anchors.map(g=>g.map(p=>p.states.length)),[[2,2,2],[2,2,2]]);
+    }
+  }
+});

@@ -129,11 +129,24 @@ def reproduction(c, pair):
     t = c["weightTrial"]
     p = c["structure"]["points"][t["point"]]
     frame = c["frame"]
+    shots = t["source"]["shots"]
+    angle = shots[p["view"]]["angle"]
+    where = f'{t["source"]["mode"]} {c["side"]} {c["zone"]} F{frame} {angle}° {p["metric"]}'
     require(pair["samePose"] and not pair["limitReason"]
-            and [v["shot"] for v in pair["views"]] == t["source"]["shots"], "试验姿态或机位未复现")
+            and [v["shot"] for v in pair["views"]] == shots, f"{where} 试验姿态或机位未复现")
     view = pair["views"][p["view"]]
-    metric, = [q for q in view["metrics"] if q["metric"] == p["metric"]]
-    anchors = metric["anchors"][0]
+    found = [q for q in view.get("metrics", []) if q["metric"] == p["metric"]]
+    require(len(found) == 1, f"{where} 追踪记录缺失或重复")
+    metric = found[0]
+    groups = metric.get("anchors")
+    require(groups and len(groups) == 2, f"{where} 缺少双向支撑点追踪")
+    for group in groups:
+        require(group and len(group) == len(groups[0]) and p["index"] < len(group), f"{where} 缺少支撑点")
+        for anchor in group:
+            states = anchor.get("states", [])
+            require(len(states) == 2 and all(s.get("visibility", {}).get("status") and not s.get("missing")
+                                             for s in states), f"{where} 缺少支撑点可见性或追踪")
+    anchors = groups[0]
     base = anchors[p["index"]]
     require((base["part"], base["edge"], base["t"]) == (p["part"], p["edge"], p["t"]),
             "原始测量点发生变化")
