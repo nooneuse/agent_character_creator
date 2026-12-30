@@ -202,7 +202,7 @@ APPROVALS = {
             **{k: {"type": "string"} for k in ("evidence", "request_id", "grant_id", "preference",
                                                "operation", "target", "cost_source", "item", "repeat_reason", "preview_token")},
             **{k: {"type": "boolean"} for k in ("confirmed", "allow_upload", "upper_bound", "no_order", "no_charge")},
-            **{k: {"type": "integer"} for k in ("limit", "cap", "delta", "cap_delta", "tasks", "outputs", "cost")},
+            **{k: {"type": "integer"} for k in ("limit", "cap", "delta", "cap_delta", "tasks", "outputs", "cost", "no_order_tasks")},
             **{k: {"type": "array", "items": {"type": "string"}} for k in ("targets", "operations", "task_ids")},
             "work": {"type": "object"}, "options": {"type": "object"},
         },

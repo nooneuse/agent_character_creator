@@ -167,6 +167,11 @@ def count(value, maximum=100):
     return value
 
 
+def occupied(event):
+    """Keep the original reservation intact for audit, including partially settled batches."""
+    return event["tasks"] - event.get("no_order_tasks", 0) if event["status"] != "no_order" else 0
+
+
 def public(g):
     result = {k: v for k, v in g.items() if k != "accounts"}
     balances = {}
@@ -175,7 +180,7 @@ def public(g):
         locked = not g["allow_switch"] and any(
             e["route"] != key and g["rules"][e["route"]]["operation"] == rule["operation"]
             for e in g["events"] if e["status"] != "no_order")
-        balances[key] = dict(locked=locked, remaining=rule["limit"] - sum(e["tasks"] for e in used),
+        balances[key] = dict(locked=locked, remaining=rule["limit"] - sum(occupied(e) for e in used),
                              spent=sum(e.get("cost", 0) for e in used))
     return dict(result, balances=balances)
 
@@ -288,41 +293,93 @@ def api_request(service, project, operation, provider, target, body, handler, op
     return preview, lambda: run(service, project["id"], dict(payload, confirmed=True))
 
 
-def receipt(g, body, project):
+def matches_job(job, op, target):
+    """Use the same logical target for direct jobs, legacy grants and conversation grants."""
+    if JOB_OPERATIONS.get(job["stage"]) != op:
+        return False
+    params = job["params"]
+    slot = params.get("target_slot")
+    if op == "rig":
+        return target == "rig"
+    if op == "image":
+        return slot == target
+    if op in ("uv", "texture"):
+        if not params.get("group") and slot:
+            return slot == f"{op}_{target}_01"
+        return str(params.get("group") or "head").strip() == target
+    if not params.get("role") and slot:
+        if op == "candidate":
+            return slot.startswith(f"candidate_{target}_")
+        return slot == f"parts_{target}_segmented"
+    return str(params.get("role") or "head").strip().lower() == target
+
+
+def reconcile_batch(entry, body, ids, note):
+    """Cumulative order IDs and verified non-orders. Unresolved tasks stay reserved."""
+    previous = entry.get("no_order_tasks", 0)
+    released = body.get("no_order_tasks", previous)
+    require(type(released) is int and previous <= released <= entry["tasks"], "请核对累计未下单次数。")
+    require(released == previous or body.get("no_charge") is True, "请确认退回部分未下单且未扣费。")
+    require(set(entry.get("task_ids", [])) <= set(ids), "请保留已登记的订单号。")
+    require(len(ids) + released <= entry["outputs"] and (ids or released), "请核对任务编号和未下单次数。")
+    # For partial receipts count paid orders only. An order can produce multiple outputs.
+    require(not released or len(ids) + released <= entry["tasks"], "部分退回时每笔订单只填一个编号。")
+    remaining = max(0, entry["tasks"] - released - len(ids))
+    status = "pending" if remaining else ("submitted" if ids else "no_order")
+    entry.update(task_ids=ids, no_order_tasks=released, pending_tasks=remaining, status=status)
+    entry.setdefault("receipts", []).append(dict(task_ids=ids, no_order_tasks=released,
+                                                  recorded=_now_iso(), evidence=note))
+
+
+def receipt(grants, g, body, project):
     entry = next((e for e in g["events"] if e["request_id"] == body.get("request_id")), None)
     require(entry and entry["status"] == "pending", "没有对应的待核实记录。")
     note = body.get("evidence")
     require(isinstance(note, str) and 0 < len(note.strip()) <= 300, "请填写核对依据。")
-    rule = (dict(web=g["provider"] in WEB, provider=g["provider"], operation=entry["route"].split(".")[0])
-            if "provider" in g else g["rules"][entry["route"]])
-    # Another stage may have submitted at the same revision after a timeout.
-    matches = [] if rule["web"] else [
+    op, provider = entry["route"].split(".", 1)
+    web = provider in WEB
+    batch = web and op == "candidate" and entry["tasks"] > 1
+    matches = [] if web else [
         j for j in project["jobs"].values()
-        if j["input_revision"] == entry["revision"] and j["provider"] == rule["provider"]
-        and JOB_OPERATIONS.get(j["stage"]) == rule["operation"]
-        and ("provider" not in g or j["params"].get("role", j["params"].get("group",
-             j["params"].get("target_slot"))) in (entry["target"], "rig_tripo_vrm",
-             f'{rule["operation"]}_{entry["target"]}_01'))
+        if j["input_revision"] == entry["revision"] and j["provider"] == provider
+        and matches_job(j, op, entry["target"])
     ]
-    # OpenAI registers a local attempt before sending. Its client ID can be
-    # the only available identifier after a connection loss.
+    require(len(matches) <= 1, "同一输入有多个任务，请先核对订单。")
+    job = matches[0] if matches else None
+    require("no_order_tasks" not in body or (batch and not body.get("no_order")), "仅网页多笔候选支持分批核账。")
     if body.get("no_order") is True:
-        accepted = any(j["provider"] != "openai" or j["status"] not in ("failed", "unknown") for j in matches)
-        require(not accepted and not body.get("task_ids"), "已有任务记录，请先同步，不能退回次数。")
+        require(not entry.get("task_ids") and not body.get("task_ids"), "已有订单，不能整批退回。")
+        require(not job or (provider == "openai" and job["status"] in ("failed", "unknown")),
+                "已有任务记录，请先同步，不能退回次数。")
         require(body.get("no_charge") is True, "仅确认未下单且未扣费才可退回次数。")
-        entry.update(status="no_order", evidence=note)
+        if batch:
+            reconcile_batch(entry, dict(body, no_order_tasks=entry["tasks"]), [], note)
+        else:
+            entry.update(status="no_order")
     else:
         ids = body.get("task_ids")
-        require(isinstance(ids, list) and len(ids) >= entry["tasks"] and len(ids) <= entry["outputs"]
+        require(isinstance(ids, list) and (batch or len(ids) >= entry["tasks"]) and len(ids) <= entry["outputs"]
                 and all(isinstance(x, str) and 0 < len(x.strip()) <= 160 for x in ids), "请登记实际任务编号。")
         ids = [x.strip() for x in ids]
         require(len(set(ids)) == len(ids), "任务编号重复。")
-        if matches:
-            expected = matches[0]["provider_task_id"] or matches[0]["params"].get("client_request_id")
+        claimed = {task_id for grant in grants for other in grant["events"]
+                   if other is not entry and other["route"].split(".", 1)[1] == provider
+                   for task_id in other.get("task_ids", [])}
+        require(claimed.isdisjoint(ids), "任务编号已登记在其他记录中。")
+        if job:
+            expected = job["provider_task_id"] or job["params"].get("client_request_id")
             require(ids == [expected], "请核对已登记的任务编号。")
-            entry["job_id"] = matches[0]["job_id"]
-        entry.update(status="submitted", task_ids=ids, evidence=note)
-    entry.update(recorded=_now_iso())
+        elif not web:
+            require(not any(j["provider"] == provider and (j["provider_task_id"] in ids
+                            or j["params"].get("client_request_id") in ids)
+                            for j in project["jobs"].values()), "该订单属于其他项目任务。")
+        if batch:
+            reconcile_batch(entry, body, ids, note)
+        else:
+            entry.update(status="submitted", task_ids=ids)
+    if job:
+        entry["job_id"] = job["job_id"]
+    entry.update(recorded=_now_iso(), evidence=note)
 
 
 def spend(root, project, body, handler, grants, g):
@@ -457,7 +514,7 @@ def execute(handler, pid, body):
             g = next((g for g in grants if "provider" not in g and g["id"] == body.get("grant_id") and g["stage"] == stage), None)
             require(g, "授权与当前项目或阶段不匹配。")
             if action == "record":
-                receipt(g, body, project)
+                receipt(grants, g, body, project)
                 save(root, grants)
                 return dict(grant=public(g), revision=revision)
             require(not g.get("closed"), "授权已结束。")

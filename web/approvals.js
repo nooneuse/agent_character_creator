@@ -51,12 +51,33 @@ export function setupApprovals(getProject) {
   }
 
   function settle(g, event) {
-    const evidence = window.prompt("请先核实任务历史和账单，再填写核对依据。状态不明请取消。");
+    const evidence = window.prompt("请核实任务历史和账单，填写本次核对依据。");
     if (!evidence?.trim()) return;
-    const ids = window.prompt("填写任务编号，多个用逗号分隔。确认未下单且未扣费时留空。");
-    if (ids == null) return;
-    const result = ids.trim() ? { task_ids: ids.split(/[,，]/).map(s => s.trim()) } : { no_order: true, no_charge: true };
-    if (result.no_order && !confirm("已核实没有下单、没有扣费，退回本次额度？")) return;
+    const batch = event.tasks > 1;
+    const input = window.prompt(batch
+      ? "填写累计已提交的订单号，每笔一个，逗号分隔。请保留已登记的编号。"
+      : "填写任务编号，多个用逗号分隔。确认未下单且未扣费时留空。", (event.task_ids || []).join(","));
+    if (input == null) return;
+    const ids = input.trim() ? input.split(/[,，]/).map(s => s.trim()) : [];
+    const result = { task_ids: ids };
+    if (batch) {
+      const previous = event.no_order_tasks || 0;
+      const value = window.prompt("共 " + event.tasks + " 笔。累计确认未下单且未扣费的有几笔？尚未查清的不要计入。", String(previous));
+      if (!value?.trim()) return;
+      const released = Number(value);
+      const pending = event.tasks - released - ids.length;
+      if (!Number.isInteger(released) || released < previous || pending < 0 || pending === event.tasks ||
+          ids.some(id => !id) || new Set(ids).size !== ids.length || event.task_ids?.some(id => !ids.includes(id))) {
+        ui("Message").textContent = "请核对订单号和累计退回次数，保留已核实的记录。";
+        return;
+      }
+      if (!confirm("已提交 " + ids.length + " 笔，累计退回 " + released + " 次，仍待核实 " + pending + " 笔。确认保存？")) return;
+      result.no_order_tasks = released;
+      if (released > previous) result.no_charge = true;
+    } else if (!ids.length) {
+      if (!confirm("已核实没有下单、没有扣费，退回本次额度？")) return;
+      Object.assign(result, { no_order: true, no_charge: true });
+    }
     return refresh(g.provider ? "settle" : "record", { stage: g.stage, grant_id: g.id, request_id: event.request_id, evidence, ...result });
   }
 
@@ -126,10 +147,13 @@ export function setupApprovals(getProject) {
     box.append(row);
     const details = node("details", "");
     details.open = Boolean(pending.length);
-    details.append(node("summary", "使用记录 · " + g.events.length + " 笔" + (pending.length ? " · " + pending.length + " 笔待核实" : "")));
+    const unresolved = pending.reduce((sum, event) => sum + (event.pending_tasks ?? event.tasks), 0);
+    details.append(node("summary", "使用记录 · " + g.events.length + " 条" + (unresolved ? " · " + unresolved + " 笔待核实" : "")));
     for (const e of [...g.events].reverse()) {
       const label = itemName(e.route.split(".")[0] + "." + e.target);
-      const state = { pending: "待核实", submitted: "已提交", no_order: "未下单，已退回" }[e.status];
+      const state = e.pending_tasks != null
+        ? "已提交 " + (e.tasks - e.pending_tasks - e.no_order_tasks) + " 笔，已退回 " + e.no_order_tasks + " 次，待核实 " + e.pending_tasks + " 笔"
+        : { pending: "待核实", submitted: "已提交", no_order: "未下单，已退回" }[e.status];
       const detail = node("div", "", "ap-row");
       const note = node("div", [stages[e.stage || g.stage], label, e.tasks + " 次", state].join(" · "));
       note.append(node("small", [e.created, "rev " + e.revision, e.request_id, ...(e.task_ids || []), e.repeat_reason, e.evidence].filter(Boolean).join(" · ")));

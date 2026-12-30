@@ -48,7 +48,7 @@
 {"action":"authorize","stage":"proportion","provider":"tripo_cn","limit":12,"preference":"网页优先，API 兜底","request_id":"turn22-api","evidence":"本阶段国内 API 最多 12 次，网页优先","allow_upload":true,"confirmed":true,"expected_revision":12}
 ```
 
-- `work` 按 `操作.目标` 分配，适合单次例外和没有总次数的委托。`plan` 只能补充新项，不能重复加入旧项。`limit` 为该通道的共享总次数。可选 `targets`、`operations` 只在用户限制部位或操作时填写。可用 `preference` 记下路线偏好。未指定时优先消耗符合条件的清单、限定目标、阶段额度，再用角色额度。多份独立授权可以共存。新限制取代旧许可时先停止或收紧冲突的记录，不能靠新增一份小额度来覆盖旧许可。
+- `work` 按 `操作.目标` 分配，适合单次例外和没有总次数的委托。`plan` 只能补充新项，不能重复加入旧项。`limit` 为该通道的共享总次数。可选 `targets`、`operations` 只在用户限制部位或操作时填写。可用 `preference` 记下路线偏好。未指定时优先消耗符合条件的清单、限定目标、阶段额度，再用角色额度。多份独立授权可以共存。自动匹配仅使用当前 API 密钥对应的授权，指定授权编号后不会自动换用其他授权。新限制取代旧许可时先停止或收紧冲突的记录，不能靠新增一份小额度来覆盖旧许可。
 - `adjust`、`stop` 使用原范围、`grant_id`、稳定的决定编号 `request_id`、`evidence`、`confirmed:true` 和当前版本。追加两次传 `delta:2`，减少两次传 `delta:-2`，清单还要指定 `item`，如 `texture.hair`。不可减少已占次数。重复投递同一决定沿用原编号，不因换会话或版本重记。对角色授权使用 `stop` 时可以带 `only_stage` 停止其中一个阶段，其他阶段仍共享原余额。停止后仍能核账。
 - 可选 `cap` 为本份累计上限，网页单位是整数积分，国内 API 和 TokenHub 是分，其他 API 是美分。调整原上限用 `cap_delta`。有上限时每次执行必须带可核实的本批上界 `cost`、`upper_bound:true` 和 `cost_source`。按上界占用，Studio 不读取实际账单，不能替供应商封顶。
 
@@ -66,6 +66,15 @@
 {"action":"settle","stage":"project","grant_id":"<id>","request_id":"head-batch-01","task_ids":["<网页订单号>"],"evidence":"已核对网页历史","expected_revision":12}
 ```
 
+网页批次中途停止时，用原编号继续核账。例如预留 4 笔，已查到 2 笔订单，另有 1 笔确定未下单且未扣费，还有 1 笔待查。
+
+```json
+{"action":"settle","stage":"project","grant_id":"<id>","request_id":"head-four-orders","task_ids":["order-a","order-b"],"no_order_tasks":1,"no_charge":true,"evidence":"已核对两笔订单和一笔未提交记录，第四笔待查","expected_revision":12}
+```
+
+- 每次填写**累计**订单号和累计未下单次数，每笔付费订单只列一个编号。增加退回次数必须有未扣费依据和 `no_charge:true`。单笔订单生成多个候选仍按一笔计。
+- 例中退回 1 次，另外 3 次仍占用。待查的 1 笔继续阻止同一任务重做。核清后保留已有编号，补入新订单号或将 `no_order_tasks` 增至 2。部分退回时保留原批费用上界，避免按次数推算实际退款。已登记订单不能整批退回。旧版 `record` 同样支持分批核账。
+
 **API 的 run 已提交**，不要再走一次普通入口。按 `event.job_id` 调用 `jobs/sync` 或 `provider_job_sync`。五个常规阶段 API 在对话授权下也自动核对并计次。人手动点击 Studio 付费按钮时，若已有授权未覆盖本次操作，可单独确认一笔，不用解除其他授权。通用自定义提交不能代替按阶段执行。不要在终端自行调用供应商。
 
 | stage | operation 和 target | 来源与常用 options |
@@ -78,7 +87,7 @@
 
 Tripo 官方 API（`tripo_cn`、`tripo_global`）支持阶段 1 至 5，网页（`tripo_web_cn`、`tripo_web_global`）支持阶段 2 至 4。参考图另支持 `openai`、`gemini`，候选另支持 `tokenhub`，需提供与已准许的视图对应的 HTTPS `public_urls`。通道不跨站点、账号或角色复用。阶段定稿结束该阶段额度，保留角色额度。恢复项目历史关闭所有授权，保留用量和未决记录。
 
-超时先查 `list`、项目任务、订单与账单。只有确认未下单且未扣费时，把 `settle` 中的 `task_ids` 换为 `no_order:true,no_charge:true` 并说明依据。未决记录仅阻止同一操作和目标的重复提交。重复制作先同步上次结果，再用新编号和 `repeat_reason`。用户撤销后不能再点击网页提交。
+超时先查 `list`、项目任务、订单与账单。只有确认未下单且未扣费时，把 `settle` 中的 `task_ids` 换为 `no_order:true,no_charge:true` 并说明依据。未决记录仅阻止同一操作和目标的重复提交。普通入口已提交的同目标任务也需先同步。OpenAI 生图丢失响应后，若核实已下单，登记订单号（没有供应商编号时用该任务的 client_request_id），保留费用占用。核账不会把未知结果标为出图成功，明确重做时仍需新编号和理由。重复制作先同步上次结果，再用新编号和 `repeat_reason`。用户撤销后不能再点击网页提交。
 
 ## 兼容与信任边界
 

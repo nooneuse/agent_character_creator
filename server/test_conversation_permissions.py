@@ -7,11 +7,11 @@ import sys
 import threading
 import unittest
 from http.client import HTTPConnection
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from mcp.history_stdio import dispatch
 from server import test_stage_approvals as fixtures
-from server.services import InvalidInput, StaleRevision, approvals, materials_and_assembly, permissions
+from server.services import ImageProviderError, InvalidInput, StaleRevision, approvals, jobs, materials_and_assembly, permissions
 from server.web_server import ReusableThreadingServer, StudioHandler
 
 WEB = "tripo_web_cn"
@@ -302,3 +302,153 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(self.f.client.submit_multiview.call_args.kwargs["face_limit"], 18000)
             self.assertEqual(post("candidates/generate", confirmed=True, **data)[0], 409)
             self.f.client.submit_multiview.assert_called_once()
+
+    def test_legacy_timeout_does_not_take_another_groups_job_at_same_revision(self):
+        f = self.f
+        (f.root / "parts/group_lower_body.glb").write_bytes(b"lower")
+        f.grant(limit=2, targets=["hair", "lower_body"])
+        f.client.submit_uv.side_effect = TimeoutError("offline")
+        with self.assertRaises(InvalidInput):
+            f.submit()
+        f.client.submit_uv.side_effect = None
+        second = f.submit(target="lower_body", rid="second")["event"]
+        self.assertEqual(second["revision"], 1)
+        with self.assertRaises(InvalidInput):
+            f.run_action("record", request_id="req1", task_ids=second["task_ids"], evidence="wrong order")
+        g = f.run_action("record", request_id="req1", no_order=True, no_charge=True, evidence="checked")["grant"]
+        self.assertEqual(g["balances"]["uv.tripo_cn"]["remaining"], 1)
+        self.assertNotIn("job_id", g["events"][0])
+        self.assertEqual(g["events"][1], second)
+
+    def test_direct_job_blocks_only_matching_work_before_reservation_even_on_another_channel(self):
+        f = self.f
+        job = jobs.run_texture_api(f.handler.provider_jobs, "demo", dict(
+            stage="uv", group="hair", provider=API, confirmed=True, expected_revision=self.rev))
+        self.rev = job["revision"]
+        (f.root / "parts/group_lower_body.glb").write_bytes(b"lower")
+        self.grant(API, limit=2)
+        self.grant(WEB, rid="web", limit=2)
+        for channel in (API, WEB):
+            with self.assertRaisesRegex(InvalidInput, "同步"):
+                self.task(provider=channel, repeat_reason="not finished")
+        self.assertEqual(f.client.submit_uv.call_count, 1)
+        self.assertTrue(all(not g["events"] for g in self.call("list")["permissions"]))
+        self.task(target="lower_body")
+        f.store.update_job("demo", job["job"]["job_id"], "failed", expected_revision=self.rev)
+        self.rev += 1
+        with self.assertRaises(InvalidInput) as needed:
+            self.task()
+        self.assertEqual(needed.exception.fields["need"], "repeat")
+        self.assertEqual(self.task(repeat_reason="after sync")["remaining"], 0)
+
+    def test_openai_timeout_needs_verified_receipt_and_new_decision(self):
+        grant = self.grant("openai", "refs", limit=2)
+        client = Mock()
+        client.return_value.generate.side_effect = TimeoutError("offline")
+        self.f.handler.image_client_factories = {"openai_factory": client}
+        args = dict(op="image", target="head_front", provider="openai", stage="refs", options={"prompt": "test"})
+        with self.assertRaises(ImageProviderError) as error:
+            self.task(**args, request_id="first")
+        info = error.exception.fields
+        self.rev = info["revision"]
+        with self.assertRaises(InvalidInput):
+            self.task(**args, repeat_reason="not settled")
+        with self.assertRaises(InvalidInput):
+            self.settle(grant, "first", task_ids=["wrong"])
+        self.assertEqual(self.settle(grant, "first", task_ids=[info["client_request_id"]])["remaining"], 1)
+        self.assertEqual(jobs.sync_job(self.f.handler.provider_jobs, "demo", info)["status"], "unknown")
+        with self.assertRaises(InvalidInput) as needed:
+            self.task(**args)
+        self.assertEqual(needed.exception.fields["need"], "repeat")
+        client.return_value.generate.side_effect = None
+        client.return_value.generate.return_value = (b"image", "second")
+        self.assertEqual(self.task(**args, repeat_reason="receipt checked")["remaining"], 0)
+        self.assertEqual(client.return_value.generate.call_count, 2)
+
+    def test_account_change_auto_selects_current_key_but_never_substitutes_explicit_id(self):
+        old = self.grant(API, work={"uv.hair": 1})
+        self.f.cfg.resolve_provider_key.return_value = "new-account"
+        new = self.grant(API, rid="reapprove", stage="project", limit=2)
+        with self.assertRaisesRegex(InvalidInput, "账号"):
+            self.task(provider=API, grant_id=old["id"])
+        self.assertEqual(self.call("check", provider=API, operation="uv", target="hair")["grant_id"], new["id"])
+        self.f.handler.headers = {"X-Studio-Approval": "direct"}
+        result = permissions.direct(self.f.handler, "demo", "proportion", dict(stage="uv", group="hair",
+                                    provider=API, request_id="manual", expected_revision=self.rev))
+        self.assertEqual(result["grant_id"], new["id"])
+        self.rev = result["revision"]
+        self.assertEqual(self.call("list")["permissions"][0]["remaining"], 1)
+
+    def test_partial_web_receipts_only_return_proven_unused_tasks(self):
+        (self.root / "images/head_front.png").touch()
+        g = self.grant(WEB, "project", work={"candidate.head": 4}, cap=50)
+        args = dict(op="candidate", target="head", stage="candidates", upper_bound=True, cost_source="quote")
+        self.task(**args, cost=40, tasks=4, outputs=4, request_id="batch")
+        ids = ["a", "b"]
+        partial = self.settle(g, "batch", task_ids=ids, no_order_tasks=1, no_charge=True)
+        self.assertEqual(partial["events"][0]["status"], "pending")
+        self.assertEqual(partial["remaining"], 1)
+        with self.assertRaisesRegex(InvalidInput, "待核账"):
+            self.task(**args, cost=1, repeat_reason="not settled")
+        for invalid in (dict(no_order=True, no_charge=True), dict(task_ids=ids, no_order_tasks=2),
+                        dict(task_ids=ids, no_order_tasks=3, no_charge=True), dict(task_ids=["a", "c"]),
+                        dict(task_ids=ids, no_order_tasks=0), dict(task_ids=ids, no_order_tasks=True, no_charge=True)):
+            with self.assertRaises(InvalidInput):
+                self.settle(g, "batch", **invalid)
+        final = self.settle(g, "batch", task_ids=ids, no_order_tasks=2, no_charge=True)
+        self.assertEqual(final["events"][0]["status"], "submitted")
+        self.assertEqual(final["available_work"]["candidate.head"], 2)
+        self.assertEqual(final["spent"], 40)
+        with self.assertRaises(InvalidInput):
+            self.settle(g, "batch", task_ids=ids, no_order_tasks=2, no_charge=True)
+        self.task(**args, cost=10, tasks=2, request_id="next", repeat_reason="remaining work")
+        with self.assertRaises(InvalidInput):
+            self.settle(g, "next", task_ids=["a", "x"])
+        self.assertEqual(self.settle(g, "next", task_ids=["x", "y"])["remaining"], 0)
+
+    def test_legacy_batch_keeps_unresolved_tasks_reserved_after_stop(self):
+        f = self.f
+        f.stage = "candidates"
+        (f.root / "images/head_front.png").touch()
+        route = "candidate.tripo_web_cn"
+        f.grant(route, "head", limit=4)
+        f.submit(route, "head", tasks=4)
+        f.run_action("revoke")
+        first = f.run_action("record", request_id="req1", evidence="history", task_ids=["order"])["grant"]
+        self.assertEqual(first["balances"][route]["remaining"], 0)
+        self.assertEqual(first["events"][0]["status"], "pending")
+        last = f.run_action("record", request_id="req1", evidence="bill", task_ids=["order", "other"],
+                            no_order_tasks=2, no_charge=True)["grant"]
+        self.assertEqual(last["balances"][route]["remaining"], 2)
+        self.assertEqual(last["events"][0]["status"], "submitted")
+
+    def test_openai_no_order_allows_fresh_attempt_without_false_repeat(self):
+        grant = self.grant("openai", "refs", limit=1)
+        client = Mock()
+        self.f.handler.image_client_factories = {"openai_factory": client}
+        client.return_value.generate.side_effect = TimeoutError("offline")
+        args = dict(operation="image", target="head_front", provider="openai", stage="refs", options={"prompt": "test"})
+        with self.assertRaises(ImageProviderError) as error:
+            self.call("run", **args, confirmed=True, request_id="lost")
+        self.rev = error.exception.fields["revision"]
+        refunded = self.settle(grant, "lost", no_order=True, no_charge=True)
+        self.assertEqual(self.call("check", **args)["remaining"], 1)
+        # A pre-upgrade refund has a receipt but no job ID.
+        del refunded["events"][0]["job_id"]
+        permissions.check_prior([refunded], dict(action="check"), "image", "head_front", "new",
+                                self.f.store.get_project("demo"))
+        client.return_value.generate.assert_called_once()
+
+    def test_partial_web_receipt_can_keep_all_unverified_orders_and_refund_only_later(self):
+        (self.root / "images/head_front.png").touch()
+        g = self.grant(WEB, "project", limit=4, cap=100)
+        self.task("candidate", "head", stage="candidates", tasks=4, request_id="batch",
+                  cost=70, cost_source="quote", upper_bound=True)
+        partial = self.settle(g, "batch", task_ids=[], no_order_tasks=1, no_charge=True)
+        self.assertEqual(partial["remaining"], 1)
+        self.assertEqual(partial["spent"], 70)
+        self.assertEqual(partial["events"][0]["pending_tasks"], 3)
+        final = self.settle(g, "batch", no_order=True, no_charge=True)
+        self.assertEqual(final["remaining"], 4)
+        self.assertEqual(final["spent"], 0)
+        self.assertEqual(final["events"][0]["status"], "no_order")

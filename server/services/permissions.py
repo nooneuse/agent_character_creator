@@ -47,12 +47,12 @@ def applies(g, stage):
 def usage(g):
     used = [e for e in g["events"] if e["status"] != "no_order"]
     total = g.get("limit", sum(g.get("work", {}).values()))
-    result = dict(total=total, remaining=total - sum(e["tasks"] for e in used),
+    result = dict(total=total, remaining=total - sum(ledger.occupied(e) for e in used),
                   spent=sum(e.get("cost", 0) for e in used))
     if "work" in g:
         left = g["work"].copy()
         for e in used:
-            left[e["route"].split(".")[0] + "." + e["target"]] -= e["tasks"]
+            left[e["route"].split(".")[0] + "." + e["target"]] -= ledger.occupied(e)
         result["available_work"] = left
     return result
 
@@ -185,13 +185,17 @@ def change(root, project, body, settings, grants, *, persist=True):
     return public(g)
 
 
-def resolve(grants, body, op, target, tasks):
+def resolve(grants, body, op, target, tasks, settings):
     stage, provider = body["stage"], body["provider"]
     key = op + "." + target
     matches = [g for g in grants if g.get("provider") == provider and not g.get("closed")
                and applies(g, stage) and op in g["operations"]
                and (not g["targets"] or target in g["targets"])
                and ("grant_id" not in body or g["id"] == body["grant_id"])]
+    if matches and provider not in ledger.WEB:
+        api_key = channel(settings, provider)
+        matches = [g for g in matches if ledger.digest([g["id"], api_key]) == g["accounts"][provider]]
+        require(matches, "API 账号已变化，请重新授权。")
     # Spend specific exceptions first, then stage and finally project budgets.
     matches.sort(key=lambda g: (key not in g.get("work", {}), not g["targets"], g["stage"] == "project"))
     for g in matches:
@@ -204,20 +208,43 @@ def resolve(grants, body, op, target, tasks):
 
 
 def check_prior(grants, body, op, target, rid, project):
+    prior = False
+    settled = set()
+    legacy_refunds = set()
     for g in grants:
         for event in g["events"]:
             if body["action"] in ("check", "run") or body.get("grant_id") == g["id"]:
                 require(event["request_id"] != rid, "该请求已登记，请查记录，勿重复提交。")
-            if (event["target"] != target or event["route"].split(".")[0] != op
-                    or event["status"] == "no_order"):
+            if event["target"] != target or event["route"].split(".")[0] != op:
                 continue
             require(event["status"] != "pending", "同一任务待核账，请先查订单和扣费。")
-            job = project["jobs"].get(event.get("job_id"))
             if event.get("job_id"):
-                require(job and job["status"] in ("success", "failed", "cancelled", "canceled"),
-                        "同一任务请先同步上次结果。")
-            if not body.get("repeat_reason"):
-                raise InvalidInput("请先核对上次结果，再确认是否重做。", need="repeat", item=op + "." + target)
+                job = project["jobs"].get(event["job_id"])
+                require(job and ledger.matches_job(job, op, target), "请先核对上次订单对应的项目任务。")
+                # The synchronous Images API has no lookup. Only an explicit receipt
+                # can resolve a lost response, without inventing a successful image.
+                if (event.get("recorded") and event["route"] == "image.openai"
+                        and job["provider"] == "openai" and job["input_revision"] == event["revision"]
+                        and job["status"] in ("unknown", "failed")):
+                    settled.add(job["job_id"])
+            elif event["route"] == "image.openai" and event["status"] == "no_order" and event.get("recorded"):
+                # Older refunds did not store job_id. Match only this target and input revision.
+                legacy_refunds.add(event["revision"])
+            prior = prior or event["status"] != "no_order"
+
+    # A Studio or CLI submission may predate the first grant. Inspect all
+    # matching jobs before offering a repeat, even when a newer grant exists.
+    for job in project["jobs"].values():
+        if not ledger.matches_job(job, op, target) or job["job_id"] in settled:
+            continue
+        if (job["provider"] == "openai" and job["input_revision"] in legacy_refunds
+                and job["status"] in ("unknown", "failed")):
+            continue
+        require(job["status"] in ("success", "failed", "cancelled", "canceled"),
+                "同一任务请先同步上次结果。")
+        prior = True
+    if prior and not body.get("repeat_reason"):
+        raise InvalidInput("请先核对上次结果，再确认是否重做。", need="repeat", item=op + "." + target)
 
 
 def current_files(root, project, op, target, options):
@@ -258,7 +285,7 @@ def run(handler, root, project, grants, body):
     require(outputs >= tasks, "请核对任务与产物数。")
     rid = identifier(body.get("request_id", uuid4().hex))
     check_prior(grants, body, op, target, rid, project)
-    g, balance = resolve(grants, body, op, target, tasks)
+    g, balance = resolve(grants, body, op, target, tasks, handler.settings_store)
     files = current_files(root, project, op, target, options)
     event = dict(stage=body["stage"], route=op + "." + provider, target=target, tasks=tasks, outputs=outputs,
                  revision=project["revision"], inputs=files, status="pending", request_id=rid,
@@ -282,7 +309,6 @@ def run(handler, root, project, grants, body):
             _, source = ledger.segment_input(root, project, target, provider, options)
             preview["copy"] = event["upload"] = source
     else:
-        channel(handler.settings_store, provider)
         service = copy.copy(handler.provider_jobs)
         service.settings = ledger.SubmissionSettings(handler.settings_store, provider, g)
         if provider == "tokenhub":
@@ -327,7 +353,7 @@ def execute(handler, root, project, grants, body):
     if action == "settle":
         g = next((g for g in grants if "provider" in g and g["id"] == body.get("grant_id")), None)
         require(g and body["stage"] == g["stage"], "请核对原授权编号与范围。")
-        ledger.receipt(g, body, project)
+        ledger.receipt(grants, g, body, project)
         ledger.save(root, grants)
         return {"permission": public(g)}
     return run(handler, root, project, grants, body)
