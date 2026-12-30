@@ -87,7 +87,7 @@ def verify_scene_parts(groups, names):
     require(sorted(changes) == sorted(expected), "场景有范围外修改或未命中")
 
 
-def follow_up(comparison):
+def follow_up(comparison, unmeasured=()):
     """Index concrete replay locations. Keep the individual readings in each action."""
     groups = {}
 
@@ -101,6 +101,8 @@ def follow_up(comparison):
         if frame not in groups[key]["frames"]:
             groups[key]["frames"].append(frame)
 
+    for item in unmeasured:
+        add(item["job"], item, "未能确认", "view")
     for row in comparison["reports"]:
         job = row["id"]
         for c in row.get("contact", []):
@@ -140,9 +142,26 @@ def review_trial(probe, comparison, report, data):
                 if c["state"] == "persists" or c.get("stops"):
                     persistent.append(entry)
     require(len(checks) == 1, "没有复测原始目标")
+    reports = {r["id"]: r for r in comparison["reports"]}
     views = [dict(v, job=r["id"]) for r in comparison["reports"] for v in r.get("view", [])
              if v["region"] == source["region"]]
     hold = []
+    # Match per shot, not just by region. A result on one camera cannot
+    # stand in for a missing second projection, even at the same frame.
+    unmeasured = []
+    for job in comparison["jobs"]:
+        clip = job.get("clip")
+        if not clip:
+            continue
+        region = clip.get("focus") or source["region"]
+        row = reports.get(job["id"], {})
+        view = next((v for v in row.get("view", []) if v["region"] == region), None)
+        needs_pick = clip.get("xy") is not None or region == source["region"] == "chest"
+        if (not view or (region in ARMS and not view.get("status")) or
+                (needs_pick and not view.get("pick", {}).get("status"))):
+            unmeasured.append(dict(job=job["id"], frame=clip["frame"], region=region))
+    if unmeasured:
+        hold.append("指定机位缺测，请核对部位或补充画面点位")
     target = checks[0]
     if target["state"] != "replay" or persistent:
         hold.append("原目标仍待处理")
@@ -181,4 +200,5 @@ def review_trial(probe, comparison, report, data):
         hold.append("新稿仍有优先复查项")
     return dict(status="hold" if hold else "reviewRequired", reasons=hold, risks=risks,
                 target=checks[0], views=views, contact=contact, stretch=stretched,
-                persistent=persistent, missing=comparison["missing"], followUp=follow_up(comparison))
+                persistent=persistent, missing=comparison["missing"], unmeasuredViews=unmeasured,
+                followUp=follow_up(comparison, unmeasured))

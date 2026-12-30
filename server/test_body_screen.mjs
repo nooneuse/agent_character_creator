@@ -5,7 +5,7 @@ import { bodyOptions, parseClip } from "./body_screen.mjs";
 import { scenarios } from "../web/skirt_motion.js";
 import { library } from "../web/motion_library.js";
 import { bodyCard, screeningPlan, compareValue, projectionChange, changeState,
-  bodyHistory, postureChanges, samplePairs, coverageGaps, findings, shortlist, screenPages } from "../web/body_plan.js";
+  bodyHistory, clipFocus, postureChanges, samplePairs, coverageGaps, findings, shortlist, screenPages } from "../web/body_plan.js";
 
 const clip={mode:"lift",start:150,frame:190,end:244,angle:90,physics:true,
   layer:"studio",region:"torso",xy:[.52,.52]};
@@ -26,6 +26,15 @@ test("all actions are screened and a delivery clip is added with its own physics
   const focus=screeningPlan(true,{modes:["pickup"]});
   assert.ok(focus.excluded.includes("lift"));
   assert.equal(focus.jobs.length,1);
+});
+
+test("a named elbow camera needs no extra click; a broad shot cannot guess a target",()=>{
+  const local=parseClip({mode:"lift",frame:240,region:"leftElbow",angle:65,physics:true});
+  assert.deepEqual(clipFocus(local,[]),[{region:"leftElbow",frame:240}]);
+  assert.deepEqual(clipFocus({...local,region:"torso"},[]),[]);
+  assert.deepEqual(clipFocus({...local,focus:"leftUpperArm"},[]),[{region:"leftUpperArm",frame:240}]);
+  assert.deepEqual(clipFocus(clip,[{region:"chest"},{region:"chest"}]),[{region:"chest",frame:190}]);
+  assert.deepEqual(clipFocus({...local,xy:[.5,.5]},[{missing:"未命中"}]),[]);
 });
 
 test("invalid shot, stale frame, mode, region, crop and partial diff stop before rendering",async()=>{

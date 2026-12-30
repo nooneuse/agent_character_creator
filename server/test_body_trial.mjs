@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fields, lowerArmShare, chestShares, deltaWeight, checkField, preferField, withField } from "../web/body_fields.js";
+import { fields, lowerArmShare, chestShares, deltaWeight, checkField, preferField, sideRegression, withField } from "../web/body_fields.js";
+import { changeState } from "../web/body_plan.js";
 import { bodyOptions } from "./body_screen.mjs";
 
 test("trial requests go to one supported region in a single version",async()=>{
@@ -111,6 +112,22 @@ test("protect the original shot and repeated side losses before counting sleeve 
   assert.equal(preferField(trial({...frame,mode:"wave",frame:4}),restore),true);
   const within={...restore,contact:[base.contact[0],{within:3,between:0}]};
   assert.equal(preferField(within,restore),true);
+});
+
+test("a previously healthy pinned elbow cannot trade inside support for outside width",()=>{
+  const arm=(insideMm,outsideMm)=>({level:0,value:1,insideMm,outsideMm,restInsideMm:20,restOutsideMm:20});
+  const target={mode:"lift",region:"leftElbow",frame:197,target:true,
+    before:{...arm(14,14),level:2,value:.7},after:arm(20,20)};
+  const watch={...target,frame:190,target:false,pinned:true,before:arm(20,20),after:arm(14,26)};
+  const option=(check,maxStep)=>({checks:[target,check],maxStep,risks:[],reasons:[],contact:[{},{}]});
+  const healthy={...watch,after:arm(20,20)};
+  assert.equal(preferField(option(watch,.30),option(healthy,.31)),false);
+  assert.ok(checkField("width",[target,watch]).length);
+  const sideIssue=sideRegression(watch.before,watch.after);
+  assert.equal(changeState({...watch,kind:"width",delta:"negligible",sideIssue}),"risk");
+  assert.deepEqual(checkField("width",[target,healthy]),[]);
+  assert.deepEqual(checkField("width",[target,{...watch,before:arm(13,27)}]),[]);
+  assert.ok(checkField("width",[target,{...watch,before:null,after:null}]).length);
 });
 
 test("CPU trial restores every original attribute reference on success, abort and partial failure",()=>{

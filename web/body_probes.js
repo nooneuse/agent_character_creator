@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Vector3, Quaternion } from "three";
 import { address, point } from "./body_surface.js";
-import { sectionWidths, trunkPairs, bodyLayer, edgeAlert, seamAnchor } from "./body_metrics.js";
+import { sectionWidths, trunkPairs, trunkOrder, bodyLayer, edgeAlert, seamAnchor } from "./body_metrics.js";
 import { sides } from "./body_regions.js";
 
 function edgeProbes(surface, add) {
@@ -71,30 +71,15 @@ function trunkProbes(surface,add) {
     if (!tracks.length) {meta.missing.push(area+" · 无同片上下点"); continue;}
     const rib=upper && transported(upper,frame.up);
     const lumbar=transported(sim.rawBone("spine"),frame.up);
-    const delta=new Vector3();
-    add(area,"order",()=>{
-      const top=rib?.(), bottom=lumbar(), columns=new Set();
-      let value=Infinity, pair;
-      for (const t of tracks) {
-        const n=delta.subVectors(t.b.now,t.a.now).dot(t.upper?top:bottom)/t.length;
-        // An oblique track can turn away from the lumbar axis without a
-        // surface fold. Keep the trigger but record independent, nearly
-        // vertical columns as corroboration. Use a second torso axis at
-        // the transition, not the global vertical.
-        const other=delta.dot(t.upper?bottom:(top || bottom))/t.length;
-        const slope=t.slope*(t.panel==="front" || t.panel==="back" ? 1 : frame.half/frame.height);
-        if (n<.35 && slope<.5 && other<.42) {
-          columns.add(t.column);
-        }
-        if (n<value) {value=n;pair=t;}
-      }
-      if (!pair) return;
-      delta.subVectors(pair.b.now,pair.a.now);
-      const alternate=delta.dot(pair.upper?bottom:(top || bottom))/pair.length;
+    function describe({pair,value,alternate}) {
       return {value,points:[address(pair.a),address(pair.b)],alternate,
-        confirmations:columns.has(pair.column) && alternate<.42 ? columns.size : 0,
         axis:pair.upper?"rib":"lumbar",column:pair.column,panel:pair.panel,
         restMm:pair.length*1000,currentMm:pair.length*value*1000};
+    }
+    add(area,"order",()=>{
+      const r=trunkOrder(tracks,rib?.(),lumbar(),frame.half/frame.height);
+      if (!r) return;
+      return {...describe(r),confirmations:r.confirmations,extreme:r.extreme && describe(r.extreme)};
     });
   }
 }

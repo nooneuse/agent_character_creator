@@ -36,7 +36,7 @@ def comparison():
     row = dict(id="lift", concerns=[dict(kind="width", region="leftElbow", frame=33, state="replay",
                                          levels=[2, 0], values=[.7, .95], stops=[])],
                stats=[dict(urgent=1), dict(urgent=0)], view=[])
-    probe = dict(sha="a", banks={"a.bin": "x"}, jobs=["lift"])
+    probe = dict(sha="a", banks={"a.bin": "x"}, jobs=[dict(id="lift")])
     pair = dict(**{**probe, "sha": ["a", "b"]}, pairing=dict(missing=[], changed=2),
                 reports=[row], excluded=[], missing=[])
     result = dict(candidate=dict(vrm="b"), rows=2)
@@ -44,6 +44,46 @@ def comparison():
 
 
 class BodyCandidateTests(unittest.TestCase):
+    def test_each_requested_camera_needs_its_own_measurement(self):
+        args = comparison()
+        for index in (1, 2):
+            name = f"clip-{index}"
+            args[0]["jobs"].append(dict(id=name, clip=dict(frame=240, region="leftElbow")))
+            args[1]["reports"].append(dict(id=name, concerns=[], stats=[{}, dict(urgent=0)],
+                                            view=[dict(region="leftElbow", status="changed", deltaMm=2)]))
+        self.assertEqual(review_trial(*args)["status"], "reviewRequired")
+        shot = args[0]["jobs"][-1]["clip"]
+        shot["xy"] = [.52, .52]
+        self.assertEqual(review_trial(*args)["status"], "hold")
+        del shot["xy"]
+        for views in ([], [dict(region="leftForearm", status="changed", deltaMm=2)]):
+            args[1]["reports"][-1]["view"] = views
+            review = review_trial(*args)
+            self.assertEqual(review["status"], "hold")
+            self.assertTrue(any(t["job"] == "clip-2" and t["frames"] == [240] for t in review["followUp"]))
+
+    def test_chest_camera_requires_a_surface_witness(self):
+        probe, pair, report, data = comparison()
+        data["source"]["region"] = "chest"
+        data["kind"] = "order"
+        pair["reports"][0]["concerns"][0].update(region="chest", kind="order")
+        probe["jobs"].append(dict(id="clip-1", clip=dict(frame=33, region="torso", focus="chest")))
+        view = dict(region="chest")
+        pair["reports"].append(dict(id="clip-1", concerns=[], stats=[{}, dict(urgent=0)], view=[view]))
+        self.assertEqual(review_trial(probe, pair, report, data)["status"], "hold")
+        probe["jobs"][-1]["clip"]["xy"] = [.5, .5]
+        view["pick"] = dict(status="changed")
+        self.assertEqual(review_trial(probe, pair, report, data)["status"], "reviewRequired")
+
+    def test_protected_side_regression_holds_even_when_total_width_is_stable(self):
+        args = comparison()
+        args[1]["reports"][0]["concerns"].append(dict(
+            region="leftElbow", kind="width", frame=190, state="risk",
+            levels=[0, 0], values=[1, 1], stops=["内外侧承托失衡"]))
+        review = review_trial(*args)
+        self.assertEqual(review["status"], "hold")
+        self.assertEqual(review["followUp"][0]["frames"], [190])
+
     def test_translate_actual_bones_and_original_indices(self):
         m, data = elbow()
         request, changes = prepare(m, data)

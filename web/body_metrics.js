@@ -70,6 +70,29 @@ export function trunkPairs(points) {
   return pairs;
 }
 
+// Keep the raw minimum, but an oblique line must not displace an
+// independently corroborated reversal. Count distinct columns only.
+export function trunkOrder(tracks,rib,lumbar,aspect) {
+  const columns=new Set();
+  let extreme, supported;
+  for (const pair of tracks) {
+    const {a:{now:a},b:{now:b},length,upper,panel}=pair;
+    const project=axis=>((b.x-a.x)*axis.x+(b.y-a.y)*axis.y+(b.z-a.z)*axis.z)/length;
+    const value=project(upper?rib:lumbar), alternate=project(upper?lumbar:(rib || lumbar));
+    if (value<(extreme?.value ?? Infinity)) extreme={pair,value,alternate};
+    const slope=pair.slope*(panel==="front" || panel==="back" ? 1 : aspect);
+    if (value<.35 && slope<.5 && alternate<.42) {
+      columns.add(pair.column);
+      if (!supported || value<supported.value) supported={pair,value,alternate};
+    }
+  }
+  if (!extreme) return;
+  const best=supported && cueLevel(supported.pair.region,"order",supported.value,columns.size)===2
+    ? supported : extreme;
+  return {...best,confirmations:best.pair===supported?.pair?columns.size:0,
+    extreme:best.pair!==extreme.pair?extreme:undefined};
+}
+
 // One extremum per frame per independently interpretable signal. Keep
 // single-frame events and gaps. Never bridge an unmeasured interval.
 export const cues={

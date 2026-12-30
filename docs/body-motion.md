@@ -37,6 +37,8 @@ node server/rig_views.mjs "$vrm" "$scratch/first" --body --project "$id" --expec
 
 `xy` 从对应单格画面左上角按宽高归一化，不含旁边画面、标题和黑边。取景可附 `tilt` 和 `crop`，如 `{"zoom":2,"x":0,"y":0}`。沿用 Studio 的正交机位与物理开关。先复核原帧能否复现。输入来自外部播放器、不同宽高比或自定义 VRMA 时，回原播放器另验。
 
+省略 `focus` 和 `xy` 时，若机位名与分区同名（如 `leftElbow`），直接复查该区。全身、躯干等宽景需补充部位或点位。点击未命中时不会用机位名代替。回导逐个机位核对，缺测项见 `review.unmeasuredViews`。胸前反折的原画面请提供 `xy` 以跟踪表面位移。
+
 ```sh
 node server/rig_views.mjs "$vrm" "$scratch/locate" --body --mode lift --clip "$shots"
 node server/rig_views.mjs "$vrm" "$scratch/target" --body --focus lift:leftElbow:197
@@ -53,6 +55,8 @@ node server/rig_views.mjs "$vrm" "$scratch/compare" --body-diff "$after" --clip 
 | 断口、扯长或局部挤压 | `gap` 追踪跨件同位点。`stretch` 和 `squeeze` 逐区抽取边。附加骨影响显著的边分列，避开肘膝和躯干主测量。双稿用两边抽样的并集 | 贴合饰件可以相对运动。静置时同位未必应该焊接 |
 | 表面交叠 | `contact` 在定点及部分优先帧查局部三角形，区分同片和跨件，保留交点例子 | 相交面数受细分影响，不能量出穿入深度，也不能推断体量已恢复 |
 | 试修后的局部尖折 | 双稿在定点与部分优先帧复测 `contact[].stretch`。检查同一条边的两端。原先接近静置长度，后来一个点几乎没动、邻点却明显离开时，记录两个顶点和运动量 | 受压的褶皱重新打开也会拉长。单看两版最长边容易漏掉别处的新尖折 |
+
+躯干多列佐证的反折优先显示。若另一条斜线读数更低，原始极值和端点保留在该读数的 `extreme` 中。试修和回导还会分别检查指定保护帧的内外侧承托。若某侧相对静置宽度的偏差超过 15%，且比原稿加重超过 4 个百分点，即使总宽度不变也会拦下复查。
 
 ### 看见分件离开身体时
 

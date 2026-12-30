@@ -33,7 +33,7 @@ export function reviewRows(results,history,filter,area) {
       }
       for (const c of [...(comparison?.entries || []),...(comparison?.posture || [])]) {
         if (c.state==="observe") continue;
-        push({...head,...c,description:changes[c.state]+" · "+(cues[c.kind]?.label || c.phase),
+        push({...head,...c,description:changes[c.state]+" · "+(c.sideIssue || cues[c.kind]?.label || c.phase),
           level:c.state==="risk"?2:c.state==="unknown"?1:0});
       }
       continue;

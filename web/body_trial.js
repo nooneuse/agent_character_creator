@@ -29,7 +29,7 @@ export function keepControls(controls,result,target,focus) {
   }
   for (const frame of frames) {
     controls.push({region:target.region,mode,frame,physics,pose:result.take.frames[Number(physics)][frame],
-      pinned:frame===job.clip?.frame || focus.some(t=>t.region===target.region && t.frame===frame),
+      pinned:focus.some(t=>t.region===target.region && t.frame===frame),
       target:!job.clip && mode===target.mode && frame===target.frame});
   }
 }

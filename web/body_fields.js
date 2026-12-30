@@ -97,18 +97,38 @@ export function deltaWeight(before,after) {
     .map(k=>Math.abs((before[k]||0)-(after[k]||0))));
 }
 
+function sideRatios(r) {
+  if (!(r?.restInsideMm>0 && r.restOutsideMm>0) ||
+      ![r.restInsideMm,r.restOutsideMm,r.insideMm,r.outsideMm].every(Number.isFinite)) return;
+  const ratios=[r.insideMm/r.restInsideMm,r.outsideMm/r.restOutsideMm];
+  if (ratios.every(Number.isFinite)) return ratios;
+}
+
+// A previously healthy pinned frame can keep exactly the same total
+// width while losing support on one side. Allow recovery of existing folds.
+export function sideRegression(before,after) {
+  const a=sideRatios(before), b=sideRatios(after);
+  if (!a || !b) return "内外侧承托缺测";
+  if (b.some((v,i)=>(v<.85 || v>1.15) && Math.abs(v-1)>Math.abs(a[i]-1)+.04))
+    return "内外侧承托失衡";
+}
+
 // Each guard can veto independently. A larger gain on a second pose must
 // never cancel a new structural loss. Unavailable controls stay explicit.
 export function checkField(kind,checks) {
   const reasons=[];
   if (checks.filter(c=>c.target).length!==1) reasons.push("目标缺失或重复");
-  for (const {before:a,after:b,region,mode,frame,target,missing} of checks) {
+  for (const {before:a,after:b,region,mode,frame,target,pinned,missing} of checks) {
     const where=[mode,region,frame].join("/");
     if (missing) {reasons.push(where+" · "+missing);continue;}
-    if (!a && !b && !target) continue;
+    if (!a && !b && !target && !pinned) continue;
     if (![a,b].every(r=>r && Number.isFinite(r.value) && [0,1,2].includes(r.level) &&
         (kind!=="width" || [r.insideMm,r.outsideMm].every(Number.isFinite)))) {
       reasons.push(where+" · 取样不完整");continue;
+    }
+    if (pinned && kind==="width") {
+      const issue=sideRegression(a,b);
+      if (issue) reasons.push(where+" · "+issue);
     }
     if (target && a.level!==2) reasons.push(where+" · 原目标未复现");
     if (a.level===2 && b.level!==0) reasons.push(where+" · 同段结构提示尚未解除");
@@ -138,9 +158,8 @@ function residual(result) {
 function imbalance(result) {
   const seen=new Map();
   for (const {mode,frame,before,after,target,pinned} of result.checks) {
-    if (!after?.restInsideMm || !after.restOutsideMm || (!target && before?.level!==2)) continue;
-    if (![after.insideMm/after.restInsideMm,after.outsideMm/after.restOutsideMm]
-        .some(r=>r<.85 || r>1.15)) continue;
+    if (!target && !pinned && before?.level!==2) continue;
+    if (!sideRatios(after)?.some(r=>r<.85 || r>1.15)) continue;
     if (target || pinned || (seen.has(mode) && seen.get(mode)!==frame)) return true;
     seen.set(mode,frame);
   }

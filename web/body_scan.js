@@ -5,7 +5,7 @@ import { bodySurface, position, locateSurface } from "./body_surface.js";
 import { matchSamples } from "./body_sampling.js";
 import { postureChecks } from "./body_postures.js";
 import { bodyProbes } from "./body_probes.js";
-import { checkField } from "./body_fields.js";
+import { checkField, sideRegression } from "./body_fields.js";
 import { keepControls, tryBody } from "./body_trial.js";
 import { inspectContact } from "./body_contact.js";
 import { pairedPicks, pickChange } from "./body_witness.js";
@@ -13,7 +13,7 @@ import { deliveryView } from "./body_projection.js";
 import { neighbours } from "./body_regions.js";
 import { FPS } from "./skirt_motion.js";
 import { cueLevel, stream } from "./body_metrics.js";
-import { bodyHistory, postureChanges, screeningPlan, findings, shortlist, brief,
+import { bodyHistory, clipFocus, postureChanges, screeningPlan, findings, shortlist, brief,
   compareValue, samplePairs, changeState, projectionChange, coverageGaps } from "./body_plan.js";
 
 const round=ms=>Math.round(ms);
@@ -122,6 +122,11 @@ function compareScans(pair,results,focus) {
           entry.delta="unknown";
         }
       }
+      const pinned=focus.some(t=>t.region===region && t.frame===frame);
+      if (pinned && comparable && kind==="width") {
+        const issue=sideRegression(before,after);
+        if (issue) entry.sideIssue=issue;
+      }
       entries.push({...entry,state:changeState(entry)});
     }
   }
@@ -130,7 +135,7 @@ function compareScans(pair,results,focus) {
 
 // Weight changes can change the dominant bone or the rest section in
 // the reloaded VRM. Apply the same trial guards to the observed surface.
-function concern({region,kind,frame,state,delta,before,after},job) {
+function concern({region,kind,frame,state,delta,before,after,sideIssue},job) {
   const row={region,kind,frame,state,delta};
   if (!before || !after || !(kind==="width" || kind==="order")) return row;
   const measure=r=>({...r,level:cueLevel(region,kind,r.value,r.confirmations,r.displacement)});
@@ -140,6 +145,7 @@ function concern({region,kind,frame,state,delta,before,after},job) {
   if (a.level===2) row.stops=checkField(kind,[{
     mode:job.mode,region,frame,before:a,after:b,target:true,
   }]);
+  if (sideIssue) (row.stops??=[]).push(sideIssue);
   return row;
 }
 
@@ -175,7 +181,7 @@ export function bodySession(sims,options={}) {
     for (const [i,check] of postures.entries())
       for (const m of check.missing) summary.missing.push([i,job.id,m.side,m.zone].join("/"));
     const located=clip?.xy ? sims.map((sim,i)=>locateSurface(sim,clip,clip.xy,results[i].take)) : [];
-    const focus=clip ? (clip.focus?[{region:clip.focus,frame:clip.frame}]:[]) :
+    const focus=clip ? clipFocus(clip,located) :
       (options.focus || []).filter(t=>t.mode===job.mode).map(t=>({...t}));
     if (!clip) for (const row of history) if (row.shot?.mode===job.mode) for (const region of row.regions) {
       const frame=row.shot.frame;
@@ -183,8 +189,7 @@ export function bodySession(sims,options={}) {
       if (!entry) {entry={mode:job.mode,frame,region,historyOnly:true};focus.push(entry);}
       (entry.history??=[]).push(row.id);
     }
-    for (const p of located) if (p.region && !focus.some(t=>t.region===p.region))
-      focus.push({region:p.region,frame:clip.frame});
+    if (clip && !focus.length) summary.missing.push(job.id+" · 原机位未定位到部位，请指定 focus 或有效 xy");
     if (options.trial) keepControls(controls,results[0],options.trial,focus);
     const picks=pairedPicks(located,pair);
     const versions=[];

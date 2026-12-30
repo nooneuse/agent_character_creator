@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cueLevel, seamAnchor, sectionWidths, trunkPairs, stream } from "../web/body_metrics.js";
+import { cueLevel, seamAnchor, sectionWidths, trunkPairs, trunkOrder, stream } from "../web/body_metrics.js";
 
 function tube(radii) {
   const x=[],y=[],edges=[];
@@ -42,6 +42,25 @@ test("track anatomical panels on the same layer, not a foreground hand or anothe
     p(6,.14,-.94,0),p(7,.25,-.98,0)]);
   assert.deepEqual(pairs.map(q=>[q.region,q.a.i,q.b.i]),[["chest",0,1],["back",4,5],["rightFlank",6,7]]);
   assert.equal(trunkPairs([p(0,.54,.3,.21),p(1,.65,.3,.2,other)]).length,0);
+});
+
+test("a more extreme oblique column cannot hide a corroborated trunk reversal",()=>{
+  const up={x:0,y:1,z:0};
+  const line=(column,y,slope=0)=>({column,slope,panel:"front",upper:true,length:1,
+    a:{now:{x:0,y:0,z:0}},b:{now:{x:0,y,z:0}}});
+  const a=line(-.55,-.1), b=line(-.3,-.08), c=line(.55,-.3,.73);
+  for (const lines of [[a,b,c],[c,b,a]]) {
+    const r=trunkOrder(lines,up,up,1);
+    assert.equal(r.pair,a);
+    assert.equal(r.confirmations,2);
+    assert.equal(cueLevel("chest","order",r.value,r.confirmations),2);
+    assert.equal(r.extreme.pair,c);
+    assert.equal(r.extreme.value,-.3);
+  }
+  const single=trunkOrder([a,a,c],up,up,1);
+  assert.equal(single.pair,c);
+  assert.equal(single.confirmations,0);
+  assert.equal(cueLevel("chest","order",single.value,single.confirmations),1);
 });
 
 test("preserve one-frame losses, uncertainty gaps and separate activations",()=>{

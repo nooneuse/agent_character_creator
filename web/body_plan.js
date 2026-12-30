@@ -25,6 +25,16 @@ export function screeningPlan(hasLibrary, {modes=[],clips=[]}={}) {
   return {jobs,missing,excluded:defaultModes.filter(m=>modes.length && !modes.includes(m))};
 }
 
+// A click takes precedence over a camera label. Never substitute a
+// guessed body part for a missed click or a wide torso/whole-body shot.
+export function clipFocus(clip,located) {
+  const ids=new Set();
+  if (clip.focus) ids.add(clip.focus);
+  else if (!clip.xy && Object.hasOwn(regions,clip.region)) ids.add(clip.region);
+  for (const hit of located) if (hit.region) ids.add(hit.region);
+  return [...ids].map(region=>({region,frame:clip.frame}));
+}
+
 // Revisit historical anchors even if this model never crosses a threshold.
 // Only the explicit area, pose eligibility and shot enter this plan.
 export function bodyHistory(entries,jobs) {
@@ -148,8 +158,9 @@ export function compareValue(kind, before, after, aligned) {
   return moreExtreme(kind,after.value,before.value) ? "stronger" : "weaker";
 }
 
-export function changeState({kind,region,delta,before,after}) {
+export function changeState({kind,region,delta,before,after,sideIssue}) {
   if (delta==="unknown" || !before || !after) return "unknown";
+  if (sideIssue) return "risk";
   const active=r=>cueLevel(region,kind,r.value,r.confirmations,r.displacement);
   const a=active(before), b=active(after);
   if (b>a || (b && delta==="stronger")) return "risk";
