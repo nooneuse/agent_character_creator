@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { bilateralReviews, shapeFrames, shapeText, shapeFlags, shapeWarnings, targetStops } from "./body_shape.js";
 import { followGap } from "./body_evidence.js";
 import { changedParts, weights } from "./motion_delta.js";
 import { bodySurface, position, locateSurface } from "./body_surface.js";
@@ -63,11 +64,11 @@ async function scan(model,job,signal,progress) {
   function at(frame) {
     if (frame!==current) {update(motion[frame]);current=frame;}
   }
-  function measure(key,frame,full=false) {
+  function measure(key,frame,full=false,shape=false) {
     const probe=index.get(key);
     if (!probe) return null;
     at(frame);
-    const s=probe.sample();
+    const s=probe.sample(shape);
     if (!Number.isFinite(s?.value)) return null;
     if (full) {
       s.points=s.points.map(detail);
@@ -192,13 +193,24 @@ export function bodySession(sims,options={}) {
     if (clip && !focus.length) summary.missing.push(job.id+" · 原机位未定位到部位，请指定 focus 或有效 xy");
     if (options.trial) keepControls(controls,results[0],options.trial,focus);
     const picks=pairedPicks(located,pair);
+    const frames=shapeFrames(results.map(r=>r.report),focus);
     const versions=[];
     for (const [i,r] of results.entries()) {
       const rows=findings(r.report);
       for (const t of r.report.tracks) counts[i][id(t)]=(counts[i][id(t)]||0)+t.measured;
       all[i].push(...rows);
       const targets=[...focus,...shortlist(rows,4).filter(row=>!focus.some(f=>f.region===row.region && f.frame===row.frame))];
-      versions.push({...r.report,postures:postures[i],focus:inspectFocus(r,targets),located:located[i],
+      const shapes=frames.map(({region,kind,frame})=>{
+        const r0=r.measure(region+"/"+kind,frame,false,true);
+        const level=r0 ? cueLevel(region,kind,r0.value,r0.confirmations) : 0;
+        const common={region,kind,frame,view:r0?.view,value:r0?.value,level};
+        if (kind==="support") return {...common,observation:r0 ?
+          "外缘投影 "+r0.currentMm.toFixed(1)+" mm" : "外缘缺测",flags:[],missing:!r0};
+        const flags=shapeFlags(region,r0), missing=!r0?.shape || !!r0.shape.missing;
+        return {...common,shape:r0?.shape,restMm:r0?.restMm,stops:targetStops(region,r0),flags,missing,
+          level:Math.max(level,flags.length && !missing ? 1 : 0),observation:shapeText(region,r0)};
+      });
+      versions.push({...r.report,shapes,postures:postures[i],focus:inspectFocus(r,targets),located:located[i],
         view:clip && deliveryView(models[i],r,clip,focus,picks,versions[0]?.view)});
     }
     for (const t of focus) {
@@ -240,14 +252,27 @@ export function bodySession(sims,options={}) {
     const concerns=comparison?.entries.filter(e=>e.state==="risk" || e.state==="unknown" || e.state==="persists" ||
       focus.some(t=>t.region===e.region && t.frame===e.frame)).map(e=>concern(e,job));
     if (comparison) concerns.push(...comparison.posture.filter(e=>e.state!=="observe"));
+    if (comparison) {
+      comparison.shapes=versions[0].shapes.flatMap((a,i)=>{
+        if (a.kind==="support") return [];
+        const b=versions[1].shapes[i];
+        if (a.missing && b.missing) return [];
+        const flags=shapeWarnings(a.region,a,b);
+        if (!flags.length) return [];
+        return [{region:a.region,frame:a.frame,kind:"shape",state:a.missing || b.missing ? "unknown":"risk",
+          sideIssue:flags.join("、")}];
+      });
+      concerns.push(...comparison.shapes);
+    }
     const landmarks=postures.map(p=>p.first.map(({command,frame,region,priority,phase,outcome,label,frames})=>
       ({command,frame,region,priority,phase,outcome,label,frames})));
-    summary.reports.push({id:job.id,stats,landmarks,focus,located,view:comparison?.view,contact,concerns});
+    summary.reports.push({id:job.id,stats,landmarks,shapes:versions.map(v=>v.shapes),focus,located,view:comparison?.view,contact,concerns});
     for (const m of comparison?.missing || []) summary.missing.push(job.id+"/"+m);
     for (const p of located) if (p.missing) summary.missing.push(job.id+"/"+p.missing);
     if (index===plan.jobs.length-1) {
       summary.missing.push(...coverageGaps(summary.models,counts),...(pair?.missing || []));
     }
+    summary.bilateral=models.map((_,i)=>bilateralReviews(summary.reports,i));
     summary.first=all.map(rows=>shortlist(rows));
     return {job,versions,comparison,stats,contact};
   }

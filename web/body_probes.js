@@ -2,6 +2,7 @@
 import { Vector3, Quaternion } from "three";
 import { address, point } from "./body_surface.js";
 import { sectionWidths, trunkPairs, trunkOrder, bodyLayer, edgeAlert, seamAnchor } from "./body_metrics.js";
+import { bendShape, panelShape } from "./body_shape.js";
 import { sides } from "./body_regions.js";
 
 function edgeProbes(surface, add) {
@@ -76,10 +77,14 @@ function trunkProbes(surface,add) {
         axis:pair.upper?"rib":"lumbar",column:pair.column,panel:pair.panel,
         restMm:pair.length*1000,currentMm:pair.length*value*1000};
     }
-    add(area,"order",()=>{
+    const inverse=upper?.getWorldQuaternion(new Quaternion()).invert();
+    const front=tracks.filter(p=>p.a.h<.64 && Math.abs(p.column)<.8);
+    add(area,"order",(shape=false)=>{
       const r=trunkOrder(tracks,rib?.(),lumbar(),frame.half/frame.height);
       if (!r) return;
-      return {...describe(r),confirmations:r.confirmations,extreme:r.extreme && describe(r.extreme)};
+      const panel=shape && area==="chest" && upper ?
+        panelShape(front,upper.getWorldQuaternion(new Quaternion()).multiply(inverse)) : undefined;
+      return {...describe(r),shape:panel,confirmations:r.confirmations,extreme:r.extreme && describe(r.extreme)};
     });
   }
 }
@@ -115,7 +120,7 @@ function bendProbe(surface,side,area) {
   const restRotation=parent.getWorldQuaternion(new Quaternion());
   const rest=vertices.map(p=>p.rest.clone().sub(origin)), y0=rest.map(p=>p.dot(axis));
   const x=new Float64Array(rest.length), y=new Float64Array(rest.length), v=new Vector3();
-  return ()=>{
+  return (shape=false)=>{
     const center=point(pivot), u=center.clone().sub(point(parent)).normalize();
     const l=point(tip).sub(center).normalize();
     const angle=Math.acos(Math.max(-1,Math.min(1,u.dot(l))))*180/Math.PI;
@@ -142,7 +147,8 @@ function bendProbe(surface,side,area) {
     const b=bins.reduce((p,q)=>p.width<=q.width?p:q);
     const edge=i=>[address(vertices[edges[i]]),address(vertices[edges[i+1]])];
     const restPoints=[...edge(base.outside),...edge(base.inside)];
-    return {value:b.width/base.width,angle,view,restPoints,restDirection:direction.toArray(),confirmations:bins.filter(d=>d.width<.85*base.width).length,
+    return {value:b.width/base.width,angle,view,
+      shape:shape ? bendShape(edges,x,y,base,angle) : undefined,restPoints,restDirection:direction.toArray(),confirmations:bins.filter(d=>d.width<.85*base.width).length,
       restMm:base.width*1000,currentMm:b.width*1000,
       outsideMm:-b.low*1000,insideMm:b.high*1000,restOutsideMm:-base.low*1000,restInsideMm:base.high*1000,
       offsetMm:b.at*1000,widthsMm:bins.map(d=>d.width*1000),points:[...edge(b.outside),...edge(b.inside)]};
