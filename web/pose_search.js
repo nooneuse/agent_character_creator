@@ -3,7 +3,7 @@ import { diagnose } from "./pose_diagnosis.js";
 import { measureFields, responseMatrix } from "./pose_matrix.js";
 import { locationLimitMm } from "./joint_changes.js";
 import { signals } from "./profile_metrics.js";
-import { supportMoves } from "./weight_plan.js";
+import { compareProbes, supportMoves } from "./weight_plan.js";
 
 const round=x=>Math.round(x*1000)/1000;
 const protectedPose=p=>p==="P00" || p==="P0";
@@ -111,8 +111,10 @@ export function measureResponse(t,scaleMm,protect,sign) {
   if(wanted.size) warnings.push("missingGuard");
   if(t.patch.edits.length<2 || t.patch.edits.length>128) warnings.push("extent");
   const goal=plan.near.find(q=>q.frame===t.source.frame).probes;
-  const a=goal[0].envelopeMm, b=goal[sign>0?2:1].envelopeMm;
-  result.decreaseMm=Number.isFinite(a) && Number.isFinite(b)?round(a-b):null;
+  result.target=compareProbes(goal,sign);
+  const {beforeMm,afterMm,limitations}=result.target;
+  result.decreaseMm=limitations.length?null:round(beforeMm-afterMm);
+  result.transfers=response.transfers;
   result.mix=t.mix.map(v=>v*sign);
   result.warnings=[...new Set(warnings)];
   return result;

@@ -24,7 +24,7 @@ const unique=values=>[...new Set(values)];
 // Check the neighbour's *own* baseline as well as the target anchor.
 // A shifted anchor may predate the experiment. A second switch can occur
 // on top of it and must remain observable even then.
-function switches(trial,s,scaleMm) {
+function switches(trial,s,scaleMm,sign) {
   const {point,controls,plan}=trial;
   if(!plan.near || !s?.points[point]) return [];
   const {view}=s.points[point];
@@ -32,7 +32,8 @@ function switches(trial,s,scaleMm) {
     const before=!!probes[0].shifted;
     const edges=controls.slice(0,3).map(c=>c.frames.find(f=>f.frame===frame)?.views[view]?.envelope);
     const shifted=[];
-    if(edges[0]?.length) for(const i of [1,2]) {
+    if(edges[0]?.length) {
+      const i=sign>0?2:1;
       if(!edges[i]?.length || supportMoves(edges[0],edges[i],locationLimitMm(scaleMm))) shifted.push(controls[i].sign);
     }
     return before || shifted.length?[{frame,before,shifted}]:[];
@@ -61,7 +62,7 @@ export function diagnose(m,s,scaleMm,second) {
   function add(index,t,d,structure,peer) {
     const codes=unique(d.warnings);
     const changes=d.changes.filter(c=>c.risk);
-    const support=switches(t,structure,scaleMm);
+    const support=switches(t,structure,scaleMm,d.sign);
     const risks=t.plan.responses.find(q=>q.sign===d.sign).checks.filter(c=>c.risk);
     if(support.some(q=>q.before)) steps.add("baseline");
     if(support.some(q=>q.shifted.length) || intersects(codes,["support","projection"])) steps.add("switch");

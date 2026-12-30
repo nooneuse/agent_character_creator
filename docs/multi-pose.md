@@ -24,7 +24,10 @@ node server/rig_views.mjs "$model" "$new_dir" --pose-matrix --max-step-pp 2 \
 
 把 `--pose-matrix` 换为 `--pose-search`。先测三组，再用八分之一间隔的预测安排至多六组补测。单处有可动邻域时，还会在同一批点内用缓降分布复测。`tests` 只是选取有限样本的依据，不能用预测作结论。
 
-实际试算看 `readings`。用 `index` 找到 `trials`，两向分别列出有符号的 `mix`、是否缓降 `wide`、目标读数减少量 `decreaseMm` 和 `warnings`。保护姿态的新增信号、增大、支撑变动和缺测见 `changes`。未达半像素的细小上升另见 `smallRises`。每项都单独复核。
+实际试算看 `readings`。用 `index` 找到 `trials`，两向分别列出有符号的 `mix`、是否缓降 `wide`、目标帧的 `target`、实际转移 `transfers` 和跨帧提示 `warnings`。保护姿态的新增信号、增大、支撑变动和缺测见 `changes`。未达半像素的细小上升另见 `smallRises`。每项都单独复核。
+
+- 逐向对照原稿。看 `target.beforeMm`、`afterMm` 和 `limitations`。缺测、遮挡、支撑点移位或分离时 `decreaseMm` 为 `null`。有数值也可能不可直接比较。其他帧的提示不能代替目标机位的证据。双向响应的一致性另见 `plan.near[].sign`，0 表示未观察到明确的相反响应。
+- `direction.sign` 表示执行的控制组。指定组合使用 +1 组，正负已写在请求系数里。按 `direction.transfers` 中的 `from`、`to`、`vertices` 核对实际转移。混合系数可能让同一区域的顶点向两边转移，回导会逐点核实权重。
 
 Agent 可以指定未排入队列的系数。下面的 F181 示例从当前输入直接实测，每次只运行给定组合的双向对照。点号、骨对、系数只适用于对应样本。`--wide` 仅用于单处缓降。
 

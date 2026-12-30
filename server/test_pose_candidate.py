@@ -24,6 +24,9 @@ def case():
     c = sample()
     t = c.pop("weightTrial")
     t["source"].update(frame=7, side="left", zone="hip")
+    t["plan"]["direction"] = dict(sign=1, transfers=[
+        {"from": "hips", "to": "leftUpperLeg", "vertices": 1},
+        {"from": "leftUpperLeg", "to": "hips", "vertices": 1}])
     t["mix"] = [.5, -.25]
     t["patch"]["mix"] = t["mix"][:]
     for j, step in enumerate([.01, -.005]):
@@ -64,7 +67,9 @@ def two_sites():
     for trial in (t, u):
         trial["patch"]["roles"] = ["hips", "leftUpperLeg"]
         trial["site"].update(bones=trial["patch"]["roles"][:], partnerPoint=0)
-        trial["plan"]["direction"] = {"from": "leftUpperLeg", "to": "hips", "sign": 1}
+        trial["plan"]["direction"] = dict(sign=1, transfers=[
+            {"from": "leftUpperLeg", "to": "hips", "vertices": 3},
+            {"from": "hips", "to": "leftUpperLeg", "vertices": 2}])
         trial["patch"].update(paired=True, edits=[dict(id=k, vertex=k, fraction=f)
                               for k, f in enumerate([.01, .01, -.005, -.005, shared])])
         trial["plan"]["proposal"]["edits"] = [dict(vertex=r["vertex"], fraction=r["fraction"],
@@ -81,6 +86,11 @@ class CoordinateTests(unittest.TestCase):
         self.assertTrue(command["coordinate"])
         self.assertEqual([r["fraction"] for r in command["edits"]], [.01, -.005])
         self.assertEqual([r[command["from"]] for r in actual.values()], [.24, .255])
+        forward = c["weightTrial"]["plan"]["direction"]["transfers"][0]
+        forward["vertices"] = 2
+        with self.assertRaisesRegex(InvalidInput, "方向摘要"):
+            prepare(c, skin(), 1)
+        forward["vertices"] = 1
         # Altering the proposed edit AND the patch cannot bypass the fields.
         t = c["weightTrial"]
         t["patch"]["edits"][0]["fraction"] = t["plan"]["proposal"]["edits"][0]["fraction"] = .012

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
+import { transfers } from "../web/weight_plan.js";
 import { controls, prepareTransfers, transferPatch } from "../web/weight_patch.js";
 import { renderRig, trialOptions } from "./rig_views.mjs";
 
@@ -155,4 +156,25 @@ test("a survey has no edit and an execution request has no implicit point, pair 
       ["--pose-search",...site,"--mix","0","0"],["--pose-search",...site,"--mix","1.2","-1"],
       ["--pose-search","--bones","hips","spine","--mix","1","0"]])
     assert.throws(()=>trialOptions(args,args[0]==="--pose-pair"));
+});
+
+test("summarise signed transfers by actual changed vertices in both controls",()=>{
+  for(const mix of [[1,1],[-1,-1],[1,-1],[1,0]]) {
+    const {sim,s,p,skinWeight}=fixture();
+    const prepared=prepareTransfers(sim,s,p,300,.02,mix);
+    for(const sign of [-1,1]) {
+      const actual=prepared.fork(sign).tracker.parts[0].mesh.geometry.attributes.skinWeight.array;
+      const before=skinWeight.array;
+      const expected=[];
+      for(const [src,dst] of [[1,0],[0,1]]) {
+        let vertices=0;
+        for(let i=0;i<before.length;i+=4) {
+          if(actual[i+src]<before[i+src] && actual[i+dst]>before[i+dst]) vertices++;
+        }
+        const [from,to]=[src,dst].map(i=>prepared.patch.roles[i]);
+        if(vertices) expected.push({from,to,vertices});
+      }
+      assert.deepEqual(transfers(prepared.patch,sign),expected);
+    }
+  }
 });

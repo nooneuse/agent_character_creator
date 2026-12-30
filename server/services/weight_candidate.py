@@ -43,19 +43,22 @@ def prepare(c, m, requested_sign):
     p = _at(s["points"], trial["point"])
     trial_patch, experiment = trial["patch"], p["experiment"]
     proposal, direction = plan["proposal"], plan["direction"]
-    roles = [direction["from"], direction["to"]]
+    # In a coordinated trial each fraction already includes the signed mix.
+    # The write axes are fixed even when vertices move in opposite directions.
+    coordinated = "poseMatrix" in c
     sign = direction["sign"]
+    roles = trial_patch["roles"][::-1] if sign > 0 else trial_patch["roles"]
     site = trial.get("site", {})
     require(not p["limits"] and experiment and site.get("point") == trial["point"]
             and site.get("bones") == trial_patch["roles"]
-            and sign in (-1, 1) and roles == (trial_patch["roles"][::-1] if sign > 0 else trial_patch["roles"])
+            and len(roles) == 2 and sign in (-1, 1)
+            and (sign == 1 if coordinated else roles == [direction.get("from"), direction.get("to")])
             and roles[0] != roles[1] and all(k in s["expected"] for k in roles), "试验骨对与允许范围不符")
     part, edits = proposal["part"], proposal["edits"]
     require(part == s["parts"][p["part"]] and len(trial_patch["edits"]) == len(edits)
             and 2 <= len(edits) <= 128, "部位或试调范围不符")
     ids = {q["id"] for q in trial_patch["edits"]}
     seeds = set(experiment["seeds"])
-    coordinated = "poseMatrix" in c
     if coordinated:
         # Recheck the actual requested pair and orientation for each site.
         vertices = pose_candidate.checked_vertices(c)
@@ -86,6 +89,11 @@ def prepare(c, m, requested_sign):
         targets.append(dict(edit, before=old))
     command = {"part": part["name"], "from": source, "to": dest, "edits": targets}
     if coordinated:
+        # Verify the human-readable summary against the proposed weights.
+        forward = sum(new[source] < dict(rows[i])[source] for i, new in changed.items())
+        transfers = [{"from": a, "to": b, "vertices": n}
+                     for (a, b), n in [(roles, forward), (roles[::-1], len(changed)-forward)] if n]
+        require(direction == {"sign": sign, "transfers": transfers}, "实际权重转移与方向摘要不一致")
         command["coordinate"] = True
     return command, changed
 

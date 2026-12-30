@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { measureResponse, coordinate, forecast, queue } from "../web/pose_search.js";
+import { targetText } from "../web/joint_structure_view.js";
 import { measureFields } from "../web/pose_matrix.js";
 
 const point={view:0,metric:"fold"}, source={frame:10,zone:"hip",shots:[{angle:135}]};
@@ -22,7 +23,7 @@ function run(mix,wide=false,requestedSign) {
   });
   const plan={status:requestedSign?"candidate":"review",
     responses:[-1,1].map(sign=>({sign,reasons:[],checks:[]})),
-    near:[{frame:10,probes:controls.slice(0,3).map(row=>({envelopeMm:row.frames[0].views[0].metrics.fold}))}]};
+    near:[{frame:10,probes:controls.slice(0,3).map(row=>({visible:true,envelopeMm:row.frames[0].views[0].metrics.fold}))}]};
   return {point:0,wide,source,controls,mix,plan,restored:true,patch:{mix,roles:["u","l"],edits:[{},{}]}};
 }
 
@@ -166,5 +167,23 @@ test("an explicit, unqueued pair is freshly measured despite a protected increas
     assert.ok(m.readings[0].decreaseMm<0);
     assert.deepEqual(m.tests,[]);
     await assert.rejects(coordinate(()=>run([1,1]),structure,300,[],null,request),/未按请求/);
+  }
+});
+
+test("a smaller number on a hidden or switched support is not a comparable decrease",()=>{
+  for(const limit of [{visible:false},{shifted:true},{separate:true},{envelopeMm:null}]) {
+    const t=run([-1,-1]);
+    const probes=t.plan.near[0].probes;
+    Object.assign(probes[1],limit);
+    const bad=measureResponse(t,300,[],-1);
+    assert.equal(bad.decreaseMm,null);
+    assert.equal(bad.target.beforeMm,8);
+    assert.equal(bad.target.afterMm,probes[1].envelopeMm);
+    assert.match(targetText(bad),limit.envelopeMm===null?/目标缺测/:/不可直接比较/);
+    const good=measureResponse(t,300,[],1);
+    assert.equal(good.decreaseMm,-3);
+    assert.match(targetText(good),/增大/);
+    probes[0].visible=false;
+    assert.equal(measureResponse(t,300,[],1).decreaseMm,null);
   }
 });

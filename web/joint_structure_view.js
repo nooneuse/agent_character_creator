@@ -113,6 +113,11 @@ export function showStructure(box,c,onSelect,run) {
   update();
 }
 
+function transferText(row) {
+  if(!row.transfers) return row.from+" → "+row.to;
+  return row.transfers.map(q=>q.from+" → "+q.to+" ("+q.vertices+" 点)").join(" / ");
+}
+
 function showTrial(detail,trial,p) {
   if(trial.blocked) {
     detail.append(element("p","未试调 · "+trial.blocked.map(k=>limits[k]||k).join(" · ")));
@@ -120,7 +125,8 @@ function showTrial(detail,trial,p) {
   }
   const {roles,step,edits}=trial.patch, {plan}=trial;
   const chord=plan.basis==="chord";
-  detail.append(element("p","正向 "+roles[1]+" → "+roles[0]+"　端点 ±"+(step*100).toFixed(2)+
+  const control=trial.mix?"请求系数 ["+trial.mix.join(", ")+"]":"正向 "+roles[1]+" → "+roles[0];
+  detail.append(element("p",control+"　端点 ±"+(step*100).toFixed(2)+
     " 个百分点 · "+edits.length+" 个顶点 · 仅内存试验，已还原"));
   const table=element("table","");
   const head=table.createTHead().insertRow();
@@ -143,9 +149,10 @@ function showTrial(detail,trial,p) {
   }
   const basis=chord?"沿原投影轴追踪原来三个点的弦高。":"原点沿用原稿平举参照。";
   detail.append(table,element("p",basis+"轮廓逐次重测，换边或遮挡时需另查支撑。"));
+  if(plan.near?.some(q=>!q.sign)) detail.append(element("p","双向响应不明确的帧 · "+plan.near.filter(q=>!q.sign).map(q=>"F"+q.frame).join("、")));
   for (const r of plan.responses||[]) {
     const codes=r.reasons.map(k=>reasons[k]||limits[k]||k).join(" · ");
-    detail.append(element("p",r.from+" → "+r.to+"　"+(codes||"仍需同帧复看")));
+    detail.append(element("p",transferText(r)+"　"+(codes||"仍需同帧复看")));
   }
   const checks=(plan.responses||[]).flatMap(r=>r.checks.map(c=>({...c,sign:r.sign})));
   if(checks.length) {
@@ -176,17 +183,25 @@ function showMatrix(detail,m) {
     const more={increase:"保护帧增大",added:"保护帧新增提示",coverage:"覆盖变化",single:"单区暂缓",
       missingGuard:"缺少保护帧",extent:"范围待核"};
     const body=element("pre","");
-    body.textContent=rows.map(({index,sign,codes,changes,risks,support})=>{
-      const d=m.readings.find(r=>r.index===index && r.sign===sign);
+    body.textContent=rows.map(({index,sign,peer,codes,changes,risks,support})=>{
+      const group=peer?m.paired.find(q=>q.index===index):m;
+      const d=group.readings.find(r=>r.index===index && r.sign===sign);
       const frames=new Set([...changes,...risks,...support].map(q=>"F"+q.frame));
       const msg=codes.length?codes.map(k=>reasons[k]||limits[k]||more[k]||k).join(" · "):"待复查";
-      const gain=d.decreaseMm==null?"目标缺测":(d.decreaseMm>=0?"目标减小 ":"目标增大 ")+Math.abs(d.decreaseMm)+" mm";
+      const gain=targetText(d);
       const pair=d.mix?" ["+d.mix.join(", ")+"]":"";
-      return (index+1)+(d.wide?" 缓降":" 原衰减")+pair+"　"+gain+"　"+msg+" "+[...frames].join(" ")+"\n"+
+      return (index+1)+(peer?" 第二处":"")+(d.wide?" 缓降":" 原衰减")+pair+"　"+transferText(d)+"　"+gain+"　"+msg+" "+[...frames].join(" ")+"\n"+
         "  P1 / P2 另查 "+d.p1+" / "+d.p2+" 项，保护帧微增 "+d.smallRises.length+" 项";
     }).join("\n");
     notes.append(body);
     notes.append(element("p","向量为 A、B 两端的有符号系数。各组独立还原。按导出记录核对两机位和邻帧，跨动作另查。"));
   }
   detail.append(notes);
+}
+
+export function targetText({target,decreaseMm}) {
+  if(decreaseMm!=null) return (decreaseMm>=0?"目标减小 ":"目标增大 ")+Math.abs(decreaseMm)+" mm";
+  if(target.limitations.includes("reading")) return "目标缺测";
+  return "不可直接比较 ("+target.beforeMm+" / "+target.afterMm+" mm · "+
+    target.limitations.map(k=>reasons[k]).join(" · ")+")";
 }

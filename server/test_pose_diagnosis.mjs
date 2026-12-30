@@ -46,3 +46,10 @@ test("ask for evidence on blocked cases, never prescribe a stronger dose",()=>{
   for(const [reason,step] of [["inner","contact"],["split","topology"],["identity","identity"],["unknown","reproduce"]])
     assert.deepEqual(diagnose({blocked:[reason]}, {points:[]}, 300).steps,[step]);
 });
+
+test("the other control's support switch stays off this row",()=>{
+  const m=sample(false,true);
+  m.readings.push({...m.readings[0],sign:-1});
+  m.trials[0].plan.responses.push({sign:-1,checks:[]});
+  assert.deepEqual(diagnose(m,s,300).rows.map(r=>r.support),[[{frame:11,before:false,shifted:[1]}],[]]);
+});

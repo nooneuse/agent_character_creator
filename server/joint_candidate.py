@@ -253,6 +253,7 @@ def main():
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))
     print(json.dumps(dict(status=r["status"], plan=r["plan"], direction=r["direction"], reasons=r["reasons"],
+                          request=r.get("coordination", {}).get("request"),
                           risks=len(r.get("review", {}).get("risks", [])), report=str(args.new_dir / "report.json")),
                      ensure_ascii=False))
 

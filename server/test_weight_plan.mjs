@@ -144,3 +144,22 @@ test("support, contrary contour, weak response and P00 risks stay visible on an 
   assert.deepEqual(weightPlan(c,1).checks,[{reason:"increase",frame:0,angle:110,metric:"drop",
     priority:"P0",risk:false,beforeMm:8,afterMm:12}]);
 });
+
+test("blocking one control cannot change the opposite target or neighbour warnings",()=>{
+  for(const sign of [-1,1]) {
+    const c=fixture(sign), before=weightPlan(c,sign);
+    const other=c.weightTrial.controls[sign>0?1:2];
+    for(const f of other.frames) {
+      const v=f.views[0];
+      v.fixed[0].visibility="blocked";
+      v.fixed[0].fromBaselineMm=6;
+      v.separate=true;
+      v.metrics.drop=5;
+    }
+    const after=weightPlan(c,sign);
+    assert.deepEqual(after.reasons,before.reasons);
+    assert.ok(after.near.every(n=>!n.sign));
+    const bad=after.responses.find(r=>r.sign!==sign);
+    for(const k of ["visibility","support","neighbours"]) assert.ok(bad.reasons.includes(k));
+  }
+});

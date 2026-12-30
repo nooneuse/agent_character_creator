@@ -31,7 +31,18 @@ test("four controls reproduce the historical rig, keep blocked evidence and foll
           cases.set([name,c.side,c.zone,c.frame].join("/"),c);
           assert.equal(item.cases[i].structure.trials,t.blocked?0:1);
           const observed=weightPlan(c);
-          if(t.site) assert.deepEqual(t.plan,observed);
+          // Archives can contain the former shared warnings. Reuse their
+          // controls and verify directional findings against those probes.
+          if(t.site && !t.blocked) {
+            assert.deepEqual(observed.responses.map(q=>q.checks), t.plan.responses.map(q=>q.checks));
+            const {probes}=observed.near.find(q=>q.frame===c.frame);
+            for(const r of observed.responses) {
+              const pair=[probes[0],probes[r.sign>0?2:1]];
+              for(const [code,expected] of [["support",pair.some(p=>p.shifted || p.separate)],
+                ["visibility",pair.some(p=>!p.visible)]])
+                assert.equal(r.reasons.includes(code),expected || !!t.warnings?.includes(code));
+            }
+          }
           if(t.blocked) assert.deepEqual(observed.reasons,t.blocked);
           else {
             assert.equal(observed.status,"review");
@@ -73,7 +84,9 @@ test("four controls reproduce the historical rig, keep blocked evidence and foll
       const c=cases.get("bottom/left/hip/"+frame);
       const {plan,patch,controls}=c.weightTrial;
       assert.equal(plan.status,"review");
-      assert.ok(response(plan,1).reasons.includes("support") && !plan.proposal);
+      const current=weightPlan(c);
+      assert.ok(response(current,-1).reasons.includes("support") && !current.proposal);
+      assert.ok(!response(current,1).reasons.includes("support"));
       const probes=plan.near.find(q=>q.frame===frame).probes;
       assert.deepEqual(probes.map(q=>q.shifted),[false,true,false]);
       const [a,b]=controls.map(r=>r.frames.find(f=>f.frame===frame).views[0].envelope[0]);
