@@ -134,3 +134,25 @@ test("explicit measured point and ordered roles are independent of alert and max
                        ["--partner-point","2"],["--point","0.5"]])
     assert.throws(()=>trialOptions(["--weight-trial",...options],false));
 });
+
+test("a survey has no edit and an execution request has no implicit point, pair or sign",()=>{
+  const site=["--point","7","--bones","hips","spine"];
+  const survey=trialOptions(["--weight-trial",...site],false);
+  assert.equal(survey.sign,undefined);
+  assert.equal(survey.request,undefined);
+  for(const [name,sign] of [["positive",1],["negative",-1]]) {
+    const r=trialOptions(["--weight-trial",...site,"--direction",name],false);
+    assert.equal(r.sign,sign);
+    assert.deepEqual(r.site,survey.site);
+  }
+  const pair=["--pose-pair",...site,"--mix","-.125",".45"];
+  const explicit=trialOptions([...pair,"--partner-point","0"],true);
+  assert.deepEqual(explicit.request,{mix:[-.125,.45],wide:false});
+  assert.equal(explicit.site.partnerPoint,0);
+  for(const args of [pair,["--weight-trial","--direction","positive"],
+      ["--weight-trial","--point","0","--direction","positive"],
+      ["--weight-trial",...site,"--direction","auto"],["--pose-search",...site,"--wide"],
+      ["--pose-search",...site,"--mix","0","0"],["--pose-search",...site,"--mix","1.2","-1"],
+      ["--pose-search","--bones","hips","spine","--mix","1","0"]])
+    assert.throws(()=>trialOptions(args,args[0]==="--pose-pair"));
+});

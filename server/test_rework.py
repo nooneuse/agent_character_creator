@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from server.project_access import project_access
 from server.project_store import ProjectStore, _sha256_file
-from server.services import InvalidInput, StaleRevision, expressions, history, impact, notebook, rework
+from server.services import InvalidInput, StaleRevision, expressions, history, impact, notebook, rework, rigging
 
 
 def vrm(name):
@@ -172,6 +172,7 @@ class ReworkTests(unittest.TestCase):
         self.assertEqual(report["diff"]["checks"][:4], ["squat", "crouch", "run", "pickup"])
         later = self.call("continue", workspace=self.key, token=report["token"], feedback="核对裙摆")
         for result in (draft, report, later):
+            self.assertEqual(result["agent_instruction"].count(rigging.BODY_REVIEW), 1)
             for cue in ("人体形态与自然运动优先", "当前版本能否交付", "相对基线有何变化", "基线已有的缺陷"):
                 self.assertIn(cue, result["agent_instruction"])
             self.assertIn("目标及受牵连部位", result["agent_instruction"])

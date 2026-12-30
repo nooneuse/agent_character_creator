@@ -89,7 +89,10 @@ test("both signs are possible and a proposal preserves the exact tested deltas a
     const c=fixture(sign),survey=weightPlan(c),plan=weightPlan(c,sign);
     assert.equal(survey.status,"review");
     assert.deepEqual(survey.responses.map(q=>q.sign),[-1,1]);
-    assert.ok(!survey.direction && !survey.proposal);
+    // A new advisory winner is a protocol change even under a different name.
+    assert.deepEqual(Object.keys(survey).sort(),
+      ["basis","near","point","reasons","responses","schema","source","status"]);
+    for(const row of survey.responses) assert.deepEqual(Object.keys(row).sort(),["checks","from","reasons","sign","to"]);
     assert.deepEqual(plan.responses,survey.responses);
     assert.equal(plan.status,"candidate");
     assert.deepEqual(plan.direction,sign>0?{sign,from:"hips",to:"leftUpperLeg"}:

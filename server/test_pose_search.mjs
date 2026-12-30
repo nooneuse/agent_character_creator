@@ -29,7 +29,10 @@ function run(mix,wide=false,requestedSign) {
 test("remeasure both signs of combinations, leave opposing pose demands for review",async()=>{
   const m=await coordinate(run,structure,300);
   assert.equal(m.status,"review");
-  assert.ok(!("selected" in m) && !m.request);
+  assert.ok(!m.request);
+  assert.deepEqual(Object.keys(m).sort(),["blocked","columns","diagnosis","protect","readings","request",
+    "rows","schema","source","status","tests","trials","wideColumns"]);
+  for(const t of m.trials) assert.equal(t.plan.status,"review");
   assert.equal(m.readings.length,m.trials.length*2);
   assert.ok(m.readings.some(d=>d.mix[0]>0 && d.mix[1]<0 && d.decreaseMm>0 && !d.warnings.length));
   assert.ok(m.readings[1].warnings.includes("increase"));

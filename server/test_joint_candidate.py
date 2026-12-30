@@ -127,6 +127,21 @@ class CandidateTests(unittest.TestCase):
         with self.assertRaises(InvalidInput):
             reproduction(c, pair)
 
+    def test_matching_occlusion_keeps_geometry_but_cannot_clear_review(self):
+        c, pair = roundtrip()
+        anchor = pair["views"][0]["metrics"][0]["anchors"][0][0]
+        trial = c["weightTrial"]["controls"][2]["frames"][0]["views"][0]
+        anchor["states"][1]["visibility"]["status"] = trial["fixed"][0]["visibility"] = "blocked"
+        self.assertEqual(reproduction(c, pair)["limitations"], ["visibility"])
+        for bad in (None, float("nan"), 3.2):
+            trial["metrics"]["drop"] = bad
+            with self.assertRaises(InvalidInput):
+                reproduction(c, pair)
+        trial["metrics"]["drop"] = 3
+        anchor["states"][1]["worldM"] = [0, 0, .01]
+        with self.assertRaises(InvalidInput):
+            reproduction(c, pair)
+
     def test_structural_changes_hold_even_when_projection_is_quiet_or_unknown(self):
         c, pair = roundtrip()
         for signal in (dict(key="selfIntersection", indices=[2]), dict(key="section", indices=[1]),
@@ -151,6 +166,23 @@ class CandidateTests(unittest.TestCase):
                 with self.assertRaises(InvalidInput):
                     cli.run(a, b, root / "out", "target", **kw)
             renderer.assert_not_called()
+
+    def test_no_choice_or_changed_response_cannot_cross_the_render_boundary(self):
+        c = sample()
+        trial = c["weightTrial"]
+        trial["source"].update(sha="sha", frame=7, side="left", zone="hip")
+        data = dict(cases=[c], mode="crouch", sha="sha")
+        manifest = dict(sheets=[{}], sha="sha")
+        args = [Path("b.vrm"), Path("out"), "crouch:left:hip:7", "sha", 2]
+        with mock.patch.object(cli, "render", return_value=manifest), \
+                mock.patch.object(cli, "reports", return_value=[data]):
+            for options in ({}, {"site": trial["site"]}, {"site": trial["site"], "direction": "negative"}):
+                with self.assertRaises(InvalidInput):
+                    cli.experiment(*args, **options)
+            self.assertIs(cli.experiment(*args, site=trial["site"], direction="positive")[1], c)
+            trial["plan"]["status"] = "review"
+            with self.assertRaises(InvalidInput):
+                cli.experiment(*args)
 
     def test_no_proposal_no_blender_and_stale_input_no_report(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(cli, "BlenderRunner") as runner:

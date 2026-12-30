@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Offline trial contracts. Synthetic VRM roles and surfaces only."""
 import copy
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -224,6 +225,46 @@ class BodyCandidateTests(unittest.TestCase):
         self.assertEqual(result["status"], "hold")
         self.assertEqual(result["trialWarnings"], v["reasons"])
         self.assertFalse(any("未复现" in r for r in result["reasons"]))
+
+    def test_reordering_and_reversing_visual_signals_never_changes_the_requested_command(self):
+        m, data = elbow()
+        expected = prepare(m, data)
+        other = copy.deepcopy(data["variants"][0])
+        other.update(id="6:2", reasons=[])
+        data["variants"].insert(0, other)
+        data["choice"]["index"] = 1
+        for i in (1, 0):
+            data["variants"][i]["reasons"] = ["内折幅度仍需复看"]
+            data["variants"][i]["checks"][0]["after"].update(level=2, value=.2)
+            self.assertEqual(prepare(m, data), expected)
+            data["variants"].reverse()
+            data["choice"]["index"] = 1-i
+        with self.assertRaises(InvalidInput):
+            prepare_trial(m, data, "a", "lift:leftElbow:33", None)
+        other["id"] = "0"
+        with self.assertRaises(InvalidInput):
+            prepare(m, data)
+
+    def test_unrequested_field_cannot_cross_the_render_boundary(self):
+        def render(vrm, folder, *args):
+            folder.mkdir()
+            data = elbow()[1]
+            data["source"]["sha"] = cli._sha256_file(vrm)
+            (folder/"trial.json").write_text(json.dumps(data))
+            trial = dict(status="candidate", source=data["source"], file="trial.json", selected="0",
+                         request=data["request"], sha256=cli._sha256_file(folder/"trial.json"))
+            return dict(projectRevision=None, sha=data["source"]["sha"], trial=trial)
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(cli, "BlenderRunner") as runner, \
+                mock.patch.object(cli, "render", render), mock.patch.object(cli, "evidence"):
+            root = Path(d)
+            a, b = root/"a.blend", root/"b.vrm"
+            a.touch()
+            b.touch()
+            for i, request in enumerate([{}, {"seed": 0}, {"variant": "1"}]):
+                with self.assertRaises(InvalidInput):
+                    cli.run(a, b, root/str(i), "lift:leftElbow:33", **request)
+            runner.assert_not_called()
 
     def test_refuse_out_of_scope_rows_and_missing_proofs(self):
         m, d = elbow()

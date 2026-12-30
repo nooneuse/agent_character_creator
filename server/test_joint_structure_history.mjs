@@ -34,7 +34,8 @@ function check(c,sheet,m) {
       assert.ok(Math.abs(p.trace[f].inwardMm-measured.reference.radiusMm+measured.trace[1].radiusMm)<.001);
     for(const k of p.links) assert.equal(s.links[k].lengthMm.length,s.poses.length);
     if(p.experiment) {
-      assert.ok(p.issue && p.primary && !p.limits.length);
+      assert.equal(p.limits.length,0);
+      if(!p.warnings) assert.ok(p.issue && p.primary); // archived schema
       const {seeds,context,boundary,transfers}=p.experiment;
       assert.deepEqual([seeds,context,boundary],p.rings);
       assert.ok(transfers.length);
@@ -75,16 +76,24 @@ test("five historical rigs preserve original readings, flank identity and protec
     const hip=examples["bottom/right/hip/181"];
     const hollow=hip.points.find(p=>p.primary && p.metric==="hollow" && p.issue);
     assert.ok(hip.metric==="drop" && hip.experiment);
-    assert.ok(hollow.limits.includes("separate") && !hollow.experiment);
+    const current=Array.isArray(hip.warnings);
+    assert.ok((hollow.warnings??hollow.limits).includes("separate"));
+    assert.equal(!!hollow.experiment,current);
     assert.ok(hollow.supportGaps.some(g=>g.index===2 && g.otherPart && g.restMm>180));
     const intersecting=examples["revised/right/shoulder/96"];
-    assert.ok(intersecting.points.every(p=>p.limits.includes("selfIntersection") && !p.experiment));
+    assert.ok(intersecting.points.every(p=>(p.warnings??p.limits).includes("selfIntersection")));
+    assert.equal(!!intersecting.experiment,current);
     const a=examples["bottom/left/hip/181"], b=examples["revised/left/hip/181"];
     assert.equal(a.inward,10.119);
     assert.equal(a.influences[0].role,"leftUpperLeg");
     assert.ok(Math.abs(a.influences[0].value-.9329)<.0001);
     assert.ok(a.experiment.transfers[0].maxSymmetricFraction>.02);
-    assert.ok(b.flags.includes("calm") && !b.experiment);
+    assert.ok(b.flags.includes("calm"));
+    assert.equal(!!b.experiment,current);
+    if(current) {
+      const flank=examples["step/right/hip/236"].points[7];
+      assert.ok(!flank.focus && !flank.primary && !flank.issue && flank.experiment);
+    }
     const flank=examples["half/right/hip/236"];
     assert.ok(flank.loss && flank.index===0 && flank.experiment);
     assert.ok(examples["step/right/hip/248"].flags.includes("twoViews"));
@@ -92,6 +101,7 @@ test("five historical rigs preserve original readings, flank identity and protec
     assert.ok(shoulder.limits.includes("external") && shoulder.seams.length && !shoulder.experiment);
     for(const k of ["half/left/knee/75","raised/left/elbow/122","raised/left/shoulder/7"]) {
       const p=examples[k];
-      assert.ok(p.limits.includes("inner") && !p.experiment);
+      assert.ok((p.warnings??p.limits).includes("inner"));
+      assert.equal(!!p.experiment,current && k!=="raised/left/shoulder/7");
     }
   });

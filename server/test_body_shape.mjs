@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { shapeConcern, bendShape, panelShape, bilateralReviews, shapeFrames, shapeWarnings, shapeFlags, targetStops } from "../web/body_shape.js";
+import { fieldRecipes, guardChange } from "../web/body_fields.js";
 import { reviewRows } from "../web/body_queue.js";
 import { stream } from "../web/body_metrics.js";
 
@@ -133,6 +134,14 @@ for (const [region,key] of [["leftElbow","LEFT"],["rightElbow","RIGHT"],["chest"
     assert.deepEqual(m.sha,[r.source.vrm,r.candidate.vrm]);
     const trial=JSON.parse(await load("probe/trial.json",r.trial.sha256));
     const selected=trial.variants[trial.choice.index];
+    if (trial.request) {
+      const {variant}=trial.request;
+      const plan=fieldRecipes(part==="chest"?"chest":"elbow",trial.request);
+      assert.equal(r.trial.selected,variant);
+      assert.equal(selected.id,variant);
+      assert.deepEqual(trial.variants.map(v=>v.id),plan.rows.map(v=>v.id));
+      assert.deepEqual(trial.variants.map(v=>v.field),plan.rows.map(v=>v.field));
+    }
     // Old archived trials predate the explicit per-shot replay list.
     if (selected.checks.some(t=>t.shapeRequired)) {
       const checks=selected.checks.filter(t=>t.shapeRequired);
@@ -151,6 +160,20 @@ for (const [region,key] of [["leftElbow","LEFT"],["rightElbow","RIGHT"],["chest"
       assert.equal(replay.length,selected.checks.filter(t=>t.shapeRequired).length);
       assert.equal(replay.find(t=>t.target).frame,Number(frame));
       if (replay.some(t=>!t.reproduced)) assert.equal(r.status,"hold");
+      // Compare every measured child to its own parent, whether or not it
+      // was requested for export. Never infer a winner from these changes.
+      for (const attempt of trial.variants.filter(t=>t.parent!=null && t.checks)) {
+        const parent=trial.variants[attempt.parent];
+        for (const {job,mode,frame,physics,...delta} of attempt.guardChanges) {
+          assert.deepEqual(guardChange(delta.before,delta.after),delta);
+          assert.ok(parent.checks.some(t=>t.job===job && t.mode===mode &&
+            t.frame===frame && t.physics===physics));
+          const code=[job,frame,delta.after.region,delta.after.kind].join("/");
+          assert.equal(attempt.reasons.includes(code+" · 相对结构稿"+delta.issue),!delta.reviewOnly);
+        }
+        for (const counts of attempt.contact) if (counts && !counts.missing)
+          for (const k of ["within","between"]) assert.ok(Number.isInteger(counts[k]) && counts[k]>=0);
+      }
     }
     for (const [i,rows] of m.bilateral.entries()) {
       assert.deepEqual(rows,bilateralReviews(m.reports,i));

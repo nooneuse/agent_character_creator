@@ -31,11 +31,13 @@ test("four controls reproduce the historical rig, keep blocked evidence and foll
           cases.set([name,c.side,c.zone,c.frame].join("/"),c);
           assert.equal(item.cases[i].structure.trials,t.blocked?0:1);
           const observed=weightPlan(c);
+          if(t.site) assert.deepEqual(t.plan,observed);
           if(t.blocked) assert.deepEqual(observed.reasons,t.blocked);
           else {
             assert.equal(observed.status,"review");
             assert.ok(!observed.proposal && !observed.direction);
             assert.deepEqual(observed.near,t.plan.near);
+            assert.deepEqual(observed.responses.map(q=>q.sign),[-1,1]);
             if(t.plan.proposal) assert.deepEqual(weightPlan(c,t.plan.direction.sign).proposal,t.plan.proposal);
           }
           assert.equal(t.plan.status,item.cases[i].structure.plan);
@@ -65,11 +67,13 @@ test("four controls reproduce the historical rig, keep blocked evidence and foll
     }
     assert.equal(cases.size,24);
     const plan=key=>cases.get(key).weightTrial.plan;
+    // Fixed signs from the old reports only for comparison with that archive.
+    const response=(p,sign)=>p.responses?.find(r=>r.sign===sign)??p;
     for(const frame of [180,181,182]) {
       const c=cases.get("bottom/left/hip/"+frame);
       const {plan,patch,controls}=c.weightTrial;
       assert.equal(plan.status,"review");
-      assert.ok(plan.reasons.includes("support") && !plan.proposal);
+      assert.ok(response(plan,1).reasons.includes("support") && !plan.proposal);
       const probes=plan.near.find(q=>q.frame===frame).probes;
       assert.deepEqual(probes.map(q=>q.shifted),[false,true,false]);
       const [a,b]=controls.map(r=>r.frames.find(f=>f.frame===frame).views[0].envelope[0]);
@@ -77,11 +81,15 @@ test("four controls reproduce the historical rig, keep blocked evidence and foll
       assert.ok(Math.hypot(...a.bindM.map((x,i)=>x-b.bindM[i]))*1000>c.scaleMm*.02);
       if(frame===181) assert.equal(patch.edits.length,9);
     }
-    assert.ok(plan("bottom/right/hip/181").proposal);
-    assert.ok(plan("bottom/left/hip/181").checks.some(q=>q.priority==="P0" && q.frame===237));
-    assert.ok(plan("half/right/hip/236").reasons.includes("projection"));
-    assert.ok(plan("step/right/hip/248").reasons.includes("weak"));
-    assert.ok(plan("revised/right/hip/248").checks.some(q=>q.reason==="contact" && q.stop));
+    const right=plan("bottom/right/hip/181");
+    if(right.responses) {
+      assert.deepEqual(response(right,1).reasons,[]);
+      assert.ok(!right.proposal && !right.direction);
+    } else assert.ok(right.proposal);
+    assert.ok(response(plan("bottom/left/hip/181"),1).checks.some(q=>q.priority==="P0" && q.frame===237));
+    assert.ok(response(plan("half/right/hip/236"),1).reasons.includes("projection"));
+    assert.ok(response(plan("step/right/hip/248"),-1).reasons.includes("weak"));
+    assert.ok(response(plan("revised/right/hip/248"),1).checks.some(q=>q.reason==="contact" && (q.risk??q.stop)));
     const peer=process.env.ACC_JOINT_DIFF_HISTORY;
     // Include every completed trial with a later reference, including
     // repeated frames, an unchanged location and a contradictory hypothesis.
@@ -103,12 +111,13 @@ test("four controls reproduce the historical rig, keep blocked evidence and foll
       assert.deepEqual([moved.part,moved.edge,moved.t],[p.part,p.edge,p.t]);
       // The later draft is not an input to the trial or a claim of causality.
       const [a,b]=moved.weights.map(row=>Object.fromEntries(row));
-      const {from,to}=t.plan.direction;
+      const match=response(t.plan,t.plan.near.find(q=>q.frame===frame).sign);
+      const {from,to}=t.plan.direction??match;
       assert.equal(Math.sign(b[to]-a[to]),expected);
       assert.equal(Math.sign(a[from]-b[from]),expected);
       if(expected<0) {
         assert.equal(t.plan.status,"review");
-        assert.ok(t.plan.reasons.includes("projection"));
+        assert.ok(match.reasons.includes("projection"));
       }
     }
     const target=key=>{
@@ -123,7 +132,12 @@ test("four controls reproduce the historical rig, keep blocked evidence and foll
     assert.equal(half[1].fixed[0].visibility,"blocked");
     assert.ok(half[1].metrics.fold<half[0].metrics.fold && half[1].separate);
     assert.ok(half[2].fixed[0].fromBaselineMm<half[0].fixed[0].fromBaselineMm);
-    for(const key of ["raised/right/shoulder/96","raised/left/elbow/122","half/left/knee/75",
-      "step/right/hip/236","revised/left/hip/181","revised/right/shoulder/96"])
-      assert.ok(cases.get(key).weightTrial.blocked.length);
+    if(right.responses) {
+      assert.deepEqual([...cases].filter(([,c])=>c.weightTrial.blocked).map(([k])=>k).sort(),
+        ["raised/left/shoulder/7","raised/right/shoulder/96","revised/left/shoulder/7","revised/left/shoulder/96"]);
+    } else {
+      for(const key of ["raised/right/shoulder/96","raised/left/elbow/122","half/left/knee/75",
+        "step/right/hip/236","revised/left/hip/181","revised/right/shoulder/96"])
+        assert.ok(cases.get(key).weightTrial.blocked.length);
+    }
   });

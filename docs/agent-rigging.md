@@ -23,6 +23,8 @@
 
 回归测试至少覆盖未选、指定非首项、带提示仍可试、工程错误必须停。将对照顺序颠倒或替换偏好值，明确指定的操作仍须一致。
 
+维护这条边界时，先跑 `node --test server/test_body_trial.mjs server/test_weight_plan.mjs server/test_pose_search.mjs` 检查未选时的输出，再跑 `python3 -m unittest server.test_body_candidate server.test_joint_candidate server.test_pose_candidate` 检查回导入口。变更报告字段时，复核它是否暗含选稿。需要保留的反例包括两向有差异时仍不代选、点名队列外组合以及回导后原点被挡住。
+
 ## 按问题选入口
 
 从本稿能直接看到的事实开始。每行按需要取证，已有同版、同帧、同机位的证据就复用。**只读任务不制作试稿。**

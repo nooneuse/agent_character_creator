@@ -41,7 +41,7 @@ export function showStructure(box,c,onSelect,run) {
   function update() {
     const p=points[list.selectedIndex];
     onSelect(p);
-    const notes=[...p.limits,...p.warnings||[]].map(k=>limits[k]||k).join(" · ");
+    const notes=[...p.limits,...(p.warnings||[])].map(k=>limits[k]||k).join(" · ");
     const summary=element("strong",s.parts[p.part]?.name+"  /  "+p.part+"  ·  边 "+p.edge.join("–"));
     detail.replaceChildren(summary);
     if(p.ids) {
@@ -64,7 +64,7 @@ export function showStructure(box,c,onSelect,run) {
         return (i?"第 "+i+" 圈":"端点")+"　"+r.vertex+"　"+mix(r.weights);
       }));
       for(const gap of p.supportGaps||[]) {
-        rows.push("旁点 "+(gap.index+1)+(gap.otherPart?"（跨件）":"")+"　距主点 "+gap.worldMm.toFixed(2)+
+        rows.push("测点 "+(gap.index+1)+(gap.otherPart?"（跨件）":"")+"　距所选点 "+gap.worldMm.toFixed(2)+
           " mm，平举 "+gap.restMm.toFixed(2)+" mm");
       }
       for(const k of p.seams||[]) {

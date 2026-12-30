@@ -88,9 +88,12 @@ def run(blend, vrm, output, target, watch=(), clip=None, project=None, revision=
             _sha256_file(folder / "trial.json") == trial["sha256"], "试验期间输入或试验版本变化")
     data = json.loads((folder / "trial.json").read_bytes())
     require(data["source"] == trial["source"] and data["status"] == trial["status"], "试验来源不一致")
-    if data["status"] != "unsupported":
-        require(data.get("request") == trial.get("request") == request and
-                (variant is not None) == (data["status"] == "candidate") == bool(data.get("choice"))
+    if data["status"] == "unsupported":
+        require(data.get("choice") is None and trial.get("selected") is None, "无法试验时不得返回改动")
+    else:
+        expected = "candidate" if variant is not None else "review"
+        require(data["status"] == expected and data.get("request") == trial.get("request") == request
+                and (variant is not None) == (data.get("choice") is not None)
                 and trial.get("selected") == variant, "指定试稿与实测回执不符")
     report = dict(schema=1, source=source, target=target, watch=list(watch), projectRevision=revision,
                   status="review" if trial["status"] == "review" else "unsupported", trial=trial, probe=_sha256_file(folder / "manifest.json"),

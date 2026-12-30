@@ -138,27 +138,37 @@ def reproduction(c, pair):
     require((base["part"], base["edge"], base["t"]) == (p["part"], p["edge"], p["t"]),
             "原始测量点发生变化")
     decision = t["plan"]["direction"]
-    inward, common = [], []
+    inward, common, limitations = [], [], list(metric["reasons"])
+
+    def matches(a, b):
+        return all(type(x) in (int, float) and math.isfinite(x) for x in (a, b)) and abs(a-b) <= .005
+
     for i, control in enumerate([t["controls"][0], t["controls"][2 if decision["sign"] > 0 else 1]]):
         f, = [r for r in control["frames"] if r["frame"] == frame]
         v = f["views"][p["view"]]
         at, = [j for j, h in enumerate(pair["rigs"][i]["history"]) if h["frame"] == frame]
         require(len(v["fixed"]) == len(anchors)
-                and abs(metric["mm"][i]-v["metrics"][p["metric"]]) <= .005, "轮廓响应与试验不符")
+                and matches(metric["mm"][i], v["metrics"].get(p["metric"])), "轮廓响应与试验不符")
         for point, a in zip(v["fixed"], anchors):
             state = a["states"][i]
-            require(state.get("visibility", {}).get("status") == point["visibility"] == "visible"
+            visibility = state.get("visibility", {}).get("status")
+            require((visibility == "visible" or (i == 1 and visibility == "blocked"))
+                    and visibility == point.get("visibility")
                     and math.dist(point["worldM"], state["worldM"]) <= .000005
-                    and abs(point["inwardMm"]-state["inwardMm"][at]) <= .005, "原测量点或支撑响应与试验不符")
+                    and matches(point.get("inwardMm"), state["inwardMm"][at]), "原测量点或支撑响应与试验不符")
+            # The material point can be reproduced behind the silhouette.
+            # Preserve the draft and hold it for a different view.
+            if visibility == "blocked" and "visibility" not in limitations:
+                limitations.append("visibility")
         # Studio uses each rig's own T pose. The experiment also measures
         # both versions relative to the unedited rig's original T pose.
         state = base["states"][i]
         inward.append(state["inwardMm"][at])
         common.append(round(inward[-1]+base["states"][0]["restRadiusMm"]-state["restRadiusMm"], 3))
-        require(abs(common[-1]-v["fixed"][p["index"]]["fromBaselineMm"]) <= .005, "共同参照下的内收量不符")
+        require(matches(common[-1], v["fixed"][p["index"]].get("fromBaselineMm")), "共同参照下的内收量不符")
     return dict(metric=p["metric"], angle=view["shot"]["angle"], mm=metric["mm"], inwardMm=inward,
                 fromBaselineMm=common,
-                change=metric["change"], limitations=metric["reasons"])
+                change=metric["change"], limitations=limitations)
 
 
 def review(c, reports):

@@ -151,6 +151,11 @@ class TestVrmReleaseServices(unittest.TestCase):
                     continue
                 review = prompt.split("## 动作验收")[1]
                 self.assertLess(review.index("--body"), review.index("--profiles"))
+                self.assertEqual(review.count(rigging.BODY_REVIEW), 1)
+                self.assertEqual([s for s in rigging.BODY_REVIEW.splitlines() if s.startswith("### ")],
+                                 ["### 观察", "### 调查", "### 试验", "### 复验"])
+                for flag in ("--seed", "--variant", "--point", "--bones", "--direction", "--mix"):
+                    self.assertIn(flag, rigging.BODY_REVIEW)
                 for cue in ("全身快查", "docs/body-motion.md", "--body-diff", "--clip", "点选实际表面",
                             "关节中心", "胸腹折回", "server.body_candidate", "hold", "目标以外",
                             "docs/rig-first-pass.md", "全身关键姿态", "node server/rig_views.mjs",

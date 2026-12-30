@@ -107,7 +107,7 @@ export function drawJointDiff(sims,renderer,{report,takes},index,{marks=false,me
   for(const i of [0,1]) {
     const x=16+400*i;
     text(ctx,x,76,(i?"B   本稿":"A   基线")+"   /   "+outcomes[c.rigs[i].outcome],i?b:a,21,370,true);
-    text(ctx,x,103,"SHA  "+coverage[i].sha.slice(0,12)+"   ·   "+(c.selected[i]?"自动选中":"补测"),muted,17);
+    text(ctx,x,103,"SHA  "+coverage[i].sha.slice(0,12)+"   ·   "+(c.selected[i]?"自动取样":"补测"),muted,17);
   }
   text(ctx,814,76,"两列同机位   /   "+report.fps+" fps",ink,20,440,true);
   text(ctx,814,103,marks?"青圈为 A 点，粉圈为 B 点。仅标可见点。":"原材质无标记。追踪读数从 A 到 B。",muted,17,445);

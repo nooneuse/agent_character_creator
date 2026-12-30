@@ -68,14 +68,20 @@ def experiment(vrm, out, target, sha, limit, names=None, paired=False, *, site=N
     else:
         c, = data["cases"]
     trial = c["weightTrial"]
-    if trial["plan"]["status"] == "candidate":
-        require((direction or request) and trial.get("site") == site and trial["point"] == site["point"]
-                and trial["patch"]["roles"] == site["bones"], "试验取样点或骨对与请求不一致")
+    plan = trial["plan"]
+    if plan["status"] == "candidate":
+        expected_sign = 1 if request else {"positive": 1, "negative": -1}.get(direction)
+        require(expected_sign and plan["direction"]["sign"] == expected_sign, "试验方向与请求不一致")
+        require(trial.get("site") == site and trial["point"] == site.get("point")
+                and trial["patch"]["roles"] == site.get("bones"), "试验取样点或骨对与请求不一致")
         if paired:
             other = c["partner"]["weightTrial"]
             require(other["point"] == other["plan"]["point"] == site["partnerPoint"]
                     and other["site"] == dict(bones=site["bones"], point=site["partnerPoint"], partnerPoint=site["point"]),
                     "第二处试验取样点不一致")
+    else:
+        require(plan["status"] in ("review", "blocked") and not plan.get("proposal") and not plan.get("direction"),
+                "只读试验中出现未指定的改动")
     s = c["structure"]["source"]
     require(c["weightTrial"]["limit"] == limit/100, "试验步长上限不符")
     require(data["sha"] == s["sha"] == sha and data["mode"] == s["mode"]
