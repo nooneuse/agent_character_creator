@@ -351,3 +351,35 @@ test("independent P00 on B requires B to change and survives an interrupted roun
   Object.assign(correct.followUp[0],{result:"fixed",check:"B 稿侧面恢复"});
   assert.equal((await input("submit",correct)).technicalClear,true);
 });
+
+test("maker withdrawals enter the actual form, including pre-blind and interrupted checks", async t=>{
+  const {run,self,form,input,out,asset} = await setup(t,"rig","independent",null,3);
+  const {p00Items:[a,b]} = await self({openP00:["肩根","左肘"]});
+  const clear = id => ({id,result:"cleared",check:"补拍确认遮挡"});
+  await self({openP00:["左肘"],p00FollowUp:[clear(a.id)]});
+  const {blind} = await run("start");
+  assert.doesNotMatch(await readFile(join(blind,"brief.txt"),"utf8"),/肩根|左肘|遮挡/);
+  const initial = await form(true);
+  assert.equal(initial.followUp[0].id,a.id);
+  await self({openP00:[],p00FollowUp:[clear(b.id)]});
+  await assert.rejects(input("submit",initial),/recheck/);
+  const f = await form();
+  assert.deepEqual(f.followUp.map(i=>i.id),[a.id,b.id]);
+  await assert.rejects(input("submit",{...f,coverage:"只看站立正面",followUp:[]}),/逐项/);
+  for (const row of f.followUp) Object.assign(row,{result:"verified",check:"同帧反侧复核"});
+  const elbow = f.followUp[1];
+  elbow.check = " ";
+  await assert.rejects(input("submit",f),/复验依据/);
+  Object.assign(elbow,{result:"open",check:"仍夹扁"});
+  const result = await input("submit",f);
+  assert.equal(result.technicalClear,false);
+  assert.equal(result.open[0].id,b.id);
+  out.doc.nodes[0].name = "repair";
+  await writeFile(asset,out.bytes());
+  await self({openP00:[]});
+  const next = await form();
+  assert.deepEqual(next.followUp.map(i=>i.id),[b.id]);
+  Object.assign(next.followUp[0],{result:"fixed",check:"侧面恢复"});
+  assert.equal((await input("submit",next)).technicalClear,true);
+  assert.deepEqual((await form()).followUp,[]);
+});

@@ -194,6 +194,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   }
   const result = await runRounds(cmd, session, {key:"version", fingerprint:async()=>version,
     previews:scopedRig(ctx.plan) ? previews(last.assets) : undefined,
+    dispositions:scopedRig(ctx.plan) ? dispositions : undefined,
     p00Revision, rigPreview:ctx.plan.task === "rig" && ctx.plan.schema === 2 ? rigPreview(last.assets) : undefined,
     binding:basename(dir), expectedImages:last.views.map(v=>v.sha),
     subject:ctx.plan.task === "rig" ? "这组角色作品，先看完整造型与动作，再看局部" : "这组角色作品，请逐稿判断",
@@ -208,6 +209,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
     result.next += " 同一评审按 docs/rig-first-pass.md 先单看本稿，再与可用基线同帧查退步。" +
       "回看原问题、反侧、邻帧与保护动作。确认的 P00 以 technical、confirmed 记录，缺证另列 criticalGaps。" +
       (rigReview(ctx.plan) ? "确认的 P00 另标 p00:true。核实制作方撤下的 P00 及其复验依据。" : "") +
+      (scopedRig(ctx.plan) ? "followUp 中带 maker 的撤项逐一填写 verified 或 open 与复验依据 check。" : "") +
       (cmd === "recheck" ? "原问题按 followUp 编号逐项复验，findings 只写新增问题。" : "发现写入 findings。");
   }
   if (cmd === "status" || cmd === "submit") {

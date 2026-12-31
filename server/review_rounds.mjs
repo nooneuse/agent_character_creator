@@ -37,9 +37,19 @@ async function start(dir, {key, fingerprint, views, subject, binding, expectedIm
   return {blind: join(dir, "blind"), next: "给一位不继承对话的新评审只发首看目录和 brief.txt。"};
 }
 
+// Maker dispositions are visible only after blind impressions. A rejected
+// disposition stays in open like any other finding, with its original ID.
+function pending(parent, dispositions = []) {
+  const additions = dispositions.slice(parent.checkedCount ?? 0).map(({id,role,evidence,result,check}) =>
+    ({id,role,evidence,kind:"technical",confidence:"confirmed",p00:true,
+      impact:"复核制作方撤项",maker:{result,check}}));
+  return [...(parent.open ?? []), ...additions];
+}
+
 // A new round cannot reuse an old form, even when the file is unchanged.
-async function prepare(folder, parent, version, impression, {key, guide, p00Revision}) {
-  const followUp = (parent.open ?? []).map(({id, evidence, impact, p00, role}) => ({id, evidence, impact, p00, role, result: "", check: ""}));
+async function prepare(folder, parent, version, impression, {key, guide, p00Revision, dispositions}) {
+  const followUp = pending(parent, dispositions).map(({id, evidence, impact, p00, role, maker}) =>
+    ({id, evidence, impact, p00, role, maker, result: "", check: ""}));
   await publish(folder, async stage => {
     const form = {parent: parent.sha, [key]: version, coverage: "", styleComparison: "", criticalGaps: null, followUp, findings: []};
     await save(join(stage, "form.json"), json(form));
@@ -48,19 +58,24 @@ async function prepare(folder, parent, version, impression, {key, guide, p00Revi
   return {form: join(folder, "form.json"), [key]: version, next: "交回同一评审，按 docs/" + guide + ".md 查证并另存报告。"};
 }
 
-function assess(round, request, previous, report, {key, rigPreview, previews, p00Revision}) {
+function assess(round, request, previous, report, {key, rigPreview, previews, p00Revision, dispositions}) {
   const {parent, [key]: version, coverage, styleComparison, criticalGaps, followUp, findings} = report;
   check(parent === previous.sha && version === request[key], "请使用本轮、同版的评审模板。");
   check(filled(coverage) && filled(styleComparison), "请记录实际覆盖证据和造型对照，复验时说明影响范围。");
   check(Array.isArray(criticalGaps) && criticalGaps.every(filled), "请列明未验证的关键项，确认没有时填 []。");
-  const prior = previous.open ?? [];
+  const prior = pending(previous, dispositions);
   check(Array.isArray(followUp) && followUp.length === prior.length, "请逐项复验原问题。");
   const open = [];
   for (const [i, item] of followUp.entries()) {
-    const old = prior[i];
+    const {maker, ...old} = prior[i];
     check(item?.id === old.id && item.evidence === old.evidence && item.impact === old.impact && item.p00 === old.p00 && item.role === old.role &&
-      ["fixed", "cleared", "open"].includes(item.result) && filled(item.check),
-      "保留原编号和证据，逐项填 fixed / cleared / open 和复验依据。");
+      item.maker?.result === maker?.result && item.maker?.check === maker?.check &&
+      (maker ? ["verified", "open"] : ["fixed", "cleared", "open"]).includes(item.result) && filled(item.check),
+      "保留原编号和证据，撤项复核填 verified / open，其他填 fixed / cleared / open，逐项写复验依据。");
+    if (maker) {
+      if (item.result === "open") open.push({...old, retries:0});
+      continue;
+    }
     check(item.result !== "fixed" || previous[key] !== version, (key === "vrm" ? "VRM " : "成果") + "未变化，补证排除请填 cleared 并注明依据。");
     const changed = previews && old.p00
       ? previous.previews.find(a => a.role === old.role).sha !== previews.find(a => a.role === old.role).sha
@@ -90,7 +105,7 @@ function assess(round, request, previous, report, {key, rigPreview, previews, p0
     else if (item.kind === "style" && item.confidence === "confirmed") advice.push(item);
     else notes.push(item);
   }
-  return {parent: request.sha, [key]: version, p00Revision, rigPreview, previews, coverage, styleComparison, followUp, open, advice, notes};
+  return {parent: request.sha, [key]: version, p00Revision, rigPreview, previews, checkedCount:dispositions?.length, coverage, styleComparison, followUp, open, advice, notes};
 }
 
 export async function runRounds(cmd, dir, options) {
@@ -130,7 +145,8 @@ export async function runRounds(cmd, dir, options) {
       if (general && cmd === "recheck" && outdated) {
         // Keep an interrupted round in the chain. Never accept its unfinished verdict.
         await publish(result, async () => ({parent:request.sha, version:previous.version,
-          rigPreview:previous.rigPreview, previews:previous.previews, interrupted:true, open:previous.open ?? [], advice:[], notes:[]}));
+          rigPreview:previous.rigPreview, previews:previous.previews, checkedCount:previous.checkedCount,
+          interrupted:true, open:previous.open ?? [], advice:[], notes:[]}));
       } else {
         check(cmd === "submit", "本轮尚未提交，不能通过或开始下一轮。");
         check(version === request[key], (general ? "成果" : "VRM ") + "已变化，请核对送验版本。");
