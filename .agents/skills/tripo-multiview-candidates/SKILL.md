@@ -6,6 +6,8 @@ description: Generate, import, compare or adopt Stage 2 head and body 3D candida
 
 # Stage 2 candidate selection
 
+For user-facing work, follow the [director](../character-creation-director/SKILL.md) and the [handoff contract](../../../docs/conversation.md) for `candidates`. As the assigned worker, stay within the brief and workspace. Send decisions and permission gaps to the host. Leave delegation, independent review assignment and user questions to the host. Return versions, files, changes, checks, open issues and a recommendation. Keep inspection requests read-only.
+
 Check the current revision, selected slots, assets and job ledger via Local Core. Work on the requested roles. Use existing files for import or comparison. Review-only requests leave selections and assets unchanged. For generation, verify the approved front, left, back and right views. Studio requires the front. Resolve orientation or label errors before spending. Ask only when missing or disputed views change the intended input.
 
 ## Acquire candidates

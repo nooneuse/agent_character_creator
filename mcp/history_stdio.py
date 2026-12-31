@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT))
 from server.project_store import ProjectStore, RevisionConflictError
 from server.blender_runner import BlenderRunner
 from server.release_service import find_blender_bin
-from server.services import hair_design, history, impact, notebook, permissions, poses, review_policy, rework
+from server.services import hair_design, history, impact, notebook, permissions, poses, review_policy, rework, workflow
 
 
 TOOL = {
@@ -213,7 +213,28 @@ APPROVALS = {
 }
 
 
-SERVICES = {"approvals": permissions, "poses": poses, "review": review_policy, "history": history, "impact": impact, "rework": rework, "notebook": notebook}
+WORKFLOW = {
+    "name": "workflow",
+    "description": ("Read character progress with status. Use its sequence for each write. Prepare an internal "
+                    "brief, delegate in the host, assign, deliver actual files, track feedback and resume. "
+                    "Never grants permission, submits orders or promotes files. See docs/conversation.md."),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"}, "expected_revision": {"type": "integer"},
+            "action": {"type": "string", "enum": list(workflow.ACTIONS)},
+            "sequence": {"type": "integer"}, "options": {"type": "object"},
+            "operation": {"enum": list(workflow.workflow_briefs.OPERATIONS)},
+            "files": {"type": "array", "items": {"type": "string"}},
+            **{k: {"type": "string"} for k in (*workflow.MEMORY, *workflow.REPORT, "task", "worker",
+                                               "parent", "workspace", "review_mode", "comment", "decision", "reason")},
+        },
+        "required": ["id", "expected_revision", "action"], "additionalProperties": False,
+    },
+}
+
+
+SERVICES = {"workflow": workflow, "approvals": permissions, "poses": poses, "review": review_policy, "history": history, "impact": impact, "rework": rework, "notebook": notebook}
 
 
 def dispatch(store, request):
@@ -224,7 +245,7 @@ def dispatch(store, request):
     if method == "ping":
         return {"result": {}}
     if method == "tools/list":
-        return {"result": {"tools": [TOOL, IMPACT, REWORK, NOTEBOOK, REVIEW, POSES, APPROVALS]}}
+        return {"result": {"tools": [TOOL, IMPACT, REWORK, NOTEBOOK, REVIEW, POSES, APPROVALS, WORKFLOW]}}
     if method != "tools/call":
         return {"error": {"code": -32601, "message": "Method not found"}}
     params = request.get("params")
