@@ -6,7 +6,7 @@ import {pathToFileURL} from "node:url";
 import {parse, requireValue as check} from "../web/part_glb.mjs";
 import {sha256} from "../web/part_fit.mjs";
 import {digest, exists, json, load, publish, read} from "./hair_checkpoint.mjs";
-import {runRounds} from "./review_rounds.mjs";
+import {runRounds, previewRole} from "./review_rounds.mjs";
 
 const filled = s => typeof s === "string" && s.trim() && s.length <= 4000;
 const image = /\.(png|jpeg|jpg|webp)$/i;
@@ -40,7 +40,9 @@ async function file(root, name) {
   return {path:name, sha:await sha256(bytes)};
 }
 
-const rigReview = plan => plan.task === "rig" && plan.schema === 2;
+const rigReview = plan => plan.task === "rig" && [2,3].includes(plan.schema);
+const scopedRig = plan => plan.task === "rig" && plan.schema === 3;
+const previews = assets => assets.filter(a => a.path.endsWith(".vrm"));
 const preview = "exports/avatar_preview.vrm";
 const rigPreview = assets => (assets.find(a => a.path === preview) ?? assets.find(a => a.path.endsWith(".vrm"))).sha;
 
@@ -83,24 +85,32 @@ async function context(dir) {
 }
 
 // Keep the maker's open list simple. Only disappearing items need a disposition.
-function rigChanges(last, count, openP00, followUp, assets) {
-  const current = new Set(openP00);
+function rigChanges(last, count, openP00, followUp, assets, scoped) {
+  const items = openP00.map(value => {
+    if (!scoped) return {evidence:value};
+    const evidence = typeof value === "string" ? value : value?.evidence;
+    check(filled(evidence), "openP00 请逐项写明复现证据。");
+    return {role:previewRole(previews(assets), value?.role), evidence};
+  });
+  const key = item => JSON.stringify([item.role, item.evidence]);
+  const current = new Set(items.map(key));
   check(current.size === openP00.length, "openP00 请用侧别、动作和帧段区分重复问题。");
   const prior = last?.p00Items ?? [];
-  const byEvidence = new Map(prior.map(item => [item.evidence,item]));
-  const removed = prior.filter(item => !current.has(item.evidence));
+  const byEvidence = new Map(prior.map(item => [key(item),item]));
+  const removed = prior.filter(item => !current.has(key(item)));
   check(Array.isArray(followUp) && followUp.length === removed.length, "请用 p00FollowUp 逐项说明撤下的 P00。");
   const byId = new Map(followUp.map(f => [f?.id,f]));
   const p00FollowUp = removed.map(item => {
     const entry = byId.get(item.id);
     check(["fixed","cleared"].includes(entry?.result) && filled(entry.check),
       "p00FollowUp 请按原编号填 fixed / cleared 和复验依据 check。");
-    check(entry.result !== "fixed" || rigPreview(last.assets) !== rigPreview(assets),
+    const fingerprint = rows => scoped ? rows.find(a => a.role === item.role).sha : rigPreview(rows);
+    check(entry.result !== "fixed" || fingerprint(last.assets) !== fingerprint(assets),
       "预览 VRM 未变化，补证排除请填 cleared 并注明依据。");
     return {...item, result:entry.result, check:entry.check};
   });
-  const p00Items = openP00.map((evidence,i) => byEvidence.get(evidence)
-    ?? {id:"M" + (count+1) + "." + (i+1), evidence});
+  const p00Items = items.map((item,i) => byEvidence.get(key(item))
+    ?? {id:"M" + (count+1) + "." + (i+1), ...item});
   return {p00Items, p00FollowUp};
 }
 
@@ -109,7 +119,7 @@ async function selfCheck(dir, ctx, input, last, count) {
   // Require an explicit maker judgment on new rig plans. Keep old plans readable.
   const rig = {};
   if (rigReview(ctx.plan) || openP00 !== undefined || last?.openP00?.length) {
-    check(ctx.plan.task === "rig" && Array.isArray(openP00) && openP00.every(filled),
+    check(ctx.plan.task === "rig" && Array.isArray(openP00) && (scopedRig(ctx.plan) || openP00.every(filled)),
       "仅绑骨验收使用 openP00。请逐项列明仍阻断的结构问题，复验后确认没有时显式填写 []。");
     rig.openP00 = openP00;
   }
@@ -117,7 +127,7 @@ async function selfCheck(dir, ctx, input, last, count) {
   const {assets, version} = await snapshot(ctx.root, ctx.plan, files);
   if (last) check(assets.length === last.assets.length && assets.every(({role,path},i) =>
     role === last.assets[i].role && path === last.assets[i].path), "请沿用原交付清单的角色、顺序和路径。");
-  if (rigReview(ctx.plan)) Object.assign(rig, rigChanges(last, count, openP00, p00FollowUp, assets));
+  if (rigReview(ctx.plan)) Object.assign(rig, rigChanges(last, count, openP00, p00FollowUp, assets, scopedRig(ctx.plan)));
   check(Array.isArray(evidence) && (ctx.plan.method === "self" || evidence.length) && evidence.length <= 100, "请提供同版证据。");
   const views = [];
   for (const {path, conditions} of evidence) {
@@ -183,7 +193,8 @@ export async function agentReview([cmd, folder, input, ...rest]) {
     }
   }
   const result = await runRounds(cmd, session, {key:"version", fingerprint:async()=>version,
-    p00Revision, rigPreview:rigReview(ctx.plan) ? rigPreview(last.assets) : undefined,
+    previews:scopedRig(ctx.plan) ? previews(last.assets) : undefined,
+    p00Revision, rigPreview:ctx.plan.task === "rig" && ctx.plan.schema === 2 ? rigPreview(last.assets) : undefined,
     binding:basename(dir), expectedImages:last.views.map(v=>v.sha),
     subject:ctx.plan.task === "rig" ? "这组角色作品，先看完整造型与动作，再看局部" : "这组角色作品，请逐稿判断",
     guide:"agent-review", views, impression:input, report:input});
@@ -193,6 +204,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   }
   if (ctx.plan.task === "rig" && (cmd === "first" || cmd === "recheck")) {
     if (dispositions.length) result.p00FollowUp = dispositions;
+    if (scopedRig(ctx.plan)) result.previews = previews(last.assets);
     result.next += " 同一评审按 docs/rig-first-pass.md 先单看本稿，再与可用基线同帧查退步。" +
       "回看原问题、反侧、邻帧与保护动作。确认的 P00 以 technical、confirmed 记录，缺证另列 criticalGaps。" +
       (rigReview(ctx.plan) ? "确认的 P00 另标 p00:true。核实制作方撤下的 P00 及其复验依据。" : "") +

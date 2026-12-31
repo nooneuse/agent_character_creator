@@ -79,8 +79,8 @@ function reportPanel(host, plan) {
       const lines = report.previous ? ["上次验收版本 " + report.previous.slice(0,8)] : [];
       if (report.self) {
         if (report.self.p00Items) {
-          for (const f of report.self.p00Items) lines.push("P00 未解决 " + f.id + " · " + f.evidence);
-          for (const f of report.self.p00FollowUp) lines.push("自查 P00 " + f.id + " · " + f.evidence + " · " + f.result + " · " + f.check);
+          for (const f of report.self.p00Items) lines.push("P00 未解决 " + (f.role ? f.role + " · " : "") + f.id + " · " + f.evidence);
+          for (const f of report.self.p00FollowUp) lines.push("自查 P00 " + (f.role ? f.role + " · " : "") + f.id + " · " + f.evidence + " · " + f.result + " · " + f.check);
         } else for (const item of report.self.openP00 || []) lines.push("P00 未解决 · " + item);
         for (const gap of report.self.criticalGaps) lines.push("待验证 · " + gap);
         lines.push("自查 · " + report.self.coverage);
@@ -90,7 +90,7 @@ function reportPanel(host, plan) {
         lines.push("第 " + (i+1) + " 轮" + (round.version !== report.version ? "（旧版）" : ""), round.impression, round.interrupted ? "本轮中断" : round.coverage, round.styleComparison);
         for (const f of round.followUp || []) lines.push(f.id + " · " + f.result + " · " + f.check);
         for (const [k,title] of [["open","待核实"],["advice","造型建议"],["notes","观察"]])
-          for (const f of round[k]) lines.push((f.p00 ? "独审 P00" : title) + " " + f.id + " · " + f.evidence + " · " + f.impact);
+          for (const f of round[k]) lines.push((f.p00 ? "独审 P00" : title) + " " + (f.role ? f.role + " · " : "") + f.id + " · " + f.evidence + " · " + f.impact);
       }
       detail.append(element("p",lines.filter(Boolean).join("\n") || "等待 Agent 记录本次检查。"));
     } catch (e) { message.textContent = e.message; }

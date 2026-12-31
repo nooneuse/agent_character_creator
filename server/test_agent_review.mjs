@@ -23,7 +23,7 @@ async function setup(t, task="expressions", method="independent", workspace=null
     proportion:["textures/body.glb"], rig:["exports/avatar_preview.vrm"], expressions:["exports/avatar_preview.vrm"],
     release:["exports/avatar.vrm","exports/avatar.blend","exports/bundle.zip"]
   }[task];
-  if (task==="rig" && schema===2 && !readonly && !workspace) files.push("work/character_vrm_ready.blend");
+  if (task==="rig" && schema>=2 && !readonly && !workspace) files.push("work/character_vrm_ready.blend");
   const plan = {project:"demo", schema, task, method, workspace, readonly, paths:workspace ? files : undefined};
   const bytes = Buffer.from(JSON.stringify(plan)), key = await sha256(bytes);
   const dir = join(work,"agent-reviews",key);
@@ -302,4 +302,52 @@ test("clearing a single maker P00 with the same VRM requires fresh independent v
   const report = JSON.parse(await readFile(check.form));
   const done = await input("submit",{...report,coverage:"已复核袖口遮挡",styleComparison:"保留",criticalGaps:[]});
   assert.equal(done.technicalClear,true);
+});
+
+async function pair(t, method) {
+  const ctx = await setup(t,"rig",method,null,3);
+  const second = join(ctx.work,"B.vrm");
+  await writeFile(second,ctx.out.bytes());
+  const files = [{role:"A",path:"exports/avatar_preview.vrm"},
+    {role:"scene",path:"work/character_vrm_ready.blend"},{role:"B",path:"work/B.vrm"}];
+  async function change(path) {
+    ctx.out.doc.nodes[0].name = "edited";
+    await writeFile(path,ctx.out.bytes());
+  }
+  return {...ctx, files, second, change};
+}
+
+test("multi-preview maker blockers follow their own VRM even with identical evidence", async t=>{
+  const {self,files,asset,second,change} = await pair(t,"self");
+  for (const role of [undefined,"scene","wrong"])
+    await assert.rejects(self({files,openP00:[{role,evidence:"左肘"}]}),/role/);
+  const openP00 = ["A","B"].map(role=>({role,evidence:"左肘"}));
+  const {p00Items:[a,b]} = await self({files,openP00});
+  const revised = {files,openP00:[openP00[0]],p00FollowUp:[{id:b.id,result:"fixed",check:"左肘同帧"}]};
+  await change(asset);
+  await assert.rejects(self(revised),/VRM 未变化/);
+  await change(second);
+  assert.deepEqual((await self(revised)).p00Items,[a]);
+});
+
+test("independent P00 on B requires B to change and survives an interrupted round", async t=>{
+  const {self,files,asset,second,change,run,form,input} = await pair(t,"independent");
+  await self({files,openP00:[]});
+  await run("start");
+  const first = await form(true);
+  const problem = {...issue,p00:true};
+  await assert.rejects(input("submit",{...first,findings:[problem]}),/role/);
+  await input("submit",{...first,findings:[{...problem,role:"B"}]});
+  await change(asset);
+  await self({files,openP00:[]});
+  const wrong = await form();
+  Object.assign(wrong.followUp[0],{result:"fixed",check:"同帧核对",role:"A"});
+  await assert.rejects(input("submit",wrong),/原编号/);
+  wrong.followUp[0].role = "B";
+  await assert.rejects(input("submit",wrong),/VRM 未变化/);
+  await change(second);
+  await self({files,openP00:[]});
+  const correct = await form();
+  Object.assign(correct.followUp[0],{result:"fixed",check:"B 稿侧面恢复"});
+  assert.equal((await input("submit",correct)).technicalClear,true);
 });
