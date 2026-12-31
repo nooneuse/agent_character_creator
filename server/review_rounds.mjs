@@ -50,20 +50,29 @@ function pending(parent, {dispositions = [], previews}, history = []) {
   const known = new Map();
   for (const round of history) {
     if (round.interrupted) continue;
-    const same = f => f.p00 && shaFor(round.previews, f.role) === shaFor(previews, f.role);
-    for (const f of round.open) if (same(f)) known.set(f.id, f);
-    for (const f of round.followUp) if (same(f) && f.result === "cleared") known.delete(f.id);
+    const key = f => JSON.stringify([f.id, shaFor(round.previews, f.role)]);
+    for (const f of round.open) {
+      if (f.p00) known.set(key(f), {issue:f, sha:shaFor(round.previews, f.role)});
+    }
+    for (const f of round.followUp) if (f.p00 && f.result === "cleared") known.delete(key(f));
   }
-  const ids = new Set(prior.map(f => f.id));
-  for (const f of known.values()) if (!ids.has(f.id)) prior.push(f);
+  // Keep the source slot's follow-up. The same issue can also require a
+  // separate check at its new location, identified by (id, role).
+  for (const {issue,sha} of known.values()) {
+    for (const preview of previews) {
+      if (preview.sha !== sha) continue;
+      const index = prior.findIndex(f => f.id === issue.id && f.role === preview.role);
+      if (index < 0) prior.push({...issue, role:preview.role, rollback:true});
+      else if (shaFor(parent.previews, preview.role) !== sha) prior[index] = {...prior[index], rollback:true};
+    }
+  }
   for (const {id,role,evidence,result,check,fromSha,toSha} of dispositions.slice(parent.checkedCount ?? 0)) {
     const item = {id,role,evidence,kind:"technical",confidence:"confirmed",p00:true,
       impact:"复核制作方撤项",maker:{result,check,fromSha,toSha}};
-    if (result === "fixed" && fromSha === shaFor(previews, role)) known.set(id,item);
+    if (result === "fixed" && fromSha === shaFor(previews, role)) item.rollback = true;
     prior.push(item);
   }
-  return prior.map(f => known.has(f.id) && (f.maker || shaFor(parent.previews, f.role) !== shaFor(previews, f.role))
-    ? {...f, rollback:true} : f);
+  return prior;
 }
 
 const checks = {initial:"初检任务", baseline:"同帧基线", protected:"保护动作"};

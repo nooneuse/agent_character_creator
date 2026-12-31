@@ -100,7 +100,7 @@ node server/agent_review.mjs status "$d"
 新版绑骨计划（`schema=3`）使用以下约定。旧任务沿用原表单。
 
 - 仅一份 VRM 可沿用字符串。多稿时填 `"openP00":[{"role":"trialB","evidence":"左肘 F195 侧面夹扁"}]`。评审和主持人的每条技术发现都用 `role` 指明具体 VRM，单稿可省略。确实涉及整组的普通问题写 `"scope":"group"` 并省略 role。P00 必须落实到具体稿件。单稿问题不能靠修改另一稿或场景文件标记修好。
-- 换回曾确认有 P00 的同一稿件文件时，更新 self 后检查重新列出的阻断项。制作方撤项记录包含修前、修后文件摘要。独审表中 `rollback:true` 的行优先按回退问题处理，只能填 open 或用新证据说明 cleared，不能沿用旧的修复结论。若本次仍有问题，重导修复后再复验。
+- 同组内按 VRM 文件摘要追踪已确认的 P00。把有问题的候选换到主预览也要复核。更新 self 后检查重新列出的阻断项。原位置和新位置都需复验时，用编号和 role 区分两行。制作方撤项记录包含修前、修后文件摘要。独审表中 `rollback:true` 的行优先按回退问题处理，只能填 open 或用新证据说明 cleared，不能沿用旧的修复结论。若本次仍有问题，重导修复后再复验。
 - `first` 或 `recheck` 的独审模板会包含制作方撤项。其他带 `maker` 的行保留编号和依据，逐项写 `check` 和 `result`。认可撤项用 `verified`，仍有问题用 `open`。驳回项下轮沿用原编号按普通问题复验。
 - 主持人另存同轮 `hostForm`，保留 parent、version、comparisons 的稿件顺序和 role。每稿填写 initial（初检逐项去向）、baseline（修前修后同帧）、protected（原先正常的动作）。每栏形如 `{"state":"checked","check":"平举 F0 正面与斜后，左肩根与首稿同位，未见新增鼓包"}`。缺证写 `missing` 和原因，阻断技术通过。同一稿同一栏持续缺证，沿用原编号填 open，补齐后按原编号复验。仅只读任务无历史时 initial 或 baseline 可写 `unavailable` 并说明限制。保护动作仍须检查。主持人独自发现的退步按独审相同格式填在自己的 findings，P00 标记相同。
 - 新版绑骨精细档在下面两条 submit 命令末尾追加对应轮次的主持人文件，例如 `node server/agent_review.mjs submit "$d" report.json host-report.json`。主持人和评审的原话分别保留，缺证和技术问题均进入下轮复验。记录只核对填报状态，不替代实际看图。

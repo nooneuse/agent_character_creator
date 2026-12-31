@@ -319,6 +319,7 @@ test("clearing a single maker P00 with the same VRM requires fresh independent v
 async function pair(t, method) {
   const ctx = await setup(t,"rig",method,null,3);
   const second = join(ctx.work,"B.vrm");
+  ctx.out.doc.nodes[0].name = "candidate B";
   await writeFile(second,ctx.out.bytes());
   const files = [{role:"A",path:"exports/avatar_preview.vrm"},
     {role:"scene",path:"work/character_vrm_ready.blend"},{role:"B",path:"work/B.vrm"}];
@@ -539,4 +540,48 @@ test("host comparison gaps keep one ID per role and column across repeated round
   const f = await form();
   for (const row of f.followUp) Object.assign(row,{result:"cleared",check:"已补"});
   assert.equal((await input("submit",f)).technicalClear,true);
+});
+
+test("known P00 follows exact B bytes into A, including after sign-off", async t=>{
+  for (const source of ["maker","reviewer","host"]) {
+    for (const afterFix of [false,true]) {
+      const {run,form,self,input,files,second,asset,plan,host,change} = await pair(t,"independent");
+      const bad = await readFile(second), good = await readFile(asset);
+      assert.notDeepEqual(bad,good);
+      const problem = {role:"B",evidence:"左肘 F195 夹扁"};
+      const maker = source === "maker";
+      const initial = await self({files,openP00:maker ? [problem] : []});
+      await run("start");
+      const f = await form(true), h = host();
+      if (!maker) (source === "host" ? h : f).findings.push({...issue,...problem,p00:true});
+      const first = await input("submit",f,h);
+      assert.equal(first.technicalClear,false);
+      const fix = maker ? [{id:initial.p00Items[0].id,result:"fixed",check:"B 稿已修复"}] : [];
+      if (afterFix) {
+        await change(second);
+        await self({files,openP00:[],p00FollowUp:fix});
+        const repaired = await form();
+        Object.assign(repaired.followUp[0],{result:maker ? "verified" : "fixed",check:"B 侧面正常"});
+        assert.equal((await input("submit",repaired)).technicalClear,true);
+      }
+      await writeFile(asset,bad);
+      await writeFile(second,good);
+      const moved = await self({files,openP00:[],p00FollowUp:afterFix ? [] : fix});
+      assert.match(summary(plan,await run("status")),/不合格/);
+      const next = await form();
+      if (maker) {
+        assert.deepEqual(moved.openP00,[{...problem,role:"A"}]);
+        for (const row of next.followUp) Object.assign(row,{result:"verified",check:"B 同帧正常"});
+        assert.equal((await input("submit",next)).technicalClear,false);
+      } else {
+        const rollback = next.followUp.find(row=>row.role==="A");
+        assert.equal(rollback.rollback,true);
+        for (const row of next.followUp) Object.assign(row,{result:"fixed",check:"B 同帧正常"});
+        await assert.rejects(input("submit",next),/回退/);
+        Object.assign(rollback,{result:"cleared",check:"A 反侧确认是遮挡"});
+        assert.equal((await input("submit",next)).technicalClear,true);
+        assert.deepEqual((await form()).followUp,[]);
+      }
+    }
+  }
 });

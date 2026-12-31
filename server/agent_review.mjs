@@ -43,7 +43,7 @@ async function file(root, name) {
 const rigReview = plan => plan.task === "rig" && [2,3].includes(plan.schema);
 const scopedRig = plan => plan.task === "rig" && plan.schema === 3;
 const previews = assets => assets.filter(a => /\.vrm$/i.test(a.path));
-const fileIssue = (item,sha) => JSON.stringify([item.role,sha,item.evidence]);
+const fileIssue = (item,sha) => JSON.stringify([sha,item.evidence]);
 const preview = "exports/avatar_preview.vrm";
 const rigPreview = assets => (assets.find(a => a.path === preview) ?? assets.find(a => /\.vrm$/i.test(a.path))).sha;
 
@@ -100,13 +100,14 @@ function rigChanges(last, count, openP00, followUp, assets, scoped, known) {
   // Keep this separate from independent findings and out of the blind packet.
   const prior = last?.p00Items ?? [];
   const byEvidence = new Map(prior.map(item => [key(item),item]));
-  for (const item of known.values()) {
-    if (byEvidence.has(key(item))) continue;
-    if (assets.some(a => a.role === item.role && a.sha === item.sha) && !current.has(key(item))) {
-      const restored = {role:item.role, evidence:item.evidence};
+  for (const {role,sha} of previews(assets)) {
+    for (const item of known.values()) {
+      if (item.sha !== sha) continue;
+      const restored = {role, evidence:item.evidence};
+      if (byEvidence.has(key(restored)) || current.has(key(restored))) continue;
       openP00.push(restored);
       items.push({...restored, reopenedFrom:item.id});
-      current.add(key(item));
+      current.add(key(restored));
     }
   }
   const removed = prior.filter(item => !current.has(key(item)));
