@@ -247,7 +247,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
     result.next += " 同一评审按 docs/rig-first-pass.md 先单看本稿，再与可用基线同帧查退步。" +
       "回看原问题、反侧、邻帧与保护动作。确认的 P00 以 technical、confirmed 记录，缺证另列 criticalGaps。" +
       (rigReview(ctx.plan) ? "确认的 P00 另标 p00:true。核实制作方撤下的 P00 及其复验依据。" : "") +
-      (scopedRig(ctx.plan) ? "多稿的技术问题填 role，整组非 P00 问题填 scope=group。followUp 带 rollback 的回退项只能填 cleared 或 open，其他带 maker 的撤项填 verified 或 open，均须填写依据 check。" : "") +
+      (scopedRig(ctx.plan) ? "多稿的技术问题和 criticalGaps 填 role 和 evidence，整组非 P00 问题填 scope=group。缺证项只填 open 或补证后填 cleared。followUp 带 rollback 的回退项只能填 cleared 或 open，其他带 maker 的撤项填 verified 或 open，均须填写依据 check。" : "") +
       (cmd === "recheck" ? "原问题按 followUp 编号逐项复验，findings 只写新增问题。" : "发现写入 findings。");
   }
   if (cmd === "status" || cmd === "submit") {

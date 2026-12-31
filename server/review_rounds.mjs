@@ -113,6 +113,40 @@ function assessHost(host, request, {previews, readonly}, prior, open) {
   return gaps;
 }
 
+function technicalScope(issue, previews) {
+  if (issue.scope === "group") {
+    check(!issue.p00 && issue.role === undefined, "整组问题不能指定 role 或标为 P00。");
+    return {scope:"group"};
+  }
+  return {role:previewRole(previews, issue.role)};
+}
+
+// Earlier schema-3 reports stored reviewer gaps without a marker or role.
+const reviewerGap = f => f.reviewGap || (!f.role && !f.scope && !f.source &&
+  f.confidence === "uncertain" && f.impact === "关键项待验证");
+
+function assessGaps(values, previews, prior, open) {
+  const gaps = [], seen = new Set();
+  for (const value of values) {
+    const evidence = previews && typeof value !== "string" ? value?.evidence : value;
+    check(filled(evidence), "请列明未验证的关键项，确认没有时填 []。");
+    const gap = {kind:"technical", confidence:"uncertain", evidence, impact:"关键项待验证"};
+    if (previews) {
+      Object.assign(gap, technicalScope(value, previews));
+      const key = JSON.stringify([gap.role, evidence]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const old = prior.find(f => reviewerGap(f) && f.role === gap.role && f.evidence === evidence);
+      if (old) {
+        check(open.some(f => f.id === old.id), "独审仍缺证，原缺证项请保留 open。");
+        continue;
+      }
+    }
+    gaps.push(gap);
+  }
+  return gaps;
+}
+
 // A new round cannot reuse an old form, even when the file is unchanged.
 async function prepare(folder, parent, version, impression, options, history) {
   const {key, guide, p00Revision, previews} = options;
@@ -133,7 +167,7 @@ function assess(round, request, previous, report, options, host, history) {
   const {parent, [key]: version, coverage, styleComparison, criticalGaps, followUp, findings} = report;
   check(parent === previous.sha && version === request[key], "请使用本轮、同版的评审模板。");
   check(filled(coverage) && filled(styleComparison), "请记录实际覆盖证据和造型对照，复验时说明影响范围。");
-  check(Array.isArray(criticalGaps) && criticalGaps.every(filled), "请列明未验证的关键项，确认没有时填 []。");
+  check(Array.isArray(criticalGaps), "请列明未验证的关键项，确认没有时填 []。");
   const prior = pending(previous, options, history);
   check(Array.isArray(followUp) && followUp.length === prior.length, "请逐项复验原问题。");
   const open = [];
@@ -151,6 +185,9 @@ function assess(round, request, previous, report, options, host, history) {
       if (item.result === "open") open.push({...old, retries:0});
       continue;
     }
+    if (previews && (reviewerGap(old) || old.comparison)) {
+      check(item.result !== "fixed", "缺证项请保留 open 或补证后填 cleared。");
+    }
     check(item.result !== "fixed" || previous[key] !== version, (key === "vrm" ? "VRM " : "成果") + "未变化，补证排除请填 cleared 并注明依据。");
     const changed = previews && old.role
       ? shaFor(previous.previews, old.role) !== shaFor(previews, old.role)
@@ -160,9 +197,7 @@ function assess(round, request, previous, report, options, host, history) {
     if (item.result === "open") open.push({...old, retries: old.retries + 1});
   }
   check(Array.isArray(findings), "请按数组提交新增发现。");
-  const issues = [...findings, ...criticalGaps.map(evidence => ({
-    kind: "technical", confidence: "uncertain", evidence, impact: "关键项待验证"
-  }))];
+  const issues = [...findings, ...assessGaps(criticalGaps, previews, prior, open)];
   const reviewerCount = issues.length;
   if (previews) {
     const gaps = assessHost(host, request, options, prior, open);
@@ -181,13 +216,9 @@ function assess(round, request, previous, report, options, host, history) {
         "仅新版绑骨已确认的技术问题可标 p00:true。");
       item.p00 = true;
     }
-    if (previews && kind === "technical" && (i < findings.length || i >= reviewerCount)) {
-      if (issue.scope === "group") {
-        check(!item.p00 && issue.role === undefined, "整组问题不能指定 role 或标为 P00。");
-        item.scope = "group";
-      } else {
-        item.role = previewRole(previews, issue.role);
-      }
+    if (previews && kind === "technical") {
+      Object.assign(item, technicalScope(issue, previews));
+      if (i >= findings.length && i < reviewerCount) item.reviewGap = true;
       if (i >= reviewerCount + host.findings.length) item.comparison = issue.comparison;
     }
     if (item.kind === "technical") open.push({...item, retries: 0});

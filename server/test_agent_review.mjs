@@ -517,7 +517,7 @@ test("ordinary rig findings from either party follow B, group findings remain po
 });
 
 test("host comparison gaps keep one ID per role and column across repeated rounds", async t=>{
-  const {self,files,run,form,input,host} = await pair(t,"independent");
+  const {self,files,run,form,input,host,asset,change} = await pair(t,"independent");
   await self({files,openP00:[]});
   await run("start");
   let ids;
@@ -537,8 +537,13 @@ test("host comparison gaps keep one ID per role and column across repeated round
     assert.deepEqual(result.open.map(o=>o.id),ids);
     assert.ok(result.open.every(o=>o.retries===i));
   }
+  await change(asset);
+  await self({files,openP00:[]});
   const f = await form();
   for (const row of f.followUp) Object.assign(row,{result:"cleared",check:"已补"});
+  f.followUp[0].result="fixed";
+  await assert.rejects(input("submit",f),/缺证/);
+  f.followUp[0].result="cleared";
   assert.equal((await input("submit",f)).technicalClear,true);
 });
 
@@ -584,4 +589,48 @@ test("known P00 follows exact B bytes into A, including after sign-off", async t
       }
     }
   }
+});
+
+test("independent gaps stay scoped, keep one ID and require evidence even when another file changes", async t=>{
+  const {run,form,self,input,files,asset,change} = await pair(t,"independent");
+  await self({files,openP00:[]});
+  await run("start");
+  const f = await form(true), evidence = "缺肘部反侧 F195";
+  for (const gap of [evidence,{role:"scene",evidence},{role:"B",scope:"group",evidence}]) {
+    await assert.rejects(input("submit",{...f,criticalGaps:[gap]}),/role/);
+  }
+  const gaps = [{role:"B",evidence},{role:"A",evidence},{scope:"group",evidence}];
+  const first = await input("submit",{...f,criticalGaps:[...gaps,gaps[0]]});
+  assert.equal(first.technicalClear,false);
+  assert.deepEqual(first.open.map(o=>o.role ?? o.scope),["B","A","group"]);
+  const next = await form();
+  next.criticalGaps = gaps;
+  for (const row of next.followUp) Object.assign(row,{result:"open",check:"反侧仍缺"});
+  next.followUp[0].result = "cleared";
+  await assert.rejects(input("submit",next),/仍缺证/);
+  next.followUp[0].result = "open";
+  const again = await input("submit",next);
+  assert.deepEqual(again.open.map(o=>o.id),first.open.map(o=>o.id));
+  assert.ok(again.open.every(o=>o.retries===1));
+  await change(asset);
+  await self({files,openP00:[]});
+  const last = await form();
+  for (const row of last.followUp) Object.assign(row,{result:"cleared",check:"已补两稿 F195 反侧"});
+  for (const row of last.followUp) {
+    row.result = "fixed";
+    await assert.rejects(input("submit",last),/缺证/);
+    row.result = "cleared";
+  }
+  assert.equal((await input("submit",last)).technicalClear,true);
+});
+
+test("single rig reviewer can still report a gap as text and clear it on the same preview", async t=>{
+  const {run,form,self,input} = await setup(t,"rig","independent",null,3);
+  await self({openP00:[]});
+  await run("start");
+  const first = await input("submit",{...await form(true),criticalGaps:["缺反侧"]});
+  assert.equal(first.open[0].role,"asset0");
+  const next = await form();
+  Object.assign(next.followUp[0],{result:"cleared",check:"已补反侧"});
+  assert.equal((await input("submit",next)).technicalClear,true);
 });
