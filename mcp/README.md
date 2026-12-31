@@ -49,4 +49,4 @@
 
 ## Agent 验收
 
-[通用验收](../docs/agent-review.md)的 review 工具支持 get、save、plan、status。rework create 和只读验收 plan 可传 review_mode 单次覆盖。保存项目偏好需要创作者明确要求、当前 expected_revision 和 preference_version。不代签验收。
+[通用验收](../docs/agent-review.md)的 review 工具支持 get、save、plan、status。rework create 和只读验收 plan 可传 review_mode 单次覆盖。保存项目偏好需要创作者明确要求、当前 expected_revision 和 preference_version。第五阶段单独用 rig_mode 设置，省略则保留该阶段选择。不代签验收。

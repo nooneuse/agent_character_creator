@@ -100,7 +100,14 @@ class TestHTTPBoundary(unittest.TestCase):
             self.assertEqual(status, 200, raw)
             return json.loads(raw)
 
-        post("review", action="save", preference_version=0, mode="quick")
+        rig = post("rig/agent-bundle")
+        self.assertEqual(rig["review"]["mode"], "fine")
+        self.assertEqual(rig["review"]["method"], "independent")
+        self.assertIn("hostForm", rig["agent_instruction"])
+        self.assertNotIn("review", post("rig/agent-bundle", trial=True))
+        post("review", action="save", preference_version=0, mode="quick", rig_mode="standard")
+        self.assertEqual(post("rig/agent-bundle")["review"]["method"], "self")
+        self.assertEqual(post("rig/agent-bundle", review_mode="fine")["review"]["method"], "independent")
         route = "expressions/agent-bundle"
         result = post(route, method="independent")
         self.assertEqual(result["review"]["method"], "self")

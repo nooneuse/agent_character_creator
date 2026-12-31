@@ -4,7 +4,7 @@
 
 ## 选择验收方式
 
-打开「设置 → 本项目 · Agent 验收」，核对角色名，单独保存项目默认。初始为标准。任务按钮旁可以只改这一次。生成成功后恢复跟随项目。已经生成的任务和返工副本保留原档位，重新复制不重新派审。早期没有档位的表情返工继续使用 [PR106 协议](expression-review.md)。
+打开「设置 → 本项目 · Agent 验收」，核对角色名，单独保存项目默认。第五阶段「绑骨与物理」单独设置，初始为精细，其他阶段初始为标准。已保存过统一档位的旧项目沿用原选择。任务按钮旁可以只改这一次。生成成功后恢复跟随项目。已经生成的任务和返工副本保留原档位，重新复制不重新派审。早期没有档位的表情返工继续使用 [PR106 协议](expression-review.md)。
 
 | 验收方式 | 快速 | 标准 | 精细 |
 | --- | --- | --- | --- |
@@ -126,7 +126,7 @@ result 取 fixed、cleared、open。交付件未变时不能声称修复。若�
 
 ## Local Core 接口
 
-`POST /api/projects/<id>/review`、CLI `python3 -m server.cli review` 和 MCP `review` 使用同一服务。均需当前 expected_revision。get 取项目偏好，save 同时带 preference_version 和 mode。偏好在项目锁内原子保存至 .review/preferences.json，不增加模型修订。冲突后刷新核实。只读 plan 传 task，status 传 key，返工另带 workspace。档位可用 quick、standard、fine。任务包和 rework create 的单次覆盖字段为 review_mode，CLI 为 --review-mode。示例中的版本号需替换为当前值。
+`POST /api/projects/<id>/review`、CLI `python3 -m server.cli review` 和 MCP `review` 使用同一服务。均需当前 expected_revision。get 取项目偏好，save 同时带 preference_version 和 mode，另用 rig_mode（CLI 用 --rig-mode）设置第五阶段，省略会保留原第五阶段选择。偏好在项目锁内原子保存至 .review/preferences.json，不增加模型修订。冲突后刷新核实。只读 plan 传 task，status 传 key，返工另带 workspace。档位可用 quick、standard、fine。任务包和 rework create 的单次覆盖字段为 review_mode，CLI 为 --review-mode。示例中的版本号需替换为当前值。
 
 ```sh
 python3 -m server.cli review get --id demo --expected-revision 3

@@ -155,10 +155,12 @@ function picker(node) {
   const report = element("div", "", "ar-report");
   node.append(row, report);
   const control = {select, report, task:node.dataset.task || key, render() {
-    select.options[0].textContent = "跟随项目（" + modes[prefs.mode] + "）";
-    const mode = select.value || prefs.mode;
+    const projectMode = control.task === "rig" ? prefs.rig_mode ?? prefs.mode : prefs.mode;
+    select.options[0].textContent = "跟随项目（" + modes[projectMode] + "）";
+    const mode = select.value || projectMode;
     const independent = mode === "fine" || (mode === "standard" && prefs.standard.includes(control.task));
-    reason.textContent = independent ? "自查后另请 Agent 复核" : "由制作 Agent 自查";
+    reason.textContent = independent && control.task === "rig" ? "自查后独审，主持人同帧对照" :
+      independent ? "自查后另请 Agent 复核" : "由制作 Agent 自查";
   }};
   select.onchange = control.render;
   controls.set(key,control);
@@ -167,6 +169,7 @@ function picker(node) {
 function applyPrefs(next) {
   prefs = next;
   $("arMode").value = prefs.mode;
+  $("arRigMode").value = prefs.rig_mode ?? prefs.mode;
   for (const control of controls.values()) control.render();
 }
 export function loadReview(data) {
@@ -224,7 +227,8 @@ export function setupAgentReview(getContext) {
     const status = $("arMessage");
     $("arSave").disabled = true;
     try {
-      applyPrefs(await request({action:"save", mode:$("arMode").value, preference_version:prefs.preference_version}));
+      applyPrefs(await request({action:"save", mode:$("arMode").value,
+        rig_mode:$("arRigMode").value, preference_version:prefs.preference_version}));
       status.textContent = "已保存，仅对之后创建的任务生效。";
     } catch (e) { status.textContent = e.message; }
     finally { $("arSave").disabled = false; }

@@ -52,12 +52,14 @@ def mode(value):
 def preferences(root):
     path = history._path(root, ".review/preferences.json")
     if not path.exists():
-        return dict(mode="standard", preference_version=0)
+        return dict(mode="standard", rig_mode="fine", preference_version=0)
     try:
         data = json.loads(path.read_bytes())
         version = data["preference_version"]
         if type(version) is int and version > 0:
-            return dict(mode=mode(data["mode"]), preference_version=version)
+            # Preserve an explicit project-wide choice saved before per-stage defaults.
+            return dict(mode=mode(data["mode"]), rig_mode=mode(data.get("rig_mode", data["mode"])),
+                        preference_version=version)
     except (KeyError, TypeError, ValueError):
         pass
     raise InvalidInput("项目验收偏好损坏，请核对备份。")
@@ -67,7 +69,7 @@ def resolve(root, kind, body):
     if not isinstance(kind, str) or kind not in CHECKS:
         raise InvalidInput("请选择待验收的交付成果。")
     override = "review_mode" in body
-    choice = mode(body["review_mode"]) if override else preferences(root)["mode"]
+    choice = mode(body["review_mode"]) if override else preferences(root)["rig_mode" if kind == "rig" else "mode"]
     separate = choice == "fine" or (choice == "standard" and kind in STANDARD)
     return dict(schema=3 if kind == "rig" else 1, task=kind, mode=choice, source="once" if override else "project",
                 method="independent" if separate else "self",
@@ -207,7 +209,8 @@ def execute(store, pid, body):
             version = body.get("preference_version")
             if type(version) is not int or version != prefs["preference_version"]:
                 raise InvalidInput("验收设置已变化，请重新打开设置后再保存。")
-            prefs = dict(mode=mode(body.get("mode")), preference_version=version + 1)
+            prefs = dict(mode=mode(body.get("mode")), rig_mode=mode(body.get("rig_mode", prefs["rig_mode"])),
+                         preference_version=version + 1)
             path = history._path(root, ".review/preferences.json")
             path.parent.mkdir(exist_ok=True)
             with tempfile.TemporaryDirectory(dir=path.parent) as tmp:

@@ -409,6 +409,7 @@ def build_parser() -> argparse.ArgumentParser:
     policy.add_argument("--id", required=True)
     policy.add_argument("--expected-revision", type=int, required=True)
     policy.add_argument("--mode", choices=review_policy.MODES)
+    policy.add_argument("--rig-mode", choices=review_policy.MODES, default=argparse.SUPPRESS)
     policy.add_argument("--preference-version", type=int)
     policy.add_argument("--task", choices=review_policy.CHECKS)
     policy.add_argument("--key")

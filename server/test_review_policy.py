@@ -62,7 +62,7 @@ class PolicyTest(unittest.TestCase):
     def test_preference_cas_and_issued_snapshot(self):
         initial = self.call("plan", task="expressions")["review"]
         self.assertEqual(initial, self.call("plan", task="expressions")["review"])
-        self.call("save", mode="quick", preference_version=0)
+        self.call("save", mode="quick", rig_mode="quick", preference_version=0)
         for wrong in [0, True, 2]:
             with self.assertRaises(InvalidInput):
                 self.call("save", mode="fine", preference_version=wrong)
@@ -76,11 +76,30 @@ class PolicyTest(unittest.TestCase):
         saved = self.root / "work/agent-reviews" / initial["key"] / "plan.json"
         self.assertEqual(json.loads(saved.read_text())["method"], "independent")
 
+    def test_rig_default_separate_from_other_stages_and_one_time_overrides(self):
+        def project_task(task):
+            return self.call("plan", task=task)["review"]
+        self.assertEqual("fine", self.call("get")["rig_mode"])
+        self.assertEqual("independent", project_task("rig")["method"])
+        self.assertEqual("standard", project_task("release")["mode"])
+        self.assertEqual("self", self.call("plan", task="rig", review_mode="standard")["review"]["method"])
+        self.assertEqual("fine", project_task("rig")["mode"])
+        with self.assertRaises(InvalidInput):
+            self.call("save", mode="standard", rig_mode=None, preference_version=0)
+        self.call("save", mode="fine", rig_mode="standard", preference_version=0)
+        self.assertEqual("self", project_task("rig")["method"])
+        self.assertEqual("independent", project_task("release")["method"])
+        self.call("save", mode="quick", preference_version=1)
+        self.assertEqual("standard", project_task("rig")["mode"])
+        legacy = self.root / ".review/preferences.json"
+        legacy.write_text(json.dumps(dict(mode="quick", preference_version=3)))
+        self.assertEqual("quick", project_task("rig")["mode"])
+
     def test_cli_and_mcp_use_same_project_setting(self):
         cli = [sys.executable, "-m", "server.cli", "--projects-root", str(self.root.parent),
                "review", "save", "--id", "one", "--expected-revision", "1", "--preference-version", "0",
-               "--mode", "fine"]
-        self.assertEqual(json.loads(subprocess.check_output(cli))["mode"], "fine")
+               "--mode", "quick", "--rig-mode", "fine"]
+        self.assertEqual(json.loads(subprocess.check_output(cli))["rig_mode"], "fine")
         request = dict(id=1, method="tools/call", params=dict(name="review", arguments=dict(
             id="one", action="plan", task="rig", expected_revision=1)))
         reply = subprocess.check_output([sys.executable, "mcp/history_stdio.py",

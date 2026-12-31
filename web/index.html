@@ -2646,13 +2646,16 @@
         <div class="sub-box" id="arSettings" hidden>
           <div class="sub-box-head"><strong>本项目 · Agent 验收</strong><span id="arProject"></span></div>
           <div class="ar-line">
-            <label>默认方式
+            <label>其他阶段
               <select id="arMode"><option value="quick">快速</option><option value="standard">标准</option><option value="fine">精细</option></select>
+            </label>
+            <label>⑤ 绑骨与物理
+              <select id="arRigMode"><option value="quick">快速</option><option value="standard">标准</option><option value="fine" selected>精细</option></select>
             </label>
             <button type="button" id="arSave" class="secondary-btn small-btn">保存项目默认</button>
             <span id="arMessage" role="status"></span>
           </div>
-          <p>快速由制作方自查。标准对头发重建、面部布线和表情另请 Agent 复核。精细覆盖各阶段交付稿。每次生成任务前可单独调整。</p>
+          <p>快速由制作方自查。标准对头发重建、面部布线和表情另请 Agent 复核。精细覆盖各阶段交付稿。第五阶段单独设置，精细档由制作员自查、独立评审复核、主持人对照。每次生成任务前可单独调整。</p>
           <details>
             <summary>验收已有成果与查看记录</summary>
             <p>只检查本地成果。复制后交给宿主执行，Studio 不会启动 Agent。返工记录在对应副本中查看。</p>
