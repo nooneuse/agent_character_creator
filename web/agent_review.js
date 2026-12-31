@@ -39,9 +39,12 @@ export function summary(plan, report) {
   if (report.state === "new") return label + "待完成";
   const maker = report.self?.openP00?.length;
   const current = report.version && report.history?.at(-1)?.version === report.version;
-  const reviewer = (report.state === "reviewed" || current) && report.open?.filter(f => f.p00).length;
-  if (maker || reviewer) return "不合格 · " + [
-    maker && "自查仍有 " + maker + " 项 P00", reviewer && "独审仍有 " + reviewer + " 项 P00"
+  const blockers = (report.state === "reviewed" || current) ? report.open?.filter(f => f.p00) ?? [] : [];
+  const presenter = blockers.filter(f => f.source === "host").length;
+  const reviewer = blockers.length - presenter;
+  if (maker || reviewer || presenter) return "不合格 · " + [
+    maker && "自查仍有 " + maker + " 项 P00", reviewer && "独审仍有 " + reviewer + " 项 P00",
+    presenter && "主持人仍有 " + presenter + " 项 P00"
   ].filter(Boolean).join(" · ");
   if (report.state === "stale") return report.updatedP00 ? "自查结论已更新 · 待复验" : "版本已变 · 待复验";
   if (report.self?.criticalGaps.length) return "自查仍有关键项待验证";
@@ -88,9 +91,15 @@ function reportPanel(host, plan) {
       }
       for (const [i, round] of (report.history || []).entries()) {
         lines.push("第 " + (i+1) + " 轮" + (round.version !== report.version ? "（旧版）" : ""), round.impression, round.interrupted ? "本轮中断" : round.coverage, round.styleComparison);
+        for (const row of round.comparisons || []) {
+          for (const [key,label] of [["initial","初检任务"],["baseline","同帧基线"],["protected","保护动作"]]) {
+            const state = {checked:"已核对", missing:"缺证", unavailable:"无可用参照"}[row[key].state];
+            lines.push("主持人 · " + row.role + " · " + label + " · " + state + " · " + row[key].check);
+          }
+        }
         for (const f of round.followUp || []) lines.push(f.id + " · " + f.result + " · " + f.check);
         for (const [k,title] of [["open","待核实"],["advice","造型建议"],["notes","观察"]])
-          for (const f of round[k]) lines.push((f.p00 ? "独审 P00" : title) + " " + (f.role ? f.role + " · " : "") + f.id + " · " + f.evidence + " · " + f.impact);
+          for (const f of round[k]) lines.push((f.source === "host" ? (f.p00 ? "主持人 P00" : "主持人 · " + title) : f.p00 ? "独审 P00" : title) + " " + (f.role ? f.role + " · " : "") + f.id + " · " + f.evidence + " · " + f.impact);
       }
       detail.append(element("p",lines.filter(Boolean).join("\n") || "等待 Agent 记录本次检查。"));
     } catch (e) { message.textContent = e.message; }

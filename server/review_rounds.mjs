@@ -46,19 +46,51 @@ function pending(parent, dispositions = []) {
   return [...(parent.open ?? []), ...additions];
 }
 
+const checks = {initial:"初检任务", baseline:"同帧基线", protected:"保护动作"};
+
+function hostForm(parent, version, previews) {
+  const comparisons = previews.map(({role}) => ({
+    role, ...Object.fromEntries(Object.keys(checks).map(k => [k, {state:"", check:""}]))
+  }));
+  return {parent, version, comparisons, findings:[]};
+}
+
+// Missing comparisons become open technical issues, never a score.
+function assessHost(host, request, {previews, readonly}) {
+  check(host?.parent === request.parent && host.version === request.version, "主持人请使用同轮同版模板。");
+  check(Array.isArray(host.comparisons) && host.comparisons.length === previews.length &&
+    Array.isArray(host.findings), "主持人请逐稿记录对照与新增问题。");
+  const issues = [...host.findings];
+  for (const [i, row] of host.comparisons.entries()) {
+    check(row?.role === previews[i].role, "请保留主持人对照表中的稿件与顺序。");
+    for (const [key,label] of Object.entries(checks)) {
+      const entry = row[key];
+      const unavailable = readonly && key !== "protected" && entry?.state === "unavailable";
+      check((unavailable || ["checked","missing"].includes(entry?.state)) && filled(entry.check),
+        "主持人请填写" + label + "状态与复现依据。");
+      if (entry.state === "missing") issues.push({kind:"technical",confidence:"uncertain",
+        evidence:row.role + " · " + label + " · " + entry.check, impact:"主持人对照缺证"});
+    }
+  }
+  return issues;
+}
+
 // A new round cannot reuse an old form, even when the file is unchanged.
-async function prepare(folder, parent, version, impression, {key, guide, p00Revision, dispositions}) {
+async function prepare(folder, parent, version, impression, {key, guide, p00Revision, dispositions, previews}) {
   const followUp = pending(parent, dispositions).map(({id, evidence, impact, p00, role, maker}) =>
     ({id, evidence, impact, p00, role, maker, result: "", check: ""}));
   await publish(folder, async stage => {
     const form = {parent: parent.sha, [key]: version, coverage: "", styleComparison: "", criticalGaps: null, followUp, findings: []};
     await save(join(stage, "form.json"), json(form));
+    if (previews) await save(join(stage, "host.json"), json(hostForm(parent.sha,version,previews)));
     return {parent: parent.sha, [key]: version, impression, p00Revision};
   });
-  return {form: join(folder, "form.json"), [key]: version, next: "交回同一评审，按 docs/" + guide + ".md 查证并另存报告。"};
+  return {form: join(folder, "form.json"), ...(previews && {hostForm:join(folder,"host.json")}),
+    [key]: version, next: "交回同一评审，按 docs/" + guide + ".md 查证并另存报告。"};
 }
 
-function assess(round, request, previous, report, {key, rigPreview, previews, p00Revision, dispositions}) {
+function assess(round, request, previous, report, options, host) {
+  const {key, rigPreview, previews, p00Revision, dispositions} = options;
   const {parent, [key]: version, coverage, styleComparison, criticalGaps, followUp, findings} = report;
   check(parent === previous.sha && version === request[key], "请使用本轮、同版的评审模板。");
   check(filled(coverage) && filled(styleComparison), "请记录实际覆盖证据和造型对照，复验时说明影响范围。");
@@ -88,6 +120,8 @@ function assess(round, request, previous, report, {key, rigPreview, previews, p0
   const issues = [...findings, ...criticalGaps.map(evidence => ({
     kind: "technical", confidence: "uncertain", evidence, impact: "关键项待验证"
   }))];
+  const reviewerCount = issues.length;
+  if (previews) issues.push(...assessHost(host, request, options));
   const advice = [], notes = [];
   for (const [i, issue] of issues.entries()) {
     check(["technical", "style", "note"].includes(issue?.kind) &&
@@ -95,6 +129,7 @@ function assess(round, request, previous, report, {key, rigPreview, previews, p0
       filled(issue.evidence) && filled(issue.impact), "每项请填写类别、置信度、可复现证据和影响。");
     const {kind, confidence, evidence, impact} = issue;
     const item = {id: round + "." + (i + 1), kind, confidence, evidence, impact};
+    if (i >= reviewerCount) item.source = "host";
     if (issue.p00 !== undefined) {
       check((rigPreview || previews) && issue.p00 === true && kind === "technical" && confidence === "confirmed",
         "仅新版绑骨已确认的技术问题可标 p00:true。");
@@ -105,7 +140,8 @@ function assess(round, request, previous, report, {key, rigPreview, previews, p0
     else if (item.kind === "style" && item.confidence === "confirmed") advice.push(item);
     else notes.push(item);
   }
-  return {parent: request.sha, [key]: version, p00Revision, rigPreview, previews, checkedCount:dispositions?.length, coverage, styleComparison, followUp, open, advice, notes};
+  return {parent: request.sha, [key]: version, p00Revision, rigPreview, previews, checkedCount:dispositions?.length,
+    comparisons:host?.comparisons, coverage, styleComparison, followUp, open, advice, notes};
 }
 
 export async function runRounds(cmd, dir, options) {
@@ -151,7 +187,8 @@ export async function runRounds(cmd, dir, options) {
         check(cmd === "submit", "本轮尚未提交，不能通过或开始下一轮。");
         check(version === request[key], (general ? "成果" : "VRM ") + "已变化，请核对送验版本。");
         check(request.p00Revision === options.p00Revision, "自查 P00 结论已更新，请用 recheck 复验。");
-        const record = assess(n, request, previous, await read(report), options);
+        const host = options.hostFile ? await read(options.hostFile) : undefined;
+        const record = assess(n, request, previous, await read(report), options, host);
         check(Buffer.byteLength(json(record)) < 1000000, "记录过长，请精简证据并引用文件。");
         await publish(result, async () => record);
       }

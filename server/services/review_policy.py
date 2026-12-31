@@ -69,7 +69,7 @@ def resolve(root, kind, body):
     override = "review_mode" in body
     choice = mode(body["review_mode"]) if override else preferences(root)["mode"]
     separate = choice == "fine" or (choice == "standard" and kind in STANDARD)
-    return dict(schema=2 if kind == "rig" else 1, task=kind, mode=choice, source="once" if override else "project",
+    return dict(schema=3 if kind == "rig" else 1, task=kind, mode=choice, source="once" if override else "project",
                 method="independent" if separate else "self",
                 profile={"hair_rebuild": "hair", "face_topology": "face"}.get(kind, kind))
 
@@ -116,7 +116,7 @@ def brief(root, plan):
             "\n仅在完整交付时执行一次，草稿、试算、准备与报价不派审。先逐稿看完整造型，原有缺陷也记录。"
             + CHECKS[plan["task"]] + "\n按 docs/agent-review.md 在本地记录同版成果与证据。"
             f"\n任务目录 {directory}\n用 node server/agent_review.mjs self 记录实际覆盖和未验项。")
-    if plan["task"] == "rig" and plan.get("schema") == 2:
+    if plan["task"] == "rig" and plan.get("schema") in (2, 3):
         if plan.get("readonly"):
             text += "只读复检不派修、不改写姿态记录，报告复现条件和建议。"
         elif not plan.get("workspace"):
@@ -124,6 +124,14 @@ def brief(root, plan):
         text += ("自查在 openP00 数组逐项列出仍阻断的结构错误，复验确认无阻断项时填 []。"
                  "撤下此前的 P00 时按原编号在 p00FollowUp 填 fixed 或 cleared 和复验依据 check。"
                  "关键缺证另列 criticalGaps。任一 P00 未解决就先报不合格，写明复现条件。制作时另报已试办法和所需帮助。")
+        if plan["schema"] == 3:
+            text += "多稿时每项 openP00 填含 role 与 evidence 的对象，独审及主持人 P00 也要标出对应 VRM 的 role。"
+            if independent:
+                text += ("主会话担任主持人，按 docs/agent-review.md 分工。"
+                         + ("只查指定成果，不派制作。" if plan.get("readonly") else
+                            "允许委派时另请新上下文制作员先封存初检，保留修前基线、机位与保护动作。复修交原制作员。")
+                         + "独审首看封存后，主持人亲自对照，逐稿在 hostForm 核对初检任务、同帧基线和保护动作，"
+                           "新增退步列入 findings。制作方撤项交原评审逐条复核。submit 依次传独审报告和主持人对照表。")
     if independent:
         text += ("先用 start 准备编号图。宿主允许委派时只给一位不继承上下文的新评审 blind 目录与中性说明。"
                  "不得转发本任务包或修复史。first 封存第一印象后再给目标、保护项、授权参考和同版证据。"

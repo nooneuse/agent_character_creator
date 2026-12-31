@@ -150,10 +150,15 @@ async function checkTree(dir, depth) {
 
 export async function agentReview([cmd, folder, input, ...rest]) {
   const needsFile = ["self", "first", "submit"].includes(cmd);
-  check(folder && !rest.length && (needsFile ? input : !input && ["start","recheck","status"].includes(cmd)),
+  check(folder && (!rest.length || (cmd === "submit" && rest.length === 1)) && (needsFile ? input : !input && ["start","recheck","status"].includes(cmd)),
     "用法见 docs/agent-review.md。");
   const dir = resolve(folder);
   const ctx = await context(dir);
+  if (cmd === "submit") {
+    const needsHost = scopedRig(ctx.plan) && ctx.plan.method === "independent";
+    check(needsHost ? filled(rest[0]) : !rest.length,
+      needsHost ? "新版绑骨精细档请在独审报告后另附主持人对照表。" : "本任务无需主持人对照表。");
+  }
   // The status endpoint only follows records owned by this task.
   await checkTree(dir, 0);
   const count = (await readdir(dir)).filter(s => /^self-\d+$/.test(s)).length;
@@ -193,6 +198,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
     }
   }
   const result = await runRounds(cmd, session, {key:"version", fingerprint:async()=>version,
+    hostFile:rest[0], readonly:ctx.plan.readonly,
     previews:scopedRig(ctx.plan) ? previews(last.assets) : undefined,
     dispositions:scopedRig(ctx.plan) ? dispositions : undefined,
     p00Revision, rigPreview:ctx.plan.task === "rig" && ctx.plan.schema === 2 ? rigPreview(last.assets) : undefined,
@@ -205,7 +211,10 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   }
   if (ctx.plan.task === "rig" && (cmd === "first" || cmd === "recheck")) {
     if (dispositions.length) result.p00FollowUp = dispositions;
-    if (scopedRig(ctx.plan)) result.previews = previews(last.assets);
+    if (scopedRig(ctx.plan)) {
+      result.previews = previews(last.assets);
+      result.next += " 主持人另填 hostForm，逐稿核对初检、同帧基线与保护动作，记录新增退步。submit 依次传独审报告、主持人对照表。";
+    }
     result.next += " 同一评审按 docs/rig-first-pass.md 先单看本稿，再与可用基线同帧查退步。" +
       "回看原问题、反侧、邻帧与保护动作。确认的 P00 以 technical、confirmed 记录，缺证另列 criticalGaps。" +
       (rigReview(ctx.plan) ? "确认的 P00 另标 p00:true。核实制作方撤下的 P00 及其复验依据。" : "") +

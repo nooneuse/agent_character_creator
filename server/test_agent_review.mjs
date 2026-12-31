@@ -39,18 +39,30 @@ async function setup(t, task="expressions", method="independent", workspace=null
   const asset = join(root,files[0]);
   await writeFile(join(work,"1.png"),png);
   const run = (cmd,...args)=>agentReview([cmd,dir,...args]);
-  const input = async (cmd, data) => {
+  let host;
+  const input = async (cmd, data, comparison=host) => {
     const path = join(tmp,cmd+".txt");
     await writeFile(path,typeof data === "string" ? data : JSON.stringify(data));
-    return run(cmd,path);
+    if (cmd !== "submit" || !comparison) return run(cmd,path);
+    const hostPath = join(tmp,"host-submit.json");
+    await writeFile(hostPath, JSON.stringify(comparison));
+    return run(cmd,path,hostPath);
   };
   const self = (changes={}) => input("self", {files:files.map((path,i)=>({path,role:"asset"+i})),
     coverage:"正面与侧面",criticalGaps:[],evidence:[{path:"1.png",conditions:"正面 原材质 帧 1"}],...changes});
   const form = async (first=false) => {
     const f = first ? await input("first","待查侧面") : await run("recheck");
+    if (f.hostForm) {
+      host = JSON.parse(await readFile(f.hostForm));
+      for (const row of host.comparisons) {
+        row.initial = {state:"checked",check:"左肘 F195 已复核"};
+        row.baseline = {state:"checked",check:"原稿侧视 F195 对照"};
+        row.protected = {state:"checked",check:"平举和半蹲同帧无退步"};
+      }
+    }
     return {...JSON.parse(await readFile(f.form)), coverage:"正面、侧面",styleComparison:"符合设定",criticalGaps:[]};
   };
-  return {run,plan,self,asset,form,work,dir,out,input};
+  return {run,plan,self,asset,form,work,dir,out,input,host:()=>structuredClone(host)};
 }
 
 test("all delivery types use the actual files, self-check never signs independent clearance", async t=>{
@@ -382,4 +394,45 @@ test("maker withdrawals enter the actual form, including pre-blind and interrupt
   Object.assign(next.followUp[0],{result:"fixed",check:"侧面恢复"});
   assert.equal((await input("submit",next)).technicalClear,true);
   assert.deepEqual((await form()).followUp,[]);
+});
+
+test("fine rig cannot sign off on a standing shot alone, host blockers survive a clean verdict", async t=>{
+  const {plan,run,self,input,form,host} = await setup(t,"rig","independent",null,3);
+  await self({openP00:[]});
+  await run("start");
+  const report = {...await form(true),coverage:"只检查了站立正面"};
+  await assert.rejects(input("submit",report,null),/主持人/);
+  const h = host();
+  for (const key of ["initial","baseline","protected"]) {
+    const bad = host();
+    delete bad.comparisons[0][key];
+    await assert.rejects(input("submit",report,bad),/主持人/);
+  }
+  h.comparisons[0].baseline = {state:"unavailable",check:"缺少原图"};
+  await assert.rejects(input("submit",report,h),/同帧基线/);
+  h.comparisons[0].baseline.state = "missing";
+  h.findings.push({...issue,p00:true,evidence:"前伸半蹲 F117 侧面"});
+  const result = await input("submit",report,h);
+  assert.equal(result.technicalClear,false);
+  assert.match(summary(plan,result),/主持人仍有 1 项/);
+  assert.equal(result.open.length,2);
+  const next = await form();
+  for (const row of next.followUp) Object.assign(row,{result:"cleared",check:"侧面补证排除遮挡"});
+  await assert.rejects(input("submit",next,h),/同轮同版/);
+  assert.equal((await input("submit",next)).technicalClear,true);
+});
+
+test("missing protection evidence alone blocks, read-only may lack history", async t=>{
+  const {run,self,input,form,host} = await setup(t,"rig","independent",null,3,true);
+  await self({openP00:[]});
+  await run("start");
+  const report = await form(true);
+  const h = host(), row = h.comparisons[0];
+  row.initial.state = row.baseline.state = row.protected.state = "unavailable";
+  await assert.rejects(input("submit",report,h),/保护动作/);
+  row.protected = {state:"missing",check:"没看半蹲"};
+  const result = await input("submit",report,h);
+  assert.equal(result.technicalClear,false);
+  assert.equal(result.open.length,1);
+  assert.match(result.open[0].evidence,/没看半蹲/);
 });
