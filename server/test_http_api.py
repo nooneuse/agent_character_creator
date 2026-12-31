@@ -25,7 +25,7 @@ class TestRouteTable(unittest.TestCase):
             "api/projects", "api/settings", "api/settings/import-key-file", "api/settings/clear-key",
         })
         self.assertEqual(set(routes.PROJECT_POST_ROUTES), {
-            "approvals", "history", "notebook", "poses", "review", "impact", "rework", "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
+            "approvals", "workflow", "history", "notebook", "poses", "review", "impact", "rework", "proportion", "proportion/inspection", "proportion/agent-bundle", "proportion/neck-fix-bundle", "export-release",
             "release-meta", "release-textures", "ref-review", "ref-prompts", "profile/extract-bundle", "profile",
             "view-prefs", "assets/upload", "images/mirror", "images/generate", "candidates/select",
             "candidates/inspect", "candidates/agent-bundle", "candidates/generate", "candidates/batch-upload", "candidates/delete", "groups",
@@ -92,6 +92,18 @@ class TestHTTPBoundary(unittest.TestCase):
             return response.status, response.headers, response.read()
         finally:
             conn.close()
+
+    def test_workflow_http_sequence_and_private_journal(self):
+        def post(action, **fields):
+            status, _, raw = self.request("POST", "/api/projects/demo/workflow",
+                                          json.dumps(dict(action=action, expected_revision=1, **fields)).encode())
+            return status, json.loads(raw)
+
+        self.assertEqual(post("status")[1]["sequence"], 0)
+        self.assertEqual(post("remember", sequence=0, goal="少女")[0], 200)
+        self.assertEqual(post("remember", sequence=0, goal="旧会话")[0], 400)
+        self.assertEqual(post("status")[1]["memory"]["goal"], "少女")
+        self.assertEqual(self.request("GET", "/api/projects/demo/files/.workflow/journal.json")[0], 403)
 
     def test_review_preferences_and_expression_handoff(self):
         def post(route, **fields):

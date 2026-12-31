@@ -4,6 +4,10 @@
 
 详细设计见：[精简 MVP 规格书](docs/mvp-spec.md) · 演进路线见：[Roadmap](docs/roadmap.md) · 许可边界见：[LICENSING.md](LICENSING.md) · 作品展廊见：[Gallery](gallery/README.md)（[GPT 酱 · 打歌服](gallery/gpt-chan-idol/README.md)）
 
+## 从对话开始
+
+在仓库里告诉 Agent “用这张图做个角色”或“继续上次的角色”。[主持人](docs/conversation.md)会查进度、推荐下一步、分别委派制作与验收，给你预览和 Studio 链接。直接在对话里说哪里想改，或在 Studio 选候选、调比例、看动作。无需切换模式或转发任务包。
+
 ## 核心特性
 
 - **七标签页 Web Studio 工作流**：浏览器内贯通 `1. 参考图`、`2. 选模与API`、`3. 分件分组`、`4. 贴图与比例`、`5. 绑骨物理`、`6. 表情制作`、`7. 验收发布`，支持直接新建项目、本地资产上传、分步 Agent 一键复制规范与可视化进度追踪。

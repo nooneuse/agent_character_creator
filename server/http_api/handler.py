@@ -23,7 +23,7 @@ from server.project_store import ProjectNotFoundError, ProjectStore, RevisionCon
 from server.release_service import save_release_meta, preview_textures
 from server.services import (
     SAFE_SLOT_RE, BlenderStepError, ImageProviderError, InvalidInput, MissingAsset, ProjectResult, StaleRevision,
-    approvals, permissions, candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, notebook, part_assembly, parts, references, review_policy, rework, rigging, skirt_weights, texture_advice, texture_batches, texture_check,
+    approvals, permissions, workflow, candidate_checks, candidates, expressions, history, impact, jobs, materials_and_assembly, notebook, part_assembly, parts, references, review_policy, rework, rigging, skirt_weights, texture_advice, texture_batches, texture_check,
 )
 from server.services.pricing import lookup_enabled
 from server.settings_store import ALLOWED_MODEL_PROVIDERS, SettingsStore
@@ -339,7 +339,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         # Checkpoint and build services hold an exclusive lock through publication.
         route = "/".join(parts[3:])
         if (parts[:2] == ("api", "projects") and len(parts) >= 4
-                and route not in ("history", "impact", "notebook", "poses", "review", "rework", "parts/prepare", "approvals", "textures/batches", "release-textures") and route not in impact.OPERATIONS):
+                and route not in ("workflow", "history", "impact", "notebook", "poses", "review", "rework", "parts/prepare", "approvals", "textures/batches", "release-textures") and route not in impact.OPERATIONS):
             paid = route in ("images/generate", "candidates/generate", "parts/segment",
                              "textures/run-api", "rig/run-api")
             try:
@@ -510,6 +510,9 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
         target = (pdir / rel_path).resolve()
         if target != pdir and pdir not in target.parents:
             self._send_json(HTTPStatus.FORBIDDEN, {"error": "Path escapes project directory"})
+            return
+        if (pdir / workflow.DIRECTORY) in (target, *target.parents):
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "请通过 workflow 查询主持记录。"})
             return
         if target == pdir / approvals.FILE:
             self._send_json(HTTPStatus.FORBIDDEN, {"error": "请通过阶段预授权查询记录。"})
@@ -948,6 +951,12 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
     def _handle_poses(self, project_id, body):
         from server.services import poses
         return poses.execute(self.store, project_id, body)
+
+    @local_endpoint()
+    def _handle_workflow(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        if self.headers.get_content_type() != "application/json":
+            raise InvalidInput("请使用 application/json。")
+        return workflow.execute(self.store, project_id, body, settings=self.settings_store)
 
     @local_endpoint()
     def _handle_notebook(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

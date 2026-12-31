@@ -6,6 +6,8 @@ description: Verify Stage 3 segmentation inputs, inspect segmented head or body 
 
 # Stage 3 segmentation and grouping
 
+For user-facing work, follow the [director](../character-creation-director/SKILL.md) and the [handoff contract](../../../docs/conversation.md) for `segment / groups`. As the assigned worker, stay within the brief and workspace. Send decisions and permission gaps to the host. Leave delegation, independent review assignment and user questions to the host. Return versions, files, changes, checks, open issues and a recommendation. Keep inspection requests read-only.
+
 Follow [conversation permissions](../../../docs/stage-approval.md). Check `approvals list` for this character and stage. Record explicit user instructions accompanying a brief or a yes to a concrete proposal. Honor them without asking twice. A channel without a count covers only definite work from the request. Respect route preferences. Ask an interactive yes/no question only for the shortfall and continue independent work. Use `approvals run` once per order. For web work reserve before upload and `settle` the receipt. Reconcile uncertain orders before repeating the same task.
 
 For a [hair rebuild](references/hair-rebuild.md), read the route and protection levels first. Independent work defers original previews, `source_meta` and prior notes until the standalone draft and assessment are saved. Isolate the old target before opening a view. Before modeling, [rank the structural relationships](../../../docs/hair-structure.md) whose loss would change the silhouette or depth order. For bangs or temples, use the [front hair cases](references/front-hair-cases.md) to choose a construction and a view that could disprove it.

@@ -1,10 +1,12 @@
 ---
 name: vrm-release-export
-description: Run Stage 7 formal VRM 1.0 release export: require explicit user-supplied metadata (model name, version, authors, optional references/copyright/contact, and VRM 1.0 license terms—never guess author or rights), render a 512x512 portrait thumbnail with strict neutral Shape Key reset afterward, pack textures into same-revision exports/avatar.blend, export verified exports/avatar.vrm + release_check.json + release_manifest.json + exports/bundle.zip, and verify live in Web Studio.
+description: Run Stage 7 formal VRM 1.0 release export. Require explicit user-supplied metadata (model name, version, authors, optional references/copyright/contact, and VRM 1.0 license terms—never guess author or rights), render a 512x512 portrait thumbnail with strict neutral Shape Key reset afterward, pack textures into same-revision exports/avatar.blend, export verified exports/avatar.vrm + release_check.json + release_manifest.json + exports/bundle.zip, and verify live in Web Studio.
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 # Stage 7: Formal VRM 1.0 Metadata, Portrait Thumbnail & Release Bundle (`vrm-release-export`)
+
+For user-facing work, follow the [director](../character-creation-director/SKILL.md) and the [handoff contract](../../../docs/conversation.md) for `vrm`. As the assigned worker, stay within the brief and workspace. Send decisions and permission gaps to the host. Leave delegation, independent review assignment and user questions to the host. Return versions, files, changes, checks, open issues and a recommendation. Keep inspection requests read-only.
 
 These steps are local. A [character-wide channel permission](../../../docs/stage-approval.md) never approves adoption, authorship, licensing or publication. For requested upstream paid rework, use that operation's stage and live project allowance. Ask interactively only for missing decisions and continue independent work.
 

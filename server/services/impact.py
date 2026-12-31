@@ -46,9 +46,11 @@ GRID = "work/expressions_13_grid.png"
 RELEASE_META = "work/release_meta.json"
 
 
-def _graph(root, project):
+def _graph(root, project, *, texture_rows=None):
     assets = project["assets"]
-    rows, _, _ = materials_and_assembly.inspect_texture_groups(root, assets, project.get("groups"))
+    rows = texture_rows
+    if rows is None:
+        rows, _, _ = materials_and_assembly.inspect_texture_groups(root, assets, project.get("groups"))
     selected = [r["texture_glb"]["path"] or r["group_glb"]["path"] for r in rows.values()]
     if "texturePlan" in assets:
         selected.append("textures/texturePlan.json")
@@ -170,8 +172,8 @@ def _config_hash(path, raw_hash):
     return history._hash(data)
 
 
-def _observe(root, project):
-    graph = _graph(root, project)
+def _observe(root, project, *, texture_rows=None):
+    graph = _graph(root, project, texture_rows=texture_rows)
     hashes = _digest(root, {p for pair in graph.values() for paths in pair for p in paths})
 
     def subset(paths):

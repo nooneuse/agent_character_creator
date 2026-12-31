@@ -6,6 +6,8 @@ description: Prepare, repair, review or register Stage 1 character concept art a
 
 # Stage 1 modeling references
 
+For user-facing work, follow the [director](../character-creation-director/SKILL.md) and the [handoff contract](../../../docs/conversation.md) for `refs`. As the assigned worker, stay within the brief and workspace. Send decisions and permission gaps to the host. Leave delegation, independent review assignment and user questions to the host. Return versions, files, changes, checks, open issues and a recommendation. Keep inspection requests read-only.
+
 Follow [conversation permissions](../../../docs/stage-approval.md). Check `approvals list` for this character and stage. Record explicit user instructions accompanying a brief or a yes to a concrete proposal. Honor them without asking twice. A channel without a count covers only definite work from the request. Respect route preferences. Ask an interactive yes/no question only for the shortfall and continue independent work. Use `approvals run` once per order. For web work reserve before upload and `settle` the receipt. Reconcile uncertain orders before repeating the same task.
 
 Check the current project and requested slots with `python3 -m server.cli project-get --id <id>`. For a new project use `python3 -m server.cli project-create --id <id>` and register the supplied concept. Use the approved concept (`concept_three_view`), user notes and any accepted views. For a profile-only task, inspect the available images and fill the supplied schema without generating views.

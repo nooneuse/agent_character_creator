@@ -749,27 +749,33 @@ def execute(store, pid, body, runner=None, *, studio=False):
                     task["review"] = review_policy.save_plan(directory / "scratch", plan)
                 _save(directory, task)
             _, _, report = _inspect(root, project, task, directory)
-        _attach_diff(directory, task, report)
-        if "avatar" in task:
-            plan = task["avatar"]["plan"]
-            if not report["problems"] and "previous" in plan:
-                try:
-                    prior = _avatar_candidate(base, plan["previous"], pid, plan["source"])
-                    report["previous"] = dict(workspace=plan["previous"], sha=prior["files"][PREVIEW],
-                                              actual=prior["actual"])
-                except (InvalidInput, FileNotFoundError):
-                    report["previous_warning"] = "前稿已变化或不可用，仅与母版对照。"
-            return dict(revision=revision, task=_summary(task), **report)
-        report["agent_instruction"] += ("\n有后续阶段要复查的细节时，用 rework handoff 留下交接草稿，"
-                                        "接回后才进入制作记录。见 docs/character-notebook.md。")
-        if report.get("stale_handoff"):
-            report["agent_instruction"] += "旧草稿已失效，需按最新副本重新核验。"
-        if task["stage"] == "rig":
-            from server.services import poses
-            report["agent_instruction"] += poses.brief(root)
-        if not hair_rebuild.independent(task):
-            report["agent_instruction"] += notebook.brief(store, pid, task["stage"])
-        if "review" in task:
-            report["review"] = task["review"]
-            report["agent_instruction"] += review_policy.brief(root, task["review"])
+        return handoff(store, root, project, task, directory, report)
+
+
+def handoff(store, root, project, task, directory, report):
+    """Add the same inspection links and instructions to Studio and host briefs."""
+    pid, revision, base = project["id"], project["revision"], root / ".rework"
+    _attach_diff(directory, task, report)
+    if "avatar" in task:
+        plan = task["avatar"]["plan"]
+        if not report["problems"] and "previous" in plan:
+            try:
+                prior = _avatar_candidate(base, plan["previous"], pid, plan["source"])
+                report["previous"] = dict(workspace=plan["previous"], sha=prior["files"][PREVIEW],
+                                          actual=prior["actual"])
+            except (InvalidInput, FileNotFoundError):
+                report["previous_warning"] = "前稿已变化或不可用，仅与母版对照。"
         return dict(revision=revision, task=_summary(task), **report)
+    report["agent_instruction"] += ("\n有后续阶段要复查的细节时，用 rework handoff 留下交接草稿，"
+                                    "接回后才进入制作记录。见 docs/character-notebook.md。")
+    if report.get("stale_handoff"):
+        report["agent_instruction"] += "旧草稿已失效，需按最新副本重新核验。"
+    if task["stage"] == "rig":
+        from server.services import poses
+        report["agent_instruction"] += poses.brief(root)
+    if not hair_rebuild.independent(task):
+        report["agent_instruction"] += notebook.brief(store, pid, task["stage"])
+    if "review" in task:
+        report["review"] = task["review"]
+        report["agent_instruction"] += review_policy.brief(root, task["review"])
+    return dict(revision=revision, task=_summary(task), **report)

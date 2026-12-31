@@ -20,7 +20,7 @@ from server.release_service import find_blender_bin, run_release_export
 from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, history, impact, notebook, parts, poses, review_policy, rework, rigging, skirt_weights, texture_check
 from server.services.pricing import lookup_enabled
 from server.services.approvals import check_direct, check_job
-from server.services import permissions
+from server.services import permissions, workflow
 from server.settings_store import SettingsStore
 from server.services.jobs import ProviderJobs, download_to_slot
 
@@ -353,6 +353,16 @@ def cmd_history(store: ProjectStore, args: argparse.Namespace) -> None:
         raise SystemExit(str(exc)) from exc
 
 
+def cmd_workflow(store, args):
+    try:
+        if not isinstance(args.data, dict) or set(args.data) & {"id", "expected_revision", "action"}:
+            raise InvalidInput("请用独立参数指定项目、操作与版本。")
+        _print_json(workflow.execute(store, args.id, dict(args.data, action=args.action,
+                                                         expected_revision=args.expected_revision)))
+    except (ValueError, RevisionConflictError, FileNotFoundError, RuntimeError) as exc:
+        raise SystemExit(str(exc)) from exc
+
+
 def cmd_approvals(store, args):
     try:
         if not isinstance(args.data, dict) or set(args.data) & {"action", "expected_revision", "id"}:
@@ -367,6 +377,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Agent Character Creator Local Core CLI")
     parser.add_argument("--projects-root", default=DEFAULT_PROJECTS_ROOT, help="Projects root directory")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    flow = sub.add_parser("workflow", help="Resume, delegate and track conversation production")
+    flow.add_argument("action", choices=workflow.ACTIONS)
+    flow.add_argument("--id", required=True)
+    flow.add_argument("--expected-revision", type=int, required=True)
+    flow.add_argument("--data", type=json.loads, default={})
+    flow.set_defaults(func=cmd_workflow)
 
     auth = sub.add_parser("approvals", help="Conversation authorization, usage and task submission")
     auth.add_argument("action", choices=sorted(permissions.ACTIONS))
@@ -579,7 +596,7 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
     store = ProjectStore(args.projects_root)
-    project_id = None if args.func in (cmd_approvals, cmd_segment_candidate, cmd_history, cmd_impact, cmd_notebook, cmd_poses, cmd_review, cmd_rework, cmd_export_release) else getattr(args, "id", None)
+    project_id = None if args.func in (cmd_workflow, cmd_approvals, cmd_segment_candidate, cmd_history, cmd_impact, cmd_notebook, cmd_poses, cmd_review, cmd_rework, cmd_export_release) else getattr(args, "id", None)
     with project_access(store, project_id):
         args.func(store, args)
 

@@ -4,6 +4,10 @@
 - 向 Codex、Antigravity 及其他支持 MCP / 终端的 Agent 暴露精简原子工具集；
 - 所有状态读写与外部任务均透传至 `server/`（Local Core），保持无状态极薄封装。
 
+## 对话制作
+
+用 `workflow` 查询进度、准备委托、恢复工作和记录交付反馈。先传 `{"id":"demo","action":"status","expected_revision":17}`，写入时带上返回的 `sequence`。参见[交接协议](../docs/conversation.md)。由宿主启动制作员与评审。
+
 ## 对话授权
 
 `approvals` 使用与 CLI、Studio 相同的 [Local Core 账本](../docs/stage-approval.md)。先调用 `{"id":"demo","action":"list","expected_revision":17}`。仅凭用户明确答复登记授权。API 的 `run` 会实际提交，网页 `run` 占次后用 `settle` 核账。

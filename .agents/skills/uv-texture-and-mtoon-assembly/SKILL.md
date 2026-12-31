@@ -6,6 +6,8 @@ description: Handle Stage 4 Smart UV, group texture references and 4K retexturin
 
 # Stage 4 textures, assembly and proportions
 
+For user-facing work, follow the [director](../character-creation-director/SKILL.md) and the [handoff contract](../../../docs/conversation.md) for `texture / proportion`. As the assigned worker, stay within the brief and workspace. Send decisions and permission gaps to the host. Leave delegation, independent review assignment and user questions to the host. Return versions, files, changes, checks, open issues and a recommendation. Keep inspection requests read-only.
+
 Follow [conversation permissions](../../../docs/stage-approval.md). Check `approvals list` for this character and stage. Record explicit user instructions accompanying a brief or a yes to a concrete proposal. Honor them without asking twice. A channel without a count covers only definite work from the request. Respect route preferences. Ask an interactive yes/no question only for the shortfall and continue independent work. Use `approvals run` once per order. For web work reserve before upload and `settle` the receipt. Reconcile uncertain orders before repeating the same task.
 
 Identify the scope and current revision. For inspection alone, show observations and a recommendation. During production or a requested repair, try local changes on copies, verify the result and iterate. Use [rework files](../../../docs/rework.md) for accepted work. Leave acceptance to the user.

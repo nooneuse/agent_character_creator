@@ -8,6 +8,8 @@ description: >-
 
 # Stage 6 facial expressions
 
+For user-facing work, follow the [director](../character-creation-director/SKILL.md) and the [handoff contract](../../../docs/conversation.md) for `expressions`. As the assigned worker, stay within the brief and workspace. Send decisions and permission gaps to the host. Leave delegation, independent review assignment and user questions to the host. Return versions, files, changes, checks, open issues and a recommendation. Keep inspection requests read-only.
+
 These steps are local. A [character-wide channel permission](../../../docs/stage-approval.md) never approves adoption, authorship, licensing or publication. For requested upstream paid rework, use that operation's stage and live project allowance. Ask interactively only for missing decisions and continue independent work.
 
 Start after Stage 5 rigging, weights and physics have passed review. Use the user's request, character profile and approved previews to identify what should change and what should stay. Work inside `projects/<id>/`. In a Studio rework workspace, follow the task's file list, scratch directory and handoff rules throughout. Never register assets or replace the original from that workspace.
