@@ -68,7 +68,7 @@ def resolve(root, kind, body):
     override = "review_mode" in body
     choice = mode(body["review_mode"]) if override else preferences(root)["mode"]
     separate = choice == "fine" or (choice == "standard" and kind in STANDARD)
-    return dict(schema=1, task=kind, mode=choice, source="once" if override else "project",
+    return dict(schema=2 if kind == "rig" else 1, task=kind, mode=choice, source="once" if override else "project",
                 method="independent" if separate else "self",
                 profile={"hair_rebuild": "hair", "face_topology": "face"}.get(kind, kind))
 
@@ -115,6 +115,9 @@ def brief(root, plan):
             "\n仅在完整交付时执行一次，草稿、试算、准备与报价不派审。先逐稿看完整造型，原有缺陷也记录。"
             + CHECKS[plan["task"]] + "\n按 docs/agent-review.md 在本地记录同版成果与证据。"
             f"\n任务目录 {directory}\n用 node server/agent_review.mjs self 记录实际覆盖和未验项。")
+    if plan["task"] == "rig" and plan.get("schema") == 2:
+        text += ("自查在 openP00 数组逐项列出仍阻断的结构错误，确认没有填 []。"
+                 "关键缺证另列 criticalGaps。任一 P00 未解决就先报不合格，写明复现、已试办法和所需帮助。")
     if independent:
         text += ("先用 start 准备编号图。宿主允许委派时只给一位不继承上下文的新评审 blind 目录与中性说明。"
                  "不得转发本任务包或修复史。first 封存第一印象后再给目标、保护项、授权参考和同版证据。"

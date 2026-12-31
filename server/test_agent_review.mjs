@@ -11,7 +11,7 @@ import {summary} from "../web/agent_review.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 const issue = {kind:"technical", confidence:"confirmed", evidence:"侧面", impact:"缺口"};
-async function setup(t, task="expressions", method="independent", workspace=null) {
+async function setup(t, task="expressions", method="independent", workspace=null, schema=1) {
   const tmp = await realpath(await mkdtemp(join(tmpdir(),"review ")));
   t.after(()=>rm(tmp,{recursive:true, force:true}));
   const project = join(tmp,"demo"), owner = workspace ? join(project,".rework",workspace) : project;
@@ -23,7 +23,7 @@ async function setup(t, task="expressions", method="independent", workspace=null
     proportion:["textures/body.glb"], rig:["exports/avatar_preview.vrm"], expressions:["exports/avatar_preview.vrm"],
     release:["exports/avatar.vrm","exports/avatar.blend","exports/bundle.zip"]
   }[task];
-  const plan = {project:"demo", task, method, workspace, paths:workspace ? files : undefined};
+  const plan = {project:"demo", schema, task, method, workspace, paths:workspace ? files : undefined};
   const bytes = Buffer.from(JSON.stringify(plan)), key = await sha256(bytes);
   const dir = join(work,"agent-reviews",key);
   await mkdir(dir,{recursive:true});
@@ -141,4 +141,40 @@ test("a pending form cannot survive a change of deliverable", async t=>{
   const result = await input("submit",fresh);
   assert.equal(result.history[0].interrupted,true);
   assert.equal(result.history[0].impression,"待查侧面");
+});
+
+test("explicit rig blockers survive a clean independent report and never enter the blind packet", async t=>{
+  const {run, plan, self, form, input, asset, out} = await setup(t,"rig","independent","b".repeat(32),2);
+  await assert.rejects(self(), /openP00/);
+  const openP00 = ["左肘 F195 夹扁"];
+  await self({openP00,criticalGaps:["缺背面"]});
+  const {blind} = await run("start");
+  assert.doesNotMatch(await readFile(join(blind,"brief.txt"),"utf8"),/左肘|F195|缺背面/);
+  await self({openP00});
+  assert.equal((await input("submit",await form(true))).technicalClear,false);
+  const report = await run("status");
+  assert.deepEqual(report.self.openP00,openP00);
+  assert.equal(report.technicalClear,false);
+  assert.match(summary(plan,report),/不合格.*1 项 P00/);
+  out.doc.nodes[0].name = "repaired";
+  await writeFile(asset,out.bytes());
+  await assert.rejects(self(),/openP00/);
+  await self({openP00:[],coverage:"回看左肘原机位和邻帧，外侧恢复承托"});
+  assert.equal((await run("status")).state,"stale");
+  assert.equal((await input("submit",await form())).technicalClear,true);
+});
+
+test("rig self-review keeps confirmed P00 separate from missing evidence and free text", async t=>{
+  const {run,plan,self} = await setup(t,"rig","self");
+  for (const openP00 of [null,"x",[false],["  "]]) await assert.rejects(self({openP00}),/openP00/);
+  await self({openP00:["肩根塌陷"],criticalGaps:["缺回程"]});
+  assert.match(summary(plan,await run("status")),/不合格/);
+  await self({openP00:[],coverage:"补角度排除 P00，确认是遮挡",criticalGaps:["缺回程"]});
+  assert.match(summary(plan,await run("status")),/待验证/);
+  await self({openP00:[],coverage:"原先怀疑 P00，完整动作已复核"});
+  const report = await run("status");
+  assert.equal(summary(plan,report),"自查完成");
+  assert.equal(report.technicalClear,undefined);
+  const other = await setup(t);
+  await assert.rejects(other.self({openP00:["肩根"]}),/openP00/);
 });

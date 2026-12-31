@@ -30,6 +30,7 @@ class PolicyTest(unittest.TestCase):
                     separate = mode == "fine" or (mode == "standard" and kind in
                                                   ("hair_rebuild", "face_topology", "expressions"))
                     self.assertEqual("independent" if separate else "self", plan["method"])
+                    self.assertEqual(2 if kind == "rig" else 1, plan["schema"])
                     self.assertEqual("once", plan["source"])
                     self.assertNotIn("technicalClear", plan)
                     self.assertTrue(plan["readonly"])
@@ -46,6 +47,7 @@ class PolicyTest(unittest.TestCase):
                 for cue in ("全身快查", "胸背腰腹", "实际交付机位", "全身关键姿态", "局部返工复查目标和联动区", "姿态优先级", "P00", "站立、半蹲、完全下蹲", "双向过渡"):
                     self.assertIn(cue, result["agent_instruction"])
                 self.assertIn("抽帧不能证明连续运动通过", result["agent_instruction"])
+                self.assertIn("openP00", result["agent_instruction"])
         self.assertNotIn("姿态优先级", self.call("plan", task="expressions")["agent_instruction"])
 
     def test_preference_cas_and_issued_snapshot(self):

@@ -38,6 +38,7 @@ export function summary(plan, report) {
     (independent ? " · 独立验收" : " · 自查");
   if (report.state === "new") return label + "待完成";
   if (report.state === "stale") return "版本已变 · 待复验";
+  if (report.self?.openP00?.length) return "不合格 · 自查仍有 " + report.self.openP00.length + " 项 P00";
   if (report.self?.criticalGaps.length) return "自查仍有关键项待验证";
   if (report.state === "blind") return "自查完成 · 待独立首看";
   if (report.state === "pending") return label + " · 待提交报告";
@@ -66,14 +67,15 @@ function reportPanel(host, plan) {
       const version = report.version ? " · " + report.version.slice(0,8) : "";
       detail.append(element("summary", tasks[review.task] + " · " + modes[review.mode] +
         (review.method === "independent" ? " · 独立验收" : " · 自查") + version));
-      if (report.self?.criticalGaps.length) return "自查仍有关键项待验证";
-  if (report.state === "blind") detail.append(button("复制首看任务", async e => {
+      if (report.state === "blind") detail.append(button("复制首看任务", async e => {
         const b = e.currentTarget;
         await copy(b, "请只看以下目录的 brief.txt 和编号图，独立回复第一印象。不要读取上级目录或项目。\n" + report.blind);
       }));
       const lines = report.previous ? ["上次验收版本 " + report.previous.slice(0,8)] : [];
       if (report.self) {
-        lines.push("自查 · " + report.self.coverage, ...report.self.criticalGaps);
+        for (const item of report.self.openP00 || []) lines.push("P00 未解决 · " + item);
+        for (const gap of report.self.criticalGaps) lines.push("待验证 · " + gap);
+        lines.push("自查 · " + report.self.coverage);
         for (const view of report.self.views) lines.push(view.path + " · " + view.conditions);
       }
       for (const [i, round] of (report.history || []).entries()) {

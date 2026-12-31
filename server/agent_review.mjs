@@ -76,7 +76,14 @@ async function context(dir) {
 }
 
 async function selfCheck(dir, ctx, input, last, count) {
-  const {coverage, criticalGaps, files, evidence = []} = await read(input);
+  const {coverage, criticalGaps, files, evidence = [], openP00} = await read(input);
+  // Require an explicit maker judgment on new rig plans. Keep old plans readable.
+  const rig = {};
+  if ((ctx.plan.task === "rig" && ctx.plan.schema === 2) || openP00 !== undefined || last?.openP00?.length) {
+    check(ctx.plan.task === "rig" && Array.isArray(openP00) && openP00.every(filled),
+      "仅绑骨验收使用 openP00。请逐项列明仍阻断的结构问题，复验后确认没有时显式填写 []。");
+    rig.openP00 = openP00;
+  }
   check(filled(coverage) && Array.isArray(criticalGaps) && criticalGaps.every(filled), "请记录实际覆盖和关键未验项。");
   const {assets, version} = await snapshot(ctx.root, ctx.plan, files);
   if (last) check(assets.length === last.assets.length && assets.every(({role,path},i) =>
@@ -88,9 +95,9 @@ async function selfCheck(dir, ctx, input, last, count) {
     views.push({conditions, ...await file(ctx.output, path)});
   }
   await publish(join(dir, "self-"+(count+1)), async () => ({
-    parent:last?.sha, binding:basename(dir), version, assets, coverage, criticalGaps, views
+    parent:last?.sha, binding:basename(dir), version, assets, coverage, criticalGaps, views, ...rig
   }));
-  return {state:"self", version, criticalGaps, independentPending:ctx.plan.method === "independent"};
+  return {state:"self", version, criticalGaps, ...rig, independentPending:ctx.plan.method === "independent"};
 }
 
 async function checkTree(dir, depth) {
@@ -122,6 +129,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   const independent = ctx.plan.method === "independent";
   const session = join(dir, "review");
   const self = {coverage:last.coverage, criticalGaps:last.criticalGaps, views:last.views, assets:last.assets};
+  if (last.openP00) self.openP00 = last.openP00;
   if (last.version !== version) {
     check(cmd === "status", "交付文件已变，请先更新自查。");
     return {state:"stale", version, previous:last.version};
@@ -143,7 +151,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
       "在 coverage 记录机位和证据，关键缺证写入 criticalGaps，造型取舍与技术问题分开报。";
   }
   if (cmd === "status" || cmd === "submit") {
-    if (last.criticalGaps.length) result.technicalClear = false;
+    if (last.criticalGaps.length || last.openP00?.length) result.technicalClear = false;
     return {...result, self};
   }
   return result;
