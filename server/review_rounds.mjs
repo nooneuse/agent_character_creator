@@ -39,11 +39,31 @@ async function start(dir, {key, fingerprint, views, subject, binding, expectedIm
 
 // Maker dispositions are visible only after blind impressions. A rejected
 // disposition stays in open like any other finding, with its original ID.
-function pending(parent, dispositions = []) {
-  const additions = dispositions.slice(parent.checkedCount ?? 0).map(({id,role,evidence,result,check}) =>
-    ({id,role,evidence,kind:"technical",confidence:"confirmed",p00:true,
-      impact:"复核制作方撤项",maker:{result,check}}));
-  return [...(parent.open ?? []), ...additions];
+const shaFor = (previews, role) => previews?.find(p => p.role === role)?.sha;
+
+function pending(parent, {dispositions = [], previews}, history = []) {
+  const prior = [...(parent.open ?? [])];
+  if (!previews) return prior;
+
+  // Reconstruct which P00s were actually seen on these exact files. Only an
+  // explicit evidence-based clearance on the same file cancels that observation.
+  const known = new Map();
+  for (const round of history) {
+    if (round.interrupted) continue;
+    const same = f => f.p00 && shaFor(round.previews, f.role) === shaFor(previews, f.role);
+    for (const f of round.open) if (same(f)) known.set(f.id, f);
+    for (const f of round.followUp) if (same(f) && f.result === "cleared") known.delete(f.id);
+  }
+  const ids = new Set(prior.map(f => f.id));
+  for (const f of known.values()) if (!ids.has(f.id)) prior.push(f);
+  for (const {id,role,evidence,result,check,fromSha,toSha} of dispositions.slice(parent.checkedCount ?? 0)) {
+    const item = {id,role,evidence,kind:"technical",confidence:"confirmed",p00:true,
+      impact:"复核制作方撤项",maker:{result,check,fromSha,toSha}};
+    if (result === "fixed" && fromSha === shaFor(previews, role)) known.set(id,item);
+    prior.push(item);
+  }
+  return prior.map(f => known.has(f.id) && (f.maker || shaFor(parent.previews, f.role) !== shaFor(previews, f.role))
+    ? {...f, rollback:true} : f);
 }
 
 const checks = {initial:"初检任务", baseline:"同帧基线", protected:"保护动作"};
@@ -56,11 +76,11 @@ function hostForm(parent, version, previews) {
 }
 
 // Missing comparisons become open technical issues, never a score.
-function assessHost(host, request, {previews, readonly}) {
+function assessHost(host, request, {previews, readonly}, prior, open) {
   check(host?.parent === request.parent && host.version === request.version, "主持人请使用同轮同版模板。");
   check(Array.isArray(host.comparisons) && host.comparisons.length === previews.length &&
     Array.isArray(host.findings), "主持人请逐稿记录对照与新增问题。");
-  const issues = [...host.findings];
+  const gaps = [];
   for (const [i, row] of host.comparisons.entries()) {
     check(row?.role === previews[i].role, "请保留主持人对照表中的稿件与顺序。");
     for (const [key,label] of Object.entries(checks)) {
@@ -68,17 +88,27 @@ function assessHost(host, request, {previews, readonly}) {
       const unavailable = readonly && key !== "protected" && entry?.state === "unavailable";
       check((unavailable || ["checked","missing"].includes(entry?.state)) && filled(entry.check),
         "主持人请填写" + label + "状态与复现依据。");
-      if (entry.state === "missing") issues.push({kind:"technical",confidence:"uncertain",
-        evidence:row.role + " · " + label + " · " + entry.check, impact:"主持人对照缺证"});
+      if (entry.state !== "missing") continue;
+      const evidence = row.role + " · " + label + " · " + entry.check;
+      const old = prior.find(f => f.role === row.role && f.comparison === key);
+      if (old) {
+        const retained = open.find(f => f.id === old.id);
+        check(retained, "主持人仍缺证，原对照项请保留 open。");
+        retained.evidence = evidence;
+      } else {
+        gaps.push({role:row.role, comparison:key, kind:"technical", confidence:"uncertain",
+          evidence, impact:"主持人对照缺证"});
+      }
     }
   }
-  return issues;
+  return gaps;
 }
 
 // A new round cannot reuse an old form, even when the file is unchanged.
-async function prepare(folder, parent, version, impression, {key, guide, p00Revision, dispositions, previews}) {
-  const followUp = pending(parent, dispositions).map(({id, evidence, impact, p00, role, maker}) =>
-    ({id, evidence, impact, p00, role, maker, result: "", check: ""}));
+async function prepare(folder, parent, version, impression, options, history) {
+  const {key, guide, p00Revision, previews} = options;
+  const followUp = pending(parent, options, history).map(({id, evidence, impact, p00, role, maker, rollback}) =>
+    ({id, evidence, impact, p00, role, maker, rollback, result: "", check: ""}));
   await publish(folder, async stage => {
     const form = {parent: parent.sha, [key]: version, coverage: "", styleComparison: "", criticalGaps: null, followUp, findings: []};
     await save(join(stage, "form.json"), json(form));
@@ -89,30 +119,34 @@ async function prepare(folder, parent, version, impression, {key, guide, p00Revi
     [key]: version, next: "交回同一评审，按 docs/" + guide + ".md 查证并另存报告。"};
 }
 
-function assess(round, request, previous, report, options, host) {
+function assess(round, request, previous, report, options, host, history) {
   const {key, rigPreview, previews, p00Revision, dispositions} = options;
   const {parent, [key]: version, coverage, styleComparison, criticalGaps, followUp, findings} = report;
   check(parent === previous.sha && version === request[key], "请使用本轮、同版的评审模板。");
   check(filled(coverage) && filled(styleComparison), "请记录实际覆盖证据和造型对照，复验时说明影响范围。");
   check(Array.isArray(criticalGaps) && criticalGaps.every(filled), "请列明未验证的关键项，确认没有时填 []。");
-  const prior = pending(previous, dispositions);
+  const prior = pending(previous, options, history);
   check(Array.isArray(followUp) && followUp.length === prior.length, "请逐项复验原问题。");
   const open = [];
   for (const [i, item] of followUp.entries()) {
-    const {maker, ...old} = prior[i];
+    const {maker, rollback, ...old} = prior[i];
+    const outcomes = rollback ? ["cleared","open"] : maker ? ["verified","open"] : ["fixed","cleared","open"];
     check(item?.id === old.id && item.evidence === old.evidence && item.impact === old.impact && item.p00 === old.p00 && item.role === old.role &&
       item.maker?.result === maker?.result && item.maker?.check === maker?.check &&
-      (maker ? ["verified", "open"] : ["fixed", "cleared", "open"]).includes(item.result) && filled(item.check),
-      "保留原编号和证据，撤项复核填 verified / open，其他填 fixed / cleared / open，逐项写复验依据。");
+      item.rollback === rollback && outcomes.includes(item.result) && filled(item.check),
+      rollback ? "VRM 已回退到原问题版本，请保留 open 或补证排除后填 cleared。" :
+        "保留原编号和证据，撤项复核填 verified / open，其他填 fixed / cleared / open，逐项写复验依据。");
     if (maker) {
+      // Use the snapshots from the sealed self report, including for older templates.
+      item.maker = maker;
       if (item.result === "open") open.push({...old, retries:0});
       continue;
     }
     check(item.result !== "fixed" || previous[key] !== version, (key === "vrm" ? "VRM " : "成果") + "未变化，补证排除请填 cleared 并注明依据。");
-    const changed = previews && old.p00
-      ? previous.previews.find(a => a.role === old.role).sha !== previews.find(a => a.role === old.role).sha
-      : previous.rigPreview !== rigPreview;
-    check(item.result !== "fixed" || !old.p00 || changed,
+    const changed = previews && old.role
+      ? shaFor(previous.previews, old.role) !== shaFor(previews, old.role)
+      : !old.p00 || previous.rigPreview !== rigPreview;
+    check(item.result !== "fixed" || changed,
       "预览 VRM 未变化，补证排除请填 cleared 并注明依据。");
     if (item.result === "open") open.push({...old, retries: old.retries + 1});
   }
@@ -121,7 +155,10 @@ function assess(round, request, previous, report, options, host) {
     kind: "technical", confidence: "uncertain", evidence, impact: "关键项待验证"
   }))];
   const reviewerCount = issues.length;
-  if (previews) issues.push(...assessHost(host, request, options));
+  if (previews) {
+    const gaps = assessHost(host, request, options, prior, open);
+    issues.push(...host.findings, ...gaps);
+  }
   const advice = [], notes = [];
   for (const [i, issue] of issues.entries()) {
     check(["technical", "style", "note"].includes(issue?.kind) &&
@@ -134,7 +171,15 @@ function assess(round, request, previous, report, options, host) {
       check((rigPreview || previews) && issue.p00 === true && kind === "technical" && confidence === "confirmed",
         "仅新版绑骨已确认的技术问题可标 p00:true。");
       item.p00 = true;
-      if (previews) item.role = previewRole(previews, issue.role);
+    }
+    if (previews && kind === "technical" && (i < findings.length || i >= reviewerCount)) {
+      if (issue.scope === "group") {
+        check(!item.p00 && issue.role === undefined, "整组问题不能指定 role 或标为 P00。");
+        item.scope = "group";
+      } else {
+        item.role = previewRole(previews, issue.role);
+      }
+      if (i >= reviewerCount + host.findings.length) item.comparison = issue.comparison;
     }
     if (item.kind === "technical") open.push({...item, retries: 0});
     else if (item.kind === "style" && item.confidence === "confirmed") advice.push(item);
@@ -175,9 +220,11 @@ export async function runRounds(cmd, dir, options) {
     if (n === rounds && !await exists(result)) {
       // A maker's new P00 disposition requires a fresh check, even on unchanged files.
       const outdated = version !== request[key] || request.p00Revision !== options.p00Revision;
-      if (general && cmd === "status")
+      if (general && cmd === "status") {
+        const rollback = pending(previous, options, history).filter(f => f.rollback);
         return {state:outdated ? "stale" : "pending", version, history, open:previous.open,
-          updatedP00:outdated && version === request[key]};
+          ...(rollback.length && {rollback, technicalClear:false}), updatedP00:outdated && version === request[key]};
+      }
       if (general && cmd === "recheck" && outdated) {
         // Keep an interrupted round in the chain. Never accept its unfinished verdict.
         await publish(result, async () => ({parent:request.sha, version:previous.version,
@@ -188,7 +235,7 @@ export async function runRounds(cmd, dir, options) {
         check(version === request[key], (general ? "成果" : "VRM ") + "已变化，请核对送验版本。");
         check(request.p00Revision === options.p00Revision, "自查 P00 结论已更新，请用 recheck 复验。");
         const host = options.hostFile ? await read(options.hostFile) : undefined;
-        const record = assess(n, request, previous, await read(report), options, host);
+        const record = assess(n, request, previous, await read(report), options, host, history);
         check(Buffer.byteLength(json(record)) < 1000000, "记录过长，请精简证据并引用文件。");
         await publish(result, async () => record);
       }
@@ -198,9 +245,12 @@ export async function runRounds(cmd, dir, options) {
     advice.push(...previous.advice);
     notes.push(...previous.notes);
   }
-  if (cmd === "recheck") return prepare(join(dir, "round-" + (rounds + 1)), previous, version, undefined, options);
-  if (general && (version !== previous.version || previous.p00Revision !== options.p00Revision || previous.interrupted))
-    return {state:"stale", version, history, open:previous.open, updatedP00:version === previous.version};
+  if (cmd === "recheck") return prepare(join(dir, "round-" + (rounds + 1)), previous, version, undefined, options, history);
+  if (general && (version !== previous.version || previous.p00Revision !== options.p00Revision || previous.interrupted)) {
+    const rollback = pending(previous, options, history).filter(f => f.rollback);
+    return {state:"stale", version, history, open:previous.open, updatedP00:version === previous.version,
+      ...(rollback.length && {rollback, technicalClear:false})};
+  }
   check(version === previous[key], "当前 VRM 与最后一次验收不一致，请复验。");
   const {open} = previous;
   return {...(general ? {history, state:"reviewed"} : {}), rounds, [key]: version, technicalClear: !open.length, open,

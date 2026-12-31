@@ -436,3 +436,107 @@ test("missing protection evidence alone blocks, read-only may lack history", asy
   assert.equal(result.open.length,1);
   assert.match(result.open[0].evidence,/没看半蹲/);
 });
+
+test("returning to a maker's known bad VRM reopens it, before or after independent sign-off", async t=>{
+  for (const completed of [false,true]) {
+    const {self,files,second,change,run,form,input,plan} = await pair(t,"independent");
+    const original = await readFile(second);
+    const problem = {role:"B",evidence:"左肘夹扁"};
+    const {p00Items:[b]} = await self({files,openP00:[problem]});
+    await change(second);
+    const fix = {id:b.id,result:"fixed",check:"回看左肘"};
+    const repaired = await self({files,openP00:[],p00FollowUp:[fix]});
+    await run("start");
+    const review = await form(true);
+    Object.assign(review.followUp[0],{result:"verified",check:"左肘恢复"});
+    if (completed) assert.equal((await input("submit",review)).technicalClear,true);
+    await writeFile(second,original);
+    const restored = await self({files,openP00:[]});
+    assert.deepEqual(restored.openP00,[problem]);
+    assert.match(summary(plan,await run("status")),/不合格/);
+    const next = await form();
+    for (const item of next.followUp) Object.assign(item,{result:"verified",check:"错误沿用前稿"});
+    if (!completed) await assert.rejects(input("submit",next),/回退/);
+    else assert.equal((await input("submit",next)).technicalClear,false);
+    assert.notEqual(repaired.p00FollowUp[0].fromSha,repaired.p00FollowUp[0].toSha);
+    const cleared = {id:restored.p00Items[0].id,result:"cleared",check:"同帧反侧补证排除"};
+    await self({files,openP00:[],p00FollowUp:[cleared]});
+    assert.deepEqual((await self({files,openP00:[]})).openP00,[]);
+  }
+});
+
+test("a resolved independent P00 returns for its exact original file and can be cleared by evidence", async t=>{
+  const {self,files,second,change,run,form,input} = await pair(t,"independent");
+  const original = await readFile(second);
+  await self({files,openP00:[]});
+  await run("start");
+  const first = await input("submit",{...await form(true),findings:[{...issue,role:"B",p00:true}]});
+  await change(second);
+  await self({files,openP00:[]});
+  const f = await form();
+  Object.assign(f.followUp[0],{result:"fixed",check:"回看"});
+  await input("submit",f);
+  await writeFile(second,original);
+  await self({files,openP00:[]});
+  const next = await form();
+  assert.equal(next.followUp[0]?.id,first.open[0].id);
+  assert.match(summary({method:"independent"},await run("status")),/不合格.*回退版本/);
+  Object.assign(next.followUp[0],{result:"fixed",check:"回退"});
+  await assert.rejects(input("submit",next),/回退/);
+  next.followUp[0].result="cleared";
+  assert.equal((await input("submit",next)).technicalClear,true);
+  assert.deepEqual((await form()).followUp,[]);
+});
+
+test("ordinary rig findings from either party follow B, group findings remain possible", async t=>{
+  for (const fromHost of [true,false]) {
+    const {self,files,asset,second,change,run,form,input,host} = await pair(t,"independent");
+    await self({files,openP00:[]});
+    await run("start");
+    const f = await form(true), h = host();
+    const target = fromHost ? h : f;
+    target.findings = [{...issue,role:"scene"}];
+    await assert.rejects(input("submit",f,h),/role/);
+    target.findings = [{...issue,role:"B"}, {...issue,scope:"group"}];
+    const a = await input("submit",f,h);
+    assert.equal(a.open[0].role,"B");
+    await change(asset);
+    await self({files,openP00:[]});
+    const wrong = await form();
+    for (const row of wrong.followUp) Object.assign(row,{result:"fixed",check:"复核"});
+    await assert.rejects(input("submit",wrong),/VRM 未变化/);
+    wrong.followUp[0].result = "open";
+    assert.equal((await input("submit",wrong)).open.length,1);
+    await change(second);
+    await self({files,openP00:[]});
+    const next = await form();
+    Object.assign(next.followUp[0],{result:"fixed",check:"B 稿复核"});
+    assert.equal((await input("submit",next)).technicalClear,true);
+  }
+});
+
+test("host comparison gaps keep one ID per role and column across repeated rounds", async t=>{
+  const {self,files,run,form,input,host} = await pair(t,"independent");
+  await self({files,openP00:[]});
+  await run("start");
+  let ids;
+  for (let i=0;i<3;i++) {
+    const f = await form(!i), h = host();
+    for (const row of h.comparisons) row.protected = {state:"missing",check:"第"+i+"次缺反侧"};
+    h.comparisons[0].initial = {state:"missing",check:"缺初检"};
+    for (const row of f.followUp) Object.assign(row,{result:"open",check:"仍缺"});
+    if (i===1) {
+      f.followUp[0].result="cleared";
+      await assert.rejects(input("submit",f,h),/缺证/);
+      f.followUp[0].result="open";
+    }
+    const result = await input("submit",f,h);
+    ids ??= result.open.map(o=>o.id);
+    assert.equal(ids.length,3);
+    assert.deepEqual(result.open.map(o=>o.id),ids);
+    assert.ok(result.open.every(o=>o.retries===i));
+  }
+  const f = await form();
+  for (const row of f.followUp) Object.assign(row,{result:"cleared",check:"已补"});
+  assert.equal((await input("submit",f)).technicalClear,true);
+});

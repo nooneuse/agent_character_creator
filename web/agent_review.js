@@ -5,7 +5,7 @@ const tasks = {refs:"① 参考图组", candidates:"② 候选模型组", groups
   hair_rebuild:"③ 重建头发", face_topology:"③ 面部布线", reduction:"③ 减面交付稿",
   proportion:"④ 贴图与组装", rig:"⑤ 绑骨与物理", expressions:"⑥ 表情与视线", release:"⑦ 正式发布包"};
 const $ = id => document.getElementById(id);
-let context, project, prefs;
+let context, project, prefs, recent = [];
 const controls = new Map();
 
 function element(tag, text, cls = "") {
@@ -46,6 +46,7 @@ export function summary(plan, report) {
     maker && "自查仍有 " + maker + " 项 P00", reviewer && "独审仍有 " + reviewer + " 项 P00",
     presenter && "主持人仍有 " + presenter + " 项 P00"
   ].filter(Boolean).join(" · ");
+  if (report.rollback?.length) return "不合格 · 回退版本有 " + report.rollback.length + " 项 P00 待复核";
   if (report.state === "stale") return report.updatedP00 ? "自查结论已更新 · 待复验" : "版本已变 · 待复验";
   if (report.self?.criticalGaps.length) return "自查仍有关键项待验证";
   if (report.state === "blind") return "自查完成 · 待独立首看";
@@ -80,6 +81,7 @@ function reportPanel(host, plan) {
         await copy(b, "请只看以下目录的 brief.txt 和编号图，独立回复第一印象。不要读取上级目录或项目。\n" + report.blind);
       }));
       const lines = report.previous ? ["上次验收版本 " + report.previous.slice(0,8)] : [];
+      for (const f of report.rollback || []) lines.push("回退版本 P00 · " + f.role + " · " + f.id + " · " + f.evidence);
       if (report.self) {
         if (report.self.p00Items) {
           for (const f of report.self.p00Items) lines.push("P00 未解决 " + (f.role ? f.role + " · " : "") + f.id + " · " + f.evidence);
@@ -192,12 +194,24 @@ export function loadReview(data) {
 export function resetChoices() {
   if (prefs) for (const key of controls.keys()) resetReview(key);
 }
+function reviewGroups(selected = "") {
+  const group = $("arGroup"), {id, revision} = context();
+  group.replaceChildren(new Option("默认组", ""), new Option("新开一组", "new"));
+  for (const p of recent) {
+    if (p.readonly && p.project === id && p.revision === revision && p.task === $("arTask").value)
+      group.add(new Option("继续 " + p.key.slice(0,8) + " · " + modes[p.mode], p.key));
+  }
+  group.value = selected;
+  group.onchange();
+}
+
 export async function reviewSettings() {
   if (!project || project !== context().id) return;
   const status = $("arMessage"), list = $("arHistory");
   const id = project;
   $("arSave").disabled = true;
   status.textContent = "";
+  recent = [];
   list.replaceChildren(new Option("选择已生成的任务", ""));
   $("arLast").replaceChildren();
   try {
@@ -205,8 +219,9 @@ export async function reviewSettings() {
     if (project !== id) return;
     applyPrefs(data);
     $("arSave").disabled = false;
-    for (const plan of data.recent)
-      list.add(new Option(tasks[plan.task] + " · rev " + plan.revision + " · " + plan.key.slice(0,6), plan.key));
+    recent = data.recent;
+    for (const plan of recent)
+      list.add(new Option(tasks[plan.task] + " · rev " + plan.revision + " · " + plan.key.slice(0,8), plan.key));
     list.onchange = () => reportPanel($("arLast"),data.recent.find(p => p.key === list.value));
     list.hidden = !data.recent.length;
     $("arTask").value = context().tab === "vrm" ? "release" : context().tab;
@@ -218,11 +233,14 @@ export function setupAgentReview(getContext) {
   document.querySelectorAll("[data-review]").forEach(picker);
   const task = $("arTask");
   for (const [value,label] of Object.entries(tasks)) task.add(new Option(label, value));
-  task.onchange = () => {
+  const group = $("arGroup");
+  group.onchange = () => {
     resetReview("only",task.value);
+    controls.get("only").select.closest(".ar-line").hidden = !!group.value && group.value !== "new";
     controls.get("only").plan = null;
     controls.get("only").report.replaceChildren();
   };
+  task.onchange = () => reviewGroups();
   $("arSave").onclick = async () => {
     const status = $("arMessage");
     $("arSave").disabled = true;
@@ -238,7 +256,15 @@ export function setupAgentReview(getContext) {
     b.onclick = async () => {
       b.disabled = true;
       try {
-        const out = await request({action:"plan", task:key === "only" ? task.value : key, ...reviewOptions(key)});
+        const choice = key === "only" ? group.value : "";
+        const options = choice && choice !== "new" ? {key:choice} : reviewOptions(key);
+        if (choice === "new") options.new_group = true;
+        const out = await request({action:"plan", task:key === "only" ? task.value : key, ...options});
+        if (key === "only") {
+          if (task.value !== out.review.task || group.value !== choice) return;
+          recent = [out.review, ...recent.filter(p => p.key !== out.review.key)];
+          reviewGroups(out.review.key);
+        }
         issued(key,out);
         await copy(b,out.agent_instruction);
       } catch (e) { controls.get(key).report.textContent = e.message; }

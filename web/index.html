@@ -2660,6 +2660,10 @@
             <summary>验收已有成果与查看记录</summary>
             <p>只检查本地成果。复制后交给宿主执行，Studio 不会启动 Agent。返工记录在对应副本中查看。</p>
             <select id="arTask" aria-label="选择已有成果"></select>
+            <label>只读验收组
+              <select id="arGroup"><option value="">默认组</option><option value="new">新开一组</option></select>
+            </label>
+            <p>换一批文件时新开一组。继续已有组会沿用原档位和文件清单。</p>
             <div data-review="only"></div>
             <button type="button" id="arCopy" class="secondary-btn small-btn">复制验收任务</button>
             <select id="arHistory" aria-label="查看验收记录"></select>

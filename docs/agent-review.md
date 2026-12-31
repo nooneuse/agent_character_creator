@@ -27,6 +27,10 @@
 4. **修复与定向复验。** 制作方在获准的副本内修明确问题。评审复看原问题、邻角或过渡帧与可能受影响的部位。原会话丢失时注明接替，保留原评。换基础模型或整体重做才重开首看。只要求检查时停在报告。
 5. **交付。** 核对当前成果、证据与报告一致。给出技术结论和单独的审美意见。技术通过不自动变更用户选择、覆盖已认可版本或发布。
 
+### 只读验收分组
+
+「验收已有成果与查看记录」中，默认组沿用原来的任务。要分别检查 A、B 两批文件，先给 A 复制验收任务，再选「新开一组」给 B 复制。新组有独立的文件清单、首看材料和复验记录。创建后自动选中该组，再次复制会继续本组。下拉框可按编号继续近期记录中同项目、同版本、同任务的只读组，沿用原档位。换组不会清除原记录，不能用新组代签正式制作验收。
+
 ### 第五阶段如何复用验收
 
 绑骨与物理制作按[首轮四步](rig-first-pass.md#首轮四步)执行。快速和标准档由制作员暂放修复清单，先单看完整导出稿，再打开初检和原机位对照。精细档按以下分工执行。已有同版验收就继续原轮次，不为每个局部重派首看。
@@ -95,9 +99,10 @@ node server/agent_review.mjs status "$d"
 
 新版绑骨计划（`schema=3`）使用以下约定。旧任务沿用原表单。
 
-- 仅一份 VRM 可沿用字符串。多稿时填 `"openP00":[{"role":"trialB","evidence":"左肘 F195 侧面夹扁"}]`。评审和主持人的 P00 也在 finding 填对应 VRM 的 `files[].role`。不能靠更改另一稿或场景文件标记修好。
-- `first` 或 `recheck` 的独审模板会包含制作方撤项。带 `maker` 的行保留编号和依据，逐项写 `check` 和 `result`。认可撤项用 `verified`，仍有问题用 `open`。驳回项下轮沿用原编号按普通问题复验。
-- 主持人另存同轮 `hostForm`，保留 parent、version、comparisons 的稿件顺序和 role。每稿填写 initial（初检逐项去向）、baseline（修前修后同帧）、protected（原先正常的动作）。每栏形如 `{"state":"checked","check":"平举 F0 正面与斜后，左肩根与首稿同位，未见新增鼓包"}`。缺证写 `missing` 和原因，阻断技术通过。仅只读任务无历史时 initial 或 baseline 可写 `unavailable` 并说明限制。保护动作仍须检查。主持人独自发现的退步按独审相同格式填在自己的 findings，P00 标记相同。
+- 仅一份 VRM 可沿用字符串。多稿时填 `"openP00":[{"role":"trialB","evidence":"左肘 F195 侧面夹扁"}]`。评审和主持人的每条技术发现都用 `role` 指明具体 VRM，单稿可省略。确实涉及整组的普通问题写 `"scope":"group"` 并省略 role。P00 必须落实到具体稿件。单稿问题不能靠修改另一稿或场景文件标记修好。
+- 换回曾确认有 P00 的同一稿件文件时，更新 self 后检查重新列出的阻断项。制作方撤项记录包含修前、修后文件摘要。独审表中 `rollback:true` 的行优先按回退问题处理，只能填 open 或用新证据说明 cleared，不能沿用旧的修复结论。若本次仍有问题，重导修复后再复验。
+- `first` 或 `recheck` 的独审模板会包含制作方撤项。其他带 `maker` 的行保留编号和依据，逐项写 `check` 和 `result`。认可撤项用 `verified`，仍有问题用 `open`。驳回项下轮沿用原编号按普通问题复验。
+- 主持人另存同轮 `hostForm`，保留 parent、version、comparisons 的稿件顺序和 role。每稿填写 initial（初检逐项去向）、baseline（修前修后同帧）、protected（原先正常的动作）。每栏形如 `{"state":"checked","check":"平举 F0 正面与斜后，左肩根与首稿同位，未见新增鼓包"}`。缺证写 `missing` 和原因，阻断技术通过。同一稿同一栏持续缺证，沿用原编号填 open，补齐后按原编号复验。仅只读任务无历史时 initial 或 baseline 可写 `unavailable` 并说明限制。保护动作仍须检查。主持人独自发现的退步按独审相同格式填在自己的 findings，P00 标记相同。
 - 新版绑骨精细档在下面两条 submit 命令末尾追加对应轮次的主持人文件，例如 `node server/agent_review.mjs submit "$d" report.json host-report.json`。主持人和评审的原话分别保留，缺证和技术问题均进入下轮复验。记录只核对填报状态，不替代实际看图。
 
 自查档到此为止，可以省略 evidence。独审档的 evidence 仅放无标记、无版本信息的首看 PNG，其他证据在首看后按需提供。保留同版文件、机位与帧条件。所有档位都要补齐关键缺口，更新自查后再看状态。
@@ -126,7 +131,7 @@ result 取 fixed、cleared、open。交付件未变时不能声称修复。若�
 
 ## Local Core 接口
 
-`POST /api/projects/<id>/review`、CLI `python3 -m server.cli review` 和 MCP `review` 使用同一服务。均需当前 expected_revision。get 取项目偏好，save 同时带 preference_version 和 mode，另用 rig_mode（CLI 用 --rig-mode）设置第五阶段，省略会保留原第五阶段选择。偏好在项目锁内原子保存至 .review/preferences.json，不增加模型修订。冲突后刷新核实。只读 plan 传 task，status 传 key，返工另带 workspace。档位可用 quick、standard、fine。任务包和 rework create 的单次覆盖字段为 review_mode，CLI 为 --review-mode。示例中的版本号需替换为当前值。
+`POST /api/projects/<id>/review`、CLI `python3 -m server.cli review` 和 MCP `review` 使用同一服务。均需当前 expected_revision。get 取项目偏好，save 同时带 preference_version 和 mode，另用 rig_mode（CLI 用 --rig-mode）设置第五阶段，省略会保留原第五阶段选择。偏好在项目锁内原子保存至 .review/preferences.json，不增加模型修订。冲突后刷新核实。只读 plan 传 task，可加 `new_group: true`（CLI 用 `--new-group`）新开一组。继续指定组传 task 和原 key（CLI 用 `--key`），不同时指定新组或覆盖档位。status 传 key，返工另带 workspace。档位可用 quick、standard、fine。任务包和 rework create 的单次覆盖字段为 review_mode，CLI 为 --review-mode。示例中的版本号需替换为当前值。
 
 ```sh
 python3 -m server.cli review get --id demo --expected-revision 3

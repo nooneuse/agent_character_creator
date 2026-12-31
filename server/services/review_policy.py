@@ -4,6 +4,7 @@ import json
 import re
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 
 from server.project_access import project_access
@@ -127,7 +128,7 @@ def brief(root, plan):
                  "撤下此前的 P00 时按原编号在 p00FollowUp 填 fixed 或 cleared 和复验依据 check。"
                  "关键缺证另列 criticalGaps。任一 P00 未解决就先报不合格，写明复现条件。制作时另报已试办法和所需帮助。")
         if plan["schema"] == 3:
-            text += "多稿时每项 openP00 填含 role 与 evidence 的对象，独审及主持人 P00 也要标出对应 VRM 的 role。"
+            text += "多稿时每项 openP00 填含 role 与 evidence 的对象，独审及主持人的技术问题标对应 VRM 的 role。整组非 P00 问题填 scope=group。"
             if independent:
                 text += ("主会话担任主持人，按 docs/agent-review.md 分工。"
                          + ("只查指定成果，不派制作。" if plan.get("readonly") else
@@ -144,22 +145,33 @@ def brief(root, plan):
 def attach(root, pid, kind, body, fields, *, readonly=False):
     plan = dict(resolve(root, kind, body), project=pid, revision=fields["revision"],
                 scope=kind, readonly=readonly, brief_digest=history._hash(fields["agent_instruction"]))
+    if readonly and body.get("new_group"):
+        plan["group"] = uuid.uuid4().hex
     fields["review"] = save_plan(root / "work", plan)
     fields["agent_instruction"] += brief(root, fields["review"])
     return fields
 
 
-def status(root, pid, body):
+def load_plan(root, pid, body):
     key = body.get("key")
     if not isinstance(key, str) or not history.DIGEST.fullmatch(key):
         raise InvalidInput("请核对验收编号。")
     folder = location(root, body.get("workspace"))
     path = history._path(folder, f"agent-reviews/{key}/plan.json")
-    plan = json.loads(path.read_bytes())
-    if history._hash(plan) != key or plan["project"] != pid or plan.get("workspace") != body.get("workspace"):
+    try:
+        plan = json.loads(path.read_bytes())
+    except (OSError, ValueError) as exc:
+        raise InvalidInput("找不到验收组或记录已损坏。") from exc
+    if (not isinstance(plan, dict) or history._hash(plan) != key or plan.get("project") != pid
+            or plan.get("workspace") != body.get("workspace")):
         raise InvalidInput("验收任务与角色或工作区不符。")
+    return path, dict(plan, key=key)
+
+
+def status(root, pid, body):
+    path, plan = load_plan(root, pid, body)
     if not (path.parent / "self-1").exists():
-        return dict(review=dict(plan, key=key), report=dict(state="new"))
+        return dict(review=plan, report=dict(state="new"))
     try:
         result = subprocess.run(["node", str(Path(__file__).parents[1] / "agent_review.mjs"), "status",
                                  str(path.parent)], capture_output=True, timeout=45)
@@ -167,7 +179,7 @@ def status(root, pid, body):
         raise InvalidInput("无法运行本地验收检查，请确认 Node 环境和文件大小。") from exc
     if result.returncode:
         raise InvalidInput("验收记录或成果不可用，请检查文件、版本和轮次。")
-    return dict(review=dict(plan, key=key), report=json.loads(result.stdout))
+    return dict(review=plan, report=json.loads(result.stdout))
 
 
 def recent(root, pid):
@@ -180,7 +192,9 @@ def recent(root, pid):
         if history.DIGEST.fullmatch(key) and path.resolve() == path and path.is_file():
             plan = json.loads(path.read_bytes())
             if history._hash(plan) == key and plan.get("project") == pid:
-                result.append((path.stat().st_mtime, dict(key=key, project=pid, task=plan["task"], revision=plan["revision"])))
+                result.append((path.stat().st_mtime, dict(key=key, project=pid, task=plan["task"],
+                                                         revision=plan["revision"], mode=plan["mode"],
+                                                         readonly=plan.get("readonly", False))))
     return [p for _, p in sorted(result, key=lambda row: row[0], reverse=True)[:40]]
 
 
@@ -203,6 +217,19 @@ def execute(store, pid, body):
         if action == "plan":
             fields["agent_instruction"] = (f"只读验收 · {pid} · rev {project['revision']} · {body.get('task')}\n"
                                            "只检查现有成果，停在报告。不得改模、登记、接回或发布。")
+            if type(body.get("new_group", False)) is not bool or body.get("workspace") is not None:
+                raise InvalidInput("请核对只读验收分组。")
+            if body.get("key") is not None:
+                if body.get("new_group") or "review_mode" in body:
+                    raise InvalidInput("继续验收时请沿用原组和档位。")
+                _, plan = load_plan(root, pid, body)
+                if (plan.get("readonly") is not True or plan.get("task") != body.get("task")
+                        or plan.get("revision") != fields["revision"]
+                        or plan.get("brief_digest") != history._hash(fields["agent_instruction"])):
+                    raise InvalidInput("只能继续当前角色、版本和任务的只读验收组。")
+                fields["review"] = plan
+                fields["agent_instruction"] += brief(root, plan)
+                return fields
             return attach(root, pid, body.get("task"), body, fields, readonly=True)
         prefs = preferences(root)
         if action == "save":

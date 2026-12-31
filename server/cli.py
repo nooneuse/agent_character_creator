@@ -413,6 +413,7 @@ def build_parser() -> argparse.ArgumentParser:
     policy.add_argument("--preference-version", type=int)
     policy.add_argument("--task", choices=review_policy.CHECKS)
     policy.add_argument("--key")
+    policy.add_argument("--new-group", action="store_true", help="Start a separate read-only review group")
     policy.add_argument("--workspace")
     policy.add_argument("--review-mode", choices=review_policy.MODES, default=argparse.SUPPRESS)
     policy.set_defaults(func=cmd_review)
