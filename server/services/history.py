@@ -20,7 +20,7 @@ from server.project_access import project_access
 # Fixed working paths are distinct from registered copies. Preserve both, including
 # an artist's unregistered edits. Never recursively collect work/ or personal backups.
 WORK = {
-    "refs": "ref_review.json work_ref_review.json ref_prompts.json character_profile.json view_prefs.json",
+    "refs": "expression_art.json expression_drafts.json ref_review.json work_ref_review.json ref_prompts.json character_profile.json view_prefs.json",
     "candidates": "",
     "groups": "parts_classified.blend work_parts_classified_blend.blend",
     "proportion": ("character.blend work_character_blend.blend character_assembly_base.blend "
@@ -49,6 +49,8 @@ def _scope(stage):
 
 
 def _belongs(scope, rel, registered=False):
+    if scope == "refs" and rel.startswith("work/expression_art/"):
+        return bool(re.fullmatch(r"work/expression_art/(blink|happy|angry|sad|surprised|relaxed)(_draft)?\.png", rel))
     if scope == "proportion" and rel.startswith(("textures/refs/", "textures/guides/")):
         return bool(re.fullmatch(r"textures/(refs/ref|guides/guide)_[\w.-]+_(front|back)\.(png|jpe?g|webp)", rel))
     folder, _, name = rel.partition("/")
@@ -88,6 +90,8 @@ def _state(root, project, scope):
     folders = ["work", "exports", *(d for d, owner in DIRECTORIES.items() if owner == scope)]
     if scope == "proportion":
         folders.extend(("textures/refs", "textures/guides"))
+    if scope == "refs":
+        folders.append("work/expression_art")
     for folder in folders:
         directory = root / folder
         if directory.is_symlink():

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Local records only. A host supplies images and the separate reviewer's answers.
+import {isDeepStrictEqual} from "node:util";
 import {lstat, readFile, readdir, realpath} from "node:fs/promises";
 import {basename, dirname, extname, join, resolve} from "node:path";
 import {pathToFileURL} from "node:url";
@@ -82,7 +83,7 @@ async function context(dir) {
   check(basename(project) === plan.project && (plan.workspace ?
     owner === join(project, ".rework", plan.workspace) && basename(output) === "scratch" :
     basename(output) === "work"), "项目或副本不匹配。");
-  return {plan, root:plan.workspace ? join(owner,"files") : project, output};
+  return {plan, project, root:plan.workspace ? join(owner,"files") : project, output};
 }
 
 // Keep the maker's open list simple. Only disappearing items need a disposition.
@@ -130,8 +131,62 @@ function rigChanges(last, count, openP00, followUp, assets, scoped, known) {
   return {p00Items, p00FollowUp};
 }
 
+// Only current, creator-approved targets can support a new expression review.
+async function sameTargets({plan,project}) {
+  const art = plan.expressionArt;
+  if (!art) return true;
+  try {
+    const manifest = "work/expression_art.json";
+    if (art.manifest ? (await file(project, manifest)).sha !== art.manifest : await exists(join(project, manifest)))
+      return false;
+    for (const row of [art.neutral, ...Object.values(art.confirmed)].filter(Boolean)) {
+      if ((await file(project, row.path)).sha !== row.sha256) return false;
+    }
+    return true;
+  } catch { return false; }
+}
+
+async function expressionEvidence(ctx, rows, gaps, assets) {
+  const art = ctx.plan.expressionArt;
+  const full = !ctx.plan.workspace && !ctx.plan.readonly;
+  check(rows && typeof rows === "object" && !Array.isArray(rows) && Object.keys(rows).length,
+    "请在 artComparison 中逐项写明原图对照或局部要求。");
+  const results = {};
+  for (const [key, row] of Object.entries(rows)) {
+    check((Object.hasOwn(art.confirmed,key) || (!full && key === "local")) &&
+      ["match","different","unverified"].includes(row?.result) && filled(row.check),
+      "请对照确认图记录 match、different 或 unverified 和查证依据。");
+    const proof = row.path ? await file(ctx.output,row.path) : null;
+    check(!proof || /\.png$/i.test(proof.path), "请使用 PNG 对照图。");
+    check(row.result !== "match" || proof, "符合项需附同版对照图。");
+    let measurements;
+    if (key !== "local" && row.result === "match") {
+      measurements = await file(ctx.output, row.measurements);
+      check(measurements.path.endsWith(".json"), "请附 compare 生成的 measurements.json。");
+      const data = await read(join(ctx.output, measurements.path));
+      check(data.inputs?.preset === key && data.pair_sha256 === proof.sha &&
+        data.target?.sha256 === art.confirmed[key].sha256 && isDeepStrictEqual(data.target.notes, art.confirmed[key].notes) &&
+        data.neutral?.sha256 === art.neutral.sha256 &&
+        previews(assets).some(v=>v.sha === data.inputs?.sha256), "原图、对照图或 VRM 不属于同版。");
+      check(data.aligned === true, "定位不可靠，请重新标定或记录未验证。");
+      const bands = Object.values(data.bands ?? {});
+      check(bands.length && bands.every(b => Array.isArray(b) && b.length), "请提供实际采样列。");
+      if (bands.some(band=>band.some(r=>r.unverified))) {
+        check(filled(row.manual), "有未测列，请记录未标记原图复核依据或列为未验证。");
+      }
+    }
+    if (row.result !== "match") gaps.push(key+" · "+row.check);
+    results[key] = {check:row.check, result:row.result, proof, measurements, manual:row.manual};
+  }
+  if (full) {
+    for (const key of [...art.missing,...art.stale]) gaps.push(key+" · 待确认目标");
+    for (const key of Object.keys(art.confirmed)) if (!results[key]) gaps.push(key+" · 未对照");
+  }
+  return results;
+}
+
 async function selfCheck(dir, ctx, input, last, count, known) {
-  const {coverage, criticalGaps, files, evidence = [], openP00, p00FollowUp = []} = await read(input);
+  const {coverage, criticalGaps, files, evidence = [], artComparison, openP00, p00FollowUp = []} = await read(input);
   // Require an explicit maker judgment on new rig plans. Keep old plans readable.
   const rig = {};
   if (rigReview(ctx.plan) || openP00 !== undefined || last?.openP00?.length) {
@@ -141,6 +196,7 @@ async function selfCheck(dir, ctx, input, last, count, known) {
   }
   check(filled(coverage) && Array.isArray(criticalGaps) && criticalGaps.every(filled), "请记录实际覆盖和关键未验项。");
   const {assets, version} = await snapshot(ctx.root, ctx.plan, files);
+  if (ctx.plan.expressionArt) rig.artComparison = await expressionEvidence(ctx,artComparison,criticalGaps,assets);
   if (last) check(assets.length === last.assets.length && assets.every(({role,path},i) =>
     role === last.assets[i].role && path === last.assets[i].path), "请沿用原交付清单的角色、顺序和路径。");
   if (rigReview(ctx.plan)) Object.assign(rig, rigChanges(last, count, openP00, p00FollowUp, assets, scopedRig(ctx.plan), known));
@@ -170,6 +226,10 @@ export async function agentReview([cmd, folder, input, ...rest]) {
     "用法见 docs/agent-review.md。");
   const dir = resolve(folder);
   const ctx = await context(dir);
+  if (!await sameTargets(ctx)) {
+    check(cmd === "status", "设定图或修注有变，请刷新任务包。");
+    return {state:"stale", technicalClear:false, changedTargets:true};
+  }
   if (cmd === "submit") {
     const needsHost = scopedRig(ctx.plan) && ctx.plan.method === "independent";
     check(needsHost ? filled(rest[0]) : !rest.length,
@@ -211,6 +271,17 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   const independent = ctx.plan.method === "independent";
   const session = join(dir, "review");
   const self = {coverage:last.coverage, criticalGaps:last.criticalGaps, views:last.views, assets:last.assets};
+  if (last.artComparison) {
+    self.artComparison = last.artComparison;
+    for (const proof of Object.values(last.artComparison).flatMap(r=>[r.proof,r.measurements])) {
+      if (!proof) continue;
+      const actual = await file(ctx.output, proof.path).catch(()=>null);
+      if (actual?.sha !== proof.sha) {
+        check(cmd === "status", "设定对照图已变化，请重新自查。");
+        return {state:"stale", technicalClear:false, changedProof:true};
+      }
+    }
+  }
   if (last.openP00) self.openP00 = last.openP00;
   if (rigReview(ctx.plan)) Object.assign(self, {p00Items:last.p00Items, p00FollowUp:dispositions});
   if (last.version !== version) {
@@ -227,13 +298,22 @@ export async function agentReview([cmd, folder, input, ...rest]) {
     }
   }
   const result = await runRounds(cmd, session, {key:"version", fingerprint:async()=>version,
-    hostFile:rest[0], readonly:ctx.plan.readonly,
+    hostFile:rest[0], readonly:ctx.plan.readonly, expression:ctx.plan.task === "expressions",
     previews:scopedRig(ctx.plan) ? previews(last.assets) : undefined,
     dispositions:scopedRig(ctx.plan) ? dispositions : undefined,
     p00Revision, rigPreview:ctx.plan.task === "rig" && ctx.plan.schema === 2 ? rigPreview(last.assets) : undefined,
     binding:basename(dir), expectedImages:last.views.map(v=>v.sha),
     subject:ctx.plan.task === "rig" ? "这组角色作品，先看完整造型与动作，再看局部" : "这组角色作品，请逐稿判断",
     guide:"agent-review", views, impression:input, report:input});
+  if (ctx.plan.task === "expressions" && (cmd === "first" || cmd === "recheck")) {
+    const art = ctx.plan.expressionArt;
+    if (art) {
+      const target = ({path,sha256,notes}) => ({path:join(ctx.project,path),sha256,notes});
+      result.targets = Object.fromEntries(Object.entries(art.confirmed).map(([k,v])=>[k,target(v)]));
+      if (art.neutral) result.neutral = target(art.neutral);
+    }
+    result.next += " 按 docs/expression-review.md 只核结构、联动与确认图和修注。artComparison 写对照依据，偏差用 technical，缺证列 criticalGaps。不评审美。";
+  }
   if (ctx.plan.task === "hair_rebuild" && (cmd === "first" || cmd === "recheck")) {
     result.next += " 同一评审按 docs/hair-form.md 做整组审视，独立追查跨束明暗、主次、发根、梢端与体量。" +
       "在 coverage 记录机位和证据，关键缺证写入 criticalGaps，造型取舍与技术问题分开报。";

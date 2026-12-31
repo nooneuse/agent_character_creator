@@ -11,7 +11,7 @@ import {summary} from "../web/agent_review.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 const issue = {kind:"technical", confidence:"confirmed", evidence:"侧面", impact:"缺口"};
-async function setup(t, task="expressions", method="independent", workspace=null, schema=1, readonly=false) {
+async function setup(t, task="expressions", method="independent", workspace=null, schema=1, readonly=false, expressionArt) {
   const tmp = await realpath(await mkdtemp(join(tmpdir(),"review ")));
   t.after(()=>rm(tmp,{recursive:true, force:true}));
   const project = join(tmp,"demo"), owner = workspace ? join(project,".rework",workspace) : project;
@@ -24,7 +24,7 @@ async function setup(t, task="expressions", method="independent", workspace=null
     release:["exports/avatar.vrm","exports/avatar.blend","exports/bundle.zip"]
   }[task];
   if (task==="rig" && schema>=2 && !readonly && !workspace) files.push("work/character_vrm_ready.blend");
-  const plan = {project:"demo", schema, task, method, workspace, readonly, paths:workspace ? files : undefined};
+  const plan = {project:"demo", schema, task, method, workspace, readonly, expressionArt, paths:workspace ? files : undefined};
   const bytes = Buffer.from(JSON.stringify(plan)), key = await sha256(bytes);
   const dir = join(work,"agent-reviews",key);
   await mkdir(dir,{recursive:true});
@@ -60,7 +60,7 @@ async function setup(t, task="expressions", method="independent", workspace=null
         row.protected = {state:"checked",check:"平举和半蹲同帧无退步"};
       }
     }
-    return {...JSON.parse(await readFile(f.form)), coverage:"正面、侧面",styleComparison:"符合设定",criticalGaps:[]};
+    return {...JSON.parse(await readFile(f.form)), coverage:"正面、侧面",[task==="expressions" ? "artComparison" : "styleComparison"]:"符合设定",criticalGaps:[]};
   };
   return {run,plan,self,asset,form,work,dir,out,input,host:()=>structuredClone(host)};
 }
@@ -121,8 +121,10 @@ test("blind packet, evidence-only update, changed model and retest", async t=>{
   const last = await form();
   for (const f of last.followUp) Object.assign(f,{result:"fixed",check:"已补齐"});
   last.findings = [{...issue,kind:"style"}];
+  await assert.rejects(input("submit",last),/不评审美/);
+  last.findings = [];
   assert.equal((await input("submit",last)).technicalClear,true);
-  assert.match(summary(plan,await run("status")),/1 项造型/);
+  assert.equal((await run("status")).advice.length,0);
 });
 test("reject swapped forms, foreign paths, links and invalid VRM", async t=>{
   const {run,work,self,asset,form,input} = await setup(t);
@@ -655,4 +657,48 @@ test("Studio keeps unchanged A blockers visible while B awaits review, without c
     await self({files,openP00:[]});
     assert.doesNotMatch(summary(plan,await run("status")),/不合格|通过/);
   }
+});
+
+test("expression art stays outside blind review and changed targets or evidence invalidate the review", async t=>{
+  const sha = await sha256(png);
+  const row = {sha256:sha,path:"work/expression_art/happy.png",notes:{direction:"闭眼张口大笑"}};
+  const manifest = JSON.stringify({happy:row});
+  const art = {manifest:await sha256(Buffer.from(manifest)),neutral:{path:"images/head_front.png",sha256:sha},
+    confirmed:{happy:row},missing:[],stale:[]};
+  const {run,work,asset,input,self} = await setup(t,"expressions","independent",null,1,false,art);
+  await mkdir(join(work,"expression_art"));
+  await mkdir(join(work,"../images"));
+  await writeFile(join(work,"../images/head_front.png"),png);
+  await writeFile(join(work,"expression_art.json"),manifest);
+  await writeFile(join(work,"expression_art/happy.png"),png);
+  await writeFile(join(work,"pair.png"),png);
+  const measurement = {inputs:{preset:"happy",sha256:await sha256(await readFile(asset))},
+    aligned:true,pair_sha256:sha,target:row,neutral:art.neutral,bands:{eye:[{unverified:"occluded"}]}};
+  const item = {path:"pair.png",measurements:"measurements.json",check:"睫毛和口型",result:"match"};
+  const submitSelf = () => self({artComparison:{happy:item}});
+  await assert.rejects(self(),/artComparison/);
+  await writeFile(join(work,item.measurements),JSON.stringify({...measurement,pair_sha256:"bad"}));
+  await assert.rejects(submitSelf(),/同版/);
+  await writeFile(join(work,item.measurements),JSON.stringify({...measurement,target:{...row,notes:{}}}));
+  await assert.rejects(submitSelf(),/同版/);
+  await writeFile(join(work,item.measurements),JSON.stringify({...measurement,bands:{}}));
+  await assert.rejects(submitSelf(),/采样列/);
+  await writeFile(join(work,item.measurements),JSON.stringify(measurement));
+  await assert.rejects(submitSelf(),/未测列/);
+  item.manual = "完整图复看眼尾";
+  await submitSelf();
+  const initial = await run("start");
+  assert.equal(initial.targets,undefined);
+  assert.doesNotMatch(await readFile(join(initial.blind,"brief.txt"),"utf8"),/闭眼张口|happy.png/);
+  const first = await input("first","复核眼尾");
+  assert.equal(first.targets.happy.notes.direction,"闭眼张口大笑");
+  const form = JSON.parse(await readFile(first.form));
+  assert.ok("artComparison" in form && !("styleComparison" in form));
+  const report = {...form,coverage:"斜侧与联动",artComparison:"原图笑口上缘偏差",criticalGaps:[],findings:[issue]};
+  assert.equal((await input("submit",report)).technicalClear,false);
+  await writeFile(join(work,item.measurements),"{}");
+  assert.equal((await run("status")).changedProof,true);
+  await writeFile(join(work,"expression_art.json"),"{}");
+  assert.equal((await run("status")).changedTargets,true);
+  await assert.rejects(run("recheck"),/有变/);
 });

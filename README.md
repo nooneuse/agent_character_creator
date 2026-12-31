@@ -16,6 +16,7 @@
 - **VRM 1.0 绑骨物理、VRMA 动作与表情精修**：第 5~6 页支持独立触发绑骨权重与 SpringBone 配置、上传 `.vrma` 外部动作文件、开启透视级 **「显示物理骨架与碰撞体」** 叠加层、多角度面部特写镜头（`head` / `head_up` / `head_left` / `head_right`）以及 `blender/fix_eye_sclera.py` + `blender/fix_eyelid_curtain.py`（3/4 凹陷眼白平滑、`28×16` 不透明眼皮帘、`28×4` 随动双眼皮褶皱与 `happy` 内眼角收口精修）；第 7 页支持完整 VRM 1.0 Meta 授权（含 `otherLicenseUrl` 与 `thirdPartyLicenses`）正式导出与自检。
 - **[部件导出与导入](docs/parts.md)** 在第 7 页把翅膀、尾巴等独立附件保存为部件包，连同蒙皮和物理链在另一个 VRM 上试装。只生成预览副本。
 - **[部件组装 · 可选](docs/parts.md#部件组装)** 在第 6 和第 7 页之间打开试装台，微调附件，检查动作和物理。可以只存草稿，或验收后将可编辑场景和预览一起接回。
+- **[角色表情设定图](docs/expression-art.md)**　第一阶段由你审图选定六种神态，第六阶段按图制作 13 个表情，再用同版 VRM 核对侧面与联动。
 - **七阶段模块化 Agent Skills**：`.agents/skills/` 完整沉淀正交参考图、多视角 3D 候选、分件双分组、Smart UV + 4K MToon×PBR 贴图组装、VRM 1.0 绑骨与 SpringBone、13 表情 Shape Keys + 眼睑精修以及正式打包发布全流程。
 - **洁净室单仓多许可**：主套件采用 `Apache-2.0`，独立 Blender 子进程脚本采用 `GPL-3.0-or-later`，内置标准 VRM 1.0 权重素体采用 `CC0-1.0`，展廊示范角色遵守各自 VRM Meta 授权。
 

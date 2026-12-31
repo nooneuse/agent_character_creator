@@ -100,7 +100,7 @@ function reportPanel(host, plan) {
         for (const view of report.self.views) lines.push(view.path + " · " + view.conditions);
       }
       for (const [i, round] of (report.history || []).entries()) {
-        lines.push("第 " + (i+1) + " 轮" + (round.version !== report.version ? "（旧版）" : ""), round.impression, round.interrupted ? "本轮中断" : round.coverage, round.styleComparison);
+        lines.push("第 " + (i+1) + " 轮" + (round.version !== report.version ? "（旧版）" : ""), round.impression, round.interrupted ? "本轮中断" : round.coverage, round.artComparison ?? round.styleComparison);
         for (const row of round.comparisons || []) {
           for (const [key,label] of [["initial","初检任务"],["baseline","同帧基线"],["protected","保护动作"]]) {
             const state = {checked:"已核对", missing:"缺证", unavailable:"无可用参照"}[row[key].state];

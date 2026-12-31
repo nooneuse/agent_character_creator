@@ -50,7 +50,7 @@ function landmark(manager, names, head, scale) {
   return sum ? center.divideScalar(sum) : null;
 }
 
-function framing(vrm) {
+export function framing(vrm) {
   const pos = name => vrm.humanoid.getNormalizedBoneNode(name)?.getWorldPosition(new THREE.Vector3());
   const head = pos("head"), hips = pos("hips");
   if (!head || !hips) throw Error("找不到头部或髋部骨骼，无法取景。");
@@ -86,7 +86,7 @@ function noseCandidate(manager, { eyes, mouth }) {
   return tip;
 }
 
-function makeCamera(frame, angle, aspect, crop) {
+export function makeCamera(frame, angle, aspect, crop) {
   const half = frame.span / (2 * crop.zoom);
   const camera = new THREE.OrthographicCamera(-half, half, half * aspect, -half * aspect, .01, 12);
   const target = frame.center.clone();

@@ -2,7 +2,7 @@
 
 # Optional expression generator
 
-Use this route for a [first build or requested rebuild](../SKILL.md#choose-the-starting-version) when the input fits the generator. It writes the input Blend and creates a new set of expressions. For local edits, stay on the approved authored version.
+Only use this to seed an editable copy for a [first build or requested rebuild](../SKILL.md#choose-the-starting-version) when the input fits the generator. Do not publish the result before the character-specific art comparison and motion checks. It writes the input Blend and creates a new set of expressions. For local edits, stay on the approved authored version.
 
 ## Inspect a copy
 

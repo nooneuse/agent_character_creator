@@ -13,23 +13,22 @@ from typing import Any, ContextManager, Dict
 from server.blender_runner import BLENDER_SCRIPTS, BlenderRunner
 from server.project_store import ProjectStore
 from server.services import (
-    BlenderStepError, InvalidInput, ProjectResult, checked_project, publish_outputs, face_topology, references,
+    BlenderStepError, InvalidInput, ProjectResult, checked_project, publish_outputs, expression_art, face_topology, references,
 )
 
 
 EXPRESSION_CHECKS = (
-    "按 `.agents/skills/vrm-facial-expressions/SKILL.md` 制作和验收。设计表情时先打开该 Skill 的 "
-    "`references/expression-style.md` 中相关的 PNG，结合角色原貌和用户要求决定幅度、眼线粗细和口腔明暗。\n"
+    "按 `.agents/skills/vrm-facial-expressions/SKILL.md` 制作和验收。对照确认图和修注还原表情幅度、眼线粗细和口腔明暗。先分层核实眼白覆盖和双眉重影，保留中性眼妆。\n"
     "在导出的 VRM 上打开「表情结构检查」，按改动范围对照原貌、过渡、满幅和变化图。用「面部参照」核对原貌眼位、鼻尖和唇缝，分开看眼缝落点与弧度，口型分档看开口位置并从斜侧复查嘴角。\n"
-    "- 用「眼线测量」比较睁眼、眨眼和笑眼，在「眼线走势」看高低、弧度和细线，核对采样落点，测不准时看原图。粗细变化明显时，先自问「角色设计需要这样的变化吗？」"
-    "无意的变化就调整再看。检查眼窝线是否固定、刘海是否被面部遮断。放大眼尾，切换原件与当前，疑似遮挡时用「同位分层」定位。"
+    "- 用「眼线测量」比较睁眼、眨眼和笑眼，在「眼线走势」看高低、弧度和细线，核对采样落点，测不准时看原图。粗细变化与确认图不符时定位原因。"
+    "无意的变化就调整再看。对照设定图检查眼窝线位置、形状和深浅、刘海是否被面部遮断。放大眼尾，切换原件与当前，疑似遮挡时用「同位分层」定位。"
     "眼部改动用「闭眼与眼角」核对分件和睁眼对照，回完整造型复查峰值，未验证项手动补查。保持睁眼情绪不变，拖动眨眼滑杆确认能闭合再睁开。\n"
     "- 有原件时用「原件对照」核对静止唇缝的位置、宽度和弧线。检查两侧嘴角和唇缝是否连续。"
     "五元音再看正面分件着色，复核嘴角孤立色块。眼皮或嘴周改动用「肤色连续性」核对底色、灰模和材质分区。黄圈和变化量只用于定位，恢复全部分件后用原材质确认。\n"
     "- 改过脸形时，用「原貌轮廓」核对两版脸部选件和偏移处，回原材质确认。无原件用「侧脸轮廓」。左右慢转看远侧下眼睑与脸颊。眼睑截断眼线、面部接缝突起成台阶都属于结构性错误。\n\n"
     "本次范围内发现任何结构性错误都要在副本上修复并复验，包括原有缺陷。"
     "交付前用 status 核对 VRM。仍有错误或关键项未验证时，保留副本并说明问题，不能判定通过。"
-    "重要审美偏差集中给用户选择，低影响观察留在报告。"
+    "照图偏差修后复验，结构冲突附图请用户取舍。"
 )
 
 
@@ -57,6 +56,7 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
 
     blend = f"projects/{project_id}/work/character_vrm_ready.blend"
     vrm = f"projects/{project_id}/exports/avatar_preview.vrm"
+    art = expression_art.targets(pdir, proj)
     instruction = (
         f"# 阶段 6 · VRM 1.0 表情制作（{project_id} · rev {proj['revision']}）\n"
         f"- 工作场景 `{blend}`（{'就绪' if has_ready else '需先完成第 5 页绑骨物理'}）\n"
@@ -69,6 +69,7 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
         "expression-reduce 从同版登记文件生成副本。只对最终交付稿派审一次，接回由用户决定。\n"
         "- 首次制作或要求新增视线时，按眼部结构选择 VRM LookAt 眼骨或方向表情，保留基础 13 项。"
         "未要求修改视线时保留现有视线。\n\n"
+        f"{expression_art.brief(art)}"
         f"{face_topology.review(pdir, proj)}"
         f"{EXPRESSION_CHECKS}\n"
         "在 Studio 第 6 页逐项看表情，再检查联动。局部返工聚焦受影响的表情。另核对 13 个预设绑定。"
@@ -79,7 +80,7 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
     )
     return {
         "ok": True, "agent_workflow": True, "project_id": project_id,
-        "revision": proj["revision"], "agent_instruction": instruction,
+        "revision": proj["revision"], "agent_instruction": instruction, "expression_art": art,
     }
 
 
@@ -88,6 +89,8 @@ def build(
 ) -> ProjectResult:
     project = checked_project(store, project_id, body)
     pdir = store.project_dir(project_id)
+    if (pdir / expression_art.ACTIVE).exists() or (pdir / expression_art.PENDING).exists():
+        raise InvalidInput("已有表情设定图，请通过第六阶段任务包照图制作，不能用旧生成器覆盖。")
     vrm_ready = pdir / "work" / "character_vrm_ready.blend"
     pre_backup = pdir / "work" / "character_vrm_pre_expressions.blend"
     if not vrm_ready.is_file() and not pre_backup.is_file():

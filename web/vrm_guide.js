@@ -157,9 +157,9 @@ export function createVrmGuide(navigate, syncJob, clearBundles) {
     const backupOnly = !editable && data.pre_expressions_backup_exists;
     el("exprGoRig").hidden = !make || editable || backupOnly;
     el("exprMake").hidden = !make || !(editable || backupOnly);
-    el("exprAgentBundleBtn").hidden = !editable;
+    el("exprAgentBundleBtn").hidden = !editable && !backupOnly;
     el("exprMethod").open = !!backupOnly;
-    el("exprMethodName").textContent = backupOnly ? "从表情前备份生成" : "Agent 要求 / 本地生成";
+    el("exprMethodName").textContent = backupOnly ? "从表情前备份生成" : "表情设定与补充要求";
     el("exprAgentNotesInput").closest("label").hidden = !editable;
     el("exprReview").hidden = !review;
     el("exprGuide").classList.toggle("guide-playback", review);
@@ -170,14 +170,14 @@ export function createVrmGuide(navigate, syncJob, clearBundles) {
     el("frOpen").hidden = make || !editable || !preview;
     if (make && backupOnly) {
       describe("expr", "仅找到表情前备份", "从备份重新生成表情",
-        "请先检查备份是否适合当前模型。本地生成会从表情前备份重建可编辑模型与预览。");
+        "请先让 Agent 核对备份是否适合当前模型，再按已确认的设定图制作。");
     } else if (make && !editable) {
       describe("expr", "缺少可编辑模型", "先完成绑骨与物理", "制作表情需要第五阶段的可编辑工程，只有预览文件时可以试演。");
     } else if (make) {
       describe("expr", hasExpressions ? label : "已绑骨 · 可制作表情",
         hasExpressions ? "重新制作表情" : "让角色有自己的表情",
         hasExpressions ? "重做可能覆盖已有表情。只改眼线、嘴角或眼神时，建议使用局部精修。"
-          : "按本次验收方式检查成品和联动。技术问题先修，造型取舍由你决定。");
+          : "先确认第一阶段的六种表情图，再按图制作。试演时核对神态、侧面和动作。");
     } else if (review) {
       describe("expr", label, "检查表情与口型",
         "试试眨眼、微笑和说话，再从侧面看眼角和嘴角。绑定数量只能说明进度，仍需检查实际效果。");

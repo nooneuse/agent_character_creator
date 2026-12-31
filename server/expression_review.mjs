@@ -18,7 +18,7 @@ export async function review([cmd, dir, input, ...args]) {
   check(dir && input && (cmd === "start" ? args.length > 0 :
     cmd === "submit" ? args.length === 1 : ["first", "recheck", "status"].includes(cmd) && !args.length), usage);
   return runRounds(cmd, dir, {key:"vrm", fingerprint:()=>fingerprint(input),
-    subject:"这份角色表情与眼神", guide:"expression-review",
+    expression:true, subject:"这份角色表情与眼神", guide:"expression-review",
     views:args, impression:input, report:args[0]});
 }
 

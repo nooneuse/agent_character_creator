@@ -15,7 +15,7 @@ export function previewRole(previews, role) {
   return target;
 }
 
-async function start(dir, {key, fingerprint, views, subject, binding, expectedImages}) {
+async function start(dir, {key, fingerprint, views, subject, binding, expectedImages, expression}) {
   await publish(dir, async stage => {
     const version = await fingerprint();
     const blind = join(stage, "blind");
@@ -30,7 +30,8 @@ async function start(dir, {key, fingerprint, views, subject, binding, expectedIm
     if (expectedImages) check(json(images) === json(expectedImages), "首看图已变，请重新自查。");
     const brief = Buffer.from(
       "请独立评审" + subject + "。只看本目录的编号图片，不读上级目录、项目、指南或历史。" +
-      "写下第一印象、是否愿意交付、想进一步查证的地方。只回复原文，等候第二步。不得改模、上传或另派评审。\n");
+      (expression ? "只写可见结构问题、遮挡和需要查证的部位，不评审美。封存后再对照设定。" :
+        "写下第一印象、是否愿意交付、想进一步查证的地方。") + "只回复原文，等候第二步。不得改模、上传或另派评审。\n");
     await save(join(blind, "brief.txt"), brief);
     return {session: randomUUID(), binding, [key]: version, images, brief: await sha256(brief)};
   });
@@ -153,7 +154,7 @@ async function prepare(folder, parent, version, impression, options, history) {
   const followUp = pending(parent, options, history).map(({id, evidence, impact, p00, role, maker, rollback}) =>
     ({id, evidence, impact, p00, role, maker, rollback, result: "", check: ""}));
   await publish(folder, async stage => {
-    const form = {parent: parent.sha, [key]: version, coverage: "", styleComparison: "", criticalGaps: null, followUp, findings: []};
+    const form = {parent: parent.sha, [key]: version, coverage: "", [options.expression ? "artComparison" : "styleComparison"]: "", criticalGaps: null, followUp, findings: []};
     await save(join(stage, "form.json"), json(form));
     if (previews) await save(join(stage, "host.json"), json(hostForm(parent.sha,version,previews)));
     return {parent: parent.sha, [key]: version, impression, p00Revision};
@@ -166,7 +167,8 @@ function assess(round, request, previous, report, options, host, history) {
   const {key, rigPreview, previews, p00Revision, dispositions} = options;
   const {parent, [key]: version, coverage, styleComparison, criticalGaps, followUp, findings} = report;
   check(parent === previous.sha && version === request[key], "请使用本轮、同版的评审模板。");
-  check(filled(coverage) && filled(styleComparison), "请记录实际覆盖证据和造型对照，复验时说明影响范围。");
+  const comparison = options.expression ? report.artComparison : styleComparison;
+  check(filled(coverage) && filled(comparison), "请记录实际覆盖证据和造型对照，复验时说明影响范围。");
   check(Array.isArray(criticalGaps), "请列明未验证的关键项，确认没有时填 []。");
   const prior = pending(previous, options, history);
   check(Array.isArray(followUp) && followUp.length === prior.length, "请逐项复验原问题。");
@@ -205,6 +207,7 @@ function assess(round, request, previous, report, options, host, history) {
   }
   const advice = [], notes = [];
   for (const [i, issue] of issues.entries()) {
+    if (options.expression) check(issue?.kind !== "style", "表情只验结构、联动与照图偏差，不评审美。");
     check(["technical", "style", "note"].includes(issue?.kind) &&
       ["confirmed", "likely", "uncertain"].includes(issue.confidence) &&
       filled(issue.evidence) && filled(issue.impact), "每项请填写类别、置信度、可复现证据和影响。");
@@ -226,7 +229,7 @@ function assess(round, request, previous, report, options, host, history) {
     else notes.push(item);
   }
   return {parent: request.sha, [key]: version, p00Revision, rigPreview, previews, checkedCount:dispositions?.length,
-    comparisons:host?.comparisons, coverage, styleComparison, followUp, open, advice, notes};
+    comparisons:host?.comparisons, coverage, [options.expression ? "artComparison" : "styleComparison"]:comparison, followUp, open, advice, notes};
 }
 
 export async function runRounds(cmd, dir, options) {

@@ -14,7 +14,7 @@ from pathlib import Path
 from server.services.materials_and_assembly import ASSEMBLY_SKILL, inspect_texture_groups, texture_preview_status
 from server.services.static_compare import comparison
 from server.project_store import _now_iso, _sha256_file
-from server.services import InvalidInput, attachment_repair, avatar_reduction, expression_reduction, expressions, face_topology, hair_rebuild, history, impact, notebook, reduction, review_policy, rework_diff, rigging, skirt_weights
+from server.services import InvalidInput, expression_art, attachment_repair, avatar_reduction, expression_reduction, expressions, face_topology, hair_rebuild, history, impact, notebook, reduction, review_policy, rework_diff, rigging, skirt_weights
 
 STAGES = {
     "refs": "参考图", "candidates": "候选模型", "groups": "分件分组",
@@ -148,7 +148,7 @@ def _create(root, base, project, body, *, reduce_options=None, avatar_plan=None,
                 task["expression_reduction"] = expression_reduction.build(pending, expression_plan, runner)
                 if avatar_reduction.source(root, project) != expression_plan["plan"]["source"]:
                     raise InvalidInput("试减期间表情来源已变化。")
-            review_policy.freeze(root, pending, task, body)
+            review_policy.freeze(root, pending, task, body, project)
         _save(pending, task)
         pending.rename(base / key)
     return task
@@ -352,6 +352,8 @@ def _inspect(root, project, task, directory):
     trial = task.get("expression_reduction")
     if trial and any(files.get(k, {}).get("sha256") != v for k, v in trial["files"].items()):
         problems.append("面部试减副本已变化，请重新试减。")
+    if "expressionArt" in task.get("review", {}) and task["review"]["expressionArt"] != expression_art.targets(root, project):
+        problems.append("确认图或修注已变化，请继续返工刷新验收组并复核。")
     face = None
     if "face_topology" in task and not problems:
         try:
@@ -743,7 +745,9 @@ def execute(store, pid, body, runner=None, *, studio=False):
                 if "reduction" in task:
                     raise InvalidInput("请从原件重新试减。")
                 task = _next_round(task, body, studio)
-                if "review" in task and "scope_change" in body:
+                if "expressionArt" in task.get("review", {}):
+                    task["review"]["expressionArt"] = expression_art.targets(root, project)
+                if "review" in task and ("scope_change" in body or "expressionArt" in task["review"]):
                     plan = dict(task["review"], expected=task["expected"])
                     del plan["key"]
                     task["review"] = review_policy.save_plan(directory / "scratch", plan)
@@ -769,6 +773,11 @@ def execute(store, pid, body, runner=None, *, studio=False):
             report["agent_instruction"] += poses.brief(root)
         if not hair_rebuild.independent(task):
             report["agent_instruction"] += notebook.brief(store, pid, task["stage"])
+        if task["stage"] == "expressions":
+            art = expression_art.targets(root, project)
+            report["agent_instruction"] += expression_art.brief(art, local=True)
+            if task.get("review", {}).get("expressionArt", art) != art:
+                report["agent_instruction"] += "设定图已更换，请继续返工刷新验收组后再交付。"
         if "review" in task:
             report["review"] = task["review"]
             report["agent_instruction"] += review_policy.brief(root, task["review"])

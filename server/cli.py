@@ -17,7 +17,7 @@ from server.providers.tokenhub import TokenHubClient
 from server.providers.tripo_v3 import TripoV3Client
 from server.blender_runner import BlenderRunner
 from server.release_service import find_blender_bin, run_release_export
-from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, history, impact, notebook, parts, poses, review_policy, rework, rigging, skirt_weights, texture_check
+from server.services import BlenderStepError, InvalidInput, StaleRevision, candidate_checks, expression_art, history, impact, notebook, parts, poses, review_policy, rework, rigging, skirt_weights, texture_check
 from server.services.pricing import lookup_enabled
 from server.services.approvals import check_direct, check_job
 from server.services import permissions
@@ -317,6 +317,13 @@ def cmd_poses(store: ProjectStore, args: argparse.Namespace) -> None:
         raise SystemExit(str(exc)) from exc
 
 
+def cmd_expression_art(store: ProjectStore, args: argparse.Namespace) -> None:
+    try:
+        _print_json(expression_art.execute(store, args.id, vars(args)))
+    except (ValueError, RevisionConflictError, StaleRevision, OSError) as exc:
+        raise SystemExit(str(exc)) from exc
+
+
 def cmd_notebook(store: ProjectStore, args: argparse.Namespace) -> None:
     try:
         _print_json(notebook.execute(store, args.id, vars(args)))
@@ -394,6 +401,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_poses.add_argument("--expected-revision", type=int, required=True)
     p_poses.add_argument("--data", type=json.loads, default={})
     p_poses.set_defaults(func=cmd_poses)
+
+    art = sub.add_parser("expression-art", help="Local expression artwork, creator decisions and comparison sheets")
+    art.add_argument("action", choices=expression_art.ACTIONS)
+    art.add_argument("--id", required=True)
+    art.add_argument("--expected-revision", required=True, type=int)
+    art.add_argument("--items", type=json.loads, help="JSON object keyed by expression")
+    art.add_argument("--decision", help="Creator's explicit selection")
+    art.add_argument("--impact-token")
+    art.add_argument("--spec", help="Comparison input JSON file")
+    art.add_argument("--out", help="New output directory")
+    art.set_defaults(func=cmd_expression_art)
 
     p_notebook = sub.add_parser("notebook", help="Stage handoffs and accepted production history")
     p_notebook.add_argument("action", choices=notebook.ACTIONS)
@@ -579,7 +597,7 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
     store = ProjectStore(args.projects_root)
-    project_id = None if args.func in (cmd_approvals, cmd_segment_candidate, cmd_history, cmd_impact, cmd_notebook, cmd_poses, cmd_review, cmd_rework, cmd_export_release) else getattr(args, "id", None)
+    project_id = None if args.func in (cmd_expression_art, cmd_approvals, cmd_segment_candidate, cmd_history, cmd_impact, cmd_notebook, cmd_poses, cmd_review, cmd_rework, cmd_export_release) else getattr(args, "id", None)
     with project_access(store, project_id):
         args.func(store, args)
 

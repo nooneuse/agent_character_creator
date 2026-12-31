@@ -162,7 +162,7 @@ For a local repair, work on a copy of the accepted Blend and save its paired VRM
 
 Inspect `work/qa_eyelid_after.png` if generated for this pass. Pick relevant examples for the [Studio review](../SKILL.md#verify-the-exported-result).
 1. **`Basis` (`blink=0.00`, `正面特写`)**. Compare each eye against its own neutral reference. Preserve the original contour, any folds and asymmetry. Check for added ghost lines or a jagged edge in the cheek blush.
-2. **Half blink** (`blink=0.50`, front close-up). The socket line stays in place. A moving lid fold follows the descending lid without leaving a second copy. Compare with neutral before removing any mark.
+2. **Half blink** (`blink=0.50`, front close-up). Check intended crease movement against the target. A moving lid fold follows the descending lid without leaving a second copy. Compare with neutral before removing any mark.
 3. **Full blink** (`blink=1.00`, front and oblique). Check the socket line, brows and hair tips against neutral. Inspect the closed lash line for smears, exposed iris or side gaps. Keep the character’s original design if there is no lid fold.
 4. **Happy**. Check the smile arc and both corners from the front and sides. For a closed smile, verify full coverage.
 5. **Relaxed**. Verify that the lids settle smoothly at the intended height. Check for slits if the eyes close.

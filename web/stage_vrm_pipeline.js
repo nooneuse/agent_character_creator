@@ -59,7 +59,6 @@ export function createVrmPipelineController({
   onMutated,
   openSettings,
   onVrmUpdated,
-  reduceExpressions,
 }) {
   const rigStatusPills = document.getElementById("rigStatusPills");
   const rigReloadBtn = document.getElementById("rigReloadBtn");
@@ -92,7 +91,6 @@ export function createVrmPipelineController({
   const exprReloadBtn = document.getElementById("exprReloadBtn");
   const exprAgentNotesInput = document.getElementById("exprAgentNotesInput");
   const exprAgentBundleBtn = document.getElementById("exprAgentBundleBtn");
-  const exprBuildLocalBtn = document.getElementById("exprBuildLocalBtn");
   const exprStatus = document.getElementById("exprStatus");
 
   const releaseReloadBtn = document.getElementById("releaseReloadBtn");
@@ -638,47 +636,6 @@ export function createVrmPipelineController({
     }
   });
 
-  exprBuildLocalBtn?.addEventListener("click", async () => {
-    if (!projectId) return;
-    exprBuildLocalBtn.disabled = true;
-    const optimize = document.getElementById("frFirst")?.checked;
-    const review = reviewOptions("expressions");
-    exprStatus.textContent = "正在备份并调用 Blender 生成 13 套 VRM 1.0 面部表情（约 10~20 秒）…";
-    exprStatus.className = "save-status";
-    const id = projectId;
-    try {
-      const res = await guardedFetch(`/api/projects/${encodeURIComponent(id)}/expressions/build`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expected_revision: getRevision() }),
-      });
-      if (id !== projectId) return;
-      if (!res) {
-        if (exprStatus) exprStatus.textContent = "已取消，未执行本次操作。";
-        return;
-      }
-      const out = await res.json();
-      if (id !== projectId) return;
-      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
-      if (out.stage56_vrm) stage56 = out.stage56_vrm;
-      renderStatusPills(true);
-      onMutated(out.revision, false);
-      await onVrmUpdated?.(out, true);
-      if (id !== projectId) return;
-      exprStatus.textContent = `本地生成完成（rev ${out.revision}），请试演表情和口型。`;
-      exprStatus.className = "save-status ok";
-      if (optimize && getRevision() === out.revision) {
-        await reduceExpressions({id, revision:out.revision, review});
-      }
-    } catch (err) {
-      if (id !== projectId) return;
-      exprStatus.textContent = `生成失败：${err.message || err}`;
-      exprStatus.className = "save-status err";
-    } finally {
-      exprBuildLocalBtn.disabled = false;
-    }
-  });
-
   return {
     prepareRigInput,
     loadProjectData(data) {
@@ -702,7 +659,6 @@ export function createVrmPipelineController({
       if (guide) {
         rigChannelSelect.value = "agent_bundle";
         rigTrialMode.checked = false;
-        document.getElementById("frFirst").checked = false;
         rigAgentNotesInput.value = exprAgentNotesInput.value = "";
         document.getElementById("rigMethod").open = document.getElementById("exprMethod").open = false;
       }

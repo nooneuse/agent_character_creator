@@ -76,6 +76,12 @@
           <button id="refsOpenSettingsBtn" class="link-mini-btn" type="button">⚙ 设置密钥</button>
         </div>
         <p id="refProgressSummary" class="hint-text" style="margin-top:0;">点击左侧任意视图卡片即可放大审图、标记通过/待修，或执行水平镜像。</p>
+        <details class="step-drawer" id="expressionArt">
+          <summary>表情设定图 <small>正面头图确认后</small></summary>
+          <p>由你审图、选图和指定结构修正。六种表情只用于第六阶段，不参与建模。</p>
+          <button id="copyExpressionArt" class="ghost-btn small-btn" type="button">复制表情设定任务包</button>
+          <p id="expressionArtStatus" role="status"></p>
+        </details>
         <div data-flow="make review" id="refActiveSlotCard" class="sub-box">
           <div class="sub-box-head">
             <strong id="refActiveSlotLabel">未选择视图</strong>
@@ -2194,13 +2200,11 @@
               <div data-review="expressions"></div>
               <button id="exprAgentBundleBtn" type="button" class="primary-btn">准备表情任务包</button>
               <details class="step-drawer" id="exprMethod">
-                <summary>制作方式 <small id="exprMethodName">Agent 要求 / 本地生成</small></summary>
+                <summary>制作方式 <small id="exprMethodName">表情设定与补充要求</small></summary>
                 <label class="release-field">给 Agent 的补充要求
                   <input id="exprAgentNotesInput" type="text" placeholder="如笑眼弧度、唇形大小、瞳孔亮光（可选）" />
                 </label>
-                <p>也可以用本机 Blender 生成基础表情。已有表情可能被覆盖，微调请用返工副本。</p>
-                <label class="fr-option"><input id="frFirst" type="checkbox" /> 生成后另做面部减面副本，建议件保留约 80% 面数。原版保留。</label>
-                <button id="exprBuildLocalBtn" type="button" class="ghost-btn small-btn">本地生成 13 项基础表情</button>
+                <p>用第一阶段确认的表情图制作。试演后可单独做面部试减，保留原版。</p>
               </details>
             </div>
             <div id="exprReview" hidden>
