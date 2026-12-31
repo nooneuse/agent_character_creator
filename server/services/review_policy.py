@@ -119,7 +119,10 @@ def brief(root, plan):
     if plan["task"] == "rig" and plan.get("schema") == 2:
         if plan.get("readonly"):
             text += "只读复检不派修、不改写姿态记录，报告复现条件和建议。"
+        elif not plan.get("workspace"):
+            text += "正式验收的 files 至少包含 work/character_vrm_ready.blend 和 exports/avatar_preview.vrm，可另列对照稿。"
         text += ("自查在 openP00 数组逐项列出仍阻断的结构错误，复验确认无阻断项时填 []。"
+                 "撤下此前的 P00 时按原编号在 p00FollowUp 填 fixed 或 cleared 和复验依据 check。"
                  "关键缺证另列 criticalGaps。任一 P00 未解决就先报不合格，写明复现条件。制作时另报已试办法和所需帮助。")
     if independent:
         text += ("先用 start 准备编号图。宿主允许委派时只给一位不继承上下文的新评审 blind 目录与中性说明。"

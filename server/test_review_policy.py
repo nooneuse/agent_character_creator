@@ -49,6 +49,8 @@ class PolicyTest(unittest.TestCase):
                 self.assertIn("抽帧不能证明连续运动通过", result["agent_instruction"])
                 prompt = result["agent_instruction"]
                 self.assertIn("openP00", prompt)
+                self.assertIn("p00FollowUp", prompt)
+                self.assertNotIn("正式验收的 files", prompt)
                 self.assertIn("只读复检不派修", prompt)
                 self.assertNotIn("自行派单", prompt)
                 self.assertLess(prompt.index("先单看本稿"), prompt.index("同帧查退步"))

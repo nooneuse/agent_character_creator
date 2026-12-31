@@ -40,6 +40,10 @@ async function file(root, name) {
   return {path:name, sha:await sha256(bytes)};
 }
 
+const rigReview = plan => plan.task === "rig" && plan.schema === 2;
+const preview = "exports/avatar_preview.vrm";
+const rigPreview = assets => (assets.find(a => a.path === preview) ?? assets.find(a => a.path.endsWith(".vrm"))).sha;
+
 async function snapshot(root, plan, files) {
   check(Array.isArray(files) && files.length && files.length <= 100, "请列出实际交付文件。");
   const rows = [];
@@ -54,6 +58,9 @@ async function snapshot(root, plan, files) {
   if (plan.task === "proportion") check(paths.some(p => model.test(p) || image.test(p)), "需要实际组装或贴图成果。");
   if (plan.task === "release")
     check(["avatar.vrm","avatar.blend","bundle.zip"].every(p => paths.includes("exports/" + p)), "请使用实际发布件。");
+  else if (rigReview(plan) && !plan.readonly && !plan.workspace)
+    check(paths.includes(preview) && paths.includes("work/character_vrm_ready.blend"),
+      "正式绑骨验收请同时包含 exports/avatar_preview.vrm 和 work/character_vrm_ready.blend。");
   else if (["rig","expressions"].includes(plan.task))
     check(paths.some(p => p.endsWith(".vrm")), "请包含实际 VRM。");
   else if (plan.task === "refs") check(paths.every(p => image.test(p)), "需要参考图。");
@@ -75,11 +82,33 @@ async function context(dir) {
   return {plan, root:plan.workspace ? join(owner,"files") : project, output};
 }
 
+// Keep the maker's open list simple. Only disappearing items need a disposition.
+function rigChanges(last, count, openP00, followUp, assets) {
+  const current = new Set(openP00);
+  check(current.size === openP00.length, "openP00 请用侧别、动作和帧段区分重复问题。");
+  const prior = last?.p00Items ?? [];
+  const byEvidence = new Map(prior.map(item => [item.evidence,item]));
+  const removed = prior.filter(item => !current.has(item.evidence));
+  check(Array.isArray(followUp) && followUp.length === removed.length, "请用 p00FollowUp 逐项说明撤下的 P00。");
+  const byId = new Map(followUp.map(f => [f?.id,f]));
+  const p00FollowUp = removed.map(item => {
+    const entry = byId.get(item.id);
+    check(["fixed","cleared"].includes(entry?.result) && filled(entry.check),
+      "p00FollowUp 请按原编号填 fixed / cleared 和复验依据 check。");
+    check(entry.result !== "fixed" || rigPreview(last.assets) !== rigPreview(assets),
+      "预览 VRM 未变化，补证排除请填 cleared 并注明依据。");
+    return {...item, result:entry.result, check:entry.check};
+  });
+  const p00Items = openP00.map((evidence,i) => byEvidence.get(evidence)
+    ?? {id:"M" + (count+1) + "." + (i+1), evidence});
+  return {p00Items, p00FollowUp};
+}
+
 async function selfCheck(dir, ctx, input, last, count) {
-  const {coverage, criticalGaps, files, evidence = [], openP00} = await read(input);
+  const {coverage, criticalGaps, files, evidence = [], openP00, p00FollowUp = []} = await read(input);
   // Require an explicit maker judgment on new rig plans. Keep old plans readable.
   const rig = {};
-  if ((ctx.plan.task === "rig" && ctx.plan.schema === 2) || openP00 !== undefined || last?.openP00?.length) {
+  if (rigReview(ctx.plan) || openP00 !== undefined || last?.openP00?.length) {
     check(ctx.plan.task === "rig" && Array.isArray(openP00) && openP00.every(filled),
       "仅绑骨验收使用 openP00。请逐项列明仍阻断的结构问题，复验后确认没有时显式填写 []。");
     rig.openP00 = openP00;
@@ -88,15 +117,16 @@ async function selfCheck(dir, ctx, input, last, count) {
   const {assets, version} = await snapshot(ctx.root, ctx.plan, files);
   if (last) check(assets.length === last.assets.length && assets.every(({role,path},i) =>
     role === last.assets[i].role && path === last.assets[i].path), "请沿用原交付清单的角色、顺序和路径。");
+  if (rigReview(ctx.plan)) Object.assign(rig, rigChanges(last, count, openP00, p00FollowUp, assets));
   check(Array.isArray(evidence) && (ctx.plan.method === "self" || evidence.length) && evidence.length <= 100, "请提供同版证据。");
   const views = [];
   for (const {path, conditions} of evidence) {
     check(filled(conditions) && /\.png$/i.test(path) && !path.includes("agent-reviews/"), "请标明 PNG 机位及实际检查条件。");
     views.push({conditions, ...await file(ctx.output, path)});
   }
-  await publish(join(dir, "self-"+(count+1)), async () => ({
-    parent:last?.sha, binding:basename(dir), version, assets, coverage, criticalGaps, views, ...rig
-  }));
+  const record = {parent:last?.sha, binding:basename(dir), version, assets, coverage, criticalGaps, views, ...rig};
+  check(Buffer.byteLength(json(record)) < 1000000, "自查记录过长，请精简证据并引用文件。");
+  await publish(join(dir, "self-"+(count+1)), async () => record);
   return {state:"self", version, criticalGaps, ...rig, independentPending:ctx.plan.method === "independent"};
 }
 
@@ -117,10 +147,18 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   // The status endpoint only follows records owned by this task.
   await checkTree(dir, 0);
   const count = (await readdir(dir)).filter(s => /^self-\d+$/.test(s)).length;
-  let last;
+  let last, p00Revision;
+  const dispositions = [];
   for (let i=1; i<=count; i++) {
     last = await load(join(dir, "self-"+i), last);
     check(last.binding === basename(dir), "自查与任务不匹配。");
+    if (rigReview(ctx.plan)) {
+      last.p00Items ??= last.openP00.map((evidence,j) => ({id:"M" + i + "." + (j+1), evidence}));
+      if (last.p00FollowUp?.length) {
+        dispositions.push(...last.p00FollowUp);
+        p00Revision = last.sha;
+      }
+    }
   }
   if (cmd === "self") return selfCheck(dir, ctx, input, last, count);
   if (!last && cmd === "status") return {state:"new"};
@@ -130,6 +168,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   const session = join(dir, "review");
   const self = {coverage:last.coverage, criticalGaps:last.criticalGaps, views:last.views, assets:last.assets};
   if (last.openP00) self.openP00 = last.openP00;
+  if (rigReview(ctx.plan)) Object.assign(self, {p00Items:last.p00Items, p00FollowUp:dispositions});
   if (last.version !== version) {
     check(cmd === "status", "交付文件已变，请先更新自查。");
     return {state:"stale", version, previous:last.version};
@@ -144,6 +183,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
     }
   }
   const result = await runRounds(cmd, session, {key:"version", fingerprint:async()=>version,
+    p00Revision, rigPreview:rigReview(ctx.plan) ? rigPreview(last.assets) : undefined,
     binding:basename(dir), expectedImages:last.views.map(v=>v.sha),
     subject:ctx.plan.task === "rig" ? "这组角色作品，先看完整造型与动作，再看局部" : "这组角色作品，请逐稿判断",
     guide:"agent-review", views, impression:input, report:input});
@@ -152,8 +192,10 @@ export async function agentReview([cmd, folder, input, ...rest]) {
       "在 coverage 记录机位和证据，关键缺证写入 criticalGaps，造型取舍与技术问题分开报。";
   }
   if (ctx.plan.task === "rig" && (cmd === "first" || cmd === "recheck")) {
+    if (dispositions.length) result.p00FollowUp = dispositions;
     result.next += " 同一评审按 docs/rig-first-pass.md 先单看本稿，再与可用基线同帧查退步。" +
       "回看原问题、反侧、邻帧与保护动作。确认的 P00 以 technical、confirmed 记录，缺证另列 criticalGaps。" +
+      (rigReview(ctx.plan) ? "确认的 P00 另标 p00:true。核实制作方撤下的 P00 及其复验依据。" : "") +
       (cmd === "recheck" ? "原问题按 followUp 编号逐项复验，findings 只写新增问题。" : "发现写入 findings。");
   }
   if (cmd === "status" || cmd === "submit") {

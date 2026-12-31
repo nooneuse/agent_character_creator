@@ -11,7 +11,7 @@ import {summary} from "../web/agent_review.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 const issue = {kind:"technical", confidence:"confirmed", evidence:"侧面", impact:"缺口"};
-async function setup(t, task="expressions", method="independent", workspace=null, schema=1) {
+async function setup(t, task="expressions", method="independent", workspace=null, schema=1, readonly=false) {
   const tmp = await realpath(await mkdtemp(join(tmpdir(),"review ")));
   t.after(()=>rm(tmp,{recursive:true, force:true}));
   const project = join(tmp,"demo"), owner = workspace ? join(project,".rework",workspace) : project;
@@ -23,7 +23,8 @@ async function setup(t, task="expressions", method="independent", workspace=null
     proportion:["textures/body.glb"], rig:["exports/avatar_preview.vrm"], expressions:["exports/avatar_preview.vrm"],
     release:["exports/avatar.vrm","exports/avatar.blend","exports/bundle.zip"]
   }[task];
-  const plan = {project:"demo", schema, task, method, workspace, paths:workspace ? files : undefined};
+  if (task==="rig" && schema===2 && !readonly && !workspace) files.push("work/character_vrm_ready.blend");
+  const plan = {project:"demo", schema, task, method, workspace, readonly, paths:workspace ? files : undefined};
   const bytes = Buffer.from(JSON.stringify(plan)), key = await sha256(bytes);
   const dir = join(work,"agent-reviews",key);
   await mkdir(dir,{recursive:true});
@@ -159,7 +160,7 @@ test("explicit rig blockers survive a clean independent report and never enter t
   out.doc.nodes[0].name = "repaired";
   await writeFile(asset,out.bytes());
   await assert.rejects(self(),/openP00/);
-  await self({openP00:[],coverage:"回看左肘原机位和邻帧，外侧恢复承托"});
+  await self({openP00:[],p00FollowUp:[{id:report.self.p00Items[0].id,result:"fixed",check:"回看左肘原机位和邻帧，外侧恢复承托"}]});
   assert.equal((await run("status")).state,"stale");
   assert.equal((await input("submit",await form())).technicalClear,true);
 });
@@ -194,4 +195,111 @@ test("rig reviewer gets regression guidance only after first impressions and kee
   const next = await run("recheck");
   for (const step of [first,next]) assert.match(step.next,/rig-first-pass.*同帧查退步.*保护动作/);
   assert.equal(JSON.parse(await readFile(next.form)).followUp[0].id,result.open[0].id);
+});
+
+test("formal rig checks cover the working pair and allow extra candidates, read-only accepts VRM alone", async t=>{
+  const {run,plan,self,input,form,work,out} = await setup(t,"rig","independent",null,2);
+  const vrm = {role:"preview",path:"exports/avatar_preview.vrm"};
+  const scene = {role:"scene",path:"work/character_vrm_ready.blend"};
+  const extra = {role:"trial",path:"work/compare.vrm"};
+  await writeFile(join(work,"compare.vrm"),out.bytes());
+  for (const files of [[vrm],[scene],[extra,scene]])
+    await assert.rejects(self({openP00:[],files}),/正式绑骨/);
+  await self({openP00:[],files:[vrm,scene,extra]});
+  await run("start");
+  assert.equal((await input("submit",await form(true))).technicalClear,true);
+  await writeFile(join(work,"character_vrm_ready.blend"),"BLENDER edited");
+  const stale = await run("status");
+  assert.equal(stale.state,"stale");
+  assert.doesNotMatch(summary(plan,stale),/通过/);
+  const read = await setup(t,"rig","self",null,2,true);
+  await read.self({openP00:[]});
+  assert.equal((await read.run("status")).self.assets.length,1);
+});
+
+test("maker must account for each removed P00 and a clean earlier review cannot sign the new decision", async t=>{
+  const {run,self,input,form,plan,work} = await setup(t,"rig","independent",null,2);
+  const openP00 = ["左肩","左肘"];
+  const {p00Items:[shoulder,elbow]} = await self({openP00});
+  await run("start");
+  await input("submit",await form(true));
+  const cleared = {id:shoulder.id,result:"cleared",check:"背面同帧排除遮挡"};
+  await assert.rejects(self({openP00:[]}),/p00FollowUp/);
+  for (const p00FollowUp of [[cleared],[cleared,cleared],[cleared,{...cleared,id:elbow.id,check:" "}]])
+    await assert.rejects(self({openP00:[],p00FollowUp}),/p00FollowUp/);
+  await writeFile(join(work,"character_vrm_ready.blend"),"BLENDER edited");
+  await assert.rejects(self({openP00:["左肘"],p00FollowUp:[{...cleared,result:"fixed"}]}),/VRM 未变化/);
+  await writeFile(join(work,"character_vrm_ready.blend"),"BLENDER sample");
+  const partial = await self({openP00:["左肘","右膝"],p00FollowUp:[cleared]});
+  assert.deepEqual(partial.p00Items[0],elbow);
+  assert.match(summary(plan,await run("status")),/不合格.*2 项/);
+  const pending = await form();
+  const p00FollowUp = partial.p00Items.map(({id})=>({id,result:"cleared",check:"补拍原帧反侧排除"}));
+  await self({openP00:[],p00FollowUp});
+  await assert.rejects(input("submit",pending),/recheck/);
+  await self({openP00:[]});
+  const report = await run("status");
+  assert.equal(report.self.p00FollowUp.length,3);
+  assert.equal(report.state,"stale");
+  assert.match(summary(plan,report),/自查结论已更新/);
+  assert.equal((await input("submit",await form())).technicalClear,true);
+  await self({openP00:[]});
+  assert.equal((await run("status")).technicalClear,true);
+});
+
+test("confirmed reviewer P00 is explicit, persists through recheck, and old versions stay distinct", async t=>{
+  const {run,plan,self,input,form,asset,out,work} = await setup(t,"rig","independent",null,2);
+  await self({openP00:[],criticalGaps:["缺回程"]});
+  await run("start");
+  const report = await form(true);
+  const blocker = {...issue,p00:true};
+  for (const change of [{kind:"style"},{confidence:"likely"},{p00:"true"}])
+    await assert.rejects(input("submit",{...report,findings:[{...blocker,...change}]}),/p00/);
+  const first = await input("submit",{...report,findings:[blocker]});
+  assert.match(summary(plan,first),/不合格.*独审.*1 项 P00/);
+  const next = await form();
+  assert.equal(next.followUp[0].p00,true);
+  assert.match(summary(plan,await run("status")),/不合格/);
+  const item = next.followUp[0];
+  Object.assign(item,{result:"open",check:"仍在",p00:false});
+  await assert.rejects(input("submit",next),/原编号/);
+  item.p00 = true;
+  await input("submit",next);
+  await writeFile(join(work,"character_vrm_ready.blend"),"BLENDER edited");
+  await self({openP00:[]});
+  const updated = await form();
+  assert.doesNotMatch(summary(plan,await run("status")),/不合格/);
+  Object.assign(updated.followUp[0],{result:"fixed",check:"只改场景"});
+  await assert.rejects(input("submit",updated),/VRM 未变化/);
+  out.doc.nodes[0].name = "new preview";
+  await writeFile(asset,out.bytes());
+  await self({openP00:["右肩"]});
+  assert.match(summary(plan,await run("status")),/不合格.*自查.*1 项/);
+  const last = await form();
+  Object.assign(last.followUp[0],{result:"fixed",check:"回看同帧和邻帧"});
+  const done = await input("submit",last);
+  assert.equal(done.technicalClear,false);
+  assert.doesNotMatch(summary(plan,done),/独审仍有/);
+  const other = await setup(t);
+  await other.self();
+  await other.run("start");
+  await assert.rejects(other.input("submit",{...await other.form(true),findings:[blocker]}),/p00/);
+});
+
+test("clearing a single maker P00 with the same VRM requires fresh independent verification", async t=>{
+  const {run,self,input,form,plan} = await setup(t,"rig","independent",null,2);
+  const {p00Items:[item]} = await self({openP00:["左肘 F195 夹扁"]});
+  await run("start");
+  assert.equal((await input("submit",await form(true))).technicalClear,false);
+  await assert.rejects(self({openP00:[]}),/p00FollowUp/);
+  await self({openP00:[],p00FollowUp:[{id:item.id,result:"cleared",check:"同帧灰模显示袖口遮挡"}]});
+  const stale = await run("status");
+  assert.equal(stale.state,"stale");
+  assert.match(summary(plan,stale),/待复验/);
+  assert.ok(!stale.technicalClear);
+  const check = await run("recheck");
+  assert.equal(check.p00FollowUp[0].id,item.id);
+  const report = JSON.parse(await readFile(check.form));
+  const done = await input("submit",{...report,coverage:"已复核袖口遮挡",styleComparison:"保留",criticalGaps:[]});
+  assert.equal(done.technicalClear,true);
 });

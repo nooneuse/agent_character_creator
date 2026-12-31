@@ -151,6 +151,9 @@ class TestVrmReleaseServices(unittest.TestCase):
                     self.assertNotIn("人体形态与自然运动优先", prompt)
                     continue
                 review = prompt.split("## 动作验收")[1]
+                self.assertNotIn("只交一份", review)
+                self.assertEqual("可只交 VRM" in review, bool(options.get("trial")))
+                self.assertEqual("交接同版工作场景与预览" in review, not options.get("trial"))
                 steps = ["独立初检", "自行派单", "集中修复", "独立验收"]
                 positions = [review.index(step) for step in steps]
                 self.assertEqual(positions, sorted(positions))
