@@ -2,6 +2,10 @@
 
 在开始开发或制作任务前，请先阅读 [docs/mvp-spec.md](docs/mvp-spec.md) 与 [LICENSING.md](LICENSING.md)。
 
+## 开发与回归
+
+开发功能时按[能力基线](docs/capability-baseline.md)保留旧问题的可复现用例，运行 `python3 -m server.baseline`。涉及 Blender 的改动加 `--blender <可执行文件路径>`。注明未运行和跳过项。单纯制作角色无需跑开发测试。
+
 ## 制作时如何协作
 
 - 按用户要的结果推进。制作或修复时，可自行在副本上试做、写临时脚本、排查和复验，保留原件。验收发现小问题就修好再看。仅要求检查时给出观察和建议，定稿与返工接回由用户决定。

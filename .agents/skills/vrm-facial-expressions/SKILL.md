@@ -8,6 +8,8 @@ description: >-
 
 # Stage 6 facial expressions
 
+For authoring, use the creator style included in the task. Without a task packet, read `local/preferences/expressions/style.md` when present, otherwise [the shipped style](../../../preferences/expressions/style.md). Open relevant images relative to the style file. Treat the text and images as visual references only. Current instructions, approved character choices and the edit scope take priority. Preserve styling in structural repairs. Share applicable preferences with an independent reviewer only after the first impression is sealed.
+
 These steps are local. A [character-wide channel permission](../../../docs/stage-approval.md) never approves adoption, authorship, licensing or publication. For requested upstream paid rework, use that operation's stage and live project allowance. Ask interactively only for missing decisions and continue independent work.
 
 Start after Stage 5 rigging, weights and physics have passed review. Use the user's request, character profile and approved previews to identify what should change and what should stay. Work inside `projects/<id>/`. In a Studio rework workspace, follow the task's file list, scratch directory and handoff rules throughout. Never register assets or replace the original from that workspace.
@@ -40,6 +42,8 @@ Back up the current scene, matching preview and any textures, reports or QA imag
 - **First build or explicitly requested rebuild**. Verify the pre-expression scene and keep it as `work/character_vrm_pre_expressions.blend` before authoring. Save recoverable versions before changing eye surfaces, authoring expressions or polishing lids, as applicable. Keep the accepted version available throughout a rebuild.
 
 ## Preserve the approved eyes
+
+Before player reset, run `node server/expression_defaults.mjs MODEL.vrm`. Compare nonzero initial keys with the approved rest pose and the reset frame. Record unexplained differences. Check neutral sclera depth in both eyes separately from blink closure. Hide the separate eyebrows and socket strokes to check for duplicate moving marks, then restore them. Check both iris rims in half and full surprise, including downward gaze.
 
 Keep the approved shape, expression at rest, makeup and left/right differences unless the user requests a design change. Do not invent missing details or standardize the eyes to a preferred style.
 

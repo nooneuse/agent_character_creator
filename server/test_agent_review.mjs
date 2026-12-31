@@ -656,3 +656,47 @@ test("Studio keeps unchanged A blockers visible while B awaits review, without c
     assert.doesNotMatch(summary(plan,await run("status")),/不合格|通过/);
   }
 });
+
+test("expression style is shared only after the blind impression", async t=>{
+  for (const task of ["expressions","refs"]) {
+    const {run,self,input} = await setup(t,task);
+    await self();
+    const start = await run("start");
+    assert.doesNotMatch(start.next + await readFile(join(start.blind,"brief.txt"),"utf8"),/创作者偏好|expression-review|initialMorphs/);
+    const first = await input("first","保留独立首看");
+    const form = JSON.parse(await readFile(first.form));
+    await input("submit",{...form,coverage:"正面",styleComparison:"待复查",criticalGaps:["斜侧"]});
+    for (const step of [first,await run("recheck")])
+      assert.equal(step.next.includes("创作者偏好"),task==="expressions");
+  }
+});
+
+test("expression defaults are checked before a player resets the right eye", async t=>{
+  const {run,self,asset} = await setup(t);
+  const out = new Output();
+  const names = ["blink","blinkRight","happy","sad","angry","relaxed","lookLeft","lookRight","lookUp","lookDown","surprised"];
+  const zeros = names.map(()=>0);
+  const mesh = {primitives:[{targets:names.map(()=>({}))}], extras:{targetNames:names}, weights:names.map(()=>1)};
+  Object.assign(out.doc,{
+    extensions:{VRMC_vrm:{specVersion:"1.0"}}, meshes:[mesh],
+    nodes:[{name:"head__Sclera_R",mesh:0},{name:"left",mesh:0,weights:zeros}], scenes:[{nodes:[0,1]}]
+  });
+  await writeFile(asset,out.bytes());
+  const report = await self();
+  const {active} = report.initialMorphs[0];
+  assert.deepEqual(active.map(row=>row.name),["head__Sclera_R"]);
+  assert.deepEqual(active[0].keys.map(k=>k.name),names);
+  assert.deepEqual((await run("status")).self.initialMorphs,report.initialMorphs);
+  mesh.weights = zeros;
+  await writeFile(asset,out.bytes());
+  assert.equal((await run("status")).state,"stale");
+  assert.deepEqual((await self()).initialMorphs[0].active,[]);
+  out.doc.nodes[0].weights = [...zeros.slice(0,-1),.3];
+  await writeFile(asset,out.bytes());
+  const [row] = (await self()).initialMorphs[0].active;
+  assert.equal(row.source,"node");
+  assert.deepEqual(row.keys,[{index:10,name:"surprised",value:.3}]);
+  out.doc.nodes[0].weights = [1];
+  await writeFile(asset,out.bytes());
+  await assert.rejects(self(),/默认权重/);
+});

@@ -10,16 +10,43 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, ContextManager, Dict
 
-from server.blender_runner import BLENDER_SCRIPTS, BlenderRunner
+from server.blender_runner import BLENDER_SCRIPTS, REPO_ROOT, BlenderRunner
 from server.project_store import ProjectStore
 from server.services import (
     BlenderStepError, InvalidInput, ProjectResult, checked_project, publish_outputs, face_topology, references,
 )
 
 
+def creator_preferences() -> str:
+    """Read at task creation, so replacing the local style needs no restart."""
+    relative = Path("preferences/expressions/style.md")
+    local = REPO_ROOT / "local" / relative
+    path = local if local.exists() or local.is_symlink() else REPO_ROOT / relative
+    source = path.relative_to(REPO_ROOT).as_posix()
+    try:
+        if path.resolve() != path or not path.is_file() or path.stat().st_size > 8192:
+            raise ValueError
+        text = path.read_text(encoding="utf-8").strip()
+        if not text or "\0" in text:
+            raise ValueError
+    except (OSError, RuntimeError, ValueError):
+        return f"创作者偏好 `{source}` 无法读入，本次沿用角色设定和明确要求。请核对文件。\n"
+    quote = "\n".join("> " + line for line in text.splitlines())
+    return (
+        f"## 创作者偏好 · `{source}`\n"
+        "以下仅作造型参考，图像路径相对于该文件。优先遵守本次要求和已认可的角色设计。"
+        "首稿按偏好起步，局部返工只看目标部位，纯修复保留原风格。偏好不扩大范围或授权。\n"
+        f"{quote}\n"
+        "交付前逐项对照适用偏好，注明有意保留的差异。独立首看封存后再分享适用偏好和获准参照。\n\n"
+    )
+
+
 EXPRESSION_CHECKS = (
     "按 `.agents/skills/vrm-facial-expressions/SKILL.md` 制作和验收。设计表情时先打开该 Skill 的 "
     "`references/expression-style.md` 中相关的 PNG，结合角色原貌和用户要求决定幅度、眼线粗细和口腔明暗。\n"
+    "在播放器清零前用 `node server/expression_defaults.mjs <VRM路径>` 核对首载权重，非零项与原件、回正帧对照。"
+    "眼部工作单独检查双侧中性眼白深度。隐藏独立眉和眼窝线，查脸上残笔与闭眼随动，再恢复原件。"
+    "看惊讶半幅、满幅及下视时虹膜上下缘有无肤色条。\n"
     "在导出的 VRM 上打开「表情结构检查」，按改动范围对照原貌、过渡、满幅和变化图。用「面部参照」核对原貌眼位、鼻尖和唇缝，分开看眼缝落点与弧度，口型分档看开口位置并从斜侧复查嘴角。\n"
     "- 用「眼线测量」比较睁眼、眨眼和笑眼，在「眼线走势」看高低、弧度和细线，核对采样落点，测不准时看原图。粗细变化明显时，先自问「角色设计需要这样的变化吗？」"
     "无意的变化就调整再看。检查眼窝线是否固定、刘海是否被面部遮断。放大眼尾，切换原件与当前，疑似遮挡时用「同位分层」定位。"
@@ -70,6 +97,7 @@ def agent_bundle(store: ProjectStore, project_id: str, body: Dict[str, Any]) -> 
         "- 首次制作或要求新增视线时，按眼部结构选择 VRM LookAt 眼骨或方向表情，保留基础 13 项。"
         "未要求修改视线时保留现有视线。\n\n"
         f"{face_topology.review(pdir, proj)}"
+        f"{creator_preferences()}"
         f"{EXPRESSION_CHECKS}\n"
         "在 Studio 第 6 页逐项看表情，再检查联动。局部返工聚焦受影响的表情。另核对 13 个预设绑定。"
         "有视线时检查四向极限、四个对角极限（横纵同时拉满）和回正。"

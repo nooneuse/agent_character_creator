@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -214,6 +215,44 @@ class ReworkTests(unittest.TestCase):
         old = self.inspect()
         self.assertNotIn("review", old)
         self.assertIn("expression_review.mjs start", old["agent_instruction"])
+
+    def test_expression_preferences_follow_creator_and_scope(self):
+        def brief():
+            return expressions.agent_bundle(self.store, "demo", {
+                "expected_revision": 1, "notes": "本角色保留睁眼笑"
+            })["agent_instruction"]
+
+        shipped = Path("preferences/expressions/style.md")
+        path = expressions.REPO_ROOT / shipped
+        style = path.read_text(encoding="utf-8")
+        self.assertTrue(style.strip())
+        for link in re.findall(r"\]\(([^)]+\.png)\)", style):
+            self.assertTrue((path.parent / link).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), link)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(expressions, "REPO_ROOT", Path(tmp).resolve()):
+            base = expressions.REPO_ROOT / shipped
+            base.parent.mkdir(parents=True)
+            base.write_text(style, encoding="utf-8")
+            first = brief()
+            self.assertIn("本角色保留睁眼笑", first)
+            self.assertIn(style.splitlines()[0], first)
+            self.assertIn("expression_defaults.mjs", first)
+            self.assertIn(style.splitlines()[0], self.start(stage="expressions")["agent_instruction"])
+            local = expressions.REPO_ROOT / "local" / shipped
+            local.parent.mkdir(parents=True)
+            local.write_text("浅笑时保留睁眼", encoding="utf-8")
+            for prompt in (brief(), self.inspect()["agent_instruction"]):
+                self.assertIn("浅笑时保留睁眼", prompt)
+                self.assertNotIn(style.splitlines()[0], prompt)
+                self.assertIn(expressions.EXPRESSION_CHECKS, prompt)
+            local.write_bytes(b"\xff")
+            self.assertIn("无法读入", brief())
+            local.unlink()
+            local.symlink_to(base)
+            self.assertIn("无法读入", brief())
+            local.unlink()
+            self.assertIn(style.splitlines()[0], brief())
+            self.assertNotIn("创作者偏好", self.start(stage="rig")["agent_instruction"])
 
     def test_expression_review_stays_scoped_to_the_workspace(self):
         draft = self.start(stage="expressions", goal="修复嘴角", preserve="眼妆")
