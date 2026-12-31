@@ -50,11 +50,17 @@ python3 -m server.web_server --host 127.0.0.1 --port 8788
 
 2. 打开 `http://127.0.0.1:8788/?tab=refs` 即可新建角色或加载本地 `projects/<id>/` 项目。
 
-3. **运行单元测试**
+3. **运行[能力基线](docs/capability-baseline.md)**
 
 ```bash
-python3 -m unittest discover -s server -p "test_*.py" -v
+python3 -m server.baseline
 ```
+
+需要 Python 3.9+ 和 Node.js 24。自动运行 Python 和 Node 测试，可加 `--blender <可执行文件路径>` 测试建模工具。
+
+## 创作者偏好
+
+第 6 页 Agent 表情任务默认带入[清浅表情](preferences/expressions/style.md)，包括闭眼落点、眼线、唇弧和情绪强度。可以请 Agent [换一套文字和参照图](preferences/README.md)，对本机各角色生效。具体角色的明确要求和已认可设计优先。
 
 ## 局部返工、制作状态与历史
 

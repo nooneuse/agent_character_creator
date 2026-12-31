@@ -259,7 +259,9 @@ def _instruction(task, directory, revision):
                   "\n含两份预览时可用「动态退步对照」复查，空清单不代表合格。"
                   "范围内的明确缺陷一并处理并复测，范围外问题记录交接。\n")
     elif task["stage"] == "expressions":
-        review = "按局部返工范围复查目标和受影响的联动。目录和交付以本返工任务为准。\n" + (expressions.EXPRESSION_CHECKS if "review" in task else expressions.EXPRESSION_REVIEW) + "\n"
+        review = ("按局部返工范围复查目标和受影响的联动。目录和交付以本返工任务为准。\n"
+                  + expressions.creator_preferences()
+                  + (expressions.EXPRESSION_CHECKS if "review" in task else expressions.EXPRESSION_REVIEW) + "\n")
     return (f"# 局部返工 · {title} · {task['project']} · 基线 rev {task['base_revision']}\n"
             f"工作区 {task['workspace']} · 当前项目 rev {revision}\n"
             f"修改目标 · {task['goal']}\n必须保留 · {task['preserve']}\n"

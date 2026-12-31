@@ -6,13 +6,14 @@ import {pathToFileURL} from "node:url";
 import {parse, requireValue as check} from "../web/part_glb.mjs";
 import {sha256} from "../web/part_fit.mjs";
 import {digest, exists, json, load, publish, read} from "./hair_checkpoint.mjs";
+import {expressionDefaults} from "./expression_defaults.mjs";
 import {runRounds, previewRole} from "./review_rounds.mjs";
 
 const filled = s => typeof s === "string" && s.trim() && s.length <= 4000;
 const image = /\.(png|jpeg|jpg|webp)$/i;
 const model = /\.(glb|blend|fbx|vrm)$/i;
 
-async function file(root, name) {
+async function file(root, name, initialMorphs) {
   check(filled(name) && !name.includes("\\") && name.split("/").every(p => p && !p.startsWith(".")),
     "请使用项目或副本内的相对路径。");
   const path = join(root, name);
@@ -24,7 +25,10 @@ async function file(root, name) {
   const head = bytes.subarray(0, 20).toString("latin1");
   if (type === ".vrm" || type === ".glb") {
     const {doc} = parse(bytes);
-    if (type === ".vrm") check(doc.extensions?.VRMC_vrm?.specVersion === "1.0", "需要 VRM 1.0。");
+    if (type === ".vrm") {
+      check(doc.extensions?.VRMC_vrm?.specVersion === "1.0", "需要 VRM 1.0。");
+      if (initialMorphs) initialMorphs.push({path:name, active:expressionDefaults(doc)});
+    }
   } else if (type === ".json") {
     JSON.parse(bytes.toString());
   } else {
@@ -50,11 +54,12 @@ const rigPreview = assets => (assets.find(a => a.path === preview) ?? assets.fin
 async function snapshot(root, plan, files) {
   check(Array.isArray(files) && files.length && files.length <= 100, "请列出实际交付文件。");
   const rows = [];
+  const initialMorphs = plan.task === "expressions" ? [] : undefined;
   for (const {role, path} of files) {
     check(filled(role) && !rows.some(r => r.role === role || r.path === path), "文件和角色名不能重复。");
     check(plan.paths ? plan.paths.includes(path) : /^(work|exports|parts|images|textures|candidates)\//.test(path)
       && !path.includes("agent-reviews/"), "文件不属于交付范围。");
-    rows.push({role, ...await file(root, path)});
+    rows.push({role, ...await file(root, path, initialMorphs)});
   }
   const paths = rows.map(r => r.path);
   if (plan.paths) check(plan.paths.every(p => paths.includes(p)), "请包含全部返工文件。");
@@ -68,7 +73,7 @@ async function snapshot(root, plan, files) {
     check(previews(rows).length, "请包含实际 VRM。");
   else if (plan.task === "refs") check(paths.every(p => image.test(p)), "需要参考图。");
   else if (plan.task !== "proportion") check(paths.some(p => model.test(p)), "需要实际模型。");
-  return {assets:rows, version:await digest({plan, rows})};
+  return {assets:rows, initialMorphs, version:await digest({plan, rows})};
 }
 
 async function context(dir) {
@@ -140,7 +145,7 @@ async function selfCheck(dir, ctx, input, last, count, known) {
     rig.openP00 = openP00;
   }
   check(filled(coverage) && Array.isArray(criticalGaps) && criticalGaps.every(filled), "请记录实际覆盖和关键未验项。");
-  const {assets, version} = await snapshot(ctx.root, ctx.plan, files);
+  const {assets, version, initialMorphs} = await snapshot(ctx.root, ctx.plan, files);
   if (last) check(assets.length === last.assets.length && assets.every(({role,path},i) =>
     role === last.assets[i].role && path === last.assets[i].path), "请沿用原交付清单的角色、顺序和路径。");
   if (rigReview(ctx.plan)) Object.assign(rig, rigChanges(last, count, openP00, p00FollowUp, assets, scopedRig(ctx.plan), known));
@@ -153,7 +158,7 @@ async function selfCheck(dir, ctx, input, last, count, known) {
   const record = {parent:last?.sha, binding:basename(dir), version, assets, coverage, criticalGaps, views, ...rig};
   check(Buffer.byteLength(json(record)) < 1000000, "自查记录过长，请精简证据并引用文件。");
   await publish(join(dir, "self-"+(count+1)), async () => record);
-  return {state:"self", version, criticalGaps, ...rig, independentPending:ctx.plan.method === "independent"};
+  return {state:"self", version, ...(initialMorphs && {initialMorphs}), criticalGaps, ...rig, independentPending:ctx.plan.method === "independent"};
 }
 
 async function checkTree(dir, depth) {
@@ -207,10 +212,10 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   if (cmd === "self") return selfCheck(dir, ctx, input, last, count, known);
   if (!last && cmd === "status") return {state:"new"};
   check(last, "请先完成制作方自查。");
-  const {version} = await snapshot(ctx.root, ctx.plan, last.assets);
+  const {version, initialMorphs} = await snapshot(ctx.root, ctx.plan, last.assets);
   const independent = ctx.plan.method === "independent";
   const session = join(dir, "review");
-  const self = {coverage:last.coverage, criticalGaps:last.criticalGaps, views:last.views, assets:last.assets};
+  const self = {...(initialMorphs && {initialMorphs}), coverage:last.coverage, criticalGaps:last.criticalGaps, views:last.views, assets:last.assets};
   if (last.openP00) self.openP00 = last.openP00;
   if (rigReview(ctx.plan)) Object.assign(self, {p00Items:last.p00Items, p00FollowUp:dispositions});
   if (last.version !== version) {
@@ -234,6 +239,9 @@ export async function agentReview([cmd, folder, input, ...rest]) {
     binding:basename(dir), expectedImages:last.views.map(v=>v.sha),
     subject:ctx.plan.task === "rig" ? "这组角色作品，先看完整造型与动作，再看局部" : "这组角色作品，请逐稿判断",
     guide:"agent-review", views, impression:input, report:input});
+  if (ctx.plan.task === "expressions" && (cmd === "first" || cmd === "recheck")) {
+    result.next += " 请制作方仅分享本次适用的创作者偏好与获准参照，评审按 docs/expression-review.md 核对。";
+  }
   if (ctx.plan.task === "hair_rebuild" && (cmd === "first" || cmd === "recheck")) {
     result.next += " 同一评审按 docs/hair-form.md 做整组审视，独立追查跨束明暗、主次、发根、梢端与体量。" +
       "在 coverage 记录机位和证据，关键缺证写入 criticalGaps，造型取舍与技术问题分开报。";
