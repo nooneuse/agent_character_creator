@@ -11,7 +11,7 @@ import {summary} from "../web/agent_review.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 const issue = {kind:"technical", confidence:"confirmed", evidence:"侧面", impact:"缺口"};
-async function setup(t, task="expressions", method="independent", workspace=null) {
+async function setup(t, task="expressions", method="independent", workspace=null, schema=1, readonly=false) {
   const tmp = await realpath(await mkdtemp(join(tmpdir(),"review ")));
   t.after(()=>rm(tmp,{recursive:true, force:true}));
   const project = join(tmp,"demo"), owner = workspace ? join(project,".rework",workspace) : project;
@@ -23,7 +23,8 @@ async function setup(t, task="expressions", method="independent", workspace=null
     proportion:["textures/body.glb"], rig:["exports/avatar_preview.vrm"], expressions:["exports/avatar_preview.vrm"],
     release:["exports/avatar.vrm","exports/avatar.blend","exports/bundle.zip"]
   }[task];
-  const plan = {project:"demo", task, method, workspace, paths:workspace ? files : undefined};
+  if (task==="rig" && schema>=2 && !readonly && !workspace) files.push("work/character_vrm_ready.blend");
+  const plan = {project:"demo", schema, task, method, workspace, readonly, paths:workspace ? files : undefined};
   const bytes = Buffer.from(JSON.stringify(plan)), key = await sha256(bytes);
   const dir = join(work,"agent-reviews",key);
   await mkdir(dir,{recursive:true});
@@ -38,18 +39,30 @@ async function setup(t, task="expressions", method="independent", workspace=null
   const asset = join(root,files[0]);
   await writeFile(join(work,"1.png"),png);
   const run = (cmd,...args)=>agentReview([cmd,dir,...args]);
-  const input = async (cmd, data) => {
+  let host;
+  const input = async (cmd, data, comparison=host) => {
     const path = join(tmp,cmd+".txt");
     await writeFile(path,typeof data === "string" ? data : JSON.stringify(data));
-    return run(cmd,path);
+    if (cmd !== "submit" || !comparison) return run(cmd,path);
+    const hostPath = join(tmp,"host-submit.json");
+    await writeFile(hostPath, JSON.stringify(comparison));
+    return run(cmd,path,hostPath);
   };
   const self = (changes={}) => input("self", {files:files.map((path,i)=>({path,role:"asset"+i})),
     coverage:"正面与侧面",criticalGaps:[],evidence:[{path:"1.png",conditions:"正面 原材质 帧 1"}],...changes});
   const form = async (first=false) => {
     const f = first ? await input("first","待查侧面") : await run("recheck");
+    if (f.hostForm) {
+      host = JSON.parse(await readFile(f.hostForm));
+      for (const row of host.comparisons) {
+        row.initial = {state:"checked",check:"左肘 F195 已复核"};
+        row.baseline = {state:"checked",check:"原稿侧视 F195 对照"};
+        row.protected = {state:"checked",check:"平举和半蹲同帧无退步"};
+      }
+    }
     return {...JSON.parse(await readFile(f.form)), coverage:"正面、侧面",styleComparison:"符合设定",criticalGaps:[]};
   };
-  return {run,plan,self,asset,form,work,dir,out,input};
+  return {run,plan,self,asset,form,work,dir,out,input,host:()=>structuredClone(host)};
 }
 
 test("all delivery types use the actual files, self-check never signs independent clearance", async t=>{
@@ -141,4 +154,505 @@ test("a pending form cannot survive a change of deliverable", async t=>{
   const result = await input("submit",fresh);
   assert.equal(result.history[0].interrupted,true);
   assert.equal(result.history[0].impression,"待查侧面");
+});
+
+test("explicit rig blockers survive a clean independent report and never enter the blind packet", async t=>{
+  const {run, plan, self, form, input, asset, out} = await setup(t,"rig","independent","b".repeat(32),2);
+  await assert.rejects(self(), /openP00/);
+  const openP00 = ["左肘 F195 夹扁"];
+  await self({openP00,criticalGaps:["缺背面"]});
+  const {blind} = await run("start");
+  assert.doesNotMatch(await readFile(join(blind,"brief.txt"),"utf8"),/左肘|F195|缺背面/);
+  await self({openP00});
+  assert.equal((await input("submit",await form(true))).technicalClear,false);
+  const report = await run("status");
+  assert.deepEqual(report.self.openP00,openP00);
+  assert.equal(report.technicalClear,false);
+  assert.match(summary(plan,report),/不合格.*1 项 P00/);
+  out.doc.nodes[0].name = "repaired";
+  await writeFile(asset,out.bytes());
+  await assert.rejects(self(),/openP00/);
+  await self({openP00:[],p00FollowUp:[{id:report.self.p00Items[0].id,result:"fixed",check:"回看左肘原机位和邻帧，外侧恢复承托"}]});
+  assert.equal((await run("status")).state,"stale");
+  assert.equal((await input("submit",await form())).technicalClear,true);
+});
+
+test("rig self-review keeps confirmed P00 separate from missing evidence and free text", async t=>{
+  const {run,plan,self} = await setup(t,"rig","self");
+  for (const openP00 of [null,"x",[false],["  "]]) await assert.rejects(self({openP00}),/openP00/);
+  await self({openP00:["肩根塌陷"],criticalGaps:["缺回程"]});
+  assert.match(summary(plan,await run("status")),/不合格/);
+  await self({openP00:[],coverage:"补角度排除 P00，确认是遮挡",criticalGaps:["缺回程"]});
+  assert.match(summary(plan,await run("status")),/待验证/);
+  await self({openP00:[],coverage:"原先怀疑 P00，完整动作已复核"});
+  const report = await run("status");
+  assert.equal(summary(plan,report),"自查完成");
+  assert.equal(report.technicalClear,undefined);
+  const other = await setup(t);
+  await assert.rejects(other.self({openP00:["肩根"]}),/openP00/);
+});
+
+test("rig reviewer gets regression guidance only after first impressions and keeps issue IDs", async t=>{
+  const {run,self,input} = await setup(t,"rig","independent",null,2);
+  await self({openP00:[]});
+  const start = await run("start");
+  const blind = await readFile(join(start.blind,"brief.txt"),"utf8");
+  assert.match(blind,/先看完整造型/);
+  assert.doesNotMatch(start.next + blind,/rig-first-pass|退步|P00|肩根/);
+  const first = await input("first","平举时肩根变形");
+  const report = JSON.parse(await readFile(first.form));
+  const result = await input("submit",{...report,coverage:"平举正面",styleComparison:"符合设定",
+    findings:[{...issue,evidence:"平举正面 F0",impact:"P00 肩根塌陷"}],criticalGaps:[]});
+  assert.equal(result.technicalClear,false);
+  const next = await run("recheck");
+  for (const step of [first,next]) assert.match(step.next,/rig-first-pass.*同帧查退步.*保护动作/);
+  assert.equal(JSON.parse(await readFile(next.form)).followUp[0].id,result.open[0].id);
+});
+
+test("formal rig checks cover the working pair and allow extra candidates, read-only accepts VRM alone", async t=>{
+  const {run,plan,self,input,form,work,out} = await setup(t,"rig","independent",null,2);
+  const vrm = {role:"preview",path:"exports/avatar_preview.vrm"};
+  const scene = {role:"scene",path:"work/character_vrm_ready.blend"};
+  const extra = {role:"trial",path:"work/compare.vrm"};
+  await writeFile(join(work,"compare.vrm"),out.bytes());
+  for (const files of [[vrm],[scene],[extra,scene]])
+    await assert.rejects(self({openP00:[],files}),/正式绑骨/);
+  await self({openP00:[],files:[vrm,scene,extra]});
+  await run("start");
+  assert.equal((await input("submit",await form(true))).technicalClear,true);
+  await writeFile(join(work,"character_vrm_ready.blend"),"BLENDER edited");
+  const stale = await run("status");
+  assert.equal(stale.state,"stale");
+  assert.doesNotMatch(summary(plan,stale),/通过/);
+  const read = await setup(t,"rig","self",null,2,true);
+  await read.self({openP00:[]});
+  assert.equal((await read.run("status")).self.assets.length,1);
+});
+
+test("maker must account for each removed P00 and a clean earlier review cannot sign the new decision", async t=>{
+  const {run,self,input,form,plan,work} = await setup(t,"rig","independent",null,2);
+  const openP00 = ["左肩","左肘"];
+  const {p00Items:[shoulder,elbow]} = await self({openP00});
+  await run("start");
+  await input("submit",await form(true));
+  const cleared = {id:shoulder.id,result:"cleared",check:"背面同帧排除遮挡"};
+  await assert.rejects(self({openP00:[]}),/p00FollowUp/);
+  for (const p00FollowUp of [[cleared],[cleared,cleared],[cleared,{...cleared,id:elbow.id,check:" "}]])
+    await assert.rejects(self({openP00:[],p00FollowUp}),/p00FollowUp/);
+  await writeFile(join(work,"character_vrm_ready.blend"),"BLENDER edited");
+  await assert.rejects(self({openP00:["左肘"],p00FollowUp:[{...cleared,result:"fixed"}]}),/VRM 未变化/);
+  await writeFile(join(work,"character_vrm_ready.blend"),"BLENDER sample");
+  const partial = await self({openP00:["左肘","右膝"],p00FollowUp:[cleared]});
+  assert.deepEqual(partial.p00Items[0],elbow);
+  assert.match(summary(plan,await run("status")),/不合格.*2 项/);
+  const pending = await form();
+  const p00FollowUp = partial.p00Items.map(({id})=>({id,result:"cleared",check:"补拍原帧反侧排除"}));
+  await self({openP00:[],p00FollowUp});
+  await assert.rejects(input("submit",pending),/recheck/);
+  await self({openP00:[]});
+  const report = await run("status");
+  assert.equal(report.self.p00FollowUp.length,3);
+  assert.equal(report.state,"stale");
+  assert.match(summary(plan,report),/自查结论已更新/);
+  assert.equal((await input("submit",await form())).technicalClear,true);
+  await self({openP00:[]});
+  assert.equal((await run("status")).technicalClear,true);
+});
+
+test("confirmed reviewer P00 is explicit, persists through recheck, and old versions stay distinct", async t=>{
+  const {run,plan,self,input,form,asset,out,work} = await setup(t,"rig","independent",null,2);
+  await self({openP00:[],criticalGaps:["缺回程"]});
+  await run("start");
+  const report = await form(true);
+  const blocker = {...issue,p00:true};
+  for (const change of [{kind:"style"},{confidence:"likely"},{p00:"true"}])
+    await assert.rejects(input("submit",{...report,findings:[{...blocker,...change}]}),/p00/);
+  const first = await input("submit",{...report,findings:[blocker]});
+  assert.match(summary(plan,first),/不合格.*独审.*1 项 P00/);
+  const next = await form();
+  assert.equal(next.followUp[0].p00,true);
+  assert.match(summary(plan,await run("status")),/不合格/);
+  const item = next.followUp[0];
+  Object.assign(item,{result:"open",check:"仍在",p00:false});
+  await assert.rejects(input("submit",next),/原编号/);
+  item.p00 = true;
+  await input("submit",next);
+  await writeFile(join(work,"character_vrm_ready.blend"),"BLENDER edited");
+  await self({openP00:[]});
+  const updated = await form();
+  assert.doesNotMatch(summary(plan,await run("status")),/不合格/);
+  Object.assign(updated.followUp[0],{result:"fixed",check:"只改场景"});
+  await assert.rejects(input("submit",updated),/VRM 未变化/);
+  out.doc.nodes[0].name = "new preview";
+  await writeFile(asset,out.bytes());
+  await self({openP00:["右肩"]});
+  assert.match(summary(plan,await run("status")),/不合格.*自查.*1 项/);
+  const last = await form();
+  Object.assign(last.followUp[0],{result:"fixed",check:"回看同帧和邻帧"});
+  const done = await input("submit",last);
+  assert.equal(done.technicalClear,false);
+  assert.doesNotMatch(summary(plan,done),/独审仍有/);
+  const other = await setup(t);
+  await other.self();
+  await other.run("start");
+  await assert.rejects(other.input("submit",{...await other.form(true),findings:[blocker]}),/p00/);
+});
+
+test("clearing a single maker P00 with the same VRM requires fresh independent verification", async t=>{
+  const {run,self,input,form,plan} = await setup(t,"rig","independent",null,2);
+  const {p00Items:[item]} = await self({openP00:["左肘 F195 夹扁"]});
+  await run("start");
+  assert.equal((await input("submit",await form(true))).technicalClear,false);
+  await assert.rejects(self({openP00:[]}),/p00FollowUp/);
+  await self({openP00:[],p00FollowUp:[{id:item.id,result:"cleared",check:"同帧灰模显示袖口遮挡"}]});
+  const stale = await run("status");
+  assert.equal(stale.state,"stale");
+  assert.match(summary(plan,stale),/待复验/);
+  assert.ok(!stale.technicalClear);
+  const check = await run("recheck");
+  assert.equal(check.p00FollowUp[0].id,item.id);
+  const report = JSON.parse(await readFile(check.form));
+  const done = await input("submit",{...report,coverage:"已复核袖口遮挡",styleComparison:"保留",criticalGaps:[]});
+  assert.equal(done.technicalClear,true);
+});
+
+async function pair(t, method) {
+  const ctx = await setup(t,"rig",method,null,3);
+  const second = join(ctx.work,"B.vrm");
+  ctx.out.doc.nodes[0].name = "candidate B";
+  await writeFile(second,ctx.out.bytes());
+  const files = [{role:"A",path:"exports/avatar_preview.vrm"},
+    {role:"scene",path:"work/character_vrm_ready.blend"},{role:"B",path:"work/B.vrm"}];
+  async function change(path) {
+    ctx.out.doc.nodes[0].name = "edited";
+    await writeFile(path,ctx.out.bytes());
+  }
+  return {...ctx, files, second, change};
+}
+
+test("multi-preview maker blockers follow their own VRM even with identical evidence", async t=>{
+  const {self,files,asset,second,change} = await pair(t,"self");
+  for (const role of [undefined,"scene","wrong"])
+    await assert.rejects(self({files,openP00:[{role,evidence:"左肘"}]}),/role/);
+  const openP00 = ["A","B"].map(role=>({role,evidence:"左肘"}));
+  const {p00Items:[a,b]} = await self({files,openP00});
+  const revised = {files,openP00:[openP00[0]],p00FollowUp:[{id:b.id,result:"fixed",check:"左肘同帧"}]};
+  await change(asset);
+  await assert.rejects(self(revised),/VRM 未变化/);
+  await change(second);
+  assert.deepEqual((await self(revised)).p00Items,[a]);
+});
+
+test("independent P00 on B requires B to change and survives an interrupted round", async t=>{
+  const {self,files,asset,second,change,run,form,input} = await pair(t,"independent");
+  await self({files,openP00:[]});
+  await run("start");
+  const first = await form(true);
+  const problem = {...issue,p00:true};
+  await assert.rejects(input("submit",{...first,findings:[problem]}),/role/);
+  await input("submit",{...first,findings:[{...problem,role:"B"}]});
+  await change(asset);
+  await self({files,openP00:[]});
+  const wrong = await form();
+  Object.assign(wrong.followUp[0],{result:"fixed",check:"同帧核对",role:"A"});
+  await assert.rejects(input("submit",wrong),/原编号/);
+  wrong.followUp[0].role = "B";
+  await assert.rejects(input("submit",wrong),/VRM 未变化/);
+  await change(second);
+  await self({files,openP00:[]});
+  const correct = await form();
+  Object.assign(correct.followUp[0],{result:"fixed",check:"B 稿侧面恢复"});
+  assert.equal((await input("submit",correct)).technicalClear,true);
+});
+
+test("maker withdrawals enter the actual form, including pre-blind and interrupted checks", async t=>{
+  const {run,self,form,input,out,asset} = await setup(t,"rig","independent",null,3);
+  const {p00Items:[a,b]} = await self({openP00:["肩根","左肘"]});
+  const clear = id => ({id,result:"cleared",check:"补拍确认遮挡"});
+  await self({openP00:["左肘"],p00FollowUp:[clear(a.id)]});
+  const {blind} = await run("start");
+  assert.doesNotMatch(await readFile(join(blind,"brief.txt"),"utf8"),/肩根|左肘|遮挡/);
+  const initial = await form(true);
+  assert.equal(initial.followUp[0].id,a.id);
+  await self({openP00:[],p00FollowUp:[clear(b.id)]});
+  await assert.rejects(input("submit",initial),/recheck/);
+  const f = await form();
+  assert.deepEqual(f.followUp.map(i=>i.id),[a.id,b.id]);
+  await assert.rejects(input("submit",{...f,coverage:"只看站立正面",followUp:[]}),/逐项/);
+  for (const row of f.followUp) Object.assign(row,{result:"verified",check:"同帧反侧复核"});
+  const elbow = f.followUp[1];
+  elbow.check = " ";
+  await assert.rejects(input("submit",f),/复验依据/);
+  Object.assign(elbow,{result:"open",check:"仍夹扁"});
+  const result = await input("submit",f);
+  assert.equal(result.technicalClear,false);
+  assert.equal(result.open[0].id,b.id);
+  out.doc.nodes[0].name = "repair";
+  await writeFile(asset,out.bytes());
+  await self({openP00:[]});
+  const next = await form();
+  assert.deepEqual(next.followUp.map(i=>i.id),[b.id]);
+  Object.assign(next.followUp[0],{result:"fixed",check:"侧面恢复"});
+  assert.equal((await input("submit",next)).technicalClear,true);
+  assert.deepEqual((await form()).followUp,[]);
+});
+
+test("fine rig cannot sign off on a standing shot alone, host blockers survive a clean verdict", async t=>{
+  const {plan,run,self,input,form,host} = await setup(t,"rig","independent",null,3);
+  await self({openP00:[]});
+  await run("start");
+  const report = {...await form(true),coverage:"只检查了站立正面"};
+  await assert.rejects(input("submit",report,null),/主持人/);
+  const h = host();
+  for (const key of ["initial","baseline","protected"]) {
+    const bad = host();
+    delete bad.comparisons[0][key];
+    await assert.rejects(input("submit",report,bad),/主持人/);
+  }
+  h.comparisons[0].baseline = {state:"unavailable",check:"缺少原图"};
+  await assert.rejects(input("submit",report,h),/同帧基线/);
+  h.comparisons[0].baseline.state = "missing";
+  h.findings.push({...issue,p00:true,evidence:"前伸半蹲 F117 侧面"});
+  const result = await input("submit",report,h);
+  assert.equal(result.technicalClear,false);
+  assert.match(summary(plan,result),/主持人仍有 1 项/);
+  assert.equal(result.open.length,2);
+  const next = await form();
+  for (const row of next.followUp) Object.assign(row,{result:"cleared",check:"侧面补证排除遮挡"});
+  await assert.rejects(input("submit",next,h),/同轮同版/);
+  assert.equal((await input("submit",next)).technicalClear,true);
+});
+
+test("missing protection evidence alone blocks, read-only may lack history", async t=>{
+  const {run,self,input,form,host} = await setup(t,"rig","independent",null,3,true);
+  await self({openP00:[]});
+  await run("start");
+  const report = await form(true);
+  const h = host(), row = h.comparisons[0];
+  row.initial.state = row.baseline.state = row.protected.state = "unavailable";
+  await assert.rejects(input("submit",report,h),/保护动作/);
+  row.protected = {state:"missing",check:"没看半蹲"};
+  const result = await input("submit",report,h);
+  assert.equal(result.technicalClear,false);
+  assert.equal(result.open.length,1);
+  assert.match(result.open[0].evidence,/没看半蹲/);
+});
+
+test("returning to a maker's known bad VRM reopens it, before or after independent sign-off", async t=>{
+  for (const completed of [false,true]) {
+    const {self,files,second,change,run,form,input,plan} = await pair(t,"independent");
+    const original = await readFile(second);
+    const problem = {role:"B",evidence:"左肘夹扁"};
+    const {p00Items:[b]} = await self({files,openP00:[problem]});
+    await change(second);
+    const fix = {id:b.id,result:"fixed",check:"回看左肘"};
+    const repaired = await self({files,openP00:[],p00FollowUp:[fix]});
+    await run("start");
+    const review = await form(true);
+    Object.assign(review.followUp[0],{result:"verified",check:"左肘恢复"});
+    if (completed) assert.equal((await input("submit",review)).technicalClear,true);
+    await writeFile(second,original);
+    const restored = await self({files,openP00:[]});
+    assert.deepEqual(restored.openP00,[problem]);
+    assert.match(summary(plan,await run("status")),/不合格/);
+    const next = await form();
+    for (const item of next.followUp) Object.assign(item,{result:"verified",check:"错误沿用前稿"});
+    if (!completed) await assert.rejects(input("submit",next),/回退/);
+    else assert.equal((await input("submit",next)).technicalClear,false);
+    assert.notEqual(repaired.p00FollowUp[0].fromSha,repaired.p00FollowUp[0].toSha);
+    const cleared = {id:restored.p00Items[0].id,result:"cleared",check:"同帧反侧补证排除"};
+    await self({files,openP00:[],p00FollowUp:[cleared]});
+    assert.deepEqual((await self({files,openP00:[]})).openP00,[]);
+  }
+});
+
+test("a resolved independent P00 returns for its exact original file and can be cleared by evidence", async t=>{
+  const {self,files,second,change,run,form,input} = await pair(t,"independent");
+  const original = await readFile(second);
+  await self({files,openP00:[]});
+  await run("start");
+  const first = await input("submit",{...await form(true),findings:[{...issue,role:"B",p00:true}]});
+  await change(second);
+  await self({files,openP00:[]});
+  const f = await form();
+  Object.assign(f.followUp[0],{result:"fixed",check:"回看"});
+  await input("submit",f);
+  await writeFile(second,original);
+  await self({files,openP00:[]});
+  const next = await form();
+  assert.equal(next.followUp[0]?.id,first.open[0].id);
+  assert.match(summary({method:"independent"},await run("status")),/不合格.*回退版本/);
+  Object.assign(next.followUp[0],{result:"fixed",check:"回退"});
+  await assert.rejects(input("submit",next),/回退/);
+  next.followUp[0].result="cleared";
+  assert.equal((await input("submit",next)).technicalClear,true);
+  assert.deepEqual((await form()).followUp,[]);
+});
+
+test("ordinary rig findings from either party follow B, group findings remain possible", async t=>{
+  for (const fromHost of [true,false]) {
+    const {self,files,asset,second,change,run,form,input,host} = await pair(t,"independent");
+    await self({files,openP00:[]});
+    await run("start");
+    const f = await form(true), h = host();
+    const target = fromHost ? h : f;
+    target.findings = [{...issue,role:"scene"}];
+    await assert.rejects(input("submit",f,h),/role/);
+    target.findings = [{...issue,role:"B"}, {...issue,scope:"group"}];
+    const a = await input("submit",f,h);
+    assert.equal(a.open[0].role,"B");
+    await change(asset);
+    await self({files,openP00:[]});
+    const wrong = await form();
+    for (const row of wrong.followUp) Object.assign(row,{result:"fixed",check:"复核"});
+    await assert.rejects(input("submit",wrong),/VRM 未变化/);
+    wrong.followUp[0].result = "open";
+    assert.equal((await input("submit",wrong)).open.length,1);
+    await change(second);
+    await self({files,openP00:[]});
+    const next = await form();
+    Object.assign(next.followUp[0],{result:"fixed",check:"B 稿复核"});
+    assert.equal((await input("submit",next)).technicalClear,true);
+  }
+});
+
+test("host comparison gaps keep one ID per role and column across repeated rounds", async t=>{
+  const {self,files,run,form,input,host,asset,change} = await pair(t,"independent");
+  await self({files,openP00:[]});
+  await run("start");
+  let ids;
+  for (let i=0;i<3;i++) {
+    const f = await form(!i), h = host();
+    for (const row of h.comparisons) row.protected = {state:"missing",check:"第"+i+"次缺反侧"};
+    h.comparisons[0].initial = {state:"missing",check:"缺初检"};
+    for (const row of f.followUp) Object.assign(row,{result:"open",check:"仍缺"});
+    if (i===1) {
+      f.followUp[0].result="cleared";
+      await assert.rejects(input("submit",f,h),/缺证/);
+      f.followUp[0].result="open";
+    }
+    const result = await input("submit",f,h);
+    ids ??= result.open.map(o=>o.id);
+    assert.equal(ids.length,3);
+    assert.deepEqual(result.open.map(o=>o.id),ids);
+    assert.ok(result.open.every(o=>o.retries===i));
+  }
+  await change(asset);
+  await self({files,openP00:[]});
+  const f = await form();
+  for (const row of f.followUp) Object.assign(row,{result:"cleared",check:"已补"});
+  f.followUp[0].result="fixed";
+  await assert.rejects(input("submit",f),/缺证/);
+  f.followUp[0].result="cleared";
+  assert.equal((await input("submit",f)).technicalClear,true);
+});
+
+test("known P00 follows exact B bytes into A, including after sign-off", async t=>{
+  for (const source of ["maker","reviewer","host"]) {
+    for (const afterFix of [false,true]) {
+      const {run,form,self,input,files,second,asset,plan,host,change} = await pair(t,"independent");
+      const bad = await readFile(second), good = await readFile(asset);
+      assert.notDeepEqual(bad,good);
+      const problem = {role:"B",evidence:"左肘 F195 夹扁"};
+      const maker = source === "maker";
+      const initial = await self({files,openP00:maker ? [problem] : []});
+      await run("start");
+      const f = await form(true), h = host();
+      if (!maker) (source === "host" ? h : f).findings.push({...issue,...problem,p00:true});
+      const first = await input("submit",f,h);
+      assert.equal(first.technicalClear,false);
+      const fix = maker ? [{id:initial.p00Items[0].id,result:"fixed",check:"B 稿已修复"}] : [];
+      if (afterFix) {
+        await change(second);
+        await self({files,openP00:[],p00FollowUp:fix});
+        const repaired = await form();
+        Object.assign(repaired.followUp[0],{result:maker ? "verified" : "fixed",check:"B 侧面正常"});
+        assert.equal((await input("submit",repaired)).technicalClear,true);
+      }
+      await writeFile(asset,bad);
+      await writeFile(second,good);
+      const moved = await self({files,openP00:[],p00FollowUp:afterFix ? [] : fix});
+      assert.match(summary(plan,await run("status")),/不合格/);
+      const next = await form();
+      if (maker) {
+        assert.deepEqual(moved.openP00,[{...problem,role:"A"}]);
+        for (const row of next.followUp) Object.assign(row,{result:"verified",check:"B 同帧正常"});
+        assert.equal((await input("submit",next)).technicalClear,false);
+      } else {
+        const rollback = next.followUp.find(row=>row.role==="A");
+        assert.equal(rollback.rollback,true);
+        for (const row of next.followUp) Object.assign(row,{result:"fixed",check:"B 同帧正常"});
+        await assert.rejects(input("submit",next),/回退/);
+        Object.assign(rollback,{result:"cleared",check:"A 反侧确认是遮挡"});
+        assert.equal((await input("submit",next)).technicalClear,true);
+        assert.deepEqual((await form()).followUp,[]);
+      }
+    }
+  }
+});
+
+test("independent gaps stay scoped, keep one ID and require evidence even when another file changes", async t=>{
+  const {run,form,self,input,files,asset,change} = await pair(t,"independent");
+  await self({files,openP00:[]});
+  await run("start");
+  const f = await form(true), evidence = "缺肘部反侧 F195";
+  for (const gap of [evidence,{role:"scene",evidence},{role:"B",scope:"group",evidence}]) {
+    await assert.rejects(input("submit",{...f,criticalGaps:[gap]}),/role/);
+  }
+  const gaps = [{role:"B",evidence},{role:"A",evidence},{scope:"group",evidence}];
+  const first = await input("submit",{...f,criticalGaps:[...gaps,gaps[0]]});
+  assert.equal(first.technicalClear,false);
+  assert.deepEqual(first.open.map(o=>o.role ?? o.scope),["B","A","group"]);
+  const next = await form();
+  next.criticalGaps = gaps;
+  for (const row of next.followUp) Object.assign(row,{result:"open",check:"反侧仍缺"});
+  next.followUp[0].result = "cleared";
+  await assert.rejects(input("submit",next),/仍缺证/);
+  next.followUp[0].result = "open";
+  const again = await input("submit",next);
+  assert.deepEqual(again.open.map(o=>o.id),first.open.map(o=>o.id));
+  assert.ok(again.open.every(o=>o.retries===1));
+  await change(asset);
+  await self({files,openP00:[]});
+  const last = await form();
+  for (const row of last.followUp) Object.assign(row,{result:"cleared",check:"已补两稿 F195 反侧"});
+  for (const row of last.followUp) {
+    row.result = "fixed";
+    await assert.rejects(input("submit",last),/缺证/);
+    row.result = "cleared";
+  }
+  assert.equal((await input("submit",last)).technicalClear,true);
+});
+
+test("single rig reviewer can still report a gap as text and clear it on the same preview", async t=>{
+  const {run,form,self,input} = await setup(t,"rig","independent",null,3);
+  await self({openP00:[]});
+  await run("start");
+  const first = await input("submit",{...await form(true),criticalGaps:["缺反侧"]});
+  assert.equal(first.open[0].role,"asset0");
+  const next = await form();
+  Object.assign(next.followUp[0],{result:"cleared",check:"已补反侧"});
+  assert.equal((await input("submit",next)).technicalClear,true);
+});
+
+test("Studio keeps unchanged A blockers visible while B awaits review, without counting stale B", async t=>{
+  for (const source of ["host","reviewer"]) {
+    const {self,files,run,form,input,host,asset,second,change,plan} = await pair(t,"independent");
+    await self({files,openP00:[]});
+    await run("start");
+    const f = await form(true), h = host();
+    for (const role of ["A","B"]) (source==="host" ? h : f).findings.push({...issue,p00:true,role});
+    assert.match(summary(plan,await input("submit",f,h)),/不合格.*2 项 P00/);
+    await change(second);
+    await self({files,openP00:[]});
+    for (const state of ["stale","pending"]) {
+      if (state==="pending") await form();
+      const report = await run("status");
+      assert.equal(report.state,state);
+      assert.match(summary(plan,report),source==="host" ? /不合格.*主持人仍有 1 项 P00/ : /不合格.*独审仍有 1 项 P00/);
+    }
+    await change(asset);
+    await self({files,openP00:[]});
+    assert.doesNotMatch(summary(plan,await run("status")),/不合格|通过/);
+  }
 });

@@ -145,11 +145,20 @@ class TestVrmReleaseServices(unittest.TestCase):
                     self.assertNotIn("rig_views.mjs", prompt)
                     self.assertNotIn("--joint-diff", prompt)
                     self.assertNotIn("## 动作验收", prompt)
+                    self.assertNotIn("自行派单", prompt)
                     self.assertNotIn("姿态优先级", prompt)
                     self.assertNotIn("深蹲起身", prompt)
                     self.assertNotIn("人体形态与自然运动优先", prompt)
                     continue
                 review = prompt.split("## 动作验收")[1]
+                self.assertNotIn("只交一份", review)
+                self.assertEqual("可只交 VRM" in review, bool(options.get("trial")))
+                self.assertEqual("交接同版工作场景与预览" in review, not options.get("trial"))
+                steps = ["独立初检", "自行派单", "集中修复", "独立验收"]
+                positions = [review.index(step) for step in steps]
+                self.assertEqual(positions, sorted(positions))
+                for cue in ("保护动作与复验条件", "成因待查不降级", "新增退步", "P00 未解决先报不合格"):
+                    self.assertIn(cue, review)
                 self.assertLess(review.index("--body"), review.index("--profiles"))
                 self.assertEqual(review.count(rigging.BODY_REVIEW), 1)
                 self.assertEqual([s for s in rigging.BODY_REVIEW.splitlines() if s.startswith("### ")],

@@ -148,6 +148,8 @@ REVIEW = {
             "key": {"type": "string"}, "workspace": {"type": "string"},
             "mode": {"type": "string", "enum": list(review_policy.MODES)},
             "review_mode": {"type": "string", "enum": list(review_policy.MODES)},
+            "rig_mode": {"type": "string", "enum": list(review_policy.MODES)},
+            "new_group": {"type": "boolean", "description": "For plan, start a separate review. Resume with key instead."},
             "preference_version": {"type": "integer"},
         },
         "required": ["id", "action", "expected_revision"],
