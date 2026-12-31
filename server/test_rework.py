@@ -176,6 +176,9 @@ class ReworkTests(unittest.TestCase):
             for cue in ("人体形态与自然运动优先", "当前版本能否交付", "相对基线有何变化", "基线已有的缺陷"):
                 self.assertIn(cue, result["agent_instruction"])
             self.assertIn("目标及受牵连部位", result["agent_instruction"])
+            self.assertIn("自行派单", result["agent_instruction"])
+            self.assertIn("openP00", result["agent_instruction"])
+            self.assertNotIn("只读复检不派修", result["agent_instruction"])
             self.assertIn("先看完整造型", result["agent_instruction"])
             self.assertIn("逐姿态对照历史样例", result["agent_instruction"])
             self.assertIn("docs/joint-structure.md", result["agent_instruction"])

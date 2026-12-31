@@ -47,7 +47,12 @@ class PolicyTest(unittest.TestCase):
                 for cue in ("全身快查", "胸背腰腹", "实际交付机位", "全身关键姿态", "局部返工复查目标和联动区", "姿态优先级", "P00", "站立、半蹲、完全下蹲", "双向过渡"):
                     self.assertIn(cue, result["agent_instruction"])
                 self.assertIn("抽帧不能证明连续运动通过", result["agent_instruction"])
-                self.assertIn("openP00", result["agent_instruction"])
+                prompt = result["agent_instruction"]
+                self.assertIn("openP00", prompt)
+                self.assertIn("只读复检不派修", prompt)
+                self.assertNotIn("自行派单", prompt)
+                self.assertLess(prompt.index("先单看本稿"), prompt.index("同帧查退步"))
+                self.assertEqual("recheck" in prompt, mode == "fine")
         self.assertNotIn("姿态优先级", self.call("plan", task="expressions")["agent_instruction"])
 
     def test_preference_cas_and_issued_snapshot(self):

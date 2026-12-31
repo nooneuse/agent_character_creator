@@ -178,3 +178,20 @@ test("rig self-review keeps confirmed P00 separate from missing evidence and fre
   const other = await setup(t);
   await assert.rejects(other.self({openP00:["肩根"]}),/openP00/);
 });
+
+test("rig reviewer gets regression guidance only after first impressions and keeps issue IDs", async t=>{
+  const {run,self,input} = await setup(t,"rig","independent",null,2);
+  await self({openP00:[]});
+  const start = await run("start");
+  const blind = await readFile(join(start.blind,"brief.txt"),"utf8");
+  assert.match(blind,/先看完整造型/);
+  assert.doesNotMatch(start.next + blind,/rig-first-pass|退步|P00|肩根/);
+  const first = await input("first","平举时肩根变形");
+  const report = JSON.parse(await readFile(first.form));
+  const result = await input("submit",{...report,coverage:"平举正面",styleComparison:"符合设定",
+    findings:[{...issue,evidence:"平举正面 F0",impact:"P00 肩根塌陷"}],criticalGaps:[]});
+  assert.equal(result.technicalClear,false);
+  const next = await run("recheck");
+  for (const step of [first,next]) assert.match(step.next,/rig-first-pass.*同帧查退步.*保护动作/);
+  assert.equal(JSON.parse(await readFile(next.form)).followUp[0].id,result.open[0].id);
+});
