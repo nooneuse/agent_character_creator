@@ -634,3 +634,25 @@ test("single rig reviewer can still report a gap as text and clear it on the sam
   Object.assign(next.followUp[0],{result:"cleared",check:"已补反侧"});
   assert.equal((await input("submit",next)).technicalClear,true);
 });
+
+test("Studio keeps unchanged A blockers visible while B awaits review, without counting stale B", async t=>{
+  for (const source of ["host","reviewer"]) {
+    const {self,files,run,form,input,host,asset,second,change,plan} = await pair(t,"independent");
+    await self({files,openP00:[]});
+    await run("start");
+    const f = await form(true), h = host();
+    for (const role of ["A","B"]) (source==="host" ? h : f).findings.push({...issue,p00:true,role});
+    assert.match(summary(plan,await input("submit",f,h)),/不合格.*2 项 P00/);
+    await change(second);
+    await self({files,openP00:[]});
+    for (const state of ["stale","pending"]) {
+      if (state==="pending") await form();
+      const report = await run("status");
+      assert.equal(report.state,state);
+      assert.match(summary(plan,report),source==="host" ? /不合格.*主持人仍有 1 项 P00/ : /不合格.*独审仍有 1 项 P00/);
+    }
+    await change(asset);
+    await self({files,openP00:[]});
+    assert.doesNotMatch(summary(plan,await run("status")),/不合格|通过/);
+  }
+});
