@@ -47,7 +47,7 @@ async function file(root, name, initialMorphs) {
 
 const rigReview = plan => plan.task === "rig" && [2,3].includes(plan.schema);
 const scopedRig = plan => plan.task === "rig" && plan.schema === 3;
-const previews = assets => assets.filter(a => /\.vrm$/i.test(a.path));
+const previews = assets => assets.filter(a => !a.referenceOnly && /\.vrm$/i.test(a.path));
 const fileIssue = (item,sha) => JSON.stringify([sha,item.evidence]);
 const preview = "exports/avatar_preview.vrm";
 const rigPreview = assets => (assets.find(a => a.path === preview) ?? assets.find(a => /\.vrm$/i.test(a.path))).sha;
@@ -56,11 +56,13 @@ async function snapshot(root, plan, files) {
   check(Array.isArray(files) && files.length && files.length <= 100, "请列出实际交付文件。");
   const rows = [];
   const initialMorphs = plan.task === "expressions" ? [] : undefined;
-  for (const {role, path} of files) {
+  for (const {role, path, referenceOnly = false} of files) {
     check(filled(role) && !rows.some(r => r.role === role || r.path === path), "文件和角色名不能重复。");
     check(plan.paths ? plan.paths.includes(path) : /^(work|exports|parts|images|textures|candidates)\//.test(path)
       && !path.includes("agent-reviews/"), "文件不属于交付范围。");
-    rows.push({role, ...await file(root, path, initialMorphs)});
+    check(referenceOnly === false || (referenceOnly === true && plan.task === "expressions" &&
+      /\.vrm$/i.test(path) && (plan.readonly || path !== preview)), "仅额外的表情对照 VRM 可标为 referenceOnly。");
+    rows.push({role, ...(referenceOnly && {referenceOnly}), ...await file(root, path, referenceOnly ? undefined : initialMorphs)});
   }
   const paths = rows.map(r => r.path);
   if (plan.paths) check(plan.paths.every(p => paths.includes(p)), "请包含全部返工文件。");
@@ -208,7 +210,8 @@ async function reviewIdentity(plan, assets, assetVersion, comparisons) {
 
 function compatibleList(last, assets) {
   return assets.length === last.assets.length &&
-    assets.every((row,i) => row.role === last.assets[i].role && row.path === last.assets[i].path);
+    assets.every((row,i) => row.role === last.assets[i].role && row.path === last.assets[i].path &&
+      row.referenceOnly === last.assets[i].referenceOnly);
 }
 
 async function expressionEvidence(ctx, rows, gaps, assets) {
@@ -392,6 +395,9 @@ export async function agentReview([cmd, folder, input, ...rest]) {
       if (art.neutral) result.neutral = target(art.neutral);
     }
     if (roles) result.expressionRoles = roles;
+    result.previews = previews(last.assets);
+    result.references = last.assets.filter(a => a.referenceOnly);
+    result.next += " 多份送验 VRM 的技术问题逐项填写 role。references 仅供对照，旧稿观察可记 note。";
     result.next += " 按 docs/expression-review.md 只核结构、联动与确认图和修注。artComparison 写对照依据，偏差用 technical，缺证列 criticalGaps。不评审美。";
   }
   if (ctx.plan.task === "hair_rebuild" && (cmd === "first" || cmd === "recheck")) {

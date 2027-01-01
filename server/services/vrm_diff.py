@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 import hashlib
-import json
+from functools import lru_cache
+import math
 import struct
 
 from server.services import InvalidInput
@@ -21,22 +22,82 @@ LOOK = "lookLeft lookRight lookUp lookDown".split()
 ERRORS = (InvalidInput, ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error, OverflowError)
 
 
-def preview_expression_count(root):
-    """Read the embedded JSON only. A cached report can describe another export."""
+def _scene_nodes(doc, nodes):
+    if "scenes" not in doc:
+        return set(range(len(nodes)))
+    pending = list(_at(doc["scenes"], doc.get("scene", 0)).get("nodes", []))
+    active = set()
+    while pending:
+        i = pending.pop()
+        if i in active:
+            raise InvalidInput("场景节点重复或存在循环。")
+        active.add(i)
+        pending.extend(_at(nodes, i).get("children", []))
+    return active
+
+
+def _effective_count(path):
+    """Inspect only bound deltas, without requiring unique names or a complete rig."""
+    doc, binary = _glb(path.read_bytes())
+    ext = doc["extensions"]["VRMC_vrm"]
+    if ext.get("specVersion") != "1.0":
+        raise InvalidInput("请检查 VRM 1.0 版本。")
+    nodes = doc.get("nodes", [])
+    active = _scene_nodes(doc, nodes)
+    presets = ext.get("expressions", {}).get("preset", {})
+
+    @lru_cache(maxsize=None)
+    def moved(mesh_index, index):
+        found = False
+        for prim in _at(doc["meshes"], mesh_index)["primitives"]:
+            target = _at(prim.get("targets", []), index)
+            if "POSITION" not in target:
+                continue
+            delta = _accessor(doc, binary, target["POSITION"], "VEC3", (5126,))
+            if len(delta) != _at(doc["accessors"], prim["attributes"]["POSITION"])["count"]:
+                raise InvalidInput("表情目标顶点数量不匹配。")
+            if "indices" in prim:
+                indices = _accessor(doc, binary, prim["indices"], "SCALAR", (5121, 5123, 5125))
+                offsets = (_at(delta, i) for i, in indices)
+            else:
+                offsets = delta
+            found |= any(any(row) for row in offsets)
+        return found
+
+    total = 0
+    for key in FACE:
+        expr = presets.get(key, {})
+        effective = False
+        for field in ("materialColorBinds", "textureTransformBinds"):
+            for bind in expr.get(field, []):
+                _at(doc.get("materials", []), bind["material"])
+                effective = True
+        for bind in expr.get("morphTargetBinds", []):
+            node, weight = bind["node"], bind["weight"]
+            mesh = _at(nodes, node)["mesh"]
+            if not math.isfinite(weight) or not 0 <= weight <= 1:
+                raise InvalidInput("请检查表情绑定权重。")
+            effective |= node in active and weight > 0 and moved(mesh, bind["index"])
+        total += effective
+    return total
+
+
+@lru_cache(maxsize=16)
+def _display_count(path, stamp):
+    return _effective_count(path)
+
+
+def preview_expression_count(root, *, verify=False):
+    """Only cache display reads. Admission and acceptance re-read the actual preview."""
     path = root / "exports/avatar_preview.vrm"
-    if not path.is_file() or path.resolve() != path.absolute():
-        return None
     try:
-        with path.open("rb") as stream:
-            magic, version, size, length, kind = struct.unpack("<4sIII4s", stream.read(20))
-            if ((magic, version, size, kind) != (b"glTF", 2, path.stat().st_size, b"JSON")
-                    or length > min(size - 20, 64 * 1024 ** 2)):
-                return None
-            ext = json.loads(stream.read(length))["extensions"]["VRMC_vrm"]
-        presets = ext.get("expressions", {}).get("preset", {})
-        binds = ("morphTargetBinds", "materialColorBinds", "textureTransformBinds")
-        return sum(any(presets.get(key, {}).get(bind) for bind in binds) for key in FACE)
-    except (OSError, KeyError, AttributeError, TypeError, ValueError, struct.error):
+        if not path.is_file() or path.resolve() != path.absolute():
+            return None
+        if verify:
+            return _effective_count(path)
+        stat = path.stat()
+        return _display_count(path, (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+    except ERRORS + (OSError,):
         return None
 
 
@@ -57,7 +118,7 @@ class Model:
         self.groups = {key: {} for key in GROUPS}
         self.issues = defaultdict(list)
         self.unreadable = set()
-        self.active = self.scene_nodes()
+        self.active = _scene_nodes(self.doc, self.nodes)
         self.bindings = {}
         self.weights = {}
         self.targets = {}
@@ -79,19 +140,6 @@ class Model:
             if "mesh" in node:
                 self.read(["mesh", "skin", "material", "expression"], self.mesh, i, node)
         self.read(["expression", "gaze"], self.expressions)
-
-    def scene_nodes(self):
-        if "scenes" not in self.doc:
-            return set(range(len(self.nodes)))
-        pending = list(_at(self.doc["scenes"], self.doc.get("scene", 0)).get("nodes", []))
-        active = set()
-        while pending:
-            i = pending.pop()
-            if i in active:
-                raise InvalidInput("场景节点重复或存在循环。")
-            active.add(i)
-            pending.extend(_at(self.nodes, i).get("children", []))
-        return active
 
     def read(self, groups, fn, *args):
         try:

@@ -721,6 +721,80 @@ test("expression fixes must change the affected preview", async t=>{
   assert.equal((await retry()).technicalClear,true);
 });
 
+test("expression rechecks track the last submitted open preview, not the first or interrupted one", async t=>{
+  const {self,work,measurement,item,run,form,input,asset,out} = await expressionFixture(t);
+  const send = async name=>{
+    out.doc.nodes[0].name = name;
+    const bytes = out.bytes();
+    await writeFile(asset,bytes);
+    measurement.inputs.sha256 = await sha256(bytes);
+    await writeFile(join(work,item.measurements),JSON.stringify(measurement));
+    await self({artComparison:{happy:{...item,manual:"斜侧"}}});
+    return measurement.inputs.sha256;
+  };
+  const first = await send("a");
+  await run("start");
+  await input("submit",{...await form(true),findings:[issue]});
+  const second = await send("b");
+  const b = await form();
+  Object.assign(b.followUp[0],{result:"open",check:"第二版仍在"});
+  const record = await input("submit",b);
+  assert.equal(record.history[0].open[0].previewSha,first);
+  assert.equal(record.open[0].previewSha,second);
+  await writeFile(join(work,"character_vrm_ready.blend"),"BLENDER only");
+  await send("b");
+  const bad = await form();
+  Object.assign(bad.followUp[0],{result:"fixed",check:"仅场景变了"});
+  await assert.rejects(input("submit",bad),/预览 VRM 未变化/);
+  await send("c");
+  await form(); // No verdict for this submission.
+  await writeFile(join(work,"character_vrm_ready.blend"),"BLENDER updated");
+  await send("c");
+  const good = await form();
+  Object.assign(good.followUp[0],{result:"fixed",check:"第三版复验"});
+  assert.equal((await input("submit",good)).technicalClear,true);
+});
+
+test("multi-model expression findings require an explicit reviewed role and never target references", async t=>{
+  for (const readonly of [false,true]) {
+    const {self,work,measurement,item,run,form,input,asset,out} = await expressionFixture(t,readonly);
+    const files = [{role:"delivery",path:"exports/avatar_preview.vrm"},
+      {role:"trial",path:"work/trial.vrm"},{role:"base",path:"work/base.vrm",referenceOnly:true}];
+    if (!readonly) files.push({role:"scene",path:"work/character_vrm_ready.blend"});
+    for (const key of ["trial","base"]) {
+      out.doc.nodes[0].name = key;
+      await writeFile(join(work,key+".vrm"),out.bytes());
+    }
+    const compare = async () => {
+      measurement.inputs.sha256 = await sha256(await readFile(asset));
+      await writeFile(join(work,item.measurements),JSON.stringify(measurement));
+      return self({files,artComparison:{happy:{...item,role:"delivery",manual:"原图"}}});
+    };
+    if (!readonly) {
+      files[0].referenceOnly=true;
+      await assert.rejects(compare(),/referenceOnly/);
+      delete files[0].referenceOnly;
+    }
+    await compare();
+    files[1].referenceOnly=true;
+    await assert.rejects(compare(),/原交付清单/);
+    delete files[1].referenceOnly;
+    await run("start");
+    const first = await form(true);
+    const submit = role=>input("submit",{...first,findings:[{...issue,role}]});
+    for (const role of [undefined,"base","unknown"]) await assert.rejects(submit(role),/role/);
+    assert.equal((await submit("trial")).open[0].role,"trial");
+    out.doc.nodes[0].name = "changed";
+    await writeFile(asset,out.bytes());
+    await compare();
+    const report = await form();
+    Object.assign(report.followUp[0],{result:"fixed",check:"只改交付稿"});
+    await assert.rejects(input("submit",report),/预览 VRM 未变化/);
+    Object.assign(report.followUp[0],{result:"cleared",check:"原试稿另取斜侧，排除误报"});
+    assert.equal((await input("submit",report)).technicalClear,true);
+  }
+});
+
 test("plans without expression art cannot issue a current verdict", async t=>{
   const {run,self} = await setup(t,"expressions","independent",null,1,false,null);
   assert.equal((await run("status")).technicalClear,false);

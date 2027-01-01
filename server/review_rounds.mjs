@@ -204,7 +204,14 @@ function assess(round, request, previous, report, options, host, history) {
       check(old.previewSha && current && current !== old.previewSha,
         "该问题对应的预览 VRM 未变化或缺少原摘要，不能用其他稿件或场景变化证明已修复。");
     }
-    if (item.result === "open") open.push({...old, retries: old.retries + 1});
+    if (item.result === "open") {
+      // The sealed first finding stays in history. Carry the last reviewed
+      // version forward, never a version from an interrupted round.
+      const next = {...old, retries: old.retries + 1};
+      if (options.expressionPreviews && old.role)
+        next.previewSha = shaFor(options.expressionPreviews, old.role);
+      open.push(next);
+    }
   }
   check(Array.isArray(findings), "请按数组提交新增发现。");
   // A plain missing check applies to the group unless a draft is named.
@@ -238,10 +245,8 @@ function assess(round, request, previous, report, options, host, history) {
     }
     if (options.expressionPreviews && kind === "technical" && !item.scope) {
       const models = options.expressionPreviews;
-      const role = issue.role ?? (options.readonly ? (models.length === 1 ? models[0].role : undefined)
-        : models.find(m => m.path === "exports/avatar_preview.vrm")?.role);
+      const role = previewRole(models, issue.role);
       const model = models.find(m => m.role === role);
-      check(model, "多稿表情问题请填写对应 VRM 的 role。");
       Object.assign(item, {role, previewSha:model.sha});
     }
     if (previews && kind === "technical") {

@@ -52,13 +52,15 @@ def samples(mapping):
         for key, w in mix.items():
             if rules.get(key, {}).get("isBinary"):
                 mix[key] = float(w > .5)
+        # three-vrm evaluates every override from the original output weights.
+        inputs = mix.copy()
         for channel, keys in (("overrideBlink", ("blink", "blinkLeft", "blinkRight")),
                               ("overrideMouth", ("aa", "ih", "ou", "ee", "oh")),
                               ("overrideLookAt", LOOK)):
             if not any(k in mix for k in keys):
                 continue
             amount = 0
-            for key, w in mix.items():
+            for key, w in inputs.items():
                 mode = rules.get(key, {}).get(channel)
                 if mode == "block" and w:
                     amount = 1
@@ -68,8 +70,10 @@ def samples(mapping):
             for key in keys:
                 if key in mix:
                     mix[key] *= max(0, 1 - amount)
-        weights = [sum(w * presets.get(role, {}).get(k, 0) for role, w in mix.items()) for k in names]
-        vector = tuple(min(1., w) for w in weights)
+                    if rules.get(key, {}).get("isBinary") and mix[key] < 1:
+                        mix[key] = 0.
+        # A shared morph accumulates contributions even beyond one.
+        vector = tuple(sum(w * presets.get(role, {}).get(k, 0) for role, w in mix.items()) for k in names)
         poses.setdefault(vector, label)
 
     add("neutral")
@@ -81,7 +85,7 @@ def samples(mapping):
     moods = ("happy", "relaxed", "sad", "angry", "surprised")
     acts = ("blink", "blinkLeft", "blinkRight", "aa", "ih", "ou", "ee", "oh")
     for mood, act in product(moods, acts):
-        if mood not in presets or act not in presets:
+        if (mood not in presets and mood not in rules) or act not in presets:
             continue
         for w, t in product((.25, .5, .75, 1.), repeat=2):
             add(f"{mood}/{w}+{act}/{t}", **{mood: w, act: t})

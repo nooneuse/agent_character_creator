@@ -101,6 +101,14 @@ def _origin(root, project, stage):
                        assets={k: a["path"] for k, a in state["assets"].items()})
 
 
+def _expression_problem(root):
+    count = preview_expression_count(root, verify=True)
+    if count is None:
+        return "无法核验预览 VRM，请检查表情绑定的节点、索引、权重和形态键数据。"
+    if not count:
+        return "局部精修需要已有有效表情。首次制作请确认六张表情图后按图制作。"
+
+
 def _create(root, base, project, body, *, reduce_options=None, avatar_plan=None, expression_plan=None, runner=None, assembly=False):
     stage = body["stage"]
     state, origin = _origin(root, project, stage)
@@ -110,8 +118,12 @@ def _create(root, base, project, body, *, reduce_options=None, avatar_plan=None,
         raise InvalidInput("请从当前阶段选择已有工作文件，登记副本和正式发布包不可单独编辑。")
     if PAIR.intersection(paths) and not PAIR.issubset(paths):
         raise InvalidInput("角色场景和预览 VRM 必须成对返工，请先准备好两个文件。")
-    if stage == "expressions" and not assembly and (not PAIR.issubset(paths) or not preview_expression_count(root)):
-        raise InvalidInput("局部精修需要已绑定表情的场景与预览。首次制作请确认六张表情图后按图制作。")
+    if stage == "expressions" and not assembly:
+        if not PAIR.issubset(paths):
+            raise InvalidInput("局部精修需要角色场景和预览 VRM。")
+        problem = _expression_problem(root)
+        if problem:
+            raise InvalidInput(problem)
     key = uuid.uuid4().hex
     task = dict(project=project["id"], workspace=key, stage=stage, status="open",
                 goal=_require_text(body, "goal"), preserve=_require_text(body, "preserve"),
@@ -313,7 +325,7 @@ def _scan(directory, paths, subdir="files"):
     return files, problems
 
 
-def _inspect(root, project, task, directory):
+def _inspect(root, project, task, directory, *, refresh_trial=False):
     state, origin = _origin(root, project, task["stage"])
     base = task["origin"]
     files, problems = _scan(directory, task["paths"])
@@ -364,11 +376,31 @@ def _inspect(root, project, task, directory):
     if trial and any(files.get(k, {}).get("sha256") != v for k, v in trial["files"].items()):
         problems.append("面部试减副本已变化，请重新试减。")
     assembly = task["stage"] == "expressions" and attachment_repair.is_assembly(task, directory)
-    if (task["stage"] == "expressions" and not (assembly or repair)
-            and not preview_expression_count(root)):
-        problems.append("原件未验证到已绑定的表情，首次制作请按六张确认图制作。")
-    if task["stage"] == "expressions" and task.get("review", {}).get("expressionArt") != expression_art.targets(root, project):
-        problems.append("确认图或修注已变化，请继续返工刷新验收组并复核。")
+    if task["stage"] == "expressions" and not (assembly or repair):
+        problem = _expression_problem(root)
+        if problem:
+            problems.append(problem)
+    refreshed = False
+    if task["stage"] == "expressions":
+        art = expression_art.targets(root, project)
+        if task.get("review", {}).get("expressionArt") != art:
+            if not trial:
+                problems.append("确认图或修注已变化，请继续返工刷新验收组并复核。")
+            elif refresh_trial and not problems and trial["met"]:
+                # Only the explicit inspection path can rotate the plan. Preserve
+                # the original grade, immutable candidate and prior verdicts.
+                if "review" in task:
+                    plan = dict(task["review"], expressionArt=art, revision=project["revision"])
+                    plan["previous_review"] = plan.pop("key")
+                    task["review"] = review_policy.save_plan(directory / "scratch", plan)
+                else:
+                    review_policy.freeze(root, directory, task, {}, project)
+                if "handoff" in task:
+                    task["handoff"]["stale"] = True
+                _save(directory, task)
+                refreshed = True
+            elif not problems:
+                problems.append("确认图或修注已变化，请刷新检查后按新目标复验。" if trial["met"] else "面部试减未达标，请重新试减。")
     face = None
     if "face_topology" in task and not problems:
         try:
@@ -391,6 +423,9 @@ def _inspect(root, project, task, directory):
     report = dict(changed=changed, mirrors=copies, problems=problems, token=token,
                   can_accept=bool(changed and not problems), directory=str(directory),
                   agent_instruction=_instruction(task, directory, project["revision"]))
+    if refreshed:
+        report["review_refreshed"] = True
+        report["agent_instruction"] += "确认图或修注已变化，试减文件保持不变。请按新验收编号重新核对。"
     if "avatar" in task or (trial and not trial["met"]):
         report["can_accept"] = False
     if task["stage"] == "expressions":
@@ -401,7 +436,7 @@ def _inspect(root, project, task, directory):
         report["hair"] = hair
     if draft:
         report["file_token"] = file_token
-        if (draft["files"] == history._hash(files) and draft["round"] == len(task["feedback"])
+        if (not draft.get("stale") and draft["files"] == history._hash(files) and draft["round"] == len(task["feedback"])
                 and report["can_accept"]):
             report["handoff"] = draft["note"]
         else:
@@ -715,7 +750,7 @@ def execute(store, pid, body, runner=None, *, studio=False):
         if "avatar" in task and action not in ("avatar-reduce", "inspect", "diff", "discard"):
             raise InvalidInput("整身试减稿只供对照，不可直接覆盖母版。")
         directory = base / task["workspace"]
-        state, files, report = _inspect(root, project, task, directory)
+        state, files, report = _inspect(root, project, task, directory, refresh_trial=action == "inspect")
         if action == "diff":
             _comparison(root, project, task, directory, report, body, runner)
         elif action not in ("create", "inspect", "reduce", "avatar-reduce", "expression-reduce"):
@@ -794,7 +829,9 @@ def execute(store, pid, body, runner=None, *, studio=False):
             art = expression_art.targets(root, project)
             report["agent_instruction"] += expression_art.brief(art, local=True)
             if task.get("review", {}).get("expressionArt") != art:
-                report["agent_instruction"] += "设定图已更换，请继续返工刷新验收组后再交付。"
+                report["agent_instruction"] += ("试减稿请先解决检查问题并刷新检查，按最新目标重新验收。"
+                                                 if "expression_reduction" in task else
+                                                 "设定图已更换，请继续返工刷新验收组后再交付。")
         if "review" in task:
             report["review"] = task["review"]
             report["agent_instruction"] += review_policy.brief(root, task["review"])

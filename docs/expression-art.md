@@ -54,7 +54,7 @@ python3 -m server.cli expression-art confirm --id "$id" --expected-revision "$re
 
 ## 导出后核对
 
-首次或全量重做必须有六张已确认图。按[第六阶段 Skill](../.agents/skills/vrm-facial-expressions/SKILL.md)先核实表情前场景。以当前用户明确要求及本角色设定为准，旧成品仅保护未改部分。旧角色播放、发布或指定局部修复不需要补全六格。需要重新设计时仅补相关图。检查中性眼白、眉毛、妆容和唇缝，再依次做眨眼、开心、其他情绪、口型和视线。
+首次或全量重做必须有六张已确认图。按[第六阶段 Skill](../.agents/skills/vrm-facial-expressions/SKILL.md)先核实表情前场景。以当前用户明确要求及本角色设定为准，旧成品仅保护未改部分。旧角色播放、发布或指定局部修复不需要补全六格。开始局部精修和接回前都核验工作预览中已有的有效表情。零权重、场景外节点和无位移的形态键不能单独证明已有表情。材质或纹理绑定仍可使用。需要重新设计时仅补相关图。检查中性眼白、眉毛、妆容和唇缝，再依次做眨眼、开心、其他情绪、口型和视线。
 
 用 Node.js 22+ 和 Playwright Chromium 从同版 VRM 取景，或使用[Studio 检查](expression-inspection.md)导出同机位原材质图片。所有输出指定**新目录**。返工时从 files 读取 VRM，所有输出写在 scratch。
 
@@ -120,7 +120,9 @@ python3 -m server.cli expression-art compare --id "$id" --expected-revision "$re
 - 独审版本包含各表情对应的稿件。仅补同一稿的说明不会改变版本。更换稿件或增减对照项后，重新运行 `self` 和 `status`。已有独审报告或待提交表单时，用 `recheck` 请原评审复验。核对 `expressionRoles` 中的表情与稿件，旧表单不能继续提交。仅更换对照对象不能把未改动模型的问题填成 `fixed`。
 - 正式制作验收同时提交 `work/character_vrm_ready.blend` 和 `exports/avatar_preview.vrm`，替换任一文件都要重新自查。
 
-多稿独审时在每项 technical 发现填对应的 VRM role。只改 Blend、旁稿、说明或对照对象不能标为 fixed。
+多稿独审（正式或只读）时在每项 `technical` 发现填对应送验 VRM 的 `role`。只改 Blend、旁稿、说明或对照对象不能标为 `fixed`。每次提交 `open` 时更新下次复验的比对版本。
+
+仅供历史对照的 VRM 可在 `files` 中写成 `{"role":"before","path":"work/before.vrm","referenceOnly":true}`。文件随证据一起核对摘要，不能用它提交测量、登记待修项或替代送验稿。首轮自查后不可互换用途。正式交付预览始终是送验稿。
 
 只有实际吻合才填 match。未测列需 manual 说明原图补验依据。仍有偏差或关键项看不清时填 different 或 unverified，加 check 记录证据，保留副本继续复核。证据与目标、导出 VRM 需匹配，变化后重新自查。不要只改 JSON 使之通过。
 
