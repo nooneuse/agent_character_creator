@@ -3,7 +3,12 @@
 export function expressionVerdict(plan, record, result) {
   if (!record.artComparison || result.state === "stale") return result;
   const pending = plan.method === "independent" && result.state !== "reviewed";
-  const open = pending ? [] : result.open ?? [];
+  // During recheck, open belongs to the previous sealed report. Keep the
+  // current version's blockers visible, and label older ones for follow-up.
+  const previous = result.history?.at(-1);
+  const otherVersion = pending && previous && previous.version !== result.version;
+  const previousOpen = otherVersion ? (result.open ?? []).map(f=>f.id) : [];
+  const open = otherVersion ? [] : result.open ?? [];
   const issues = [...(record.structureIssues ?? []),
     ...open.filter(f=>!f.reviewGap && f.kind !== "art").map(f=>f.id)];
   const gaps = [...record.criticalGaps, ...(record.artGaps ?? []),
@@ -25,5 +30,5 @@ export function expressionVerdict(plan, record, result) {
   // Existing consumers treat technicalClear as a combined gate. Never upgrade
   // a self check, an unverified target or a known difference to approval.
   if (result.technicalClear !== undefined && delivery !== "reviewComplete") result.technicalClear = false;
-  return {...result, expressionReview:{structure, issues, targets, artIssues, gaps, pending, delivery}};
+  return {...result, expressionReview:{structure, issues, targets, artIssues, gaps, pending, previousOpen, delivery}};
 }

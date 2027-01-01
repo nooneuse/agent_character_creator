@@ -25,12 +25,13 @@ export async function renderExpressions([model, output, ...keys]) {
     await page.evaluate(async () => {
       const THREE = await import("three");
       const {RoomEnvironment} = await import("three/addons/environments/RoomEnvironment.js");
+      const {prepareCapture} = await import("/expression_checks.js");
       const {framing, makeCamera} = await import("/expression_inspection.js");
       const {readInspectionVrm} = await import("/skirt_simulation.js");
       const {createLights, lightingSnapshot} = await import("/preview_lighting.js");
       const chunks = [];
       window.append = text=>chunks.push(Uint8Array.from(atob(text),c=>c.charCodeAt(0)));
-      window.prepare = async ({locked,optics}) => {
+      window.prepare = async ({locked,optics,keys}) => {
         const url = URL.createObjectURL(new Blob(chunks));
         chunks.length = 0;
         const {gltf,sha256} = await readInspectionVrm(url, new AbortController().signal, true);
@@ -45,8 +46,8 @@ export async function renderExpressions([model, output, ...keys]) {
         createLights(stage,"vrm");
         stage.add(gltf.scene);
         gltf.scene.traverse(o=>{ if (o.isMesh) o.frustumCulled=false; });
-        manager.resetValues();
-        manager.update();
+        const pose = prepareCapture(manager,keys);
+        pose("neutral",0);
         stage.updateMatrixWorld(true);
         const face = locked ? {center:new THREE.Vector3(...locked.center),span:locked.span} : framing(vrm).face;
         const bone = key => vrm.humanoid.getRawBoneNode(key).matrixWorld.toArray();
@@ -56,12 +57,7 @@ export async function renderExpressions([model, output, ...keys]) {
         const world = Object.fromEntries([...cameras].map(([yaw,c])=>[yaw,c.matrixWorld.toArray()]));
         const projection = cameras.get(0).projectionMatrix.toArray();
         window.capture = ({key,weight,yaw})=>{
-          manager.resetValues();
-          if (key !== "neutral") {
-            if (!manager.getExpression(key)) throw Error("缺少表情 "+key);
-            manager.setValue(key,weight);
-          }
-          manager.update();
+          pose(key,weight);
           stage.updateMatrixWorld(true);
           renderer.render(stage,cameras.get(yaw));
           return renderer.domElement.toDataURL().split(",")[1];
@@ -73,7 +69,7 @@ export async function renderExpressions([model, output, ...keys]) {
     const chunk = 2**20;
     for (let i=0;i<bytes.length;i+=chunk)
       await page.evaluate(text=>window.append(text),bytes.subarray(i,i+chunk).toString("base64"));
-    const info = await page.evaluate(p=>window.prepare(p),{locked:source?.camera,optics});
+    const info = await page.evaluate(p=>window.prepare(p),{locked:source?.camera,optics,keys});
     if (info.sha256 !== sha256) throw Error("送验 VRM 传输不完整。");
     const warnings = cameraWarnings(source,info);
     if (source) info.cameraFrom = source.sha256;

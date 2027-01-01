@@ -73,7 +73,7 @@ node server/expression_frames.mjs before.vrm shots-before neutral
 node server/expression_frames.mjs after.vrm shots-after blink happy --camera-from shots-before/frames.json
 ```
 
-`neutral` 只拍原貌，适用于尚未制作表情的基准。要对照两版动作，两次都列相同的预设。中性和满幅都有正面、左右 45° 和 80°。按 key、yaw、weight 配对，核对 VRM 和 PNG 摘要。每次使用新目录。
+`neutral` 只拍原貌，适用于尚未制作表情的基准，包括省略 expressions 的 VRM。若指定了缺失的表情，命令会在写图前提示缺少哪一项。要对照两版动作，两次都列相同的预设。中性和满幅都有正面、左右 45° 和 80°。按 key、yaw、weight 配对，核对 VRM 和 PNG 摘要。每次使用新目录。
 
 自动取景受形变影响，两版各自拍正面可能画幅不同。复用模式锁定世界坐标中的中心、正交跨度、缩放、画布、方向约定和灯光，记录来源 VRM 摘要与当前骨架。旧清单缺少机位信息或灯光不兼容时重拍基准。头骨、髋骨位置或轴向缩放变化时，命令和清单会列出 `cameraWarnings`，仍保留原机位画面。先看两版五官、耳根、轮廓和构图。有错位就另行核对，勿从错位推断改坏了脸。相机一致也不能证明脸型、姿态或视线一致。
 
@@ -136,9 +136,22 @@ python3 -m server.cli expression-art compare --id "$id" --expected-revision "$re
 
 仅供历史对照的 VRM 可在 `files` 中写成 `{"role":"before","path":"work/before.vrm","referenceOnly":true}`。文件随证据一起核对摘要，不能用它提交测量、登记待修项或替代送验稿。首轮自查后不可互换用途。正式交付预览始终是送验稿。
 
-自查的结构和联动问题写进 `structureIssues` 字符串数组，关键缺证写进 `criticalGaps`。每个照图项分别记录判断和证据。
+自查的结构和联动问题写进 `structureIssues` 字符串数组，关键缺证写进 `criticalGaps`。补交时省略 `structureIssues` 会沿用上次的问题。要撤下某项，在新列表保留其余问题，再用 `structureFollowUp` 按原文逐项说明。
 
-- 若 `aligned=false`，数值比较继续暂停。看清局部后可按上例附 pair 和 measurements，在同一项加 `"frames":["shots/happy.png","shots/neutral.png"]`，按满幅、中性顺序原样保存 compare 读入的两张 PNG。在 `manual` 写定位疑点、用哪些局部交叉核对、看到了什么。工具核对两张摘要和原有版本链。看图结论不会修改原测量。
+```json
+{
+  "structureIssues": [],
+  "structureFollowUp": [
+    {"issue":"满幅笑嘴角断层","result":"fixed","check":"新预览正面及两侧 45° 复查，过渡和峰值均连续。"}
+  ]
+}
+```
+
+`fixed` 要求对应的送验 VRM 已变化。补证排除误报填 `cleared` 并写明复核依据。只读多稿还需在每条复核记录中指明 `role`。撤项后已有独审须由原评审 `recheck`。同版复验期间仍显示未解决项，换版后 `previousOpen` 只列上版待复核编号，不直接判定新版仍有这些问题。
+
+每个照图项分别记录判断和证据。
+
+- 若 `aligned=false`，数值比较继续暂停。看清局部后可按上例附 pair 和 measurements，在同一项加 `"frames":["shots/happy.png","shots/neutral.png"]`，按满幅、中性顺序原样保存 compare 读入的两张 PNG。在 `manual` 写定位疑点、用哪些局部交叉核对、看到了什么。每次显式填写 `frames` 都需附上同版 pair 和 measurements。工具在自查和后续验收时核对两张摘要，包括 `different` 和 `unverified`。看图结论不会修改原测量。
 - `different` 表示看清了差异，附 PNG 和具体差异。未附图的差异保留并提示补证。`unverified` 表示仍看不清。两者都不能当作吻合。
 - `self`、`submit` 和同版 `status` 的 `expressionReview` 分列结构联动（structure）、逐项目标（targets）、独审差异（artIssues）、缺证（gaps）与待审状态（pending）。targets 中 maker 为自查结论，differences 指向独审问题编号，evidence 区分采样加看图、看图复核、证据不足。sampling 保留标定或采样状态。delivery 指示先修复、补证、等待独审、处理差异或核对完成。换版后以 stale 为准，旧记录的未分项缺口须重新自查。
 

@@ -1,0 +1,2 @@
+# Needed by the stage 6 image comparisons in python3 -m server.baseline.
+Pillow>=10

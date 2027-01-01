@@ -63,6 +63,7 @@ export function summary(plan, report) {
     if (review.artIssues.length || Object.values(review.targets).some(t=>t.maker === "different"))
       parts.push("照图有差异");
     if (review.gaps.length) parts.push("关键项待验证");
+    if (review.previousOpen.length) parts.push("上版 " + review.previousOpen.length + " 项待复核");
     if (review.pending) parts.push(report.state === "blind" ? "待独立首看" :
       report.state === "pending" ? "待提交报告" : "独立验收待完成");
     if (report.reconsider?.length) parts.push("需重评方案");
@@ -109,6 +110,9 @@ function reportPanel(host, plan) {
         const basis = {measured:"采样与看图",manual:"看图复核",insufficient:"证据不足"};
         lines.push("结构与联动 · " + state[structure]);
         for (const issue of report.self.structureIssues) lines.push("自查问题 · " + issue);
+        for (const f of report.self.structureFollowUp)
+          lines.push(["自查复核",f.role,f.issue,f.result,f.check].join(" · "));
+        for (const id of report.expressionReview.previousOpen) lines.push("上版待复核 · " + id);
         for (const [key,t] of Object.entries(targets)) {
           lines.push([key,t.role,"自查" + art[t.maker],basis[t.evidence],
             {unaligned:"标定不稳",partial:"有未测列"}[t.sampling],

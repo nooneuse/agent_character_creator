@@ -202,17 +202,41 @@ function expressionPreview(plan, assets, role) {
 
 // Evidence can be supplemented without changing the subject of an independent review.
 // The asset hash already pins each unique role to a path and its bytes.
-async function reviewIdentity(plan, assets, assetVersion, comparisons) {
+async function reviewIdentity(plan, assets, assetVersion, comparisons, structureRevision) {
   if (!comparisons) return {version:assetVersion};
   const roles = Object.fromEntries(Object.keys(comparisons).sort().map(key =>
     [key, expressionPreview(plan,assets,comparisons[key].role).role]));
-  return {version:await digest({assetVersion,roles}), assetVersion, roles};
+  return {version:await digest({assetVersion,roles,structureRevision}), assetVersion, roles};
 }
 
 function compatibleList(last, assets) {
   return assets.length === last.assets.length &&
     assets.every((row,i) => row.role === last.assets[i].role && row.path === last.assets[i].path &&
       row.referenceOnly === last.assets[i].referenceOnly);
+}
+
+// Supplemental evidence may omit unchanged findings. Explicit removals need a
+// disposition, and a previous independent sign-off cannot cover that change.
+function structureChanges(plan, last, assets, current, followUp) {
+  const prior = last?.structureIssues ?? [];
+  const structureIssues = current === undefined ? prior : current;
+  check(Array.isArray(structureIssues) && structureIssues.every(filled) &&
+    new Set(structureIssues).size === structureIssues.length, "请逐项记录表情结构或联动问题，区分重复项。");
+  const removed = prior.filter(issue=>!structureIssues.includes(issue));
+  check(Array.isArray(followUp) && followUp.length === removed.length,
+    "请用 structureFollowUp 逐项说明撤下的结构或联动问题。");
+  const structureFollowUp = removed.map(issue=>{
+    const entry = followUp.find(f=>f?.issue === issue);
+    check(entry && ["fixed","cleared"].includes(entry.result) && filled(entry.check),
+      "structureFollowUp 需按原文填写 issue、fixed / cleared 和复验依据 check。");
+    const model = expressionPreview(plan,assets,entry.role);
+    const fromSha = last.assets.find(a=>a.role === model.role).sha;
+    check(entry.result !== "fixed" || fromSha !== model.sha,
+      "预览 VRM 未变化，补证排除请填 cleared 并注明依据。");
+    return {issue, role:model.role, fromSha, toSha:model.sha, result:entry.result, check:entry.check};
+  });
+  return {structureIssues, structureFollowUp,
+    structureRevision:removed.length ? last.sha : last?.structureRevision};
 }
 
 async function expressionEvidence(ctx, rows, gaps, assets) {
@@ -230,6 +254,8 @@ async function expressionEvidence(ctx, rows, gaps, assets) {
     check(row.result !== "match" || proof, "符合项需附同版对照图。");
     const target = expressionPreview(ctx.plan,assets,row.role);
     let measurements, frames, sampling;
+    check(row.frames === undefined || (key !== "local" && row.measurements),
+      "原帧需附同版测量记录，局部对照请使用 path。");
     if (key !== "local" && (row.result === "match" || row.measurements)) {
       check(proof, "测量需附对应的 PNG 对照图。");
       measurements = await file(ctx.output, row.measurements);
@@ -241,8 +267,11 @@ async function expressionEvidence(ctx, rows, gaps, assets) {
         target.sha === data.inputs?.sha256, "原图、对照图或 VRM 不属于同版。");
       check(typeof data.aligned === "boolean", "缺少定位状态。");
       if (!data.aligned && row.result === "match") {
-        check(filled(row.manual) && Array.isArray(row.frames) && row.frames.length === 2,
+        check(filled(row.manual) && row.frames !== undefined,
           "定位不可靠，请记录局部复核依据并附满幅、中性原帧，或记录未验证。");
+      }
+      if (row.frames !== undefined) {
+        check(Array.isArray(row.frames) && row.frames.length === 2, "请依次提供满幅和中性两张原帧。");
         frames = await Promise.all(row.frames.map(path=>file(ctx.output,path)));
         check(frames.every(f=>/\.png$/i.test(f.path)) &&
           isDeepStrictEqual(frames.map(f=>f.sha),data.frame_sha256), "满幅、中性原帧与测量记录不属于同版。");
@@ -266,7 +295,8 @@ async function expressionEvidence(ctx, rows, gaps, assets) {
 }
 
 async function selfCheck(dir, ctx, input, last, count, known) {
-  const {coverage, criticalGaps, files, evidence = [], artComparison, structureIssues = [], openP00, p00FollowUp = []} = await read(input);
+  const {coverage, criticalGaps, files, evidence = [], artComparison, structureIssues, structureFollowUp = [],
+    openP00, p00FollowUp = []} = await read(input);
   // Require an explicit maker judgment on new rig plans. Keep old plans readable.
   const rig = {};
   if (rigReview(ctx.plan) || openP00 !== undefined || last?.openP00?.length) {
@@ -276,14 +306,13 @@ async function selfCheck(dir, ctx, input, last, count, known) {
   }
   check(filled(coverage) && Array.isArray(criticalGaps) && criticalGaps.every(filled), "请记录实际覆盖和关键未验项。");
   const {assets, version:assetHash, initialMorphs} = await snapshot(ctx.root, ctx.plan, files);
+  if (last) check(compatibleList(last,assets), "请沿用原交付清单的角色、顺序和路径。");
   if (ctx.plan.expressionArt) {
-    check(Array.isArray(structureIssues) && structureIssues.every(filled), "请逐项记录表情结构或联动问题。");
-    rig.structureIssues = structureIssues;
+    Object.assign(rig, structureChanges(ctx.plan,last,assets,structureIssues,structureFollowUp));
     rig.artGaps = [];
     rig.artComparison = await expressionEvidence(ctx,artComparison,rig.artGaps,assets);
   }
-  if (last) check(compatibleList(last,assets), "请沿用原交付清单的角色、顺序和路径。");
-  const {version,assetVersion} = await reviewIdentity(ctx.plan,assets,assetHash,rig.artComparison);
+  const {version,assetVersion} = await reviewIdentity(ctx.plan,assets,assetHash,rig.artComparison,rig.structureRevision);
   if (rigReview(ctx.plan)) Object.assign(rig, rigChanges(last, count, openP00, p00FollowUp, assets, scopedRig(ctx.plan), known));
   check(Array.isArray(evidence) && (ctx.plan.method === "self" || evidence.length) && evidence.length <= 100, "请提供同版证据。");
   const views = [];
@@ -325,11 +354,12 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   await checkTree(dir, 0);
   const count = (await readdir(dir)).filter(s => /^self-\d+$/.test(s)).length;
   let last, p00Revision;
-  const dispositions = [], known = new Map();
+  const structureHistory = [], dispositions = [], known = new Map();
   for (let i=1; i<=count; i++) {
     const prior = last;
     last = await load(join(dir, "self-"+i), prior);
     check(last.binding === basename(dir), "自查与任务不匹配。");
+    if (last.structureFollowUp) structureHistory.push(...last.structureFollowUp);
     if (rigReview(ctx.plan)) {
       last.p00Items ??= last.openP00.map((evidence,j) => ({id:"M" + i + "." + (j+1), evidence}));
       if (scopedRig(ctx.plan)) {
@@ -360,6 +390,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   if (last.artComparison) {
     self.artComparison = last.artComparison;
     self.structureIssues = last.structureIssues ?? [];
+    self.structureFollowUp = structureHistory;
     try {
       for (const row of Object.values(last.artComparison)) {
         const target = expressionPreview(ctx.plan,last.assets,row.role);
@@ -381,7 +412,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   if (rigReview(ctx.plan)) Object.assign(self, {p00Items:last.p00Items, p00FollowUp:dispositions});
   // Old self records stored just the asset hash. Recalculate the review identity
   // even for those records so a pre-binding approval cannot sign a new target.
-  const {version,assetVersion,roles} = await reviewIdentity(ctx.plan,last.assets,assetHash,last.artComparison);
+  const {version,assetVersion,roles} = await reviewIdentity(ctx.plan,last.assets,assetHash,last.artComparison,last.structureRevision);
   if ((last.assetVersion ?? last.version) !== assetHash) {
     check(cmd === "status", "交付文件已变，请先更新自查。");
     return {state:"stale", version, previous:last.version};

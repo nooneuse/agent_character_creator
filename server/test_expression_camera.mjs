@@ -31,3 +31,17 @@ test("expression camera rejects missing or incompatible reference metadata", asy
   await assert.rejects(renderExpressions(["a","b","--camera-from"]),/MODEL/);
   await assert.rejects(renderExpressions(["a","b","neutral","happy"]),/MODEL/);
 });
+
+test("neutral capture tolerates a missing manager but a requested preset must exist", async ()=>{
+  const {prepareCapture} = await import("../web/expression_checks.js");
+  for (const manager of [null,undefined,{getExpression:()=>null,resetValues(){},update(){}}]) {
+    prepareCapture(manager,[])("neutral",0);
+    assert.throws(()=>prepareCapture(manager,["happy"]),/缺少表情 happy/);
+  }
+  const calls = [];
+  const pose = prepareCapture({getExpression:()=>({}),resetValues:()=>calls.push("reset"),
+    setValue:(key,v)=>calls.push([key,v]),update:()=>calls.push("update")},["happy"]);
+  pose("happy",.75);
+  pose("neutral",0);
+  assert.deepEqual(calls,["reset",["happy",.75],"update","reset","update"]);
+});
