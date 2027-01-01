@@ -458,7 +458,7 @@ export function setupExpressionInspection(button, renderer, lighting, source) {
           const hint = markers.checked ? "先确认青线落在上眼线。" : "打开「显示采样」可核对位置。";
           const missing = course && (!info.blink.binds || !info.happy.binds) ? "缺少眨眼或开心绑定。" :
             course && Object.values(sheet.measurement.course).some(side => side?.blink?.archMm == null || side?.happy?.archMm == null) ? "部分眼线缺少内、中或外段，未推算弧度。" : "";
-          status(summary + (course ? "青线为眨眼，粉线为开心。核对采样位置，必要时关闭标记看原图。" + missing : hint + note), !!(note || missing));
+          status("主要用于闭眼。睁眼易混入虹膜和下睫毛，请核对原图与分层。" + summary + (course ? "青线为眨眼，粉线为开心。核对采样位置，必要时关闭标记看原图。" + missing : hint + note), !!(note || missing));
           return { ...result, ...sheet };
         }
         const key = poseSelect.value, label = poseSelect.selectedOptions[0].text;

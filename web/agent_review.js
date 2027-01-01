@@ -56,6 +56,19 @@ export function summary(plan, report) {
     rollback && "回退版本有 " + rollback + " 项 P00 待复核"
   ].filter(Boolean).join(" · ");
   if (report.state === "stale") return report.updatedP00 ? "自查结论已更新 · 待复验" : "版本已变 · 待复验";
+  const review = report.expressionReview;
+  if (review) {
+    const parts = [];
+    if (review.issues.length) parts.push("结构或联动待处理");
+    if (review.artIssues.length || Object.values(review.targets).some(t=>t.maker === "different"))
+      parts.push("照图有差异");
+    if (review.gaps.length) parts.push("关键项待验证");
+    if (review.pending) parts.push(report.state === "blind" ? "待独立首看" :
+      report.state === "pending" ? "待提交报告" : "独立验收待完成");
+    if (report.reconsider?.length) parts.push("需重评方案");
+    if (parts.length) return parts.join(" · ");
+    if (report.state === "reviewed") return "独立验收 · 结构联动与照图核对完成";
+  }
   if (report.self?.criticalGaps.length) return "自查仍有关键项待验证";
   if (report.state === "blind") return "自查完成 · 待独立首看";
   if (report.state === "pending") return label + " · 待提交报告";
@@ -89,6 +102,21 @@ function reportPanel(host, plan) {
         await copy(b, "请只看以下目录的 brief.txt 和编号图，独立回复第一印象。不要读取上级目录或项目。\n" + report.blind);
       }));
       const lines = report.previous ? ["上次验收版本 " + report.previous.slice(0,8)] : [];
+      if (report.expressionReview) {
+        const {structure,targets,gaps} = report.expressionReview;
+        const state = {issues:"待处理",pending:"待独审",unverified:"待验证",noIssuesReported:"未报告问题"};
+        const art = {match:"吻合",different:"有差异",unverified:"未验证"};
+        const basis = {measured:"采样与看图",manual:"看图复核",insufficient:"证据不足"};
+        lines.push("结构与联动 · " + state[structure]);
+        for (const issue of report.self.structureIssues) lines.push("自查问题 · " + issue);
+        for (const [key,t] of Object.entries(targets)) {
+          lines.push([key,t.role,"自查" + art[t.maker],basis[t.evidence],
+            {unaligned:"标定不稳",partial:"有未测列"}[t.sampling],
+            t.differences.length ? "独审差异 " + t.differences.join("、") : "",
+            report.self.artComparison[key].check, report.self.artComparison[key].manual].filter(Boolean).join(" · "));
+        }
+        for (const gap of gaps) if (!report.self.criticalGaps.includes(gap)) lines.push("待验证 · " + gap);
+      }
       for (const f of report.rollback || []) lines.push("回退版本 P00 · " + f.role + " · " + f.id + " · " + f.evidence);
       if (report.self) {
         if (report.self.p00Items) {
@@ -111,7 +139,7 @@ function reportPanel(host, plan) {
         }
         for (const f of round.followUp || []) lines.push((f.role ? f.role + " · " : "") + f.id + " · " + f.result + " · " + f.check);
         for (const [k,title] of [["open","待核实"],["advice","造型建议"],["notes","观察"]])
-          for (const f of round[k]) lines.push((f.source === "host" ? (f.p00 ? "主持人 P00" : "主持人 · " + title) : f.p00 ? "独审 P00" : title) + " " + (f.role ? f.role + " · " : "") + f.id + " · " + f.evidence + " · " + f.impact);
+          for (const f of round[k]) lines.push((f.source === "host" ? (f.p00 ? "主持人 P00" : "主持人 · " + title) : f.p00 ? "独审 P00" : f.preset ? "照图差异 " + f.preset : title) + " " + (f.role ? f.role + " · " : "") + f.id + " · " + f.evidence + " · " + f.impact);
       }
       detail.append(element("p",lines.filter(Boolean).join("\n") || "等待 Agent 记录本次检查。"));
     } catch (e) { message.textContent = e.message; }

@@ -124,8 +124,8 @@ def brief(root, plan):
     if "expressionArt" in plan:
         if not plan.get("workspace") and not plan.get("readonly"):
             text += "正式验收的 files 至少包含 work/character_vrm_ready.blend 和 exports/avatar_preview.vrm。"
-        text += ("自查按 docs/expression-art.md 用 artComparison 分项记录原图对照、测量文件和未测列复核或局部依据。独审首看只查结构，封存后逐图对照。"
-                 "artComparison 记录图与修注的符合程度，偏差用 technical，关键缺证填 criticalGaps。")
+        text += ("自查按 docs/expression-art.md 用 artComparison 分项记录原图对照、测量文件和未测列复核或局部依据。自查结构联动问题另列 structureIssues。独审首看先查全脸轮廓与明暗，封存后逐图对照。"
+                 "artComparison 记录图与修注的符合程度，照图偏差用 art 加 preset，结构问题用 technical，关键缺证填 criticalGaps。")
     if plan["task"] == "rig" and plan.get("schema") in (2, 3):
         if plan.get("readonly"):
             text += "只读复检不派修、不改写姿态记录，报告复现条件和建议。"

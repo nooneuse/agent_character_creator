@@ -7,6 +7,7 @@ import {pathToFileURL} from "node:url";
 import {parse, requireValue as check} from "../web/part_glb.mjs";
 import {sha256} from "../web/part_fit.mjs";
 import {digest, exists, json, load, publish, read} from "./hair_checkpoint.mjs";
+import {expressionVerdict} from "./expression_verdict.mjs";
 import {expressionDefaults} from "./expression_defaults.mjs";
 import {runRounds, previewRole} from "./review_rounds.mjs";
 
@@ -228,8 +229,9 @@ async function expressionEvidence(ctx, rows, gaps, assets) {
     check(!proof || /\.png$/i.test(proof.path), "请使用 PNG 对照图。");
     check(row.result !== "match" || proof, "符合项需附同版对照图。");
     const target = expressionPreview(ctx.plan,assets,row.role);
-    let measurements;
-    if (key !== "local" && row.result === "match") {
+    let measurements, frames, sampling;
+    if (key !== "local" && (row.result === "match" || row.measurements)) {
+      check(proof, "测量需附对应的 PNG 对照图。");
       measurements = await file(ctx.output, row.measurements);
       check(measurements.path.endsWith(".json"), "请附 compare 生成的 measurements.json。");
       const data = await read(join(ctx.output, measurements.path));
@@ -237,15 +239,24 @@ async function expressionEvidence(ctx, rows, gaps, assets) {
         data.target?.sha256 === art.confirmed[key].sha256 && isDeepStrictEqual(data.target.notes, art.confirmed[key].notes) &&
         data.neutral?.sha256 === art.neutral.sha256 &&
         target.sha === data.inputs?.sha256, "原图、对照图或 VRM 不属于同版。");
-      check(data.aligned === true, "定位不可靠，请重新标定或记录未验证。");
+      check(typeof data.aligned === "boolean", "缺少定位状态。");
+      if (!data.aligned && row.result === "match") {
+        check(filled(row.manual) && Array.isArray(row.frames) && row.frames.length === 2,
+          "定位不可靠，请记录局部复核依据并附满幅、中性原帧，或记录未验证。");
+        frames = await Promise.all(row.frames.map(path=>file(ctx.output,path)));
+        check(frames.every(f=>/\.png$/i.test(f.path)) &&
+          isDeepStrictEqual(frames.map(f=>f.sha),data.frame_sha256), "满幅、中性原帧与测量记录不属于同版。");
+      }
       const bands = Object.values(data.bands ?? {});
       check(bands.length && bands.every(b => Array.isArray(b) && b.length), "请提供实际采样列。");
-      if (bands.some(band=>band.some(r=>r.unverified))) {
+      sampling = !data.aligned ? "unaligned" :
+        bands.some(band=>band.some(r=>r.unverified)) ? "partial" : "complete";
+      if (row.result === "match" && sampling === "partial") {
         check(filled(row.manual), "有未测列，请记录未标记原图复核依据或列为未验证。");
       }
     }
-    if (row.result !== "match") gaps.push(key+" · "+row.check);
-    results[key] = {role:target.role, check:row.check, result:row.result, proof, measurements, manual:row.manual};
+    if (row.manual !== undefined) check(filled(row.manual), "请写明人工复核依据。");
+    results[key] = {role:target.role, check:row.check, result:row.result, proof, measurements, frames, sampling, manual:row.manual};
   }
   if (full) {
     for (const key of [...art.missing,...art.stale]) gaps.push(key+" · 待确认目标");
@@ -255,7 +266,7 @@ async function expressionEvidence(ctx, rows, gaps, assets) {
 }
 
 async function selfCheck(dir, ctx, input, last, count, known) {
-  const {coverage, criticalGaps, files, evidence = [], artComparison, openP00, p00FollowUp = []} = await read(input);
+  const {coverage, criticalGaps, files, evidence = [], artComparison, structureIssues = [], openP00, p00FollowUp = []} = await read(input);
   // Require an explicit maker judgment on new rig plans. Keep old plans readable.
   const rig = {};
   if (rigReview(ctx.plan) || openP00 !== undefined || last?.openP00?.length) {
@@ -265,7 +276,12 @@ async function selfCheck(dir, ctx, input, last, count, known) {
   }
   check(filled(coverage) && Array.isArray(criticalGaps) && criticalGaps.every(filled), "请记录实际覆盖和关键未验项。");
   const {assets, version:assetHash, initialMorphs} = await snapshot(ctx.root, ctx.plan, files);
-  if (ctx.plan.expressionArt) rig.artComparison = await expressionEvidence(ctx,artComparison,criticalGaps,assets);
+  if (ctx.plan.expressionArt) {
+    check(Array.isArray(structureIssues) && structureIssues.every(filled), "请逐项记录表情结构或联动问题。");
+    rig.structureIssues = structureIssues;
+    rig.artGaps = [];
+    rig.artComparison = await expressionEvidence(ctx,artComparison,rig.artGaps,assets);
+  }
   if (last) check(compatibleList(last,assets), "请沿用原交付清单的角色、顺序和路径。");
   const {version,assetVersion} = await reviewIdentity(ctx.plan,assets,assetHash,rig.artComparison);
   if (rigReview(ctx.plan)) Object.assign(rig, rigChanges(last, count, openP00, p00FollowUp, assets, scopedRig(ctx.plan), known));
@@ -278,7 +294,8 @@ async function selfCheck(dir, ctx, input, last, count, known) {
   const record = {parent:last?.sha, binding:basename(dir), version, assetVersion, assets, coverage, criticalGaps, views, ...rig};
   check(Buffer.byteLength(json(record)) < 1000000, "自查记录过长，请精简证据并引用文件。");
   await publish(join(dir, "self-"+(count+1)), async () => record);
-  return {state:"self", version, initialMorphs, criticalGaps, ...rig, independentPending:ctx.plan.method === "independent"};
+  return expressionVerdict(ctx.plan,record,{state:"self", version, initialMorphs, criticalGaps, ...rig,
+    independentPending:ctx.plan.method === "independent"});
 }
 
 async function checkTree(dir, depth) {
@@ -342,10 +359,11 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   const self = {initialMorphs, coverage:last.coverage, criticalGaps:last.criticalGaps, views:last.views, assets:last.assets};
   if (last.artComparison) {
     self.artComparison = last.artComparison;
+    self.structureIssues = last.structureIssues ?? [];
     try {
       for (const row of Object.values(last.artComparison)) {
         const target = expressionPreview(ctx.plan,last.assets,row.role);
-        for (const proof of [row.proof,row.measurements]) {
+        for (const proof of [row.proof,row.measurements,...(row.frames ?? [])]) {
           if (proof) check((await file(ctx.output,proof.path)).sha === proof.sha, "对照证据已变化。");
         }
         // Records made before role binding could use any VRM in the file list.
@@ -368,7 +386,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
     check(cmd === "status", "交付文件已变，请先更新自查。");
     return {state:"stale", version, previous:last.version};
   }
-  if (cmd === "status" && (!independent || !await exists(session))) return {state:"self", version, self};
+  if (cmd === "status" && (!independent || !await exists(session))) return expressionVerdict(ctx.plan,last,{state:"self", version, self});
   check(independent, "本次仅自查。");
   const views = [];
   if (cmd === "start") {
@@ -398,7 +416,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
     result.previews = previews(last.assets);
     result.references = last.assets.filter(a => a.referenceOnly);
     result.next += " 多份送验 VRM 的技术问题逐项填写 role。references 仅供对照，旧稿观察可记 note。";
-    result.next += " 按 docs/expression-review.md 只核结构、联动与确认图和修注。artComparison 写对照依据，偏差用 technical，缺证列 criticalGaps。不评审美。";
+    result.next += " 按 docs/expression-review.md 只核结构、联动与确认图和修注。artComparison 写对照依据，照图偏差填 art 并加 preset，结构与联动问题填 technical，缺证列 criticalGaps。不评审美。";
   }
   if (ctx.plan.task === "hair_rebuild" && (cmd === "first" || cmd === "recheck")) {
     result.next += " 同一评审按 docs/hair-form.md 做整组审视，独立追查跨束明暗、主次、发根、梢端与体量。" +
@@ -419,7 +437,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   if (cmd === "status" || cmd === "submit") {
     if (last.criticalGaps.length || last.openP00?.length || (roles && result.state === "stale"))
       result.technicalClear = false;
-    return {...result, self};
+    return expressionVerdict(ctx.plan,last,{...result, self});
   }
   return result;
 }

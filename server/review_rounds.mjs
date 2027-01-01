@@ -30,7 +30,7 @@ async function start(dir, {key, fingerprint, views, subject, binding, expectedIm
     if (expectedImages) check(json(images) === json(expectedImages), "首看图已变，请重新自查。");
     const brief = Buffer.from(
       "请独立评审" + subject + "。只看本目录的编号图片，不读上级目录、项目、指南或历史。" +
-      (expression ? "只写可见结构问题、遮挡和需要查证的部位，不评审美。封存后再对照设定。" :
+      (expression ? "先看全脸原貌、过渡和峰值的轮廓、明暗与左右连续性，再看局部。只写可见结构问题、遮挡和需要查证的部位，不评审美。封存后再对照设定。" :
         "写下第一印象、是否愿意交付、想进一步查证的地方。") + "只回复原文，等候第二步。不得改模、上传或另派评审。\n");
     await save(join(blind, "brief.txt"), brief);
     return {session: randomUUID(), binding, [key]: version, images, brief: await sha256(brief)};
@@ -151,8 +151,8 @@ function assessGaps(values, previews, prior, open) {
 // A new round cannot reuse an old form, even when the file is unchanged.
 async function prepare(folder, parent, version, impression, options, history) {
   const {key, guide, p00Revision, previews} = options;
-  const followUp = pending(parent, options, history).map(({id, evidence, impact, p00, role, maker, rollback}) =>
-    ({id, evidence, impact, p00, role, maker, rollback, result: "", check: ""}));
+  const followUp = pending(parent, options, history).map(({id, evidence, impact, p00, role, preset, maker, rollback}) =>
+    ({id, evidence, impact, p00, role, preset, maker, rollback, result: "", check: ""}));
   await publish(folder, async stage => {
     const form = {parent: parent.sha, [key]: version, coverage: "", [options.expression ? "artComparison" : "styleComparison"]: "", criticalGaps: null, followUp, findings: []};
     await save(join(stage, "form.json"), json(form));
@@ -176,7 +176,7 @@ function assess(round, request, previous, report, options, host, history) {
   for (const [i, item] of followUp.entries()) {
     const {maker, rollback, ...old} = prior[i];
     const outcomes = rollback ? ["cleared","open"] : maker ? ["verified","open"] : ["fixed","cleared","open"];
-    check(item?.id === old.id && item.evidence === old.evidence && item.impact === old.impact && item.p00 === old.p00 && item.role === old.role &&
+    check(item?.id === old.id && item.evidence === old.evidence && item.impact === old.impact && item.p00 === old.p00 && item.role === old.role && item.preset === old.preset &&
       item.maker?.result === maker?.result && item.maker?.check === maker?.check &&
       item.rollback === rollback && outcomes.includes(item.result) && filled(item.check),
       rollback ? "VRM 已回退到原问题版本，请保留 open 或补证排除后填 cleared。" :
@@ -228,11 +228,17 @@ function assess(round, request, previous, report, options, host, history) {
   const advice = [], notes = [];
   for (const [i, issue] of issues.entries()) {
     if (options.expression) check(issue?.kind !== "style", "表情只验结构、联动与照图偏差，不评审美。");
-    check(["technical", "style", "note"].includes(issue?.kind) &&
+    const art = options.expression && issue?.kind === "art";
+    check((art || ["technical", "style", "note"].includes(issue?.kind)) &&
       ["confirmed", "likely", "uncertain"].includes(issue.confidence) &&
       filled(issue.evidence) && filled(issue.impact), "每项请填写类别、置信度、可复现证据和影响。");
     const {kind, confidence, evidence, impact} = issue;
     const item = {id: round + "." + (i + 1), kind, confidence, evidence, impact};
+    if (art) {
+      check(typeof issue.preset === "string" &&
+        Object.hasOwn(options.expressionRoles ?? {},issue.preset), "照图偏差请填写本轮对照项 preset。");
+      item.preset = issue.preset;
+    }
     if (i >= reviewerCount) item.source = "host";
     if (issue.p00 !== undefined) {
       check((rigPreview || previews) && issue.p00 === true && kind === "technical" && confidence === "confirmed",
@@ -243,9 +249,10 @@ function assess(round, request, previous, report, options, host, history) {
       item.reviewGap = true;
       if (issue.scope === "group") item.scope = "group";
     }
-    if (options.expressionPreviews && kind === "technical" && !item.scope) {
+    if (options.expressionPreviews && (kind === "technical" || art) && !item.scope) {
       const models = options.expressionPreviews;
       const role = previewRole(models, issue.role);
+      if (item.preset) check(options.expressionRoles[item.preset] === role, "照图偏差与送验稿件不符。");
       const model = models.find(m => m.role === role);
       Object.assign(item, {role, previewSha:model.sha});
     }
@@ -254,7 +261,7 @@ function assess(round, request, previous, report, options, host, history) {
       if (i >= findings.length && i < reviewerCount) item.reviewGap = true;
       if (i >= reviewerCount + host.findings.length) item.comparison = issue.comparison;
     }
-    if (item.kind === "technical") open.push({...item, retries: 0});
+    if (item.kind === "technical" || art) open.push({...item, retries: 0});
     else if (item.kind === "style" && item.confidence === "confirmed") advice.push(item);
     else notes.push(item);
   }
