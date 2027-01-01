@@ -131,11 +131,41 @@ function rigChanges(last, count, openP00, followUp, assets, scoped, known) {
   return {p00Items, p00FollowUp};
 }
 
+// Match references.find_image_rel: prefer the live registration, then legacy
+// files in the same order. A revision can advance for unrelated work.
+async function currentHead(project, expectedRevision) {
+  const manifest = join(project,"project.json");
+  check(await realpath(manifest) === manifest && (await lstat(manifest)).isFile(), "请核对项目路径。");
+  // The project job ledger can exceed the size limit for individual review forms.
+  const loadProject = async () => JSON.parse(await readFile(manifest,"utf8"));
+  let state = await loadProject();
+  if (state.revision !== expectedRevision) {
+    // Resync only this read-only lookup. Never change the sealed review plan.
+    expectedRevision = state.revision;
+    state = await loadProject();
+  }
+  check(state.id === basename(project) && Number.isSafeInteger(expectedRevision) &&
+    state.revision === expectedRevision, "项目版本已变化，请刷新。");
+  const registered = state.assets.head_front?.path;
+  const fallback = ["png","jpg","jpeg","webp"].map(ext=>"images/head_front."+ext);
+  if (registered) check(fallback.includes(registered), "请核对正面头图路径。");
+  for (const path of new Set([registered,...fallback])) {
+    if (!path) continue;
+    const candidate = join(project,path);
+    if (!await exists(candidate)) continue;
+    const info = await lstat(candidate);
+    check(!info.isSymbolicLink(), "正面头图不能使用链接。");
+    if (info.isFile()) return path;
+  }
+  return undefined;
+}
+
 // Only current, creator-approved targets can support a new expression review.
 async function sameTargets({plan,project}) {
   const art = plan.expressionArt;
   if (!art) return true;
   try {
+    if (await currentHead(project,plan.revision) !== art.neutral?.path) return false;
     const manifest = "work/expression_art.json";
     if (art.manifest ? (await file(project, manifest)).sha !== art.manifest : await exists(join(project, manifest)))
       return false;
@@ -144,6 +174,18 @@ async function sameTargets({plan,project}) {
     }
     return true;
   } catch { return false; }
+}
+
+function expressionPreview(plan, assets, role) {
+  const models = previews(assets);
+  if (!plan.readonly) {
+    const delivery = models.find(v=>v.path === preview);
+    check(delivery && (role === undefined || role === delivery.role),
+      "表情制作与返工请对照 exports/avatar_preview.vrm。");
+    return delivery;
+  }
+  const selected = previewRole(models,role);
+  return models.find(v=>v.role === selected);
 }
 
 async function expressionEvidence(ctx, rows, gaps, assets) {
@@ -159,6 +201,7 @@ async function expressionEvidence(ctx, rows, gaps, assets) {
     const proof = row.path ? await file(ctx.output,row.path) : null;
     check(!proof || /\.png$/i.test(proof.path), "请使用 PNG 对照图。");
     check(row.result !== "match" || proof, "符合项需附同版对照图。");
+    const target = expressionPreview(ctx.plan,assets,row.role);
     let measurements;
     if (key !== "local" && row.result === "match") {
       measurements = await file(ctx.output, row.measurements);
@@ -167,7 +210,7 @@ async function expressionEvidence(ctx, rows, gaps, assets) {
       check(data.inputs?.preset === key && data.pair_sha256 === proof.sha &&
         data.target?.sha256 === art.confirmed[key].sha256 && isDeepStrictEqual(data.target.notes, art.confirmed[key].notes) &&
         data.neutral?.sha256 === art.neutral.sha256 &&
-        previews(assets).some(v=>v.sha === data.inputs?.sha256), "原图、对照图或 VRM 不属于同版。");
+        target.sha === data.inputs?.sha256, "原图、对照图或 VRM 不属于同版。");
       check(data.aligned === true, "定位不可靠，请重新标定或记录未验证。");
       const bands = Object.values(data.bands ?? {});
       check(bands.length && bands.every(b => Array.isArray(b) && b.length), "请提供实际采样列。");
@@ -176,7 +219,7 @@ async function expressionEvidence(ctx, rows, gaps, assets) {
       }
     }
     if (row.result !== "match") gaps.push(key+" · "+row.check);
-    results[key] = {check:row.check, result:row.result, proof, measurements, manual:row.manual};
+    results[key] = {role:target.role, check:row.check, result:row.result, proof, measurements, manual:row.manual};
   }
   if (full) {
     for (const key of [...art.missing,...art.stale]) gaps.push(key+" · 待确认目标");
@@ -273,13 +316,21 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   const self = {coverage:last.coverage, criticalGaps:last.criticalGaps, views:last.views, assets:last.assets};
   if (last.artComparison) {
     self.artComparison = last.artComparison;
-    for (const proof of Object.values(last.artComparison).flatMap(r=>[r.proof,r.measurements])) {
-      if (!proof) continue;
-      const actual = await file(ctx.output, proof.path).catch(()=>null);
-      if (actual?.sha !== proof.sha) {
-        check(cmd === "status", "设定对照图已变化，请重新自查。");
-        return {state:"stale", technicalClear:false, changedProof:true};
+    try {
+      for (const row of Object.values(last.artComparison)) {
+        const target = expressionPreview(ctx.plan,last.assets,row.role);
+        for (const proof of [row.proof,row.measurements]) {
+          if (proof) check((await file(ctx.output,proof.path)).sha === proof.sha, "对照证据已变化。");
+        }
+        // Records made before role binding could use any VRM in the file list.
+        if (row.measurements && row.role === undefined) {
+          const data = await read(join(ctx.output,row.measurements.path));
+          check(data.inputs?.sha256 === target.sha, "原对照未使用交付预览。");
+        }
       }
+    } catch {
+      check(cmd === "status", "设定对照证据与送验稿不符，请重新自查。");
+      return {state:"stale", technicalClear:false, changedProof:true};
     }
   }
   if (last.openP00) self.openP00 = last.openP00;

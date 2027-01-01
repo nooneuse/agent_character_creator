@@ -49,7 +49,7 @@ python3 -m server.cli expression-art confirm --id "$id" --expected-revision "$re
 ```
 
 - 修注可含 structure（用户指出的结构取舍）、direction（形状或动作要求）、profile（侧面目标与证据位置）。例如 `{"happy":{"amend":true,"profile":"满笑侧影按已采用图 work/lip/right.png，保留正面开口"}}` 仅补充已确认目标，待选草稿不变。相对调整要保存结果和机位，避免反复减半。新图有旧修注时先对照旧目标，请用户解决冲突。替换目标只带本次明确保留的修注。
-- 图片在 `work/expression_art/`，正式和草稿清单分别是 `work/expression_art.json`、`work/expression_drafts.json`。清单记录来源摘要、裁切、单图与中性图摘要。每次写入前自动保护 refs，冲突停止。可用[阶段历史](stage-history.md)先比较再恢复，注意整个 refs 的变更范围。不会重做候选、UV 或 VRM。
+- 图片在 `work/expression_art/`，正式和草稿清单分别是 `work/expression_art.json`、`work/expression_drafts.json`。清单记录来源摘要、裁切、单图与中性图摘要。每次写入前自动保护 refs，冲突停止。普通参考图返工不单独接回设定图或清单。换图用 draft、preview 和 confirm，补修注用 amend。可用[阶段历史](stage-history.md)先比较再恢复，注意整个 refs 的变更范围。不会重做候选、UV 或 VRM。
 - 正面内容变化时旧图保留，标为 stale。重新展示，确认仍可用时重新 draft 旧图并按用户选择确认。只换一格时重看对应形变与联动，blink 同时查左右单眨。独审记录绑定同一组目标与同一版成品，复用未变部分前核对摘要。换目标后刷新任务包，返工使用「继续返工」。不要从过时记录宣布通过。
 
 ## 导出后核对
@@ -112,6 +112,8 @@ python3 -m server.cli expression-art compare --id "$id" --expected-revision "$re
   }
 }
 ```
+
+正式制作和表情返工的 `files` 必须包含 `exports/avatar_preview.vrm`，每项测量都要来自这份预览。即使另列旧稿，也不能用旧稿的测量代替。只读验收同时列出多份 VRM 时，每项 `artComparison` 需填 `role`，值与 `files` 中对应稿件的 `role` 一致。要对不同稿件的同一表情分别出结论，请分组验收。
 
 只有实际吻合才填 match。未测列需 manual 说明原图补验依据。仍有偏差或关键项看不清时填 different 或 unverified，加 check 记录证据，保留副本继续复核。证据与目标、导出 VRM 需匹配，变化后重新自查。不要只改 JSON 使之通过。
 

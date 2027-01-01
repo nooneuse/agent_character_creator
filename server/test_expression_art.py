@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from server.project_store import ProjectStore, _sha256_file
-from server.services import InvalidInput, StaleRevision, expression_art as art, expressions, history, references
+from server.services import InvalidInput, StaleRevision, expression_art as art, expressions, history, references, rework
 try:
     from PIL import Image, ImageDraw
 except ImportError:
@@ -83,6 +83,39 @@ class ImageTest(ProjectCase):
         self.im.save(self.head)
         self.file = dict(file=str(self.head))
         self.call("draft", items={k:self.file for k in art.PRESETS})
+
+    def test_refs_rework_cannot_split_art_from_its_manifest(self):
+        self.approve({"blink": {}})
+        before = self.call("status")
+        args = dict(stage="refs", expected_revision=self.rev)
+        choices = rework.execute(self.store, "demo", dict(args, action="list"))["choices"]
+        self.assertIn("images/head_front.png", choices)
+        for path in (art.ACTIVE, art.PENDING, before["confirmed"]["blink"]["path"],
+                     before["drafts"]["happy"]["path"]):
+            with self.subTest(path=path):
+                self.assertNotIn(path, choices)
+                with self.assertRaises(InvalidInput):
+                    rework.execute(self.store, "demo", dict(args, action="create", paths=[path],
+                                                          goal="单独替换", preserve="其他格"))
+        self.assertEqual(self.call("status"), before)
+
+    def test_overlapping_bands_and_dense_columns_measure_unmarked_pixels(self):
+        from server.expression_images import _measure
+
+        band = dict(box=[-.6, -.5, .6, -.1], threshold=140, columns=16)
+        dense = dict(band, box=[-.01, -.5, .01, -.1], columns=9)
+
+        def measure(**bands):
+            frame = Image.new("RGB", (960, 960), "white")
+            ImageDraw.Draw(frame).line((180, 370, 780, 370), fill="black", width=4)
+            return _measure([frame, frame.copy()], bands, True)
+
+        expected = measure(liner=band)["liner"]
+        self.assertTrue(all("unverified" not in row for row in expected))
+        self.assertEqual(measure(eye=band, liner=band)["liner"], expected)
+        for row in measure(liner=dense)["liner"]:
+            self.assertEqual(row["art"], expected[0]["art"])
+            self.assertEqual(row["model"], row["art"])
 
     def test_isolation_approval_and_rollback(self):
         status = self.call("status")

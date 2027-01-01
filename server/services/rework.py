@@ -46,8 +46,11 @@ def _mirrors(state):
 
 
 def _choices(state):
-    return sorted(p for p in state["files"].keys() - set(_mirrors(state).values()) - {impact.GROUPS}
-                  if p != "textures/texturePlan.json" and not re.fullmatch(r"textures/batch[0-9a-f]{20}\.glb", p))
+    # History snapshots include the whole set. Only expression-art can publish
+    # a cell and its matching manifest together, including creator decisions.
+    managed = {impact.GROUPS, "textures/texturePlan.json", expression_art.ACTIVE, expression_art.PENDING}
+    return sorted(p for p in state["files"].keys() - set(_mirrors(state).values()) - managed
+                  if not p.startswith("work/expression_art/") and not re.fullmatch(r"textures/batch[0-9a-f]{20}\.glb", p))
 
 
 def _require_text(body, key):

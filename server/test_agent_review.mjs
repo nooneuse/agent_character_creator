@@ -7,6 +7,7 @@ import {tmpdir} from "node:os";
 import {Output} from "../web/part_glb.mjs";
 import {sha256} from "../web/part_fit.mjs";
 import {agentReview} from "./agent_review.mjs";
+import {digest} from "./hair_checkpoint.mjs";
 import {summary} from "../web/agent_review.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
@@ -25,6 +26,7 @@ async function setup(t, task="expressions", method="independent", workspace=null
   }[task];
   if (task==="rig" && schema>=2 && !readonly && !workspace) files.push("work/character_vrm_ready.blend");
   const plan = {project:"demo", schema, task, method, workspace, readonly, expressionArt, paths:workspace ? files : undefined};
+  if (expressionArt) plan.revision = 1;
   const bytes = Buffer.from(JSON.stringify(plan)), key = await sha256(bytes);
   const dir = join(work,"agent-reviews",key);
   await mkdir(dir,{recursive:true});
@@ -659,13 +661,17 @@ test("Studio keeps unchanged A blockers visible while B awaits review, without c
   }
 });
 
-test("expression art stays outside blind review and changed targets or evidence invalidate the review", async t=>{
+async function expressionFixture(t, readonly=false) {
   const sha = await sha256(png);
   const row = {sha256:sha,path:"work/expression_art/happy.png",notes:{direction:"闭眼张口大笑"}};
   const manifest = JSON.stringify({happy:row});
   const art = {manifest:await sha256(Buffer.from(manifest)),neutral:{path:"images/head_front.png",sha256:sha},
     confirmed:{happy:row},missing:[],stale:[]};
-  const {run,work,asset,input,self} = await setup(t,"expressions","independent",null,1,false,art);
+  const fixture = await setup(t,"expressions","independent",null,1,readonly,art);
+  const {work,asset} = fixture;
+  const register = (path, revision) => writeFile(join(work,"../project.json"),
+    JSON.stringify({id:"demo",revision,assets:{head_front:{path}}}));
+  await register(art.neutral.path,1);
   await mkdir(join(work,"expression_art"));
   await mkdir(join(work,"../images"));
   await writeFile(join(work,"../images/head_front.png"),png);
@@ -675,6 +681,72 @@ test("expression art stays outside blind review and changed targets or evidence 
   const measurement = {inputs:{preset:"happy",sha256:await sha256(await readFile(asset))},
     aligned:true,pair_sha256:sha,target:row,neutral:art.neutral,bands:{eye:[{unverified:"occluded"}]}};
   const item = {path:"pair.png",measurements:"measurements.json",check:"睫毛和口型",result:"match"};
+  return {...fixture,register,measurement,item,row};
+}
+
+test("expression status follows the registered head even when the previous PNG remains", async t=>{
+  const {run,work,input,self,form,register,measurement,item} = await expressionFixture(t);
+  await writeFile(join(work,item.measurements),JSON.stringify(measurement));
+  await self({artComparison:{happy:{...item,manual:"原图核对眼尾"}}});
+  await run("start");
+  await input("submit",await form(true));
+  await register("images/head_front.png",2);
+  assert.equal((await run("status")).technicalClear,true);
+  await writeFile(join(work,"../images/head_front.jpg"),Buffer.from([255,216,255,0]));
+  await register("images/head_front.jpg",3);
+  assert.deepEqual(await run("status"),{state:"stale",technicalClear:false,changedTargets:true});
+  await assert.rejects(run("recheck"),/有变/);
+});
+
+test("expression measurements must refer to the delivery preview or the specified read-only role", async t=>{
+  for (const readonly of [false,true]) {
+    const {self,work,item,measurement,out} = await expressionFixture(t,readonly);
+    const files = [{role:"old",path:"work/old.vrm"},{role:"new",path:"exports/avatar_preview.vrm"}];
+    out.doc.nodes[0].name = "old";
+    const old = out.bytes();
+    await writeFile(join(work,"old.vrm"),old);
+    const older = {...measurement,inputs:{...measurement.inputs,sha256:await sha256(old)}};
+    await writeFile(join(work,item.measurements),JSON.stringify(older));
+    const submit = (role, list=files) => self({files:list,artComparison:{happy:{...item,role,manual:"原图"}}});
+    await assert.rejects(submit("new"),/同版/);
+    if (readonly) {
+      await assert.rejects(submit(),/role/);
+      assert.equal((await submit("old")).artComparison.happy.role,"old");
+    } else {
+      await assert.rejects(submit("old"),/avatar_preview/);
+      await assert.rejects(submit("old",files.slice(0,1)),/avatar_preview/);
+      await writeFile(join(work,item.measurements),JSON.stringify(measurement));
+      assert.equal((await submit("new")).artComparison.happy.role,"new");
+    }
+  }
+});
+
+test("a pre-binding expression record using a baseline VRM needs a fresh self check", async t=>{
+  const {self,run,dir,work,item,measurement,out} = await expressionFixture(t);
+  out.doc.nodes[0].name = "baseline";
+  const old = out.bytes();
+  await writeFile(join(work,"old.vrm"),old);
+  const files = [{role:"old",path:"work/old.vrm"},{role:"preview",path:"exports/avatar_preview.vrm"}];
+  const path = join(work,item.measurements);
+  await writeFile(path,JSON.stringify(measurement));
+  await self({files,artComparison:{happy:{...item,manual:"原图"}}});
+  // Recreate a sealed record from the previous format, with no per-preset role.
+  const recordPath = join(dir,"self-1/record.json");
+  const {record} = JSON.parse(await readFile(recordPath));
+  delete record.artComparison.happy.role;
+  const seal = async () => writeFile(recordPath,JSON.stringify({record,sha:await digest(record)}));
+  await seal();
+  assert.equal((await run("status")).state,"self");
+  measurement.inputs.sha256 = await sha256(old);
+  await writeFile(path,JSON.stringify(measurement));
+  record.artComparison.happy.measurements.sha = await sha256(await readFile(path));
+  await seal();
+  assert.equal((await run("status")).changedProof,true);
+  await assert.rejects(run("start"),/重新自查/);
+});
+
+test("expression art stays outside blind review and changed targets or evidence invalidate the review", async t=>{
+  const {run,work,input,self,measurement,item,row} = await expressionFixture(t);
   const submitSelf = () => self({artComparison:{happy:item}});
   await assert.rejects(self(),/artComparison/);
   await writeFile(join(work,item.measurements),JSON.stringify({...measurement,pair_sha256:"bad"}));

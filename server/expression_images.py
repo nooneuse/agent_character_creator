@@ -115,6 +115,8 @@ def _trace(im, x, top, bottom, band):
 
 
 def _measure(images, bands, reliable):
+    # Overlapping bands and neighbouring columns must never sample our own marks.
+    samples = [im.copy() for im in images]
     lines = [ImageDraw.Draw(im) for im in images]
     result = {}
     if not isinstance(bands, dict) or not 1 <= len(bands) <= 30:
@@ -133,7 +135,7 @@ def _measure(images, bands, reliable):
             if not reliable or i in band.get("skip", []):
                 row["unverified"] = "alignment" if not reliable else "occluded"
                 continue
-            for name, im, draw in zip(("art", "model"), images, lines):
+            for name, im, draw in zip(("art", "model"), samples, lines):
                 run = _trace(im, x, y1, y2, band)
                 if run is None:
                     row["unverified"] = "missing, ambiguous or clipped"
