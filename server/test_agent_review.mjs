@@ -8,6 +8,7 @@ import {Output} from "../web/part_glb.mjs";
 import {sha256} from "../web/part_fit.mjs";
 import {agentReview} from "./agent_review.mjs";
 import {digest} from "./hair_checkpoint.mjs";
+import {runRounds} from "./review_rounds.mjs";
 import {summary} from "../web/agent_review.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
@@ -721,8 +722,80 @@ test("expression measurements must refer to the delivery preview or the specifie
   }
 });
 
+test("a role switch invalidates both an approved expression and a pending report without changing the VRMs", async t=>{
+  const {run,self,work,form,input,item,measurement,out} = await expressionFixture(t,true);
+  const files = [{role:"A",path:"work/other.vrm"},{role:"B",path:"exports/avatar_preview.vrm"}];
+  out.doc.nodes[0].name = "other";
+  const other = out.bytes();
+  await writeFile(join(work,"other.vrm"),other);
+  const compare = async (role, manual="眼尾") => {
+    const measurements = role+".json";
+    const sha = role === "A" ? await sha256(other) : measurement.inputs.sha256;
+    await writeFile(join(work,measurements),JSON.stringify({...measurement,inputs:{preset:"happy",sha256:sha}}));
+    return self({files,artComparison:{happy:{...item,role,measurements,manual}}});
+  };
+  const initial = await compare("A");
+  await run("start");
+  await input("submit",await form(true));
+  assert.equal((await compare("A","补充原图说明")).version,initial.version);
+  assert.equal((await run("status")).technicalClear,true);
+  assert.notEqual((await compare("B")).version,initial.version);
+  const stale = await run("status");
+  assert.equal(stale.state,"stale");
+  assert.equal(stale.technicalClear,false);
+  assert.deepEqual(stale.history[0].expressionRoles,{happy:"A"});
+  const pending = await form();
+  await compare("A");
+  await assert.rejects(input("submit",pending),/已变化/);
+  assert.equal((await run("status")).state,"stale");
+  const reopened = await form();
+  await input("submit",{...reopened,findings:[issue]});
+  await compare("B");
+  const retry = await run("recheck");
+  assert.deepEqual(retry.expressionRoles,{happy:"B"});
+  const report = JSON.parse(await readFile(retry.form));
+  Object.assign(report,{coverage:"正侧",artComparison:"B 的大笑",criticalGaps:[]});
+  Object.assign(report.followUp[0],{result:"fixed",check:"换到 B"});
+  await assert.rejects(input("submit",report),/未变化/);
+  Object.assign(report.followUp[0],{result:"cleared",check:"复核 B 斜侧无缺口"});
+  assert.equal((await input("submit",report)).technicalClear,true);
+  assert.deepEqual((await run("status")).history.at(-1).expressionRoles,{happy:"B"});
+});
+
+test("a legacy production list can add or redirect only the missing delivery preview once", async t=>{
+  for (const append of [true,false]) {
+    const {dir,work,plan,run,self,item,measurement,asset} = await expressionFixture(t);
+    const draft = {role:"draft",path:"work/draft.vrm"};
+    const delivery = {role:"preview",path:"exports/avatar_preview.vrm"};
+    const proof = {happy:{...item,manual:"核对原图"}};
+    await writeFile(join(work,item.measurements),JSON.stringify(measurement));
+    await writeFile(join(work,"draft.vrm"),await readFile(asset));
+    await self({artComparison:proof});
+    const path = join(dir,"self-1/record.json");
+    const {record} = JSON.parse(await readFile(path));
+    Object.assign(record.assets[0],draft);
+    record.version = await digest({plan,rows:record.assets});
+    delete record.assetVersion;
+    delete record.artComparison.happy.role;
+    const original = JSON.stringify({record,sha:await digest(record)});
+    await writeFile(path,original);
+    if (!append) await rm(join(work,"draft.vrm"));
+    const status = await run("status");
+    assert.equal(status.missingDelivery,true);
+    assert.match(summary(plan,status),/avatar_preview/);
+    const send = files=>self({files,artComparison:proof});
+    await assert.rejects(send([delivery]),/原交付清单/);
+    if (append) await assert.rejects(send([delivery,draft]),/原交付清单/);
+    const replace = {...delivery,role:draft.role};
+    await send(append ? [draft,delivery] : [replace]);
+    assert.equal((await run("status")).state,"self");
+    assert.equal(await readFile(path,"utf8"),original);
+    await assert.rejects(send([delivery]),/原交付清单/);
+  }
+});
+
 test("a pre-binding expression record using a baseline VRM needs a fresh self check", async t=>{
-  const {self,run,dir,work,item,measurement,out} = await expressionFixture(t);
+  const {self,run,dir,work,item,measurement,out,input,form} = await expressionFixture(t);
   out.doc.nodes[0].name = "baseline";
   const old = out.bytes();
   await writeFile(join(work,"old.vrm"),old);
@@ -733,6 +806,8 @@ test("a pre-binding expression record using a baseline VRM needs a fresh self ch
   // Recreate a sealed record from the previous format, with no per-preset role.
   const recordPath = join(dir,"self-1/record.json");
   const {record} = JSON.parse(await readFile(recordPath));
+  record.version = record.assetVersion;
+  delete record.assetVersion;
   delete record.artComparison.happy.role;
   const seal = async () => writeFile(recordPath,JSON.stringify({record,sha:await digest(record)}));
   await seal();
@@ -743,6 +818,26 @@ test("a pre-binding expression record using a baseline VRM needs a fresh self ch
   await seal();
   assert.equal((await run("status")).changedProof,true);
   await assert.rejects(run("start"),/重新自查/);
+
+  // Pre-binding rounds signed only the file list. Replaying the old verdict
+  // must remain impossible even after the maker corrects the measurement.
+  const legacy = (cmd,opts={})=>runRounds(cmd,join(dir,"review"),{
+    key:"version", expression:true, binding:record.binding, fingerprint:async()=>record.version,...opts});
+  await legacy("start",{views:[join(work,"1.png")],subject:"表情"});
+  const impression = join(work,"first.txt");
+  await writeFile(impression,"首看");
+  const oldRound = await legacy("first",{impression});
+  const report = JSON.parse(await readFile(oldRound.form));
+  const answer = join(work,"answer.json");
+  await writeFile(answer,JSON.stringify({...report,coverage:"全脸",artComparison:"原稿",criticalGaps:[]}));
+  assert.equal((await legacy("submit",{report:answer})).technicalClear,true);
+  measurement.inputs.sha256 = record.assets[1].sha;
+  await writeFile(path,JSON.stringify(measurement));
+  await self({files,artComparison:{happy:{...item,manual:"正式预览"}}});
+  const status = await run("status");
+  assert.equal(status.state,"stale");
+  assert.equal(status.technicalClear,false);
+  assert.equal((await input("submit",await form())).technicalClear,true);
 });
 
 test("expression art stays outside blind review and changed targets or evidence invalidate the review", async t=>{

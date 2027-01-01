@@ -188,6 +188,33 @@ function expressionPreview(plan, assets, role) {
   return models.find(v=>v.role === selected);
 }
 
+// Evidence can be supplemented without changing the subject of an independent review.
+// The asset hash already pins each unique role to a path and its bytes.
+async function reviewIdentity(plan, assets, assetVersion, comparisons) {
+  if (!comparisons) return {version:assetVersion};
+  const roles = Object.fromEntries(Object.keys(comparisons).sort().map(key =>
+    [key, expressionPreview(plan,assets,comparisons[key].role).role]));
+  return {version:await digest({assetVersion,roles}), assetVersion, roles};
+}
+
+function missingDelivery(plan, last) {
+  return plan.task === "expressions" && plan.expressionArt && !plan.workspace && !plan.readonly &&
+    last.artComparison && !last.assets.some(a => a.path === preview);
+}
+
+function compatibleList(plan, last, assets) {
+  const before = last.assets;
+  const same = (row,i) => row.role === before[i].role && row.path === before[i].path;
+  if (assets.length === before.length && assets.every(same)) return true;
+  // Legacy production lists may add only the delivery VRM, or redirect a single
+  // existing VRM role to it when the original draft is no longer on disk.
+  if (!missingDelivery(plan,last)) return false;
+  if (assets.length === before.length + 1)
+    return assets.at(-1).path === preview && before.every((_,i) => same(assets[i],i));
+  return assets.length === before.length && assets.every((row,i) => same(row,i) ||
+    (row.path === preview && row.role === before[i].role && /\.vrm$/i.test(before[i].path)));
+}
+
 async function expressionEvidence(ctx, rows, gaps, assets) {
   const art = ctx.plan.expressionArt;
   const full = !ctx.plan.workspace && !ctx.plan.readonly;
@@ -238,10 +265,10 @@ async function selfCheck(dir, ctx, input, last, count, known) {
     rig.openP00 = openP00;
   }
   check(filled(coverage) && Array.isArray(criticalGaps) && criticalGaps.every(filled), "请记录实际覆盖和关键未验项。");
-  const {assets, version} = await snapshot(ctx.root, ctx.plan, files);
+  const {assets, version:assetHash} = await snapshot(ctx.root, ctx.plan, files);
   if (ctx.plan.expressionArt) rig.artComparison = await expressionEvidence(ctx,artComparison,criticalGaps,assets);
-  if (last) check(assets.length === last.assets.length && assets.every(({role,path},i) =>
-    role === last.assets[i].role && path === last.assets[i].path), "请沿用原交付清单的角色、顺序和路径。");
+  if (last) check(compatibleList(ctx.plan,last,assets), "请沿用原交付清单的角色、顺序和路径。");
+  const {version,assetVersion} = await reviewIdentity(ctx.plan,assets,assetHash,rig.artComparison);
   if (rigReview(ctx.plan)) Object.assign(rig, rigChanges(last, count, openP00, p00FollowUp, assets, scopedRig(ctx.plan), known));
   check(Array.isArray(evidence) && (ctx.plan.method === "self" || evidence.length) && evidence.length <= 100, "请提供同版证据。");
   const views = [];
@@ -249,7 +276,7 @@ async function selfCheck(dir, ctx, input, last, count, known) {
     check(filled(conditions) && /\.png$/i.test(path) && !path.includes("agent-reviews/"), "请标明 PNG 机位及实际检查条件。");
     views.push({conditions, ...await file(ctx.output, path)});
   }
-  const record = {parent:last?.sha, binding:basename(dir), version, assets, coverage, criticalGaps, views, ...rig};
+  const record = {parent:last?.sha, binding:basename(dir), version, assetVersion, assets, coverage, criticalGaps, views, ...rig};
   check(Buffer.byteLength(json(record)) < 1000000, "自查记录过长，请精简证据并引用文件。");
   await publish(join(dir, "self-"+(count+1)), async () => record);
   return {state:"self", version, criticalGaps, ...rig, independentPending:ctx.plan.method === "independent"};
@@ -310,7 +337,12 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   if (cmd === "self") return selfCheck(dir, ctx, input, last, count, known);
   if (!last && cmd === "status") return {state:"new"};
   check(last, "请先完成制作方自查。");
-  const {version} = await snapshot(ctx.root, ctx.plan, last.assets);
+  if (missingDelivery(ctx.plan,last)) {
+    const next = "请在原清单末尾追加 exports/avatar_preview.vrm 或保留角色名改用该预览，按正式稿重新自查。";
+    check(cmd === "status", next);
+    return {state:"stale", technicalClear:false, missingDelivery:true, next};
+  }
+  const {version:assetHash} = await snapshot(ctx.root, ctx.plan, last.assets);
   const independent = ctx.plan.method === "independent";
   const session = join(dir, "review");
   const self = {coverage:last.coverage, criticalGaps:last.criticalGaps, views:last.views, assets:last.assets};
@@ -335,7 +367,10 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   }
   if (last.openP00) self.openP00 = last.openP00;
   if (rigReview(ctx.plan)) Object.assign(self, {p00Items:last.p00Items, p00FollowUp:dispositions});
-  if (last.version !== version) {
+  // Old self records stored just the asset hash. Recalculate the review identity
+  // even for those records so a pre-binding approval cannot sign a new target.
+  const {version,assetVersion,roles} = await reviewIdentity(ctx.plan,last.assets,assetHash,last.artComparison);
+  if ((last.assetVersion ?? last.version) !== assetHash) {
     check(cmd === "status", "交付文件已变，请先更新自查。");
     return {state:"stale", version, previous:last.version};
   }
@@ -350,6 +385,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   }
   const result = await runRounds(cmd, session, {key:"version", fingerprint:async()=>version,
     hostFile:rest[0], readonly:ctx.plan.readonly, expression:ctx.plan.task === "expressions",
+    assetVersion, expressionRoles:roles,
     previews:scopedRig(ctx.plan) ? previews(last.assets) : undefined,
     dispositions:scopedRig(ctx.plan) ? dispositions : undefined,
     p00Revision, rigPreview:ctx.plan.task === "rig" && ctx.plan.schema === 2 ? rigPreview(last.assets) : undefined,
@@ -363,6 +399,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
       result.targets = Object.fromEntries(Object.entries(art.confirmed).map(([k,v])=>[k,target(v)]));
       if (art.neutral) result.neutral = target(art.neutral);
     }
+    if (roles) result.expressionRoles = roles;
     result.next += " 按 docs/expression-review.md 只核结构、联动与确认图和修注。artComparison 写对照依据，偏差用 technical，缺证列 criticalGaps。不评审美。";
   }
   if (ctx.plan.task === "hair_rebuild" && (cmd === "first" || cmd === "recheck")) {
@@ -382,7 +419,8 @@ export async function agentReview([cmd, folder, input, ...rest]) {
       (cmd === "recheck" ? "原问题按 followUp 编号逐项复验，findings 只写新增问题。" : "发现写入 findings。");
   }
   if (cmd === "status" || cmd === "submit") {
-    if (last.criticalGaps.length || last.openP00?.length) result.technicalClear = false;
+    if (last.criticalGaps.length || last.openP00?.length || (roles && result.state === "stale"))
+      result.technicalClear = false;
     return {...result, self};
   }
   return result;

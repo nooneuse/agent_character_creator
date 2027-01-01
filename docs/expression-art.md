@@ -115,6 +115,9 @@ python3 -m server.cli expression-art compare --id "$id" --expected-revision "$re
 
 正式制作和表情返工的 `files` 必须包含 `exports/avatar_preview.vrm`，每项测量都要来自这份预览。即使另列旧稿，也不能用旧稿的测量代替。只读验收同时列出多份 VRM 时，每项 `artComparison` 需填 `role`，值与 `files` 中对应稿件的 `role` 一致。要对不同稿件的同一表情分别出结论，请分组验收。
 
+- 独审版本包含各表情对应的稿件。仅补同一稿的说明不会改变版本。更换稿件或增减对照项后，重新运行 `self` 和 `status`。已有独审报告或待提交表单时，用 `recheck` 请原评审复验。核对 `expressionRoles` 中的表情与稿件，旧表单不能继续提交。仅更换对照对象不能把未改动模型的问题填成 `fixed`。
+- 旧正式制作记录若提示缺少交付预览，可在原 `files` 末尾追加 `exports/avatar_preview.vrm`，也可保留一个旧 VRM 的 `role` 和位置，把它的路径改成正式预览。其他条目保持原样。用正式预览重新取证、提交 `self`，同组保留原记录。清单补齐后恢复锁定。旧独审若没有记录逐项稿件，升级后也需复验。
+
 只有实际吻合才填 match。未测列需 manual 说明原图补验依据。仍有偏差或关键项看不清时填 different 或 unverified，加 check 记录证据，保留副本继续复核。证据与目标、导出 VRM 需匹配，变化后重新自查。不要只改 JSON 使之通过。
 
 独立评审首看只核结构。first 封存后再给原图与修注。按[表情独审](expression-review.md)填写文字版 artComparison，核对结构、运动与图上实际差异，不提交风格建议。工具能核文件一致性，不能代替对画面的判断。验收不自动接回。

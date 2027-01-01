@@ -55,6 +55,7 @@ export function summary(plan, report) {
     presenter && "主持人仍有 " + presenter + " 项 P00",
     rollback && "回退版本有 " + rollback + " 项 P00 待复核"
   ].filter(Boolean).join(" · ");
+  if (report.missingDelivery) return report.next;
   if (report.state === "stale") return report.updatedP00 ? "自查结论已更新 · 待复验" : "版本已变 · 待复验";
   if (report.self?.criticalGaps.length) return "自查仍有关键项待验证";
   if (report.state === "blind") return "自查完成 · 待独立首看";
@@ -101,6 +102,8 @@ function reportPanel(host, plan) {
       }
       for (const [i, round] of (report.history || []).entries()) {
         lines.push("第 " + (i+1) + " 轮" + (round.version !== report.version ? "（旧版）" : ""), round.impression, round.interrupted ? "本轮中断" : round.coverage, round.artComparison ?? round.styleComparison);
+        for (const [key,role] of Object.entries(round.expressionRoles ?? {}))
+          lines.push(key + " · " + role);
         for (const row of round.comparisons || []) {
           for (const [key,label] of [["initial","初检任务"],["baseline","同帧基线"],["protected","保护动作"]]) {
             const state = {checked:"已核对", missing:"缺证", unavailable:"无可用参照"}[row[key].state];

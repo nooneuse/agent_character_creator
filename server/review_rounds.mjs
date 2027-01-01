@@ -190,7 +190,10 @@ function assess(round, request, previous, report, options, host, history) {
     if (previews && (reviewerGap(old) || old.comparison)) {
       check(item.result !== "fixed", "缺证项请保留 open 或补证后填 cleared。");
     }
-    check(item.result !== "fixed" || previous[key] !== version, (key === "vrm" ? "VRM " : "成果") + "未变化，补证排除请填 cleared 并注明依据。");
+    // Switching the expression under review changes its review version, but
+    // does not establish that the maker changed the model.
+    check(item.result !== "fixed" || (previous.assetVersion ?? previous[key]) !== (options.assetVersion ?? version),
+      (key === "vrm" ? "VRM " : "成果") + "未变化，补证排除请填 cleared 并注明依据。");
     const changed = previews && old.role
       ? shaFor(previous.previews, old.role) !== shaFor(previews, old.role)
       : !old.p00 || previous.rigPreview !== rigPreview;
@@ -228,7 +231,8 @@ function assess(round, request, previous, report, options, host, history) {
     else if (item.kind === "style" && item.confidence === "confirmed") advice.push(item);
     else notes.push(item);
   }
-  return {parent: request.sha, [key]: version, p00Revision, rigPreview, previews, checkedCount:dispositions?.length,
+  return {parent: request.sha, [key]: version, assetVersion:options.assetVersion, expressionRoles:options.expressionRoles,
+    p00Revision, rigPreview, previews, checkedCount:dispositions?.length,
     comparisons:host?.comparisons, coverage, [options.expression ? "artComparison" : "styleComparison"]:comparison, followUp, open, advice, notes};
 }
 
@@ -271,6 +275,7 @@ export async function runRounds(cmd, dir, options) {
       if (general && cmd === "recheck" && outdated) {
         // Keep an interrupted round in the chain. Never accept its unfinished verdict.
         await publish(result, async () => ({parent:request.sha, version:previous.version,
+          assetVersion:previous.assetVersion, expressionRoles:previous.expressionRoles,
           rigPreview:previous.rigPreview, previews:previous.previews, checkedCount:previous.checkedCount,
           interrupted:true, open:previous.open ?? [], advice:[], notes:[]}));
       } else {
