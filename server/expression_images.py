@@ -157,9 +157,11 @@ def _compare(root, art, spec, out):
     target = art["confirmed"][key]
     # A Studio export can also be supplied explicitly when headless capture isn't available.
     expected = None
+    warnings = []
     if "frames" in spec:
         manifest = Path(spec["frames"])
         batch = json.loads(manifest.read_bytes())
+        warnings.extend(batch.get("cameraWarnings", []))
         rows = {row["key"]:row for row in batch["frames"] if row["yaw"] == 0 and
                 ((row["key"] == "neutral" and row["weight"] == 0) or row["weight"] == 1)}
         expected = [rows[k]["sha256"] for k in (key, "neutral")]
@@ -191,11 +193,14 @@ def _compare(root, art, spec, out):
     Image.blend(a,b,0.5).save(out/"overlay.png")
     a.save(out/"art.png")
     b.save(out/"model.png")
-    data = dict(inputs=spec, frame_sha256=hashes, target=target, neutral=art["neutral"],
+    if not reliable:
+        warnings.append("标定不稳，暂停数值比较。核对机位及鼻尖标注，画中参照点可能随表情变化。按确认图和修注复核局部，保留原帧。")
+    warnings.append("眼线采样主要用于清晰闭眼。睁眼或遮挡时请看原图与分层，未测列不代表模型有误。")
+    data = dict(inputs=spec, warnings=warnings, frame_sha256=hashes, target=target, neutral=art["neutral"],
                 pair_sha256=_sha256_file(out/"pair.png"),
                 nose_drift=[da,db], aligned=reliable, units="neutral IPD", bands=bands)
     (out/"measurements.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf8")
-    return dict(aligned=reliable, unverified=sum("unverified" in r for rows in bands.values() for r in rows))
+    return dict(aligned=reliable, warnings=warnings, unverified=sum("unverified" in r for rows in bands.values() for r in rows))
 
 
 def render(root, art, drafts, body):

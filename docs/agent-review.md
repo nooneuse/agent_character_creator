@@ -117,7 +117,7 @@ node server/agent_review.mjs submit "$d" report.json
 node server/agent_review.mjs status "$d"
 ```
 
-保留模板中的 parent、version 和 followUp 原字段。填写 coverage、styleComparison、criticalGaps 和 findings。第六阶段改用 artComparison 替代 styleComparison，图像不符归 technical，不使用 style。发现示例为 `{"kind":"technical","confidence":"confirmed","evidence":"右转 30°，第 12 帧，外眼角断线","impact":"半眨露白"}`。类别可用 technical、style、note，置信度为 confirmed、likely、uncertain。没有新发现或关键缺口时分别填空数组。
+保留模板中的 parent、version 和 followUp 原字段。填写 coverage、styleComparison、criticalGaps 和 findings。第六阶段改用 artComparison 替代 styleComparison，图像不符归 art 并加本轮对照键 preset，结构联动归 technical，不使用 style。表情结论分项见 [expressionReview](expression-art.md#review)。发现示例为 `{"kind":"technical","confidence":"confirmed","evidence":"右转 30°，第 12 帧，外眼角断线","impact":"半眨露白"}`。一般任务类别可用 technical、style、note，表情任务使用 technical、art、note，置信度为 confirmed、likely、uncertain。没有新发现或关键缺口时分别填空数组。
 
 修复后先用相同的文件角色、路径和顺序重新 self。只补证也可更新 self。再运行以下命令。
 

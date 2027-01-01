@@ -289,7 +289,14 @@ class ImageTest(ProjectCase):
         self.assertEqual(rows[2]["model_minus_art"]["height"],0)
         self.assertEqual(rows[-1]["unverified"],"occluded")
         spec["art"]["pose_nose"] = [120,130]
-        self.assertEqual(run("drift")["unverified"],5)
+        drift = run("drift")
+        self.assertEqual(drift["unverified"],5)
+        self.assertFalse(drift["aligned"])
+        self.assertIn("暂停数值比较", drift["warnings"][0])
+        self.assertIn("睁眼", drift["warnings"][1])
+        data = json.loads((self.base/"drift/measurements.json").read_bytes())
+        self.assertEqual(data["warnings"], drift["warnings"])
+        self.assertEqual(data["frame_sha256"], m["frame_sha256"])
         spec["sha256"] = "other"
         with self.assertRaises(InvalidInput):
             run("changed")

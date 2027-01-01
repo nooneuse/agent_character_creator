@@ -781,6 +781,8 @@ test("multi-model expression findings require an explicit reviewed role and neve
     delete files[1].referenceOnly;
     await run("start");
     const first = await form(true);
+    await assert.rejects(input("submit",{...first,findings:[
+      {...issue,kind:"art",preset:"happy",role:"trial"}]}),/送验稿件不符/);
     const submit = role=>input("submit",{...first,findings:[{...issue,role}]});
     for (const role of [undefined,"base","unknown"]) await assert.rejects(submit(role),/role/);
     assert.equal((await submit("trial")).open[0].role,"trial");
@@ -965,6 +967,7 @@ test("expression art stays outside blind review and changed targets or evidence 
   await submitSelf();
   const initial = await run("start");
   assert.equal(initial.targets,undefined);
+  assert.match(await readFile(join(initial.blind,"brief.txt"),"utf8"),/全脸原貌、过渡和峰值/);
   assert.doesNotMatch(await readFile(join(initial.blind,"brief.txt"),"utf8"),/闭眼张口|happy.png/);
   const first = await input("first","复核眼尾");
   assert.equal(first.targets.happy.notes.direction,"闭眼张口大笑");
@@ -1006,4 +1009,154 @@ test("expression defaults are checked before a player resets the right eye", asy
   out.doc.nodes[0].weights = [1];
   await writeFile(asset,out.bytes());
   await assert.rejects(self(),/默认权重/);
+});
+
+test("landmark drift requires both original frames and a same-version manual check", async t=>{
+  const {self,work,measurement,item,run,input,form} = await expressionFixture(t);
+  const happy = {...item,frames:["1.png","pair.png"]};
+  const send = () => self({artComparison:{happy}});
+  const sha = measurement.pair_sha256;
+  const write = hashes => writeFile(join(work,item.measurements),
+    JSON.stringify({...measurement,aligned:false,frame_sha256:hashes}));
+  await write([sha,sha]);
+  await assert.rejects(send(),/定位不可靠/);
+  happy.manual = "复看未标记满幅及中性原帧，鼻尖高光偏移，眼线和嘴角对照原图。";
+  await write([sha,"wrong"]);
+  await assert.rejects(send(),/同版/);
+  await write([sha,sha]);
+  await send();
+  await run("start");
+  const report = await input("submit",await form(true));
+  assert.equal(report.technicalClear,true);
+  assert.equal(report.expressionReview.targets.happy.evidence,"manual");
+  assert.equal(report.expressionReview.targets.happy.sampling,"unaligned");
+  await writeFile(join(work,"1.png"),"changed");
+  assert.equal((await run("status")).changedProof,true);
+});
+
+test("expression differences stay distinct from structural findings and missing evidence", async t=>{
+  const {self,run,input,form,plan} = await expressionFixture(t);
+  const happy = {result:"different",path:"1.png",check:"眼线较细"};
+  const send = details=>self({artComparison:{happy},...details});
+  assert.equal((await send()).expressionReview.pending,true);
+  await run("start");
+  const first = await form(true);
+  await assert.rejects(input("submit",{...first,findings:[{...issue,kind:"art",preset:"blink"}]}),/preset/);
+  const a = await input("submit",first);
+  assert.deepEqual(a.self.criticalGaps,[]);
+  assert.deepEqual(a.expressionReview.gaps,[]);
+  assert.equal(a.expressionReview.structure,"noIssuesReported");
+  assert.equal(a.expressionReview.delivery,"difference");
+  assert.equal(a.technicalClear,false);
+  assert.match(summary(plan,a),/照图有差异/);
+  assert.doesNotMatch(summary(plan,a),/待验证|0 项|通过/);
+  happy.result = "unverified";
+  await send();
+  const b = await run("status");
+  assert.equal(b.expressionReview.delivery,"needsEvidence");
+  assert.equal(b.expressionReview.targets.happy.evidence,"insufficient");
+  assert.equal(b.technicalClear,false);
+  await send({structureIssues:["口周断裂"]});
+  assert.equal((await run("status")).expressionReview.structure,"issues");
+});
+
+test("reviewer art findings keep preset and role through recheck", async t=>{
+  const {self,run,input,form} = await setup(t);
+  await self();
+  await run("start");
+  const first = await input("submit",{...await form(true),findings:[{...issue,kind:"art",preset:"local"}]});
+  assert.equal(first.technicalClear,false);
+  assert.deepEqual(first.expressionReview.targets.local.differences,["1.1"]);
+  assert.deepEqual(first.expressionReview.issues,[]);
+  const again = await form();
+  assert.equal(again.followUp[0].preset,"local");
+  Object.assign(again.followUp[0],{result:"open",check:"仍有偏差"});
+  const next = await input("submit",{...again,findings:[issue],criticalGaps:["待查侧面"]});
+  assert.deepEqual(next.expressionReview.issues,["2.1"]);
+  assert.deepEqual(next.expressionReview.gaps,["2.2"]);
+  assert.deepEqual(next.expressionReview.artIssues,[{id:"1.1",preset:"local",role:"asset0"}]);
+});
+
+test("maker structure findings survive resubmission and require an evidenced disposition", async t=>{
+  const {plan,run,self,input,form,work,measurement,item,asset,out} = await expressionFixture(t);
+  const send = async extra=>{
+    measurement.inputs.sha256 = await sha256(await readFile(asset));
+    await writeFile(join(work,item.measurements),JSON.stringify(measurement));
+    return self({artComparison:{happy:{...item,manual:"同机位复核"}},...extra});
+  };
+  const problem = "满幅笑嘴角断层";
+  await send({structureIssues:[problem]});
+  await run("start");
+  const first = await input("submit",await form(true));
+  assert.equal(first.technicalClear,false);
+  await send({});
+  const pending = await run("status");
+  assert.deepEqual(pending.expressionReview.issues,[problem]);
+  assert.equal(pending.technicalClear,false);
+  assert.match(summary(plan,pending),/结构或联动待处理/);
+  await assert.rejects(send({structureIssues:[]}),/structureFollowUp/);
+  const close = (result,check,issue=problem)=>send({structureIssues:[],structureFollowUp:[{issue,result,check}]});
+  await assert.rejects(close("cleared"," "),/复验依据/);
+  await assert.rejects(close("cleared","斜侧复看","另一项"),/structureFollowUp/);
+  await writeFile(join(work,"character_vrm_ready.blend"),"BLENDER changed");
+  await assert.rejects(close("fixed","只改场景"),/预览 VRM 未变化/);
+  out.doc.nodes[0].name = "fixed";
+  await writeFile(asset,out.bytes());
+  await close("fixed","已导出并重看两侧嘴角");
+  assert.equal((await run("status")).state,"stale");
+  assert.equal((await input("submit",await form())).technicalClear,true);
+  await send({structureIssues:[problem]});
+  await close("cleared","分层复核，疑似断口是发丝遮挡");
+  await send({});
+  const changed = await run("status");
+  assert.equal(changed.state,"stale");
+  assert.equal(changed.technicalClear,false);
+  const final = await input("submit",await form());
+  assert.equal(final.technicalClear,true);
+  assert.equal(final.self.structureFollowUp.at(-1).result,"cleared");
+});
+
+test("pending expression review retains open findings without attributing old defects to a new export", async t=>{
+  const {plan,run,self,input,form,asset,out} = await setup(t);
+  await self();
+  await run("start");
+  await input("submit",{...await form(true),criticalGaps:["待查反侧"],
+    findings:[issue,{...issue,kind:"art",preset:"local"}]});
+  await form();
+  const same = await run("status");
+  assert.equal(same.state,"pending");
+  assert.deepEqual(same.expressionReview.issues,["1.1"]);
+  assert.deepEqual(same.expressionReview.targets.local.differences,["1.2"]);
+  assert.deepEqual(same.expressionReview.gaps,["1.3"]);
+  assert.match(summary(plan,same),/结构.*照图.*待验证.*待提交/);
+  out.doc.nodes[0].name = "changed";
+  await writeFile(asset,out.bytes());
+  await self();
+  const retry = await form();
+  const changed = await run("status");
+  assert.deepEqual(changed.expressionReview.issues,[]);
+  assert.deepEqual(changed.expressionReview.previousOpen,["1.1","1.2","1.3"]);
+  assert.match(summary(plan,changed),/上版.*3 项.*待复核/);
+  for (const f of retry.followUp) Object.assign(f,{result:"cleared",check:"分层复验排除"});
+  const done = await input("submit",retry);
+  assert.deepEqual(done.expressionReview.previousOpen,[]);
+  assert.equal(done.technicalClear,true);
+});
+
+test("explicit original frames stay bound for different and unverified expressions", async t=>{
+  for (const result of ["different","unverified"]) {
+    const {self,work,measurement,item,run,input,form} = await expressionFixture(t);
+    const full = Buffer.concat([png,Buffer.from("full")]);
+    await writeFile(join(work,"full.png"),full);
+    await writeFile(join(work,item.measurements),JSON.stringify({...measurement,aligned:false,
+      frame_sha256:[await sha256(full),await sha256(png)]}));
+    const send = frames=>self({artComparison:{happy:{...item,result,manual:"核对原帧",frames}}});
+    await assert.rejects(send(["1.png","full.png"]),/同版/);
+    const saved = await send(["full.png","1.png"]);
+    assert.equal(saved.artComparison.happy.frames.length,2);
+    await run("start");
+    assert.equal((await input("submit",await form(true))).technicalClear,false);
+    await writeFile(join(work,"full.png"),png);
+    assert.equal((await run("status")).changedProof,true);
+  }
 });

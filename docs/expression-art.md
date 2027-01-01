@@ -65,6 +65,18 @@ node server/expression_frames.mjs projects/demo/exports/avatar_preview.vrm proje
 
 命令采用 Studio 的正交面部取景。可用 ACC_CHROME 指定浏览器。默认只在读入模型前加载 Studio 的 Three.js 与 VRM 脚本。完全离线时用 ACC_EXPRESSION_MODULES 指向可信的同版本模块平铺目录。传入 VRM 前断网，仅接受内嵌资源。包含中性、每格 25/50/75/100%、±45°、±80° 和回正，frames.json 保存机位、权重与摘要。检查实际取景。仍需在 Studio 验证斜仰、连续运动、单眼、极限视线和说话。
 
+<a id="camera"></a>
+### 两版复用机位
+
+```sh
+node server/expression_frames.mjs before.vrm shots-before neutral
+node server/expression_frames.mjs after.vrm shots-after blink happy --camera-from shots-before/frames.json
+```
+
+`neutral` 只拍原貌，适用于尚未制作表情的基准，包括省略 expressions 的 VRM。若指定了缺失的表情，命令会在写图前提示缺少哪一项。要对照两版动作，两次都列相同的预设。中性和满幅都有正面、左右 45° 和 80°。按 key、yaw、weight 配对，核对 VRM 和 PNG 摘要。每次使用新目录。
+
+自动取景受形变影响，两版各自拍正面可能画幅不同。复用模式锁定世界坐标中的中心、正交跨度、缩放、画布、方向约定和灯光，记录来源 VRM 摘要与当前骨架。旧清单缺少机位信息或灯光不兼容时重拍基准。头骨、髋骨位置或轴向缩放变化时，命令和清单会列出 `cameraWarnings`，仍保留原机位画面。先看两版五官、耳根、轮廓和构图。有错位就另行核对，勿从错位推断改坏了脸。相机一致也不能证明脸型、姿态或视线一致。
+
 ### 标定和采样
 
 先查看中性和目标原图。以各自中性鼻尖为原点，画面从左到右两瞳中心为一个单位。鼻尖和瞳孔输入原始像素，坐标向右、向下为正。不要用下巴、眼缝、眉毛或嘴角对齐。下例只是格式示例，请实测填写。
@@ -88,10 +100,10 @@ node server/expression_frames.mjs projects/demo/exports/avatar_preview.vrm proje
 python3 -m server.cli expression-art compare --id "$id" --expected-revision "$rev" --spec blink.json --out projects/demo/work/compare-blink
 ```
 
-- 如果四格改变了画幅，在 art 中加 `"anchors":[[x1,y1],[x2,y2]],"pose_anchors":[[u1,v1],[u2,v2]]`。选中性图和单格中相同的两处固定标志，如耳尖。仅做整体平移、旋转和等比缩放。不要用运动部位硬凑。定位不稳时把 alignment_checked 设为 false。鼻尖漂移超过中性瞳距的 3.5% 时暂停数值比较，核对标定。此阈值只用于发现取景问题。
+- 如果四格改变了画幅，在 art 中加 `"anchors":[[x1,y1],[x2,y2]],"pose_anchors":[[u1,v1],[u2,v2]]`。选中性图和单格中相同的两处固定标志，如耳尖。仅做整体平移、旋转和等比缩放。不要用运动部位硬凑。定位不稳时把 alignment_checked 设为 false。鼻尖漂移超过中性瞳距的 3.5% 时暂停数值比较，核对标定。先排除机位、画幅和标注误差。原画可能随表情改变鼻尖高光或其他参照点。此时保留漂移与未测列，遵循本轮要求，照确认图和修注逐处看原帧。避免为对齐数值平移整脸或改画。看不清的关键项仍记未验证。
 - 手工取景可把 frames 字段换成 vrm、sha256、camera、frame 和 neutral_frame，分别为模型路径、VRM 摘要、机位说明、表情与中性截帧路径。手工路径只能验证文件，须自行确认帧来源与权重。
 - box 以中性瞳距为单位，左、上、右、下，Y 向下。每个区域按列测量，阈值为 255 减灰度，red 模式为红色减绿蓝平均。按实际对比度设置。眼窝线与眼线可分框。skip 是从 0 开始的遮挡列。默认单笔检测，多笔、截断或未命中标为未验证。仅测整个口腔外界时可设 outline 为 true，取上下最外缘，需复核是否混入牙齿或阴影。
-- pair.png 为未标记并排图，overlay.png 为采样叠图。art.png、model.png 分显两侧采样。measurements.json 按列记录上下界、中心高度和投影厚度。高度以鼻尖为零向上为正，差值为模型减原图。逐眼看内外角、弧顶与收尾。眼睛睁开时虹膜会干扰深色笔画，用原图和分层补查。检查眉、眼窝线深浅、眼白、上唇走势、牙舌及脸颊。不能只看中点或均值。
+- pair.png 为未标记并排图，overlay.png 为采样叠图。art.png、model.png 分显两侧采样。measurements.json 按列记录上下界、中心高度和投影厚度。高度以鼻尖为零向上为正，差值为模型减原图。逐眼看内外角、弧顶与收尾。眼线采样主要用于清晰闭眼。睁眼时虹膜、阴影、眼窝线和下睫毛可能混进同一列，直接看原图、斜侧与分层。有效列数只表示可读范围，不据此判断画错或反复调阈值。检查眉、眼窝线深浅、眼白、上唇走势、牙舌及脸颊。不能只看中点或均值。
 - 对照差异要修后重拍。正面图没有提供深度，另看下唇侧影、眼球遮挡和嘴角接缝。明确冲突才附证据请用户取舍。
 
 <a id="review"></a>
@@ -120,9 +132,28 @@ python3 -m server.cli expression-art compare --id "$id" --expected-revision "$re
 - 独审版本包含各表情对应的稿件。仅补同一稿的说明不会改变版本。更换稿件或增减对照项后，重新运行 `self` 和 `status`。已有独审报告或待提交表单时，用 `recheck` 请原评审复验。核对 `expressionRoles` 中的表情与稿件，旧表单不能继续提交。仅更换对照对象不能把未改动模型的问题填成 `fixed`。
 - 正式制作验收同时提交 `work/character_vrm_ready.blend` 和 `exports/avatar_preview.vrm`，替换任一文件都要重新自查。
 
-多稿独审（正式或只读）时在每项 `technical` 发现填对应送验 VRM 的 `role`。只改 Blend、旁稿、说明或对照对象不能标为 `fixed`。每次提交 `open` 时更新下次复验的比对版本。
+多稿独审（正式或只读）时在每项 `technical` 或 `art` 发现填对应送验 VRM 的 `role`。只改 Blend、旁稿、说明或对照对象不能标为 `fixed`。每次提交 `open` 时更新下次复验的比对版本。
 
 仅供历史对照的 VRM 可在 `files` 中写成 `{"role":"before","path":"work/before.vrm","referenceOnly":true}`。文件随证据一起核对摘要，不能用它提交测量、登记待修项或替代送验稿。首轮自查后不可互换用途。正式交付预览始终是送验稿。
+
+自查的结构和联动问题写进 `structureIssues` 字符串数组，关键缺证写进 `criticalGaps`。补交时省略 `structureIssues` 会沿用上次的问题。要撤下某项，在新列表保留其余问题，再用 `structureFollowUp` 按原文逐项说明。
+
+```json
+{
+  "structureIssues": [],
+  "structureFollowUp": [
+    {"issue":"满幅笑嘴角断层","result":"fixed","check":"新预览正面及两侧 45° 复查，过渡和峰值均连续。"}
+  ]
+}
+```
+
+`fixed` 要求对应的送验 VRM 已变化。补证排除误报填 `cleared` 并写明复核依据。只读多稿还需在每条复核记录中指明 `role`。撤项后已有独审须由原评审 `recheck`。同版复验期间仍显示未解决项，换版后 `previousOpen` 只列上版待复核编号，不直接判定新版仍有这些问题。
+
+每个照图项分别记录判断和证据。
+
+- 若 `aligned=false`，数值比较继续暂停。看清局部后可按上例附 pair 和 measurements，在同一项加 `"frames":["shots/happy.png","shots/neutral.png"]`，按满幅、中性顺序原样保存 compare 读入的两张 PNG。在 `manual` 写定位疑点、用哪些局部交叉核对、看到了什么。每次显式填写 `frames` 都需附上同版 pair 和 measurements。工具在自查和后续验收时核对两张摘要，包括 `different` 和 `unverified`。看图结论不会修改原测量。
+- `different` 表示看清了差异，附 PNG 和具体差异。未附图的差异保留并提示补证。`unverified` 表示仍看不清。两者都不能当作吻合。
+- `self`、`submit` 和同版 `status` 的 `expressionReview` 分列结构联动（structure）、逐项目标（targets）、独审差异（artIssues）、缺证（gaps）与待审状态（pending）。targets 中 maker 为自查结论，differences 指向独审问题编号，evidence 区分采样加看图、看图复核、证据不足。sampling 保留标定或采样状态。delivery 指示先修复、补证、等待独审、处理差异或核对完成。换版后以 stale 为准，旧记录的未分项缺口须重新自查。
 
 只有实际吻合才填 match。未测列需 manual 说明原图补验依据。仍有偏差或关键项看不清时填 different 或 unverified，加 check 记录证据，保留副本继续复核。证据与目标、导出 VRM 需匹配，变化后重新自查。不要只改 JSON 使之通过。
 

@@ -4,6 +4,19 @@ const moods = { angry: "生气", sad: "难过", surprised: "惊讶", happy: "开
 const mouth = { aa: "A", ih: "I", ou: "U", ee: "E", oh: "O" };
 const presets = { ...eyes, ...moods, ...mouth };
 
+// A VRM with no expressions extension can still supply the neutral camera.
+// Check every requested pose before starting a batch or creating its directory.
+export function prepareCapture(manager, keys) {
+  for (const key of keys) {
+    if (!manager?.getExpression(key)) throw Error("缺少表情 " + key);
+  }
+  return (key, weight) => {
+    manager?.resetValues();
+    if (key !== "neutral") manager.setValue(key, weight);
+    manager?.update();
+  };
+}
+
 // A mixed row starts with the emotion, never neutral. Only the second input varies.
 export function casesFor(group, hold, vowel) {
   const overlay = group === "mix" ? "blink" : group === "talk" ? vowel : null;

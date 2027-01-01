@@ -49,6 +49,16 @@ CAPABILITIES = {
         "expression defaults are checked before a player resets the right eye",
         "test_expression_art.ArtTest.test_first_build_and_rebuild_require_current_art",
         "expression art stays outside blind review and changed targets or evidence invalidate the review",
+        "test_expression_art.ImageTest.test_measured_height_local_tail_and_uncertain_alignment",
+        "test_baseline.BaselineTests.test_missing_pillow_explains_dev_setup",
+        "neutral capture tolerates a missing manager but a requested preset must exist",
+        "maker structure findings survive resubmission and require an evidenced disposition",
+        "pending expression review retains open findings without attributing old defects to a new export",
+        "explicit original frames stay bound for different and unverified expressions",
+        "locked expression camera warns on rig changes without recentering",
+        "landmark drift requires both original frames and a same-version manual check",
+        "expression differences stay distinct from structural findings and missing evidence",
+        "reviewer art findings keep preset and role through recheck",
         "expression fixes must change the affected preview",
         "expression rechecks track the last submitted open preview, not the first or interrupted one",
         "multi-model expression findings require an explicit reviewed role and never target references",
@@ -144,6 +154,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--blender", metavar="PATH", help="另外逐文件运行 Blender 测试")
     args = parser.parse_args()
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        print("能力基线需要 Pillow。请在开发环境运行 python3 -m pip install -r requirements-dev.txt，详见 docs/capability-baseline.md。", file=sys.stderr)
+        return 1
     os.chdir(ROOT)
     passed = set()
     py = python_tests(passed)
