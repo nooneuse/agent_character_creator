@@ -56,16 +56,22 @@ def _mounts(original, assembled):
     return list(mounts.values())
 
 
-def options(task, directory, original, assembled):
-    if not task.get("assembly") and task["goal"] != "安装独立部件并复核随动":
-        return None
+def is_assembly(task, directory):
+    if task.get("assembly"):
+        return True
+    if task["goal"] != "安装独立部件并复核随动":
+        return False
+    # Older installs have no task flag. Static attachments may add no chains.
+    # This identifies the operation only and never grants edit scope.
     try:
-        if not task.get("assembly"):
-            # Old workspaces only recorded the plan in scratch. Never use it
-            # as authority for which chains or files may be edited.
-            plan = json.loads(history._path(directory, "scratch/assembly.json").read_bytes())
-            if plan["target"] != task["origin"]["files"]["exports/avatar_preview.vrm"]:
-                return None
+        plan = json.loads(history._path(directory, "scratch/assembly.json").read_bytes())
+        return plan["target"] == task["origin"]["files"]["exports/avatar_preview.vrm"]
+    except (InvalidInput, KeyError, ValueError, TypeError, OSError):
+        return False
+
+
+def options(original, assembled):
+    try:
         base, _ = skirt_weights._glb(original.read_bytes())
         parts = _mounts(base, assembled)
     except (struct.error, InvalidInput, KeyError, IndexError, ValueError, TypeError, AttributeError, OSError):

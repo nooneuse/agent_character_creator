@@ -21,7 +21,9 @@ class GazeTests(unittest.TestCase):
         self.vrm = {"lookAt": self.look, "humanoid": {"humanBones": self.eyes},
                     "expressions": {"preset": self.presets}}
         self.data = {"extensions": {"VRMC_vrm": self.vrm}, "nodes": [{}, {}, {"mesh": 0}],
-                     "materials": [{}], "meshes": [{"primitives": [{"targets": [{"POSITION": 0}]}]}]}
+                     "materials": [{}], "accessors": [{"count": 3}, {"count": 3}],
+                     "meshes": [{"primitives": [{"attributes": {"POSITION": 0},
+                                                 "targets": [{"POSITION": 1}]}]}]}
         self.expression = {"morphTargetBinds": [{"node": 2, "index": 0, "weight": 1}]}
 
     def test_requires_two_distinct_in_range_eye_nodes(self):
@@ -60,6 +62,8 @@ class GazeTests(unittest.TestCase):
             path.write_bytes(struct.pack("<4sIII4s", b"glTF", 2, 20 + len(chunk), len(chunk), b"JSON") + chunk)
             for inspect in (_inspect_vrm_binary, _inspect_release_vrm):
                 result = inspect(str(path))
+                if inspect is _inspect_release_vrm:
+                    self.assertEqual(result["triangles"], 1)
                 self.assertEqual(result["base_expression_count"], 12)
                 self.assertEqual(result["bound_expression_count"], 16)
                 self.assertEqual(result["gaze"]["status"], "complete")

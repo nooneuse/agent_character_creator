@@ -8,7 +8,7 @@ Use the [approved neutral views](../SKILL.md#preserve-the-approved-eyes) as the 
 
 On a copy, inspect the face with hair in place, then isolate skin, lashes, folds, lids and eyeball parts in turn. Compare unlit base color with the shaded view. A single apparent stroke may cross painted skin and independent geometry.
 
-- Separate the fixed socket line from a moving lid fold before transferring any stroke. Hide the brows to identify marks painted on skin. If a fixed mark stretches, check the underlying skin motion even when its UVs and texture are unchanged.
+- Use the target and neutral images to separate stable marks from a moving fold before transferring any stroke. Hide the brows to identify marks painted on skin. If a fixed mark stretches, check the underlying skin motion even when its UVs and texture are unchanged.
 - If the existing surface can follow the lid, animate it with its original UVs and material. Retain a working independent liner even when another part needs repair.
 - If a painted segment stays behind or stretches, transfer only the affected detail. When several surfaces form one stroke, capture them together to preserve the join.
 - If the liner disappears only at certain weights or angles, check [contact with the moving lid](eye-eyelid-polish.md#eyelid-and-eyeliner-contact) before editing any texture.
@@ -33,7 +33,7 @@ In Studio Tab 6, use the full model for acceptance. For first builds and rebuild
 
 Check ordinary blinks and smiles separately. With the camera and zoom fixed, compare the liner's thickness, tapered tips and wing shape at neutral, half weight and full weight. Check the neutral wing against the approved source too. A notch present at every weight can disappear from a change map.
 
-For a visible change in [lash weight](expression-style.md#lash-weight), sample the same section of each eye's main stroke in the exported views. Measure across the stroke, perpendicular to the curve, at a few points away from tips, forks and highlights. Compare typical widths in pixels when the edges are clear. If obscured, use matching close-ups and describe what is visible. A large change calls for a design check. No fixed ratio determines acceptance.
+For a visible change in lash weight, sample the same section of each eye's main stroke in the exported views. Measure across the stroke, perpendicular to the curve, at a few points away from tips, forks and highlights. Compare typical widths in pixels when the edges are clear. If obscured, use matching close-ups and describe what is visible. A large change calls for a design check. No fixed ratio determines acceptance.
 
 With physics off, toggle between neutral and each wink at the same camera. Check both temples. A hair tip that shortens only on the closing side can reveal skin moving in front of it. Isolate the lid and surrounding skin on a diagnostic copy before changing the hair. If hair or accessories obscure either corner, temporarily hide them to inspect both corners through blinks and smiles. Restore the full styling at the same poses to verify overlap and depth.
 

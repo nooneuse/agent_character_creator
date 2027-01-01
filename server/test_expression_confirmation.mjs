@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Exercise the Studio rebuild button without HTTP, Blender or a DOM library.
+// Exercise the Studio expression entry without HTTP, Blender or a DOM library.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -10,19 +10,15 @@ const guard = await readFile(new URL("../web/impact.js", import.meta.url));
 const { guardedFetch } = await import("data:text/javascript;base64," + guard.toString("base64"));
 
 test("expression build only sends the confirmed operation, revision and preview token", async () => {
-  let build, approve = false, asks = 0, needs = true;
-  const elements = { exprBuildLocalBtn: { addEventListener(event, fn) { build = fn; } }, exprStatus: {} };
-  globalThis.document = { getElementById: (id) => elements[id] };
+  let approve = false, asks = 0, needs = true;
   const requests = [];
   globalThis.fetch = async (url, init) => {
     requests.push([url, JSON.parse(init.body)]);
     return { ok: true, json: async () => ({ revision: 11, impact: { token: "abc", needs_confirmation: needs } }) };
   };
-  const controller = createVrmPipelineController({
-    getRevision: () => 9, onMutated() {},
-    guardedFetch: (url, init) => guardedFetch(url, init, () => { asks++; return approve; }),
-  });
-  controller.loadProjectData({ project: { id: "demo" } });
+  const build = () => guardedFetch("/api/projects/demo/expressions/build", {
+    method:"POST", body:JSON.stringify({expected_revision:9}),
+  }, () => { asks++; return approve; });
   const preview = ["/api/projects/demo/impact", {
     action: "preview", expected_revision: 9, operation: "expressions/build", options: {},
   }];
@@ -38,33 +34,10 @@ test("expression build only sends the confirmed operation, revision and preview 
   assert.equal(asks, 2);
 });
 
-test("face trial waits for opt-in, successful publication and the new project revision", async () => {
-  let build, revision = 3, result = null;
-  const elements = {exprBuildLocalBtn: {addEventListener(event, fn) { build = fn; }},
-    exprStatus: {}, frFirst: {checked: true}};
-  globalThis.document = {getElementById: id => elements[id]};
-  const trials = [];
-  const controller = createVrmPipelineController({
-    getRevision: () => revision,
-    guardedFetch: async () => result,
-    onMutated: rev => { revision = rev; },
-    reduceExpressions: async session => {
-      assert.equal(elements.exprBuildLocalBtn.disabled, true);
-      trials.push(session);
-    },
-  });
-  controller.loadProjectData({project:{id:"demo"}});
-  await build();
-  result = {ok:false, json:async () => ({error:"guarded"})};
-  await build();
-  assert.deepEqual(trials, []);
-  result = {ok:true, json:async () => ({revision:5})};
-  await build();
-  assert.deepEqual(trials, [{id:"demo", revision:5, review:{}}]);
-  assert.equal(elements.exprBuildLocalBtn.disabled, false);
-  elements.frFirst.checked = false;
-  await build();
-  assert.equal(trials.length, 1);
+test("Studio offers a single art-directed production path and keeps manual face trials", async () => {
+  const html = await readFile(new URL("../web/index.html",import.meta.url),"utf8");
+  for (const id of ["copyExpressionArt","exprAgentBundleBtn","frOpen"]) assert.ok(html.includes('id="'+id+'"'));
+  assert.doesNotMatch(html,/exprBuildLocalBtn|frFirst/);
 });
 
 test("Stage 6 distinguishes unverified mouth coverage from sampled zero stretch", () => {
@@ -95,32 +68,24 @@ test("directional bindings cannot fill a missing base expression", () => {
   assert.doesNotMatch(pills.innerHTML, /16\/13/);
 });
 
-test("a delayed expression result must not update another project's progress or preview", async () => {
-  let build, finish;
+test("a delayed expression brief cannot appear on the next project", async () => {
+  let issue, finish;
   const elements = {
-    exprBuildLocalBtn: { addEventListener(event, fn) { build = fn; } },
-    exprStatus: {}, exprStatusPills: {},
+    exprAgentBundleBtn:{addEventListener(_,fn){ issue=fn; }},
+    exprAgentBox:{classList:{add(){},remove(){},contains(){return true;}}},
+    exprAgentNotesInput:{value:"",addEventListener(){}}, exprAgentOutput:{},
+    exprCopyAgentBtn:{addEventListener(){}}, exprStatus:{},
   };
-  globalThis.document = { getElementById: id => elements[id] };
-  const updates = [];
-  const controller = createVrmPipelineController({
-    getRevision: () => 5,
-    guardedFetch: () => new Promise(resolve => { finish = resolve; }),
-    onMutated: revision => updates.push(revision),
-    onVrmUpdated: data => updates.push(data),
-  });
-  controller.loadProjectData({ project: { id: "first" } });
-  const pending = build();
-  controller.loadProjectData({ project: { id: "second" },
-    stage56_vrm: { vrm_check: { base_expression_count: 3 } } });
-  finish({ ok: true, json: async () => ({
-    revision: 6, stage56_vrm: { vrm_check: { base_expression_count: 13 } },
-  }) });
+  globalThis.document = {getElementById:id=>elements[id]};
+  globalThis.fetch = () => new Promise(resolve=>{finish=resolve;});
+  const controller = createVrmPipelineController({getRevision:()=>5});
+  controller.loadProjectData({project:{id:"first"}});
+  const pending = issue();
+  controller.loadProjectData({project:{id:"second"}});
+  finish({ok:true,json:async()=>({revision:5,agent_instruction:"first"})});
   await pending;
-  assert.deepEqual(updates, []);
-  assert.match(elements.exprStatusPills.innerHTML, /表情 3\/13/);
-  assert.equal(elements.exprStatus.textContent, "");
-  assert.equal(elements.exprBuildLocalBtn.disabled, false);
+  assert.equal(elements.exprAgentOutput.textContent,"");
+  assert.equal(elements.exprCopyAgentBtn.disabled,true);
 });
 
 test("successful rebuild notifies only for actual checks and preserves the caller's response", async t => {
@@ -140,4 +105,26 @@ test("successful rebuild notifies only for actual checks and preserves the calle
   assert.equal(events.length, 1);
   assert.equal(events[0].type, "studio-recheck");
   assert.deepEqual(events[0].detail, { id: "demo", count: 2 });
+});
+
+test("auto blink sends identical input across emotions and preserves winks", async () => {
+  const source = await readFile(new URL("../web/vrm_preview.js",import.meta.url),"utf8");
+  const apply = source.match(/  function applyExpressions\(dt\) \{[\s\S]*?\n  \}/)[0];
+  const pulse = new Function("manualExprWeights", `
+    const EXPR_PRESETS = ["blink"];
+    const autoBlinkEnabled = true, autoTalkEnabled = false;
+    let blinkProgress = 0, blinkCooldown = 0, result;
+    const currentVrm = {expressionManager:{setValue(k,value){result=value;}}};
+    ${apply}
+    applyExpressions(.08);
+    return result;
+  `);
+  for (const name of ["happy","relaxed","sad","angry","surprised"]) {
+    for (const weight of [0,.34,.35,.36,.5,1]) {
+      const pose = {happy:0,relaxed:0,blinkLeft:0,blinkRight:0,[name]:weight};
+      assert.equal(pulse(pose),1);
+      assert.equal(pulse({...pose,blinkLeft:1}),0);
+      assert.equal(pulse({...pose,blinkRight:1}),0);
+    }
+  }
 });

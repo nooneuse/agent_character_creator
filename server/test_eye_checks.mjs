@@ -15,7 +15,7 @@ test("closures keep the mood, with an open control matching each camera and gaze
     for (const s of samples.slice(i+1, i+8)) {
       assert.equal(s.angle, control.angle);
       assert.equal(gazeLabel(s), gazeLabel(control));
-      assert.ok(s.weights.blink === 1 || s.weights.happy === 1);
+      assert.ok(s.weights.blink === 1);
     }
     assert.deepEqual(samples[i+7].weights, { relaxed: 1, blink: 1 });
   }
@@ -23,11 +23,23 @@ test("closures keep the mood, with an open control matching each camera and gaze
 
 test("corner samples mirror gaze, not just camera direction", () => {
   const cases = eyeCases("corner");
-  assert.equal(cases.length, 150);
+  assert.equal(cases.length, 158);
   assert.equal(cases.filter(s => s.baseline).length, 30);
   assert.equal(new Set(cases.map(s => s.angle)).size, 30);
   assert.deepEqual(cases.slice(0, 10).filter(s => s.x).map(gazeLabel), ["↗", "↙", "↖", "↘"]);
   assert.equal(cases[1].weights.blink, .5);
+});
+
+test("surprise exposes both iris rims at half and full weight with downward gaze", () => {
+  const samples = eyeCases("corner"), info = {surprised:{binds:1}};
+  for (const angle of [-45, 45]) for (const weight of [.5, 1]) {
+    const pair = samples.filter(s => s.angle === angle && !s.x && s.weights.surprised === weight);
+    assert.deepEqual(pair.map(s=>s.y), [0,-1]);
+    assert.deepEqual(pair.map(gazeLabel), ["居中","↓"]);
+    assert.equal(missingInput(pair[0],info,[]), "");
+    assert.equal(missingInput(pair[1],info,["lookDown"]), "");
+    assert.equal(missingInput(pair[1],info,["lookUp","lookRight"]), "缺少视线方向");
+  }
 });
 
 test("missing inputs and merged gaze meshes must not silently substitute another pose or just sclera", () => {

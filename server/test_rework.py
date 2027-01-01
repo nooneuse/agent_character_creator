@@ -14,9 +14,12 @@ from server.project_store import ProjectStore, _sha256_file
 from server.services import InvalidInput, StaleRevision, expressions, history, impact, notebook, rework, rigging
 
 
-def vrm(name):
+def vrm(name, bound=True):
     # Minimal container for the header/extension check, not a render fixture.
-    doc = json.dumps({"extensions": {"VRMC_vrm": {"specVersion": "1.0"}}, "name": name}).encode()
+    ext = {"specVersion": "1.0"}
+    if bound:
+        ext["expressions"] = {"preset": {"blink": {"morphTargetBinds": [{"node": 0, "index": 0, "weight": 1}]}}}
+    doc = json.dumps({"extensions": {"VRMC_vrm": ext}, "name": name}).encode()
     return (struct.pack("<4sIII4s", b"glTF", 2, len(doc) + 28, len(doc), b"JSON") + doc
             + struct.pack("<I4s", 0, b"BIN\0"))
 
@@ -167,7 +170,7 @@ class ReworkTests(unittest.TestCase):
 
     def test_body_review_follows_rig_rework_only(self):
         draft = self.start()
-        self.assertNotIn(expressions.EXPRESSION_REVIEW, draft["agent_instruction"])
+        self.assertNotIn("expression_review.mjs start", draft["agent_instruction"])
         report = self.call("diff", workspace=self.key)
         self.assertEqual(report["diff"]["checks"][:4], ["squat", "crouch", "run", "pickup"])
         later = self.call("continue", workspace=self.key, token=report["token"], feedback="核对裙摆")
@@ -202,7 +205,7 @@ class ReworkTests(unittest.TestCase):
         self.assertNotIn("深蹲起身", other["agent_instruction"])
         self.assertNotIn("crouch", self.call("diff", workspace=self.key)["diff"]["checks"])
 
-    def test_review_mode_is_frozen_and_legacy_expression_workspace_keeps_protocol(self):
+    def test_review_mode_is_frozen_and_legacy_expression_workspace_migrates(self):
         draft = self.start(stage="expressions", review_mode="quick")
         self.assertEqual("self", draft["review"]["method"])
         self.assertEqual(draft["review"], self.inspect()["review"])
@@ -213,7 +216,21 @@ class ReworkTests(unittest.TestCase):
         rework._save(directory, task)
         old = self.inspect()
         self.assertNotIn("review", old)
-        self.assertIn("expression_review.mjs start", old["agent_instruction"])
+        self.assertNotIn("expression_review.mjs start", old["agent_instruction"])
+        self.assertFalse(old["can_accept"])
+        new = self.call("continue", workspace=self.key, token=old["token"], feedback="复查原稿")
+        self.assertIn("expressionArt", new["review"])
+        self.assertIn("agent_review.mjs self", new["agent_instruction"])
+
+    def test_rig_only_preview_cannot_bypass_first_expression_art(self):
+        (self.root / "work/vrm_preview_check.json").write_text('{"base_expression_count":13}')
+        self.preview.write_bytes(vrm("unbound", bound=False))
+        from server.http_api.project_views import build_stage56_payload
+        data = build_stage56_payload(self.root, "demo", {}, self.root / "donor")
+        self.assertEqual(data["vrm_check"]["base_expression_count"], 0)
+        with self.assertRaisesRegex(InvalidInput, "首次制作"):
+            self.start(stage="expressions")
+        self.start(stage="rig")
 
     def test_expression_review_stays_scoped_to_the_workspace(self):
         draft = self.start(stage="expressions", goal="修复嘴角", preserve="眼妆")
@@ -230,6 +247,11 @@ class ReworkTests(unittest.TestCase):
             self.assertIn("眼妆", prompt)
             self.assertNotIn("work_character_vrm_ready", prompt)
         self.assertIn("复查半开口", later["agent_instruction"])
+        self.assertNotEqual(draft["review"]["key"], later["review"]["key"])
+        from server.services import review_policy
+        old = review_policy.execute(self.store, "demo", dict(action="status", expected_revision=1,
+                                    workspace=self.key, key=draft["review"]["key"]))
+        self.assertEqual(old["report"]["state"], "stale")
         self.assertEqual(self.store.get_project("demo")["revision"], 1)
 
     def test_continue_preserves_copy_and_discard_never_publishes(self):

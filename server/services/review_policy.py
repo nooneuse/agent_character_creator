@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 
 from server.project_access import project_access
-from server.services import InvalidInput, checked_project, history, impact
+from server.services import InvalidInput, checked_project, expression_art, history, impact
 
 MODES = {"quick": "快速", "standard": "标准", "fine": "精细"}
 STANDARD = {"hair_rebuild", "face_topology", "expressions"}
@@ -30,7 +30,7 @@ CHECKS = {
            "涉及髋腿时按 docs/agent-rigging.md 的姿态优先级复核。P00 全程不可塌陷或脱节，分别记录站立、半蹲、完全下蹲及双向过渡的所见与缺项。"
            "有基线再同帧查退步，复查原问题、反侧和保护动作。平举查肩根，屈肘看内外承托，深蹲连查前伸半蹲。"
            "按范围看半蹲、深蹲、跑、俯身与物理开关。裙摆查行走、静止横拖和回落。抽帧不能证明连续运动通过。",
-    "expressions": "按 docs/expression-review.md 的专项检查核对同版 VRM、原貌与过渡，按范围复验眼神、口型和联动。",
+    "expressions": "按 docs/expression-review.md 核对同版 VRM。只查结构、联动和与确认图及用户修注的符合程度，不评审美。",
     "release": "只读核对实际 exports/avatar.vrm、元信息和同版发布包。按发布清单复核几何来源、三角面、贴图策略和高清 Blend。"
                "实机看压缩后关键材质、表情、动作及物理。",
 }
@@ -99,11 +99,13 @@ def save_plan(folder, plan):
     return dict(plan, key=key)
 
 
-def freeze(root, pending, task, body):
+def freeze(root, pending, task, body, project):
     kind = next((k for k in ("hair_rebuild", "face_topology") if k in task), task["stage"])
     plan = dict(resolve(root, kind, body), project=task["project"], workspace=task["workspace"],
                 revision=task["base_revision"], scope=body.get("hair_rebuild", kind),
                 goal=task["goal"], preserve=task["preserve"], paths=task["paths"], expected=task.get("expected", {}))
+    if kind == "expressions":
+        plan["expressionArt"] = expression_art.targets(root, project)
     if kind == "face_topology":
         plan["regions"] = task[kind]["regions"]
         plan["parts"] = task[kind]["parts"]
@@ -119,6 +121,11 @@ def brief(root, plan):
             "\n仅在完整交付时执行一次，草稿、试算、准备与报价不派审。先逐稿看完整造型，原有缺陷也记录。"
             + CHECKS[plan["task"]] + "\n按 docs/agent-review.md 在本地记录同版成果与证据。"
             f"\n任务目录 {directory}\n用 node server/agent_review.mjs self 记录实际覆盖和未验项。")
+    if "expressionArt" in plan:
+        if not plan.get("workspace") and not plan.get("readonly"):
+            text += "正式验收的 files 至少包含 work/character_vrm_ready.blend 和 exports/avatar_preview.vrm。"
+        text += ("自查按 docs/expression-art.md 用 artComparison 分项记录原图对照、测量文件和未测列复核或局部依据。独审首看只查结构，封存后逐图对照。"
+                 "artComparison 记录图与修注的符合程度，偏差用 technical，关键缺证填 criticalGaps。")
     if plan["task"] == "rig" and plan.get("schema") in (2, 3):
         if plan.get("readonly"):
             text += "只读复检不派修、不改写姿态记录，报告复现条件和建议。"
@@ -145,6 +152,8 @@ def brief(root, plan):
 def attach(root, pid, kind, body, fields, *, readonly=False):
     plan = dict(resolve(root, kind, body), project=pid, revision=fields["revision"],
                 scope=kind, readonly=readonly, brief_digest=history._hash(fields["agent_instruction"]))
+    if kind == "expressions":
+        plan["expressionArt"] = fields["expression_art"]
     if readonly and body.get("new_group"):
         plan["group"] = uuid.uuid4().hex
     fields["review"] = save_plan(root / "work", plan)
@@ -168,8 +177,15 @@ def load_plan(root, pid, body):
     return path, dict(plan, key=key)
 
 
-def status(root, pid, body):
+def status(root, pid, body, project):
     path, plan = load_plan(root, pid, body)
+    # A replacement head in another format may leave the old PNG on disk.
+    if plan["task"] == "expressions" and plan.get("expressionArt") != expression_art.targets(root, project):
+        return dict(review=plan, report=dict(state="stale", technicalClear=False, changedTargets=True))
+    if plan["task"] == "expressions" and plan.get("workspace"):
+        task = json.loads(history._path(root, f".rework/{plan['workspace']}/task.json").read_bytes())["task"]
+        if task.get("review", {}).get("key") != plan["key"]:
+            return dict(review=plan, report=dict(state="stale", technicalClear=False, changedTargets=True))
     if not (path.parent / "self-1").exists():
         return dict(review=plan, report=dict(state="new"))
     try:
@@ -205,11 +221,12 @@ def execute(store, pid, body):
     if action in ("get", "status"):
         with project_access(store, pid):
             root = history.checked_root(store, pid)
-            revision = checked_project(store, pid, body)["revision"]
+            project = checked_project(store, pid, body)
+            revision = project["revision"]
             try:
                 if action == "get":
                     return dict(revision=revision, standard=sorted(STANDARD), recent=recent(root, pid), **preferences(root))
-                return dict(revision=revision, **status(root, pid, body))
+                return dict(revision=revision, **status(root, pid, body, project))
             except (OSError, KeyError, ValueError, TypeError) as exc:
                 raise InvalidInput("无法读取验收记录，请核对项目、工作区和文件。") from exc
     with impact._locked(store, pid, body) as (root, project):
@@ -217,6 +234,9 @@ def execute(store, pid, body):
         if action == "plan":
             fields["agent_instruction"] = (f"只读验收 · {pid} · rev {project['revision']} · {body.get('task')}\n"
                                            "只检查现有成果，停在报告。不得改模、登记、接回或发布。")
+            if body.get("task") == "expressions":
+                fields["expression_art"] = expression_art.targets(root, project)
+                fields["agent_instruction"] += expression_art.brief(fields["expression_art"], local=True)
             if type(body.get("new_group", False)) is not bool or body.get("workspace") is not None:
                 raise InvalidInput("请核对只读验收分组。")
             if body.get("key") is not None:

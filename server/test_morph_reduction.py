@@ -29,6 +29,15 @@ class Poses(unittest.TestCase):
         self.assertIn((.5, 0, 0, 1, 1), poses["weights"])
         self.assertIn((0, .5, .5, 0, 0), poses["weights"])
         self.assertIn((.25, 0, 0, 0, 0), poses["weights"])
+        self.assertIn((1, 1, 0, 0, 0), poses["weights"])
+        self.assertIn((0, 1, 1, 0, 0), poses["weights"])
+        for mood in ("happy", "relaxed"):
+            names = [mood, "blink", "aa"]
+            rules = {mood: dict(overrideBlink="block", overrideMouth="blend")}
+            mixes = samples(dict(names=names, presets={k:{k:1.} for k in names}, overrides=rules))["weights"]
+            self.assertNotIn((1,1,0), mixes)
+            self.assertNotIn((1,0,1), mixes)
+            self.assertIn((.75,0,.25), mixes)
         self.assertEqual(len(poses["labels"]), len(set(poses["weights"])))
 
 

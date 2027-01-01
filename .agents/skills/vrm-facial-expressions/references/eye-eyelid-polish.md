@@ -36,86 +36,13 @@ For a confirmed separate sclera, run on a copy of the clean input, omit `--inspe
 
 ---
 
-## 2. Smooth Quad Curtain Eyelids & MToon Shade Sync (`blender/fix_eyelid_curtain.py`)
+## Lid coverage and creases
 
-### Symptoms
-1. **Wavy / zig-zag upper eyelids on close**: Coarse diagonal Tripo upper-lid triangles drop unevenly during `blink` (`-11 mm` to `-27 mm` jumps across adjacent vertices), warping painted double-eyelid creases into zig-zag waves.
-2. **Gray-brown smeared rim band above closed lashes**: Open-eye upper rims contain baked ~`1–2 mm` dark eyelash / socket ambient shadow that stretches into a `10–15 mm` muddy curtain when closed.
-3. **Hidden shade-texture bleed**: Replacing `Mtoon1BaseColorTexture.Image` alone leaves `Mtoon1ShadeMultiplyTexture.Image` pointing to the uncleaned original `tripo_base_color_*` image, causing dark gray bleed in shadow areas.
+First compare the confirmed image with the neutral image to identify the intended opening. A fixed socket mark, moving lid fold and lash may share one texture. Isolate the relevant layers and preserve each mark's observed behavior. Do not erase textural lines indiscriminately.
 
-### Solution & Architecture (`blender/fix_eyelid_curtain.py`)
-Try a curtain on a copy if the existing lids cannot cover the eye cleanly. This script treats `happy` and `relaxed` as closed poses. If either expression keeps the eyes open, preserve its intended opening with a local edit. Use `--restore-backup` only after confirming the pre-eyelid backup belongs to this expression version.
+If the existing lid cannot cover the eye, test a small surface under the upper rim on a copy. Match the surrounding skin, UVs, normals, bone weights and material response. Add per-pose deltas only for the intended motion on each side. A hidden patch in neutral must not cover an open expression. A closed pose must cover both eye corners from oblique views. Do not infer which poses close the eyes from their preset names.
 
-```bash
-BLENDER --background --python-exit-code 1 \
-  --python blender/fix_eyelid_curtain.py -- \
-  --blend projects/<id>/work/character_vrm_ready.blend \
-  --backup-blend projects/<id>/work/character_vrm_pre_eyelid_fix.blend \
-  --crease-style moving_crease \
-  --out-vrm projects/<id>/exports/avatar_preview.vrm \
-  --out-vrm-check-json projects/<id>/work/vrm_preview_check.json \
-  --out-qa-before projects/<id>/work/qa_eyelid_before.png \
-  --out-qa-after projects/<id>/work/qa_eyelid_after.png
-```
-
-Key engineering invariants inside `fix_eyelid_curtain.py`:
-1. **Dual MToon Texture Sync (`_assign_mtoon_base_and_shade_image`)**:
-   - Always update BOTH shader nodes (`Mtoon1BaseColorTexture.Image`, `Mtoon1ShadeMultiplyTexture.Image`) AND Blender VRM Add-on properties (`mat.vrm_addon_extension.mtoon1.pbr_metallic_roughness.base_color_texture.index.source` and `...mtoon.shade_multiply_texture.index.source`), clearing `NormalTexture` on flat/smooth curtain & crease addons (`clear_normal=True`).
-2. **Calm Upper-Lid Skin (`_calm_skin_upper_eyelids`)**:
-   - Replaces coarse Tripo upper-lid vertex drops on `skin_obj` (`blink`, `blinkLeft`, `blinkRight`, `happy`, `relaxed`) with a tiny smooth micro-settle (`-1.8 mm` / `-1.2 mm` / `-0.5 mm`), strictly leaving lower-eyelid and mouth/cheek vertices untouched.
-3. **Smooth `28×16` Quad Curtain Eyelids (`head__eyelid_curtain_l`/`r`)**:
-   - Samples clean forehead skin color above both eyes (`skin_rgb`) to generate a packed `256×256` `sRGB` image (`eyelid_curtain_skin_tex`) with pure sampled skin above `v >= 0.25` and subtle warm rosy shading near the bottom lash line (`v -> 0`), using `Alpha Mode = OPAQUE` (avoids Three.js transparent sorting artifacts with hair bangs).
-   - **`Basis` (open eye)**: BVH-raycasts `skin_obj` and parks cleanly behind the skin rim (`+2.4–3.0 mm` in `+Y`, completely invisible when open).
-   - **Closed poses (`blink`, `blinkLeft`/`Right`, `happy`, `relaxed`)**:
-     - Tracks the original upper eyeliner's posed rim down to `z_lash - bot_margin` (`1.4 mm` for `blink`/`relaxed`, **`3.6 mm` for `happy`** so inner smile corners leave zero gap into the dark socket!).
-     - Clamps depth behind the closed lash ribbon (`y >= y_lash + 0.50 mm` smoothly blended over `dz_above_lash <= 4.0 mm`) so black closed lashes always render crisply in front.
-     - Tucks identified secondary eye geometry where it would poke through the lid in closed poses. Keep the primary eyeliner in front of the lid through the whole motion.
-
----
-
-## 3. Static Crease Erasure & Cheek-Blush / Eyebrow Red-Line Protection
-
-The `moving_crease` pass softens a band of face texture. Before using it, [isolate the defect](#isolate-the-defect-before-editing) and compare the original open eye. Only erase a confirmed duplicate of a moving fold. Protect the fixed socket line (眼窝线) and other intentional makeup, even inside the band. If the strokes overlap, use a targeted repair.
-
-### Pitfall Avoided: Lower-Lid / Cheek Blush Sawtooth Cutoff
-- Checking only eye bounding-box `z_min` catches ~120 lower-eyelid / upper-cheek triangles, painting flat forehead skin across the upper cheek blush and carving an abrupt sawtooth line right beneath both eyes!
-
-### Mandatory Guardrails (`_erase_static_skin_crease_texture`)
-1. **Strict Polygon Lower Bound**: After assigning `side_idx` (`left` / `right`), skip any polygon with `poly_z_max < z_upper(poly_x) - 0.0035` (`3.5 mm` below the eye's actual upper rim curve at that X).
-2. **Per-Pixel Lower Smooth Gate (`wz_lo`)**:
-   - Compute `z_above = wz_px - z_upper(wx_px)`.
-   - Fade out downward via `tz_lo = clip((z_above + 0.0030) / 0.0020, 0, 1)` -> `wz = wz * wz_lo`. Verify the actual edited pixels against the original blush and lower lashes.
-3. **Upper Eyebrow Guard**: Fade out upward across `z_above ∈ [7.2 mm, 10.2 mm]` and hard-clamp `wz = 0` at `wz_px >= z_brow_min - 4.5 mm`.
-4. **Column-Wise Forehead Tone Preservation**: Sample clean skin RGB per X column right above `z_upper(x) + 9.5 mm` and horizontally smooth before blending over UV triangle pixel boxes (with `+2 px` seam padding).
-
----
-
-## 4. Crease Modes (`moving_crease` vs `clean`) & Anti-Whisker Open-Eye Arch
-
-### Mode A: `--crease-style moving_crease` (example for a visible fold)
-
-Use this example only when the source fold matches the proposed shape. Preserve a working original crease. If it spans painted skin and geometry, consider [transferring its strokes](eye-makeup-transfer.md#transfer-painted-or-split-strokes). Leave eyes without a crease that way.
-
-1. **Park Static 3D Crease Fragments (`_find_upper_crease_meshes`, `_park_upper_crease_meshes_permanently`)**:
-   - Auto-detect small `Tex_head` meshes sitting between mid-eye and `z_brow_min - 4 mm` that do **not** have a `blink` key (e.g., `head__tripo_part_108/109/133/135/136/137`; verify solid `skin_obj` exists behind them) and shift them `+8.0 mm` in `+Y` across `Basis` and all shape keys.
-   - Do **not** include iris (`part_96/97`) or highlight/lower-lash (`part_112/125/126/127/129/130`) meshes (they carry `blink` keys and sit lower).
-2. **Build Smooth Moving Double-Eyelid Crease Ribbons (`head__eyelid_crease_{l,r}`)**:
-   - `28×4` quad grid with dedicated `eyelid_crease_mtoon` material (`256×64` packed `sRGB` Gaussian crease line centered at `v = 0.5`, `(r0*0.80, g0*0.61, b0*0.63)` tapering smoothly to exact `skin_rgb` at all 4 UV edges, `Alpha Mode = OPAQUE`).
-   - Clamp `np.maximum(0.0, np.sin(...))` before fractional powers to prevent `NaN` border pixels.
-   - **Gentle Anti-"Catfish-Whisker" Open-Eye Arch**:
-     - Inset horizontally from the lash span (`11%` inner, `9%` outer) so tails never droop outward past the eye.
-     - Never follow jagged Tripo boundary peaks (`v715`-style local spikes create sharp outer kinks). Fit a broad, gentle quadratic arch centered over the iris (`peak_u = 0.48`, `z_peak = percentile(z_up_c, 92) + 2.4 mm`, drops `6.8 mm` inner / `5.6 mm` outer), enforce floor `z_up_c + 1.8 mm`, and smooth 3 passes.
-   - **Full Expression Tracking**:
-     - Closed keys (`blink`, `blinkLeft`/`Right`, `happy`, `relaxed`): BVH-raycast `curtain_obj` in that closed shape key along `z_lash + 2.4 mm * (0.45 + 0.55 * sin^0.5)`, hovering `0.12–0.35 mm` cleanly in front of the curtain.
-     - Open emotion keys (`surprised`, `angry`, `sad`): track brow/lid tilts over `bvh_basis`.
-     - Register all shape keys onto `AvatarArmature`'s `vrm1.expressions.preset`.
-
-### Mode B: `--crease-style clean` (Optional Minimal Pure-Skin Closed Lids)
-- Leaves open-eye 3D crease fragments and face texture untouched in `Basis`; extends the BVH-raycasted curtain up to `min(z_upper + 9.8 mm, z_brow_min - 4.5 mm)` in closed poses and tucks 3D crease fragments (`_tuck_upper_crease_meshes`) behind the curtain only when closed (`--crease-style soft_crease` adds a faint static closed-lid fold onto that curtain).
-
----
-
-## 5. Eyelid Troubleshooting
+## Eyelid troubleshooting
 
 ### Isolate the defect before editing
 
@@ -127,10 +54,10 @@ Reproduce the first bad frame in a diagnostic copy. Lock the camera, lighting an
 
 ### Continuous upper eyeliner through the blink
 
-- Start from the original upper eyeliner in neutral. Keep its mesh, UVs, thickness profile and recognizable outer wing through bilateral blink, both winks, relaxed and happy. Compare the front projection in the same framing. Briefly isolate the original liner if needed to distinguish it from the lighter fold above it.
-- Translate the original liner the full distance to the lid rim, then compress its local height around that rim. Use the lid's flatter closing arc for regular blink and relaxed. Keep the smile arc for happy. Tune compression against the original silhouette and keep the horizontal span where the corners already seat cleanly.
+- Start from the original upper eyeliner in neutral. Preserve its mesh and UVs. Match each drawing’s stroke thickness and outer wing through the transition. Compare the front projection in the same framing. Briefly isolate the original liner if needed to distinguish it from the lighter fold above it.
+- Fit the liner to the measured rim of each target. Inspect taper, thickness and curvature separately for each eye. Tune compression against the original silhouette and keep the horizontal span where the corners already seat cleanly.
 - Check the inner third as the eye closes. Preserve its natural taper and enough thickness for an unbroken liner. Correct excessive thinning on the original liner locally, with a smooth falloff into the corner. Verify that skin at the upper and lower lid joins still blends into the face.
-- Scrub continuously from open to closed, pausing at half-blink and near closure under matched framing. Check that the outer wing and thickness taper transform continuously with no sudden silhouette change. Check front, both 45° angles and slightly low for full closure, crisp contact, no open corner slit, no sclera or iris poking through, no skin intersections and no floating line. Repeat with single-eye blink, relaxed and happy. Accept the exported VRM after both visual checks pass.
+- Scrub continuously from open to closed, pausing at half-blink and near closure under matched framing. Check that the outer wing and thickness taper transform continuously with no sudden silhouette change. Check front, both 45° angles and slightly low for full closure, crisp contact, no open corner slit, no sclera or iris poking through, no skin intersections and no floating line. Repeat on the closing side of each wink. Check full closure for emotions only where the approved drawing shows it. For open eyes, verify the intended aperture first, then test the blink interaction separately.
 
 ### Eyelid and eyeliner contact
 
@@ -155,27 +82,3 @@ Anchor the upper edge close to the same facial contour through the blink. Projec
 If the lower lid bulges, bring the rows below the closing rim toward the posed cheek and ease them into its tangent. Keep the rim seated under the primary eyeliner. If the boundary is a color seam, match the local cheek and blush in the MToon base and shade textures. Evaluate shape and texture changes separately so the source of any improvement or regression remains visible.
 
 For a local repair, work on a copy of the accepted Blend and save its paired VRM and QA images. Compare matching close-ups at half-blink, near closure and full closure, and scrub between them in the exported VRM. Keep the change only if the target edge visibly improves, coverage stays intact, no fragments appear and the intended lash details remain visible. If a failing change was registered, restore the accepted Blend, VRM and matching QA and re-register the assets against the current revision.
-
----
-
-## 6. Example views for eyelid review
-
-Inspect `work/qa_eyelid_after.png` if generated for this pass. Pick relevant examples for the [Studio review](../SKILL.md#verify-the-exported-result).
-1. **`Basis` (`blink=0.00`, `正面特写`)**. Compare each eye against its own neutral reference. Preserve the original contour, any folds and asymmetry. Check for added ghost lines or a jagged edge in the cheek blush.
-2. **Half blink** (`blink=0.50`, front close-up). The socket line stays in place. A moving lid fold follows the descending lid without leaving a second copy. Compare with neutral before removing any mark.
-3. **Full blink** (`blink=1.00`, front and oblique). Check the socket line, brows and hair tips against neutral. Inspect the closed lash line for smears, exposed iris or side gaps. Keep the character’s original design if there is no lid fold.
-4. **Happy**. Check the smile arc and both corners from the front and sides. For a closed smile, verify full coverage.
-5. **Relaxed**. Verify that the lids settle smoothly at the intended height. Check for slits if the eyes close.
-
----
-
-## Legacy eyeliner migration (optional appendix)
-
-1. Start from a copy of the **current authored** Blend and export to a separate QA path. Capture neutral, half-blink, near closure and full-close before changing anything. If the current eyelids already close cleanly, preserve the existing face keys, lid coverage and shaders. Rebuilding expressions from the pre-expression backup is a separate operation that can discard earlier repairs.
-2. Inspect the face shell, original eyeliner, new lids, crease and iris/sclera in separate visibility or color-ID passes. Hide hair and clothing in turn. If their color disappears and the background shows through the lid, inspect the opening in the face or lid in cross-section. If broken lines remain with the primary liner hidden, locate the crease, face texture, or intersecting patch that causes them. Compare with the source render before editing.
-3. Pick the migration approach from what those passes show.
-   - **Independent liner and sound lids**. Run `fix_eyelid_curtain.py --migrate-legacy-eyeliner --eyeliner-left LEFT_MESH --eyeliner-right RIGHT_MESH` on the working copy with the usual `--blend` and QA paths. Use the script for a first pass. A width or alignment failure calls for a local fit, with the temple end seated against the actual skin where it extends beyond the lid.
-   - **Eye white and liner share a mesh, or the line is baked into the face**. Select or mask the actual liner geometry using the original UVs and visible neutral silhouette. Preserve the parked closed poses of sclera, iris, skin and unrelated fragments. If there is no separable surface, [transfer the original strokes](eye-makeup-transfer.md#transfer-painted-or-split-strokes) to a moving layer. Compare neutral against the source before continuing.
-   - **Holes, folds or fragments upstream of the line**. Resolve coverage before adjusting the liner depth. Keep the top of the skin patch on the surrounding face contour in every key. Taper the shape change toward the attachment so the shell stays closed. Seat or rebuild the affected rim locally where pieces intersect. Hide the lash and check the whole lid again. Keep any solid area that covers the eye opaque.
-4. Fit the original liner to the **evaluated** moving lid. Preserve enough original width to recognize the same eyes. Compress the vertical profile around a smoother closing arc and ease the offset through the tip. Raycast or project to the local skin and lid surfaces, then check sections with a low camera to catch a raised lip or clipped triangles. A fine pale stripe inside an otherwise continuous dark liner can be baked skin texels. Compare a uniform dark material in a diagnostic copy, then clean only affected liner UVs in a dedicated material if the defect is color.
-5. Validate the working copy and exported VRM through the full blink, both winks, relaxed and happy. Compare the **width, thickness taper and wing** with neutral. In front, both 45° views and slightly below, look for complete lid coverage, correct contact, a smooth continuous edge, and no stray triangles, floating strips or intersections. Binary binds and a successful script run verify export, while the pose sweep verifies the migration. Keep a failed candidate in QA and preserve the original until a corrected version passes and its use is authorized.

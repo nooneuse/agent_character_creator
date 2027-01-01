@@ -112,6 +112,8 @@ class TestHTTPBoundary(unittest.TestCase):
         post("review", action="save", preference_version=0, mode="quick", rig_mode="standard")
         self.assertEqual(post("rig/agent-bundle")["review"]["method"], "self")
         self.assertEqual(post("rig/agent-bundle", review_mode="fine")["review"]["method"], "independent")
+        from server.test_expression_art import confirmed_art
+        confirmed_art(self.server.store.project_dir("demo"))
         route = "expressions/agent-bundle"
         result = post(route, method="independent")
         self.assertEqual(result["review"]["method"], "self")
@@ -327,6 +329,8 @@ class TestHTTPBoundary(unittest.TestCase):
             post("notebook", action="add", stage="proportion", expected_revision=1, note=note)
             self.assertNotIn(note["check"], post("rig/agent-bundle", inspection_only=True)["agent_instruction"])
             observe.assert_not_called()
+        from server.test_expression_art import confirmed_art
+        confirmed_art(self.server.store.project_dir("demo"))
         self.assertIn(note["check"], post("expressions/agent-bundle")["agent_instruction"])
 
     def test_bundle_history_follows_the_requested_work(self):

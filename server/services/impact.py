@@ -9,7 +9,7 @@ from pathlib import Path
 
 from server.project_access import project_access
 from server.project_store import _now_iso, _sha256_file
-from server.services import InvalidInput, checked_project, history, materials_and_assembly, rebuild, rigging
+from server.services import InvalidInput, checked_project, expression_art, history, materials_and_assembly, rebuild, rigging
 
 
 OPERATIONS = {
@@ -46,6 +46,25 @@ GRID = "work/expressions_13_grid.png"
 RELEASE_META = "work/release_meta.json"
 
 
+def _has_expressions(root):
+    from server.services.vrm_diff import preview_expression_count
+    actual = preview_expression_count(root)
+    if actual is not None:
+        return actual > 0
+    # The stage 5 preview shares both filenames with stage 6. A stale backup
+    # alone is not proof of expression binds after a rig rebuild.
+    report = history._path(root, "work/vrm_preview_check.json")
+    if report.is_file():
+        try:
+            check = json.loads(report.read_bytes())
+            count = check.get("base_expression_count", check.get("bound_expression_count"))
+            if isinstance(count, int):
+                return count > 0
+        except (AttributeError, ValueError):
+            pass
+    return (root / PRE).is_file() or (root / GRID).is_file()
+
+
 def _graph(root, project):
     assets = project["assets"]
     rows, _, _ = materials_and_assembly.inspect_texture_groups(root, assets, project.get("groups"))
@@ -53,6 +72,7 @@ def _graph(root, project):
     if "texturePlan" in assets:
         selected.append("textures/texturePlan.json")
     fbx = rigging.resolve_rig_fbx_path(root, assets) or root / "work/rig_tripo_vrm.fbx"
+    art = expression_art.inputs(root, project) if _has_expressions(root) else []
     groups = [p.relative_to(root).as_posix() for p in (root / "parts").glob("group_*.glb")]
     # Each pair contains watched input and result paths. Shared preview files
     # have a single owner even when both rigging and expressions write them.
@@ -66,7 +86,7 @@ def _graph(root, project):
         "rig": ([CHAR, META, fbx.relative_to(root).as_posix(), CLASSIFIED, GROUPS, "work/rig_corrections.json"],
                 [RIGGED, "work/rig_weight_report.json", "work/rig_pose_qa_4panel.png",
                  "work/springs.json", "work/springbone_chains_4view.png"]),
-        "preview": ([RIGGED, PRE], [READY, "work/work_character_vrm_ready.blend", "exports/avatar_preview.vrm",
+        "preview": ([RIGGED, PRE, *art], [READY, "work/work_character_vrm_ready.blend", "exports/avatar_preview.vrm",
                                   "exports/export_avatar_preview.vrm", "work/vrm_preview_check.json", GRID]),
         "vrm": ([READY, RELEASE_META], ["exports/" + f for f in history.OUTPUTS["vrm"].split()]),
     }
@@ -284,6 +304,8 @@ def _plan(root, project, graph, observed, known, records, op, args):
         base = ".rework/" + candidate["workspace"]
         reads.add(base + "/task.json")
         reads.update(base + "/files/" + p for p in candidate["files"])
+    if op == "expressions/build":
+        reads.update(expression_art.inputs(root, project))
     existing = _digest(root, writes)
     inputs = _digest(root, reads)
     if op == "rig/build-vrm" and "assets/donor/donor-vrm.blend" in observed["rig"]["inputs"]:

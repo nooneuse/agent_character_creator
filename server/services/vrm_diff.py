@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 import hashlib
+import json
 import struct
 
 from server.services import InvalidInput
@@ -18,6 +19,25 @@ GROUPS = {
 FACE = "blink blinkLeft blinkRight aa ih ou ee oh happy relaxed surprised angry sad".split()
 LOOK = "lookLeft lookRight lookUp lookDown".split()
 ERRORS = (InvalidInput, ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error, OverflowError)
+
+
+def preview_expression_count(root):
+    """Read the embedded JSON only. A cached report can describe another export."""
+    path = root / "exports/avatar_preview.vrm"
+    if not path.is_file() or path.resolve() != path.absolute():
+        return None
+    try:
+        with path.open("rb") as stream:
+            magic, version, size, length, kind = struct.unpack("<4sIII4s", stream.read(20))
+            if ((magic, version, size, kind) != (b"glTF", 2, path.stat().st_size, b"JSON")
+                    or length > min(size - 20, 64 * 1024 ** 2)):
+                return None
+            ext = json.loads(stream.read(length))["extensions"]["VRMC_vrm"]
+        presets = ext.get("expressions", {}).get("preset", {})
+        binds = ("morphTargetBinds", "materialColorBinds", "textureTransformBinds")
+        return sum(any(presets.get(key, {}).get(bind) for bind in binds) for key in FACE)
+    except (OSError, KeyError, AttributeError, TypeError, ValueError, struct.error):
+        return None
 
 
 def _sorted(values):

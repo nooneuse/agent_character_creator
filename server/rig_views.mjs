@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Local contact sheets with the same motion engine and framing as Studio.
 // No listening socket. Load only Studio script dependencies before exposing the VRM.
-import { createRequire } from "node:module";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { bodyOptions, runBody } from "./body_screen.mjs";
@@ -12,17 +10,7 @@ import { diffOptions, diffSummary, imagePicks, readPoses } from "./joint_diff.mj
 import { matrixTarget } from "../web/pose_matrix.js";
 import { parseJoint } from "../web/joint_checks.js";
 
-const root = new URL("../web/",import.meta.url);
-const origin = "http://127.0.0.1";
-const sha = bytes => createHash("sha256").update(bytes).digest("hex");
-
-async function readModel(file) {
-  const model=await readFile(file);
-  if (model.length<24 || model.toString("ascii",0,4)!=="glTF" || model.readUInt32LE(8)!==model.length ||
-      JSON.parse(model.toString("utf8",20,20+model.readUInt32LE(12))).extensions?.VRMC_vrm?.specVersion!=="1.0")
-    throw Error("需要导出的 VRM 1.0。");
-  return model;
-}
+import { withStudio, readModel, sha } from "./studio_page.mjs";
 
 export function trialOptions(extra,pair) {
   let limit=.02, sign, mix, wide=false;
@@ -84,39 +72,7 @@ export async function renderRig([file,output,...extra]) {
   const files=diff?[file,diff.file]:body?.file?[file,body.file]:[file];
   const models=await Promise.all(files.map(readModel));
   const hashes=models.map(sha);
-  let chromium;
-  try { ({chromium} = createRequire(import.meta.url)("playwright")); }
-  catch { throw Error("找不到本地 Playwright。可用 Studio 的「全身关键姿态」，见 docs/rig-first-pass.md。"); }
-  const index = await readFile(new URL("index.html",root),"utf8");
-  const map = index.match(/<script type="importmap">[\s\S]*?<\/script>/)[0];
-  const browser = await chromium.launch({executablePath:process.env.ACC_CHROME || undefined,
-    args:["--enable-unsafe-swiftshader","--disable-background-networking"]});
-  try {
-    const context = await browser.newContext({serviceWorkers:"block"});
-    const page = await context.newPage();
-    let ready = false;
-    const banks = {};
-    await context.route("**/*",async route=>{
-      const request = route.request(), url = new URL(request.url());
-      if (request.method()!=="GET" || url.search) return route.abort();
-      if (!ready && request.resourceType()==="script" &&
-          /^https:\/\/cdn\.jsdelivr\.net\/npm\/(three@0\.170\.0|@pixiv\/three-vrm@3)\/[\w./-]+\.js$/.test(url.href))
-        return route.continue();
-      if (url.origin!==origin) return route.abort();
-      const path = url.pathname.slice(1);
-      if (!ready && !path) return route.fulfill({contentType:"text/html",body:"<!doctype html><meta charset=utf-8>"+map});
-      if (!ready && /^[a-z_]+\.(m?js)$/.test(path))
-        return route.fulfill({contentType:"application/javascript",body:await readFile(new URL(path,root))});
-      if (ready && /^motions\/(accad|100style)\.bin$/.test(path)) {
-        const body = await readFile(new URL(path,root));
-        banks[path] = sha(body);
-        return route.fulfill({contentType:"application/octet-stream",body});
-      }
-      return route.abort();
-    });
-    page.on("crash",()=>console.error("浏览器渲染进程退出。"));
-    page.on("requestfailed",r=>console.error("未载入",new URL(r.url()).pathname.slice(-50)));
-    await page.goto(origin);
+  return withStudio(async (page, banks, offline) => {
     await page.evaluate(async ({profiles,joints,targets,structure,trial,limit,site,sign,request,focus,search,other,compare,body})=>{
       const screen=body && await import("/body_scan.js");
       const THREE = await import("three");
@@ -227,8 +183,7 @@ export async function renderRig([file,output,...extra]) {
         return plan;
       };
     },{profiles,joints,targets,structure,trial,limit,site,sign,request,focus,search,other,compare:diff?.options,body:body && {...body.options,pair:!!body.file}});
-    ready = true;
-    await context.setOffline(true);
+    await offline();
     console.error("已离线，载入本地 VRM…");
     const chunk = 2**20;
     let plan;
@@ -322,9 +277,7 @@ export async function renderRig([file,output,...extra]) {
       if (sha(await readFile(path))!==hashes[i]) throw Error("出图期间 VRM 变动，请重新取景。");
     await writeFile(join(output,"manifest.json"),JSON.stringify({...plan,banks},null,2)+"\n",{flag:"wx"});
     return {sha:plan.sha,output,pages:plan.sheets.length,missing:plan.missing,phases:plan.phases,status:plan.status};
-  } finally {
-    await browser.close();
-  }
+  });
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {

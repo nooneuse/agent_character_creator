@@ -13,7 +13,7 @@
 - `patch_mesh_gaps.py` — 组装后质检补洞（中空肚皮内胆、后脑闭合与发丝内衬暗化）
 - `rig_and_weight.py` — 无发绑骨输入导出、仅导入 52 根 VRM 骨位、CC0 素体 A-Pose 拟合与分件权重隔离（手指末节/振袖/腿环/肩头连续平滑）与 4 格动作验收渲染
 - `springs_and_vrm.py` — VRM 1.0 SpringBone（头发/裙摆 `center = hips`/猫尾/丝带/可选广袖重力垂坠）、骨局部碰撞体、预览 VRM 导出与二进制结构/四视角叠图校验
-- `expressions_vrm.py` — 13 种 VRM 1.0 面部表情与元音口型制作（眼球中心平滑闭眼/弯月笑眼、拓扑 Laplace 嘴唇开合、通透纯色内口腔 MToon）、VRM 导出校验与 4×4 对比图渲染
+- `expressions_vrm.py` 提供面部几何检查、VRM 导出核验与 QA 取景函数。首次制作和重做均走[第六阶段照图制作](../docs/expression-art.md)。
 - `export_release.py` — 渲染 512×512 方形角色头像缩略图、写入正式 VRM 1.0 元数据与使用许可、打包贴图并导出严格同版本 `avatar.vrm`、`avatar.blend` 与交付包 `bundle.zip`
 
 ## 后续规划模块

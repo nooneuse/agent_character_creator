@@ -92,6 +92,19 @@ class RepairTests(unittest.TestCase):
         self.assertEqual((self.root / rework.PREVIEW).read_bytes(), model(stiffness=2))
         self.assertFalse(self.act("inspect", self.source, expected_revision=2)["can_accept"])
 
+    def test_legacy_static_attachment_needs_neither_spring_chains_nor_expressions(self):
+        task = rework._read(self.original.parent, self.source, "demo")
+        del task["assembly"]
+        rework._save(self.original, task)
+        with patch("server.services.attachment_repair._mounts", return_value=[]):
+            fresh = self.act("inspect", self.source)
+            self.assertNotIn("attachment_options", fresh)
+            self.assertTrue(fresh["can_accept"], fresh["problems"])
+            updated = self.act("continue", self.source, token=fresh["token"], feedback="检查静态帽子")
+            self.assertTrue(updated["can_accept"], updated["problems"])
+        (self.original / "scratch/assembly.json").write_text('{"target":"other"}')
+        self.assertFalse(self.act("inspect", self.source)["can_accept"])
+
     def test_old_assembly_multiple_preferences_and_independent_snapshots(self):
         task = rework._read(self.original.parent, self.source, "demo")
         del task["assembly"]
