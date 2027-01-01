@@ -2,6 +2,10 @@
 
 在开始开发或制作任务前，请先阅读 [docs/mvp-spec.md](docs/mvp-spec.md) 与 [LICENSING.md](LICENSING.md)。
 
+## 开发与回归
+
+开发功能时按[能力基线](docs/capability-baseline.md)保留可复现用例，运行 `python3 -m server.baseline`。涉及 Blender 时加 `--blender <可执行文件路径>`，注明未运行和跳过项。
+
 ## 制作时如何协作
 
 - 按用户要的结果推进。制作或修复时，可自行在副本上试做、写临时脚本、排查和复验，保留原件。验收发现小问题就修好再看。仅要求检查时给出观察和建议，定稿与返工接回由用户决定。
@@ -49,5 +53,5 @@
 - 阶段 3（粗分割与纹理/物理双分组）：[.agents/skills/mesh-segmentation-and-grouping/SKILL.md](.agents/skills/mesh-segmentation-and-grouping/SKILL.md)
 - 阶段 4（Smart UV、防串色 4K 贴图、MToon 组装与头身比例调节台）：[.agents/skills/uv-texture-and-mtoon-assembly/SKILL.md](.agents/skills/uv-texture-and-mtoon-assembly/SKILL.md)
 - 阶段 5（VRM 1.0 绑骨、分件权重隔离、SpringBone 物理与在线验收）：[.agents/skills/vrm-rigging-and-springbone/SKILL.md](.agents/skills/vrm-rigging-and-springbone/SKILL.md)
-- 阶段 6（VRM 1.0 13 表情 Shape Keys、眼线同步闭合、拓扑防拉伸口腔与实机口型验收）：[.agents/skills/vrm-facial-expressions/SKILL.md](.agents/skills/vrm-facial-expressions/SKILL.md)
+- 阶段 6（首次制作与重做均按本角色六张确认图和修注还原，验收结构、照图差异与联动）：[.agents/skills/vrm-facial-expressions/SKILL.md](.agents/skills/vrm-facial-expressions/SKILL.md)
 - 阶段 7（正式 VRM 1.0 元信息写入、512×512 缩略图与同版本 `avatar.vrm` / `avatar.blend` / `bundle.zip` 发布打包）：[.agents/skills/vrm-release-export/SKILL.md](.agents/skills/vrm-release-export/SKILL.md)

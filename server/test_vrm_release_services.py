@@ -8,9 +8,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -31,7 +29,6 @@ class TestVrmReleaseServices(unittest.TestCase):
         self.ready = self.work / "character_vrm_ready.blend"
         self.backup = self.work / "character_vrm_pre_expressions.blend"
         self.preview = self.project / "exports" / "avatar_preview.vrm"
-        self.lock = threading.Lock()
         self.runner = BlenderRunner(lambda: "configured-blender")
 
     def snapshot(self):
@@ -330,142 +327,18 @@ class TestVrmReleaseServices(unittest.TestCase):
                 self.assertEqual(runner.run.call_count, len(results))
                 self.assertEqual(self.store.get_project("demo")["revision"], 1)
 
-    def expression_runner(self, failure=None):
-        def run(script, args):
-            self.assertEqual(script, BLENDER_SCRIPTS / "expressions_vrm.py")
-            self.assertEqual(args[::2], ["--blend", "--out-vrm", "--out-vrm-check-json", "--out-qa-image"])
-            blend, vrm, report, grid = map(Path, args[1::2])
-            self.assertEqual(blend.parent, self.work)
-            self.assertNotEqual(blend, self.ready)
-            self.assertEqual(blend.read_bytes(), (self.backup if self.backup.exists() else self.ready).read_bytes())
-            self.assertEqual(vrm.parent.parent, self.project)
-            self.assertEqual((vrm.parent, vrm.parent), (report.parent, grid.parent))
-            Path(str(blend) + "1").write_bytes(b"Blender backup")
-            blend.write_bytes(b"" if failure == "empty blend" else b"new expressions")
-            if failure != "missing vrm":
-                vrm.write_bytes(b"new preview")
-            if failure != "missing report":
-                report.write_text("[]" if failure == "invalid report" else '{"bound_expression_count":13}')
-            if failure != "missing grid":
-                grid.write_bytes(b"new grid")
-            return subprocess.CompletedProcess(args, int(failure == "blender"), "stdout detail", "")
-        return Mock(run=Mock(side_effect=run))
-
-    def test_first_build_and_approved_rebuild_use_same_backup(self):
-        self.ready.write_bytes(b"rigged baseline")
-        for revision in (1, 3):
-            result = expressions.build(self.store, "demo", {"expected_revision": revision},
-                                       self.expression_runner(), self.lock)
-            self.assertEqual(result.project["revision"], revision + 2)
-            self.assertEqual(self.backup.read_bytes(), b"rigged baseline")
-            self.assertEqual(self.ready.read_bytes(), b"new expressions")
-            self.assertEqual(self.preview.read_bytes(), b"new preview")
-            self.assertEqual(json.loads((self.work / "vrm_preview_check.json").read_text()),
-                             {"bound_expression_count": 13, "vrm_path": str(self.preview)})
-            self.assertEqual({p.name for p in self.project.rglob(".expressions-*")}, set())
-            self.ready.write_bytes(b"subsequent eyelid refinements")
-
-    def existing_expression_project(self):
-        self.ready.write_bytes(b"original eyelids")
-        self.preview.write_bytes(b"old preview")
-        (self.work / "vrm_preview_check.json").write_text('{"bound_expression_count":13}')
-        (self.work / "expressions_13_grid.png").write_bytes(b"old grid")
-        self.store.register_asset("demo", "work_character_vrm_ready", self.ready, expected_revision=1)
-        self.store.register_asset("demo", "export_avatar_preview", self.preview, expected_revision=2)
-
-    def test_face_review_message_reaches_studio_without_publishing(self):
-        self.existing_expression_project()
-        before = self.snapshot()
-        proc = subprocess.CompletedProcess([], 2, "", "warning\nACC_FACE_REVIEW: 请核对嘴部位置\n")
-        runner = Mock(run=Mock(return_value=proc))
-        with self.assertRaisesRegex(BlenderStepError, "请核对嘴部位置"):
-            expressions.build(self.store, "demo", {"expected_revision": 3}, runner, self.lock)
-        self.assertEqual(before, self.snapshot())
-
     def test_failed_expression_build_preserves_every_file(self):
-        self.existing_expression_project()
-        for failure in ("blender", "missing vrm", "missing report", "invalid report", "missing grid", "empty blend"):
-            with self.subTest(failure=failure):
-                before = self.snapshot()
-                with self.assertRaises(BlenderStepError) as error:
-                    expressions.build(self.store, "demo", {"expected_revision": 3},
-                                      self.expression_runner(failure), self.lock)
-                self.assertEqual(error.exception.detail, "stdout detail" if failure == "blender" else None)
-                self.assertEqual(self.store.get_project("demo")["revision"], 3)
-                self.assertEqual(self.snapshot(), before)
-
-    def test_revision_race_during_publication_preserves_winning_manifest(self):
-        self.existing_expression_project()
-        before = self.snapshot()
-        replace = Path.replace
-        winner = {}
-
-        def race(source, dest):
-            output = replace(source, dest)
-            if dest == self.preview and not winner:
-                self.assertTrue(self.lock.locked())
-                self.assertEqual(self.ready.read_bytes(), b"new expressions")
-                self.assertEqual(self.preview.read_bytes(), b"new preview")
-                self.store.set_default_provider("demo", "tripo_cn", expected_revision=3)
-                winner[Path("project.json")] = self.store.manifest_path("demo").read_bytes()
-            return output
-
-        with patch.object(Path, "replace", race), self.assertRaises(RevisionConflictError):
-            expressions.build(self.store, "demo", {"expected_revision": 3}, self.expression_runner(), self.lock)
-        self.assertEqual(self.store.get_project("demo")["revision"], 4)
-        self.assertEqual(self.snapshot(), {**before, **winner})
-
-    def test_two_expression_builds_publish_one_matching_revision(self):
-        self.ready.write_bytes(b"rigged baseline")
-        both_built = threading.Barrier(2)
-
-        def build(tag):
-            runner = self.expression_runner()
-            render = runner.run.side_effect
-
-            def tagged_render(script, args):
-                result = render(script, args)
-                Path(args[1]).write_bytes(b"blend-" + tag)
-                Path(args[3]).write_bytes(b"preview-" + tag)
-                both_built.wait(timeout=5)
-                return result
-
-            runner.run.side_effect = tagged_render
-            return expressions.build(self.store, "demo", {"expected_revision": 1}, runner, self.lock)
-
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            attempts = {tag: pool.submit(build, tag) for tag in (b"A", b"B")}
-        winners = [tag for tag, attempt in attempts.items() if attempt.exception() is None]
-        self.assertEqual(len(winners), 1)
-        winner, = winners
-        for tag, attempt in attempts.items():
-            if tag != winner:
-                self.assertIsInstance(attempt.exception(), RevisionConflictError)
-        self.assertEqual(attempts[winner].result().project, self.store.get_project("demo"))
-        self.assertEqual(attempts[winner].result().project["revision"], 3)
-        self.assertEqual(self.backup.read_bytes(), b"rigged baseline")
-        for path in (self.ready, self.work / "work_character_vrm_ready.blend"):
-            self.assertEqual(path.read_bytes(), b"blend-" + winner)
-        for path in (self.preview, self.preview.with_name("export_avatar_preview.vrm")):
-            self.assertEqual(path.read_bytes(), b"preview-" + winner)
-
-    def test_failed_last_manifest_swap_restores_every_file(self):
-        self.existing_expression_project()
-        before = self.snapshot()
-        replace = Path.replace
-
-        def fail_last(source, dest):
-            if dest == self.store.manifest_path("demo"):
-                self.assertTrue(self.lock.locked())
-                self.assertEqual(json.loads(source.read_text())["revision"], 5)
-                self.assertEqual((self.work / "work_character_vrm_ready.blend").read_bytes(), b"new expressions")
-                self.assertEqual((self.project / "exports/export_avatar_preview.vrm").read_bytes(), b"new preview")
-                raise OSError("cannot publish manifest")
-            return replace(source, dest)
-
-        with patch.object(Path, "replace", fail_last), self.assertRaisesRegex(BlenderStepError, "cannot publish"):
-            expressions.build(self.store, "demo", {"expected_revision": 3}, self.expression_runner(), self.lock)
-        self.assertEqual(self.snapshot(), before)
+        self.ready.write_bytes(b"edited scene")
+        self.preview.write_bytes(b"approved VRM")
+        runner = Mock()
+        for backup in (False, True):
+            if backup:
+                self.backup.write_bytes(b"previous")
+            before = self.snapshot()
+            with self.assertRaisesRegex(InvalidInput, "已停用"):
+                expressions.build(self.store, "demo", {"expected_revision": 1}, runner, None)
+            self.assertEqual(self.snapshot(), before)
+            runner.run.assert_not_called()
 
     def test_draft_defaults_and_formal_validation(self):
         before = self.store.manifest_path("demo").read_bytes()

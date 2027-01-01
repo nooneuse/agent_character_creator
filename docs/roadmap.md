@@ -10,6 +10,10 @@
 
 ---
 
+## 从角色设定图还原表情
+
+[表情设定图与验收](expression-art.md)把选图放到第一阶段，按鼻尖和中性瞳距对照导出成品。下一步用新角色检验首稿，分别记录照图偏差和立体、联动问题。
+
 ## 1. 统一设置中心与本地 API Key 文件配置（基础设施优先级 #1）
 
 - **用户痛点**：目前仅依赖环境变量（`TOKENHUB_API_KEY`、`TRIPO_API_KEY`、`TOKENHUB_KEY_FILE`、`TRIPO_KEY_FILE` 等）配置密钥，切换环境或打开 Web Studio 时不够直观。

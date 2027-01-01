@@ -554,6 +554,7 @@ def _manual_image_bundle(
     elif "body_left" in slots or "body_right" in slots:
         side_check = "生成侧视图前，核对正背面手臂的侧向投影。若为向两侧展开的 A-Pose，手腕通常靠近髋部，避免误画成向前平举。\n"
     prompt_text = "\n\n".join(filter(None, (task, prompt))) or "（请按对应视图生成正交白底参考图）"
+    from server.services.expression_art import NEXT
     focus_role = "body" if target_slot.startswith("body") else ("head" if target_slot.startswith("head") else "all")
     profile = load_character_profile(pdir)
     prof_block = format_profile_for_prompt(profile, focus_role=focus_role, heading="## 角色特征档案（自动注入）")
@@ -568,6 +569,7 @@ def _manual_image_bundle(
         f"{side_check}"
         f"## 提示词 (Prompt)\n{prompt_text}\n\n"
         f"## 完成后登记命令（或直接在网页上传图片）\n{reg_hint}"
+        + (NEXT if "head_front" in slots else "")
     )
     return {
         "dry_run": False,

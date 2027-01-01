@@ -33,7 +33,11 @@ def bindings(model, node_index):
             presets[role] = values
     if set(names) != {key for row in presets.values() for key in row}:
         return {}
-    return dict(names=names, presets=presets)
+    overrides = {
+        role: {key: expr[key] for key in ("overrideBlink", "overrideMouth", "overrideLookAt", "isBinary") if key in expr}
+        for role, expr in model.vrm["expressions"]["preset"].items() if role in FACE + LOOK
+    }
+    return dict(names=names, presets=presets, overrides=overrides)
 
 
 def samples(mapping):
@@ -41,9 +45,35 @@ def samples(mapping):
     presets, names = mapping["presets"], mapping["names"]
     poses = {}
 
+    rules = mapping.get("overrides", {})
+
     def add(label, **mix):
-        weights = [sum(w * presets.get(role, {}).get(k, 0) for role, w in mix.items()) for k in names]
-        vector = tuple(min(1., w) for w in weights)
+        # Evaluate the authored overrides, including modifiers on another mesh.
+        for key, w in mix.items():
+            if rules.get(key, {}).get("isBinary"):
+                mix[key] = float(w > .5)
+        # three-vrm evaluates every override from the original output weights.
+        inputs = mix.copy()
+        for channel, keys in (("overrideBlink", ("blink", "blinkLeft", "blinkRight")),
+                              ("overrideMouth", ("aa", "ih", "ou", "ee", "oh")),
+                              ("overrideLookAt", LOOK)):
+            if not any(k in mix for k in keys):
+                continue
+            amount = 0
+            for key, w in inputs.items():
+                mode = rules.get(key, {}).get(channel)
+                if mode == "block" and w:
+                    amount = 1
+                    break
+                if mode == "blend":
+                    amount += w
+            for key in keys:
+                if key in mix:
+                    mix[key] *= max(0, 1 - amount)
+                    if rules.get(key, {}).get("isBinary") and mix[key] < 1:
+                        mix[key] = 0.
+        # A shared morph accumulates contributions even beyond one.
+        vector = tuple(sum(w * presets.get(role, {}).get(k, 0) for role, w in mix.items()) for k in names)
         poses.setdefault(vector, label)
 
     add("neutral")
@@ -55,10 +85,10 @@ def samples(mapping):
     moods = ("happy", "relaxed", "sad", "angry", "surprised")
     acts = ("blink", "blinkLeft", "blinkRight", "aa", "ih", "ou", "ee", "oh")
     for mood, act in product(moods, acts):
-        if mood not in presets or act not in presets:
+        if (mood not in presets and mood not in rules) or act not in presets:
             continue
         for w, t in product((.25, .5, .75, 1.), repeat=2):
-            add(f"{mood}/{w}+{act}/{t}", **{mood: w, act: t * (1-w if mood == "happy" else 1)})
+            add(f"{mood}/{w}+{act}/{t}", **{mood: w, act: t})
     for h, v in product(("lookLeft", "lookRight"), ("lookUp", "lookDown")):
         for role, w in (("blink", 0), ("blink", .5), ("blink", 1), ("happy", .5), ("happy", 1)):
             add(f"{h}+{v}+{role}/{w}", **{h: 1, v: 1, role: w})

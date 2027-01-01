@@ -2,7 +2,7 @@
 import { threshold } from "./expression_checks.js";
 
 const closed = [
-  ["眨眼", { blink: 1 }], ["开心", { happy: 1 }],
+  ["眨眼", { blink: 1 }], ["开心＋闭", { happy: 1, blink: 1 }],
   ["难过 70%＋闭", { sad: .7, blink: 1 }], ["难过＋闭", { sad: 1, blink: 1 }],
   ["生气＋闭", { angry: 1, blink: 1 }], ["惊讶＋闭", { surprised: 1, blink: 1 }],
   ["放松＋闭", { relaxed: 1, blink: 1 }],
@@ -32,13 +32,21 @@ export function eyeCases(kind) {
       add("惊讶上看", { surprised: 1 }, angle, -side, 1);
       add("斜下看", {}, angle, side, -1);
       add("眨眼", { blink: 1 }, angle);
+      // Expose the upper iris rim without also rotating the eye sideways.
+      if (a === 45) {
+        for (const [label, surprised] of [["半幅惊讶", .5], ["满幅惊讶", 1]]) {
+          add(label, { surprised }, angle);
+          add(label + "下看", { surprised }, angle, 0, -1);
+        }
+      }
     }
   }
   return cases;
 }
 
 export function gazeLabel({ x, y }) {
-  return x < 0 ? (y > 0 ? "↖" : "↙") : x > 0 ? (y > 0 ? "↗" : "↘") : "居中";
+  if (!x) return y ? (y > 0 ? "↑" : "↓") : "居中";
+  return x < 0 ? (y > 0 ? "↖" : "↙") : (y > 0 ? "↗" : "↘");
 }
 
 // Sclera can still disappear in the control even if the moving iris
@@ -51,8 +59,8 @@ export function selectionIssue(roles, driven) {
 
 export function missingInput(sample, info, directions) {
   if (Object.keys(sample.weights).some(k => !info[k]?.binds)) return "缺少表情绑定";
-  if (sample.x && (!directions.includes(sample.x > 0 ? "lookLeft" : "lookRight") ||
-      !directions.includes(sample.y > 0 ? "lookUp" : "lookDown"))) return "缺少视线方向";
+  if ((sample.x && !directions.includes(sample.x > 0 ? "lookLeft" : "lookRight")) ||
+      (sample.y && !directions.includes(sample.y > 0 ? "lookUp" : "lookDown"))) return "缺少视线方向";
   return "";
 }
 

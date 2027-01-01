@@ -962,11 +962,9 @@ export function createVrmPreviewController(els) {
 
     const outWeights = { ...manualExprWeights };
 
-    // Auto natural blink unless eye-closing preset/wink already active
+    // The VRM expression manager applies overrideBlink. Keep manual winks isolated.
     if (
       autoBlinkEnabled &&
-      outWeights.happy < 0.35 &&
-      outWeights.relaxed < 0.35 &&
       outWeights.blinkLeft < 0.2 &&
       outWeights.blinkRight < 0.2
     ) {

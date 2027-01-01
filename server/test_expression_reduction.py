@@ -97,6 +97,62 @@ class WorkspaceTests(unittest.TestCase):
         self.args = dict(workspace=trial["task"]["workspace"], token=trial["token"])
         return trial
 
+    def amend(self):
+        from server.services import expression_art
+        options = dict(expected_revision=self.rev, items={"happy":{"amend":True,"profile":"检查下唇"}},
+                       decision="补充侧面要求")
+        token = expression_art.execute(self.store, "demo", dict(options, action="preview"))["impact_token"]
+        self.rev = expression_art.execute(self.store, "demo", dict(options, action="confirm", impact_token=token))["revision"]
+
+    def test_refresh_trial_review_without_reducing_or_unlocking(self):
+        from pathlib import Path
+        from server.services import review_policy
+        from server.test_expression_art import confirmed_art
+        confirmed_art(self.root)
+        before = self.generate()
+        folder = Path(before["directory"]) / "files"
+        pair = {path:(folder / path).read_bytes() for path in self.original}
+        self.call("handoff", **self.args, note=dict(subject="试减", check="复查原侧面"))
+        self.amend()
+        def status():
+            return review_policy.execute(self.store, "demo", dict(action="status", workspace=self.args["workspace"],
+                                         expected_revision=self.rev, key=before["review"]["key"]))["report"]
+        self.assertEqual(status()["state"], "stale")
+        with self.assertRaises(InvalidInput):
+            self.call("accept", studio=True, **self.args)
+        with patch.object(face.avatar, "build", side_effect=AssertionError):
+            after = self.call("inspect", **self.args)
+            repeat = self.call("inspect", **self.args)
+        self.assertTrue(after["review_refreshed"])
+        self.assertTrue(repeat["stale_handoff"])
+        self.assertNotIn("handoff", repeat)
+        self.assertEqual(after["review"]["previous_review"], before["review"]["key"])
+        self.assertNotEqual(before["review"]["key"], after["review"]["key"])
+        self.assertEqual(after["review"]["mode"], before["review"]["mode"])
+        self.assertEqual(after["review"], repeat["review"])
+        self.assertEqual(status()["state"], "stale")
+        self.assertTrue(after["can_accept"])
+        for path, data in self.original.items():
+            self.assertEqual((self.root / path).read_bytes(), data)
+            self.assertEqual((folder / path).read_bytes(), pair[path])
+        with self.assertRaisesRegex(InvalidInput, "只供验收"):
+            self.call("continue", workspace=self.args["workspace"], token=after["token"], feedback="改下巴")
+
+    def test_changed_pair_cannot_refresh_trial_review(self):
+        from pathlib import Path
+        from server.test_expression_art import confirmed_art
+        confirmed_art(self.root)
+        trial = self.generate()
+        self.amend()
+        for location in (self.root, Path(trial["directory"]) / "files"):
+            path = location / face.avatar.BLEND
+            old = path.read_bytes()
+            path.write_bytes(b"BLENDER changed")
+            result = self.call("inspect", **self.args)
+            self.assertFalse(result["can_accept"])
+            self.assertEqual(trial["review"], result["review"])
+            path.write_bytes(old)
+
     def test_generated_pair_single_review_and_restore(self):
         from server.http_api.project_views import build_stage56_payload
         from server.services import history

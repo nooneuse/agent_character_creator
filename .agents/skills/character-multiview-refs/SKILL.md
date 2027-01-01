@@ -1,6 +1,6 @@
 ---
 name: character-multiview-refs
-description: Prepare, repair, review or register Stage 1 character concept art and orthographic head and body references, including single-view replacements.
+description: Prepare, repair, review or register Stage 1 character concept art and orthographic head and body references, including single-view replacements and creator-selected expression art.
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
@@ -9,6 +9,14 @@ description: Prepare, repair, review or register Stage 1 character concept art a
 Follow [conversation permissions](../../../docs/stage-approval.md). Check `approvals list` for this character and stage. Record explicit user instructions accompanying a brief or a yes to a concrete proposal. Honor them without asking twice. A channel without a count covers only definite work from the request. Respect route preferences. Ask an interactive yes/no question only for the shortfall and continue independent work. Use `approvals run` once per order. For web work reserve before upload and `settle` the receipt. Reconcile uncertain orders before repeating the same task.
 
 Check the current project and requested slots with `python3 -m server.cli project-get --id <id>`. For a new project use `python3 -m server.cli project-create --id <id>` and register the supplied concept. Use the approved concept (`concept_three_view`), user notes and any accepted views. For a profile-only task, inspect the available images and fill the supplied schema without generating views.
+
+## Expression art is creator-reviewed
+
+For a complete character workflow, after the creator confirms the neutral head front, follow [expression art](../../../docs/expression-art.md). A request limited to modeling views does not include expressions. For a standalone expression-art task skip the modeling steps below.
+
+- Check `expression-art status`. Use the confirmed neutral head front for every pose. Use creator-supplied files or native host image generation only. Generate natural closed eyes and an eyes-closed open-mouth laugh separately, then a grid of angry, sad, surprised and relaxed. Preserve confirmed cells.
+- Present the complete unmarked images to the creator with a labeled sheet. Do not filter, grade, diagnose or correct the art, infer structure notes or commission another pass. Only rework the cells explicitly requested. The creator decides all structural questions here.
+- Record only explicit selections and notes via preview and confirm. No modeling uploads, provider fallback or automatic approval. Keep this work out of the modeling review and the modeling slots.
 
 ## Produce compatible views
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// PR106 CLI and on-disk VRM reports stay backward compatible.
+// Read legacy reports only. They never certify a new delivery.
 import {readFile} from "node:fs/promises";
 import {pathToFileURL} from "node:url";
 import {parse, requireValue as check} from "../web/part_glb.mjs";
@@ -7,7 +7,7 @@ import {sha256} from "../web/part_fit.mjs";
 import {json} from "./hair_checkpoint.mjs";
 import {runRounds} from "./review_rounds.mjs";
 
-const usage = "node server/expression_review.mjs (start DIR MODEL.vrm VIEW.png ... | first DIR FIRST.md | submit DIR MODEL.vrm REPORT.json | recheck DIR MODEL.vrm | status DIR MODEL.vrm)";
+const usage = "历史查询仅支持 status DIR MODEL.vrm。制作与验收请使用第六阶段任务包及 server/agent_review.mjs。";
 async function fingerprint(path) {
   const bytes = await readFile(path);
   check(parse(bytes).doc.extensions?.VRMC_vrm?.specVersion === "1.0", "请使用导出的 VRM 1.0。");
@@ -15,11 +15,9 @@ async function fingerprint(path) {
 }
 
 export async function review([cmd, dir, input, ...args]) {
-  check(dir && input && (cmd === "start" ? args.length > 0 :
-    cmd === "submit" ? args.length === 1 : ["first", "recheck", "status"].includes(cmd) && !args.length), usage);
-  return runRounds(cmd, dir, {key:"vrm", fingerprint:()=>fingerprint(input),
-    subject:"这份角色表情与眼神", guide:"expression-review",
-    views:args, impression:input, report:args[0]});
+  check(cmd === "status" && dir && input && !args.length, usage);
+  const history = await runRounds(cmd, dir, {key:"vrm", fingerprint:()=>fingerprint(input)});
+  return {...history, historical:true, technicalClear:false, next:usage};
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

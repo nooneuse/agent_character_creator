@@ -15,7 +15,7 @@ export function previewRole(previews, role) {
   return target;
 }
 
-async function start(dir, {key, fingerprint, views, subject, binding, expectedImages}) {
+async function start(dir, {key, fingerprint, views, subject, binding, expectedImages, expression}) {
   await publish(dir, async stage => {
     const version = await fingerprint();
     const blind = join(stage, "blind");
@@ -30,7 +30,8 @@ async function start(dir, {key, fingerprint, views, subject, binding, expectedIm
     if (expectedImages) check(json(images) === json(expectedImages), "首看图已变，请重新自查。");
     const brief = Buffer.from(
       "请独立评审" + subject + "。只看本目录的编号图片，不读上级目录、项目、指南或历史。" +
-      "写下第一印象、是否愿意交付、想进一步查证的地方。只回复原文，等候第二步。不得改模、上传或另派评审。\n");
+      (expression ? "只写可见结构问题、遮挡和需要查证的部位，不评审美。封存后再对照设定。" :
+        "写下第一印象、是否愿意交付、想进一步查证的地方。") + "只回复原文，等候第二步。不得改模、上传或另派评审。\n");
     await save(join(blind, "brief.txt"), brief);
     return {session: randomUUID(), binding, [key]: version, images, brief: await sha256(brief)};
   });
@@ -153,7 +154,7 @@ async function prepare(folder, parent, version, impression, options, history) {
   const followUp = pending(parent, options, history).map(({id, evidence, impact, p00, role, maker, rollback}) =>
     ({id, evidence, impact, p00, role, maker, rollback, result: "", check: ""}));
   await publish(folder, async stage => {
-    const form = {parent: parent.sha, [key]: version, coverage: "", styleComparison: "", criticalGaps: null, followUp, findings: []};
+    const form = {parent: parent.sha, [key]: version, coverage: "", [options.expression ? "artComparison" : "styleComparison"]: "", criticalGaps: null, followUp, findings: []};
     await save(join(stage, "form.json"), json(form));
     if (previews) await save(join(stage, "host.json"), json(hostForm(parent.sha,version,previews)));
     return {parent: parent.sha, [key]: version, impression, p00Revision};
@@ -166,7 +167,8 @@ function assess(round, request, previous, report, options, host, history) {
   const {key, rigPreview, previews, p00Revision, dispositions} = options;
   const {parent, [key]: version, coverage, styleComparison, criticalGaps, followUp, findings} = report;
   check(parent === previous.sha && version === request[key], "请使用本轮、同版的评审模板。");
-  check(filled(coverage) && filled(styleComparison), "请记录实际覆盖证据和造型对照，复验时说明影响范围。");
+  const comparison = options.expression ? report.artComparison : styleComparison;
+  check(filled(coverage) && filled(comparison), "请记录实际覆盖证据和造型对照，复验时说明影响范围。");
   check(Array.isArray(criticalGaps), "请列明未验证的关键项，确认没有时填 []。");
   const prior = pending(previous, options, history);
   check(Array.isArray(followUp) && followUp.length === prior.length, "请逐项复验原问题。");
@@ -185,19 +187,39 @@ function assess(round, request, previous, report, options, host, history) {
       if (item.result === "open") open.push({...old, retries:0});
       continue;
     }
-    if (previews && (reviewerGap(old) || old.comparison)) {
+    if ((previews || options.expressionPreviews) && (reviewerGap(old) || old.comparison)) {
       check(item.result !== "fixed", "缺证项请保留 open 或补证后填 cleared。");
     }
-    check(item.result !== "fixed" || previous[key] !== version, (key === "vrm" ? "VRM " : "成果") + "未变化，补证排除请填 cleared 并注明依据。");
+    // Switching the expression under review changes its review version, but
+    // does not establish that the maker changed the model.
+    check(item.result !== "fixed" || (previous.assetVersion ?? previous[key]) !== (options.assetVersion ?? version),
+      (key === "vrm" ? "VRM " : "成果") + "未变化，补证排除请填 cleared 并注明依据。");
     const changed = previews && old.role
       ? shaFor(previous.previews, old.role) !== shaFor(previews, old.role)
       : !old.p00 || previous.rigPreview !== rigPreview;
     check(item.result !== "fixed" || changed,
       "预览 VRM 未变化，补证排除请填 cleared 并注明依据。");
-    if (item.result === "open") open.push({...old, retries: old.retries + 1});
+    if (item.result === "fixed" && options.expressionPreviews) {
+      const current = shaFor(options.expressionPreviews, old.role);
+      check(old.previewSha && current && current !== old.previewSha,
+        "该问题对应的预览 VRM 未变化或缺少原摘要，不能用其他稿件或场景变化证明已修复。");
+    }
+    if (item.result === "open") {
+      // The sealed first finding stays in history. Carry the last reviewed
+      // version forward, never a version from an interrupted round.
+      const next = {...old, retries: old.retries + 1};
+      if (options.expressionPreviews && old.role)
+        next.previewSha = shaFor(options.expressionPreviews, old.role);
+      open.push(next);
+    }
   }
   check(Array.isArray(findings), "请按数组提交新增发现。");
-  const issues = [...findings, ...assessGaps(criticalGaps, previews, prior, open)];
+  // A plain missing check applies to the group unless a draft is named.
+  const targets = previews ?? options.expressionPreviews;
+  const gaps = options.expressionPreviews?.length > 1
+    ? criticalGaps.map(g => typeof g === "string" ? {scope:"group", evidence:g} : g)
+    : criticalGaps;
+  const issues = [...findings, ...assessGaps(gaps, targets, prior, open)];
   const reviewerCount = issues.length;
   if (previews) {
     const gaps = assessHost(host, request, options, prior, open);
@@ -205,6 +227,7 @@ function assess(round, request, previous, report, options, host, history) {
   }
   const advice = [], notes = [];
   for (const [i, issue] of issues.entries()) {
+    if (options.expression) check(issue?.kind !== "style", "表情只验结构、联动与照图偏差，不评审美。");
     check(["technical", "style", "note"].includes(issue?.kind) &&
       ["confirmed", "likely", "uncertain"].includes(issue.confidence) &&
       filled(issue.evidence) && filled(issue.impact), "每项请填写类别、置信度、可复现证据和影响。");
@@ -216,6 +239,16 @@ function assess(round, request, previous, report, options, host, history) {
         "仅新版绑骨已确认的技术问题可标 p00:true。");
       item.p00 = true;
     }
+    if (options.expressionPreviews && i >= findings.length && i < reviewerCount) {
+      item.reviewGap = true;
+      if (issue.scope === "group") item.scope = "group";
+    }
+    if (options.expressionPreviews && kind === "technical" && !item.scope) {
+      const models = options.expressionPreviews;
+      const role = previewRole(models, issue.role);
+      const model = models.find(m => m.role === role);
+      Object.assign(item, {role, previewSha:model.sha});
+    }
     if (previews && kind === "technical") {
       Object.assign(item, technicalScope(issue, previews));
       if (i >= findings.length && i < reviewerCount) item.reviewGap = true;
@@ -225,8 +258,9 @@ function assess(round, request, previous, report, options, host, history) {
     else if (item.kind === "style" && item.confidence === "confirmed") advice.push(item);
     else notes.push(item);
   }
-  return {parent: request.sha, [key]: version, p00Revision, rigPreview, previews, checkedCount:dispositions?.length,
-    comparisons:host?.comparisons, coverage, styleComparison, followUp, open, advice, notes};
+  return {parent: request.sha, [key]: version, assetVersion:options.assetVersion, expressionRoles:options.expressionRoles,
+    p00Revision, rigPreview, previews, checkedCount:dispositions?.length,
+    comparisons:host?.comparisons, coverage, [options.expression ? "artComparison" : "styleComparison"]:comparison, followUp, open, advice, notes};
 }
 
 export async function runRounds(cmd, dir, options) {
@@ -268,6 +302,7 @@ export async function runRounds(cmd, dir, options) {
       if (general && cmd === "recheck" && outdated) {
         // Keep an interrupted round in the chain. Never accept its unfinished verdict.
         await publish(result, async () => ({parent:request.sha, version:previous.version,
+          assetVersion:previous.assetVersion, expressionRoles:previous.expressionRoles,
           rigPreview:previous.rigPreview, previews:previous.previews, checkedCount:previous.checkedCount,
           interrupted:true, open:previous.open ?? [], advice:[], notes:[]}));
       } else {

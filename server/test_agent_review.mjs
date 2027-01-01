@@ -7,11 +7,13 @@ import {tmpdir} from "node:os";
 import {Output} from "../web/part_glb.mjs";
 import {sha256} from "../web/part_fit.mjs";
 import {agentReview} from "./agent_review.mjs";
+import {digest} from "./hair_checkpoint.mjs";
+import {runRounds} from "./review_rounds.mjs";
 import {summary} from "../web/agent_review.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 const issue = {kind:"technical", confidence:"confirmed", evidence:"侧面", impact:"缺口"};
-async function setup(t, task="expressions", method="independent", workspace=null, schema=1, readonly=false) {
+async function setup(t, task="expressions", method="independent", workspace=null, schema=1, readonly=false, expressionArt) {
   const tmp = await realpath(await mkdtemp(join(tmpdir(),"review ")));
   t.after(()=>rm(tmp,{recursive:true, force:true}));
   const project = join(tmp,"demo"), owner = workspace ? join(project,".rework",workspace) : project;
@@ -23,8 +25,16 @@ async function setup(t, task="expressions", method="independent", workspace=null
     proportion:["textures/body.glb"], rig:["exports/avatar_preview.vrm"], expressions:["exports/avatar_preview.vrm"],
     release:["exports/avatar.vrm","exports/avatar.blend","exports/bundle.zip"]
   }[task];
-  if (task==="rig" && schema>=2 && !readonly && !workspace) files.push("work/character_vrm_ready.blend");
-  const plan = {project:"demo", schema, task, method, workspace, readonly, paths:workspace ? files : undefined};
+  if (((task==="rig" && schema>=2) || (task==="expressions" && expressionArt)) && !readonly && !workspace) files.push("work/character_vrm_ready.blend");
+  const local = task === "expressions" && expressionArt === undefined;
+  if (local) {
+    readonly = true;
+    expressionArt = {neutral:null,confirmed:{},missing:[],stale:[],manifest:null};
+    await mkdir(project,{recursive:true});
+    await writeFile(join(project,"project.json"),JSON.stringify({id:"demo",revision:1,assets:{}}));
+  }
+  const plan = {project:"demo", schema, task, method, workspace, readonly, expressionArt, paths:workspace ? files : undefined};
+  if (expressionArt) plan.revision = 1;
   const bytes = Buffer.from(JSON.stringify(plan)), key = await sha256(bytes);
   const dir = join(work,"agent-reviews",key);
   await mkdir(dir,{recursive:true});
@@ -49,6 +59,7 @@ async function setup(t, task="expressions", method="independent", workspace=null
     return run(cmd,path,hostPath);
   };
   const self = (changes={}) => input("self", {files:files.map((path,i)=>({path,role:"asset"+i})),
+    ...(local && {artComparison:{local:{path:"1.png",result:"match",check:"指定修补"}}}),
     coverage:"正面与侧面",criticalGaps:[],evidence:[{path:"1.png",conditions:"正面 原材质 帧 1"}],...changes});
   const form = async (first=false) => {
     const f = first ? await input("first","待查侧面") : await run("recheck");
@@ -60,7 +71,7 @@ async function setup(t, task="expressions", method="independent", workspace=null
         row.protected = {state:"checked",check:"平举和半蹲同帧无退步"};
       }
     }
-    return {...JSON.parse(await readFile(f.form)), coverage:"正面、侧面",styleComparison:"符合设定",criticalGaps:[]};
+    return {...JSON.parse(await readFile(f.form)), coverage:"正面、侧面",[task==="expressions" ? "artComparison" : "styleComparison"]:"符合设定",criticalGaps:[]};
   };
   return {run,plan,self,asset,form,work,dir,out,input,host:()=>structuredClone(host)};
 }
@@ -119,10 +130,12 @@ test("blind packet, evidence-only update, changed model and retest", async t=>{
   assert.equal((await run("status")).state,"stale");
   await self();
   const last = await form();
-  for (const f of last.followUp) Object.assign(f,{result:"fixed",check:"已补齐"});
+  for (const f of last.followUp) Object.assign(f,{result:f.impact==="关键项待验证"?"cleared":"fixed",check:"已补齐"});
   last.findings = [{...issue,kind:"style"}];
+  await assert.rejects(input("submit",last),/不评审美/);
+  last.findings = [];
   assert.equal((await input("submit",last)).technicalClear,true);
-  assert.match(summary(plan,await run("status")),/1 项造型/);
+  assert.equal((await run("status")).advice.length,0);
 });
 test("reject swapped forms, foreign paths, links and invalid VRM", async t=>{
   const {run,work,self,asset,form,input} = await setup(t);
@@ -655,4 +668,342 @@ test("Studio keeps unchanged A blockers visible while B awaits review, without c
     await self({files,openP00:[]});
     assert.doesNotMatch(summary(plan,await run("status")),/不合格|通过/);
   }
+});
+
+async function expressionFixture(t, readonly=false) {
+  const sha = await sha256(png);
+  const row = {sha256:sha,path:"work/expression_art/happy.png",notes:{direction:"闭眼张口大笑"}};
+  const manifest = JSON.stringify({happy:row});
+  const art = {manifest:await sha256(Buffer.from(manifest)),neutral:{path:"images/head_front.png",sha256:sha},
+    confirmed:{happy:row},missing:[],stale:[]};
+  const fixture = await setup(t,"expressions","independent",null,1,readonly,art);
+  const {work,asset} = fixture;
+  const register = (path, revision) => writeFile(join(work,"../project.json"),
+    JSON.stringify({id:"demo",revision,assets:{head_front:{path}}}));
+  await register(art.neutral.path,1);
+  await mkdir(join(work,"expression_art"));
+  await mkdir(join(work,"../images"));
+  await writeFile(join(work,"../images/head_front.png"),png);
+  await writeFile(join(work,"expression_art.json"),manifest);
+  await writeFile(join(work,"expression_art/happy.png"),png);
+  await writeFile(join(work,"pair.png"),png);
+  const measurement = {inputs:{preset:"happy",sha256:await sha256(await readFile(asset))},
+    aligned:true,pair_sha256:sha,target:row,neutral:art.neutral,bands:{eye:[{unverified:"occluded"}]}};
+  const item = {path:"pair.png",measurements:"measurements.json",check:"睫毛和口型",result:"match"};
+  return {...fixture,register,measurement,item,row};
+}
+
+test("expression fixes must change the affected preview", async t=>{
+  const {self,work,measurement,item,run,form,input,asset,out} = await expressionFixture(t);
+  const files = [{role:"preview",path:"exports/avatar_preview.vrm"},
+    {role:"scene",path:"work/character_vrm_ready.blend"}];
+  const scene = join(work,"character_vrm_ready.blend");
+  const compare = async () => {
+    measurement.inputs.sha256 = await sha256(await readFile(asset));
+    await writeFile(join(work,item.measurements),JSON.stringify(measurement));
+    await self({files,artComparison:{happy:{...item,manual:"查斜侧"}}});
+  };
+  await writeFile(scene,"BLENDER first");
+  await compare();
+  await run("start");
+  await input("submit",{...await form(true),findings:[issue]});
+  await writeFile(scene,"BLENDER only");
+  await compare();
+  const retry = async () => {
+    const report = await form();
+    Object.assign(report.followUp[0],{result:"fixed",check:"复看原机位"});
+    return input("submit",report);
+  };
+  await assert.rejects(retry(),/预览 VRM 未变化/);
+  out.doc.nodes[0].name = "fixed";
+  await writeFile(asset,out.bytes());
+  await compare();
+  assert.equal((await retry()).technicalClear,true);
+});
+
+test("expression rechecks track the last submitted open preview, not the first or interrupted one", async t=>{
+  const {self,work,measurement,item,run,form,input,asset,out} = await expressionFixture(t);
+  const send = async name=>{
+    out.doc.nodes[0].name = name;
+    const bytes = out.bytes();
+    await writeFile(asset,bytes);
+    measurement.inputs.sha256 = await sha256(bytes);
+    await writeFile(join(work,item.measurements),JSON.stringify(measurement));
+    await self({artComparison:{happy:{...item,manual:"斜侧"}}});
+    return measurement.inputs.sha256;
+  };
+  const first = await send("a");
+  await run("start");
+  await input("submit",{...await form(true),findings:[issue]});
+  const second = await send("b");
+  const b = await form();
+  Object.assign(b.followUp[0],{result:"open",check:"第二版仍在"});
+  const record = await input("submit",b);
+  assert.equal(record.history[0].open[0].previewSha,first);
+  assert.equal(record.open[0].previewSha,second);
+  await writeFile(join(work,"character_vrm_ready.blend"),"BLENDER only");
+  await send("b");
+  const bad = await form();
+  Object.assign(bad.followUp[0],{result:"fixed",check:"仅场景变了"});
+  await assert.rejects(input("submit",bad),/预览 VRM 未变化/);
+  await send("c");
+  await form(); // No verdict for this submission.
+  await writeFile(join(work,"character_vrm_ready.blend"),"BLENDER updated");
+  await send("c");
+  const good = await form();
+  Object.assign(good.followUp[0],{result:"fixed",check:"第三版复验"});
+  assert.equal((await input("submit",good)).technicalClear,true);
+});
+
+test("multi-model expression findings require an explicit reviewed role and never target references", async t=>{
+  for (const readonly of [false,true]) {
+    const {self,work,measurement,item,run,form,input,asset,out} = await expressionFixture(t,readonly);
+    const files = [{role:"delivery",path:"exports/avatar_preview.vrm"},
+      {role:"trial",path:"work/trial.vrm"},{role:"base",path:"work/base.vrm",referenceOnly:true}];
+    if (!readonly) files.push({role:"scene",path:"work/character_vrm_ready.blend"});
+    for (const key of ["trial","base"]) {
+      out.doc.nodes[0].name = key;
+      await writeFile(join(work,key+".vrm"),out.bytes());
+    }
+    const compare = async () => {
+      measurement.inputs.sha256 = await sha256(await readFile(asset));
+      await writeFile(join(work,item.measurements),JSON.stringify(measurement));
+      return self({files,artComparison:{happy:{...item,role:"delivery",manual:"原图"}}});
+    };
+    if (!readonly) {
+      files[0].referenceOnly=true;
+      await assert.rejects(compare(),/referenceOnly/);
+      delete files[0].referenceOnly;
+    }
+    await compare();
+    files[1].referenceOnly=true;
+    await assert.rejects(compare(),/原交付清单/);
+    delete files[1].referenceOnly;
+    await run("start");
+    const first = await form(true);
+    const submit = role=>input("submit",{...first,findings:[{...issue,role}]});
+    for (const role of [undefined,"base","unknown"]) await assert.rejects(submit(role),/role/);
+    assert.equal((await submit("trial")).open[0].role,"trial");
+    out.doc.nodes[0].name = "changed";
+    await writeFile(asset,out.bytes());
+    await compare();
+    const report = await form();
+    Object.assign(report.followUp[0],{result:"fixed",check:"只改交付稿"});
+    await assert.rejects(input("submit",report),/预览 VRM 未变化/);
+    Object.assign(report.followUp[0],{result:"cleared",check:"原试稿另取斜侧，排除误报"});
+    assert.equal((await input("submit",report)).technicalClear,true);
+  }
+});
+
+test("plans without expression art cannot issue a current verdict", async t=>{
+  const {run,self} = await setup(t,"expressions","independent",null,1,false,null);
+  assert.equal((await run("status")).technicalClear,false);
+  await assert.rejects(self(),/刷新任务包/);
+});
+
+test("expression status follows the registered head even when the previous PNG remains", async t=>{
+  const {run,work,input,self,form,register,measurement,item} = await expressionFixture(t);
+  await writeFile(join(work,item.measurements),JSON.stringify(measurement));
+  await self({artComparison:{happy:{...item,manual:"原图核对眼尾"}}});
+  await run("start");
+  await input("submit",await form(true));
+  await register("images/head_front.png",2);
+  assert.equal((await run("status")).technicalClear,true);
+  await writeFile(join(work,"../images/head_front.jpg"),Buffer.from([255,216,255,0]));
+  await register("images/head_front.jpg",3);
+  assert.deepEqual(await run("status"),{state:"stale",technicalClear:false,changedTargets:true});
+  await assert.rejects(run("recheck"),/有变/);
+});
+
+test("expression measurements must refer to the delivery preview or the specified read-only role", async t=>{
+  for (const readonly of [false,true]) {
+    const {self,work,item,measurement,out} = await expressionFixture(t,readonly);
+    const files = [{role:"old",path:"work/old.vrm"},{role:"new",path:"exports/avatar_preview.vrm"}];
+    if (!readonly) files.push({role:"scene",path:"work/character_vrm_ready.blend"});
+    out.doc.nodes[0].name = "old";
+    const old = out.bytes();
+    await writeFile(join(work,"old.vrm"),old);
+    const older = {...measurement,inputs:{...measurement.inputs,sha256:await sha256(old)}};
+    await writeFile(join(work,item.measurements),JSON.stringify(older));
+    const submit = (role, list=files) => self({files:list,artComparison:{happy:{...item,role,manual:"原图"}}});
+    await assert.rejects(submit("new"),/同版/);
+    if (readonly) {
+      await assert.rejects(submit(),/role/);
+      assert.equal((await submit("old")).artComparison.happy.role,"old");
+    } else {
+      await assert.rejects(submit("old"),/avatar_preview/);
+      await assert.rejects(submit("old",files.slice(0,1)),/avatar_preview/);
+      await writeFile(join(work,item.measurements),JSON.stringify(measurement));
+      assert.equal((await submit("new")).artComparison.happy.role,"new");
+    }
+  }
+});
+
+test("a role switch invalidates both an approved expression and a pending report without changing the VRMs", async t=>{
+  const {run,self,work,form,input,item,measurement,out} = await expressionFixture(t,true);
+  const files = [{role:"A",path:"work/other.vrm"},{role:"B",path:"exports/avatar_preview.vrm"}];
+  out.doc.nodes[0].name = "other";
+  const other = out.bytes();
+  await writeFile(join(work,"other.vrm"),other);
+  const compare = async (role, manual="眼尾") => {
+    const measurements = role+".json";
+    const sha = role === "A" ? await sha256(other) : measurement.inputs.sha256;
+    await writeFile(join(work,measurements),JSON.stringify({...measurement,inputs:{preset:"happy",sha256:sha}}));
+    return self({files,artComparison:{happy:{...item,role,measurements,manual}}});
+  };
+  const initial = await compare("A");
+  await run("start");
+  await input("submit",await form(true));
+  assert.equal((await compare("A","补充原图说明")).version,initial.version);
+  assert.equal((await run("status")).technicalClear,true);
+  assert.notEqual((await compare("B")).version,initial.version);
+  const stale = await run("status");
+  assert.equal(stale.state,"stale");
+  assert.equal(stale.technicalClear,false);
+  assert.deepEqual(stale.history[0].expressionRoles,{happy:"A"});
+  const pending = await form();
+  await compare("A");
+  await assert.rejects(input("submit",pending),/已变化/);
+  assert.equal((await run("status")).state,"stale");
+  const reopened = await form();
+  await input("submit",{...reopened,findings:[{...issue,role:"A"}]});
+  await compare("B");
+  const retry = await run("recheck");
+  assert.deepEqual(retry.expressionRoles,{happy:"B"});
+  const report = JSON.parse(await readFile(retry.form));
+  Object.assign(report,{coverage:"正侧",artComparison:"B 的大笑",criticalGaps:[]});
+  Object.assign(report.followUp[0],{result:"fixed",check:"换到 B"});
+  await assert.rejects(input("submit",report),/未变化/);
+  Object.assign(report.followUp[0],{result:"cleared",check:"复核 B 斜侧无缺口"});
+  assert.equal((await input("submit",report)).technicalClear,true);
+  assert.deepEqual((await run("status")).history.at(-1).expressionRoles,{happy:"B"});
+});
+
+test("production expression review pins both the scene and the preview", async t=>{
+  const {work,run,self,item,measurement} = await expressionFixture(t);
+  const artComparison = {happy:{...item,manual:"核对原图"}};
+  await writeFile(join(work,item.measurements),JSON.stringify(measurement));
+  await assert.rejects(self({files:[{role:"draft",path:"exports/avatar_preview.vrm"}],artComparison}),/blend/);
+  await self({artComparison});
+  assert.equal((await run("status")).state,"self");
+  await writeFile(join(work,"character_vrm_ready.blend"),"BLENDER changed");
+  assert.equal((await run("status")).state,"stale");
+});
+
+test("readonly expression gaps can identify a model or the group", async t=>{
+  const {run,self,work,form,input,item,measurement,out} = await expressionFixture(t,true);
+  const files = [{role:"A",path:"work/other.vrm"},{role:"B",path:"exports/avatar_preview.vrm"}];
+  await writeFile(join(work,"other.vrm"),out.bytes());
+  await writeFile(join(work,item.measurements),JSON.stringify(measurement));
+  await self({files,artComparison:{happy:{...item,role:"B",manual:"原图"}}});
+  await run("start");
+  const report = await input("submit",{...await form(true),criticalGaps:["侧面",{role:"B",evidence:"眼角"}]});
+  assert.equal(report.technicalClear,false);
+  assert.equal(report.open[0].scope,"group");
+  assert.equal(report.open[1].role,"B");
+});
+
+test("a pre-binding expression record using a baseline VRM needs a fresh self check", async t=>{
+  const {self,run,dir,work,item,measurement,out,input,form} = await expressionFixture(t);
+  out.doc.nodes[0].name = "baseline";
+  const old = out.bytes();
+  await writeFile(join(work,"old.vrm"),old);
+  const files = [{role:"old",path:"work/old.vrm"},{role:"preview",path:"exports/avatar_preview.vrm"},{role:"scene",path:"work/character_vrm_ready.blend"}];
+  const path = join(work,item.measurements);
+  await writeFile(path,JSON.stringify(measurement));
+  await self({files,artComparison:{happy:{...item,manual:"原图"}}});
+  // Recreate a sealed record from the previous format, with no per-preset role.
+  const recordPath = join(dir,"self-1/record.json");
+  const {record} = JSON.parse(await readFile(recordPath));
+  record.version = record.assetVersion;
+  delete record.assetVersion;
+  delete record.artComparison.happy.role;
+  const seal = async () => writeFile(recordPath,JSON.stringify({record,sha:await digest(record)}));
+  await seal();
+  assert.equal((await run("status")).state,"self");
+  measurement.inputs.sha256 = await sha256(old);
+  await writeFile(path,JSON.stringify(measurement));
+  record.artComparison.happy.measurements.sha = await sha256(await readFile(path));
+  await seal();
+  assert.equal((await run("status")).changedProof,true);
+  await assert.rejects(run("start"),/重新自查/);
+
+  // Pre-binding rounds signed only the file list. Replaying the old verdict
+  // must remain impossible even after the maker corrects the measurement.
+  const legacy = (cmd,opts={})=>runRounds(cmd,join(dir,"review"),{
+    key:"version", expression:true, binding:record.binding, fingerprint:async()=>record.version,...opts});
+  await legacy("start",{views:[join(work,"1.png")],subject:"表情"});
+  const impression = join(work,"first.txt");
+  await writeFile(impression,"首看");
+  const oldRound = await legacy("first",{impression});
+  const report = JSON.parse(await readFile(oldRound.form));
+  const answer = join(work,"answer.json");
+  await writeFile(answer,JSON.stringify({...report,coverage:"全脸",artComparison:"原稿",criticalGaps:[]}));
+  assert.equal((await legacy("submit",{report:answer})).technicalClear,true);
+  measurement.inputs.sha256 = record.assets[1].sha;
+  await writeFile(path,JSON.stringify(measurement));
+  await self({files,artComparison:{happy:{...item,manual:"正式预览"}}});
+  const status = await run("status");
+  assert.equal(status.state,"stale");
+  assert.equal(status.technicalClear,false);
+  assert.equal((await input("submit",await form())).technicalClear,true);
+});
+
+test("expression art stays outside blind review and changed targets or evidence invalidate the review", async t=>{
+  const {run,work,input,self,measurement,item,row} = await expressionFixture(t);
+  const submitSelf = () => self({artComparison:{happy:item}});
+  await assert.rejects(self(),/artComparison/);
+  await writeFile(join(work,item.measurements),JSON.stringify({...measurement,pair_sha256:"bad"}));
+  await assert.rejects(submitSelf(),/同版/);
+  await writeFile(join(work,item.measurements),JSON.stringify({...measurement,target:{...row,notes:{}}}));
+  await assert.rejects(submitSelf(),/同版/);
+  await writeFile(join(work,item.measurements),JSON.stringify({...measurement,bands:{}}));
+  await assert.rejects(submitSelf(),/采样列/);
+  await writeFile(join(work,item.measurements),JSON.stringify(measurement));
+  await assert.rejects(submitSelf(),/未测列/);
+  item.manual = "完整图复看眼尾";
+  await submitSelf();
+  const initial = await run("start");
+  assert.equal(initial.targets,undefined);
+  assert.doesNotMatch(await readFile(join(initial.blind,"brief.txt"),"utf8"),/闭眼张口|happy.png/);
+  const first = await input("first","复核眼尾");
+  assert.equal(first.targets.happy.notes.direction,"闭眼张口大笑");
+  const form = JSON.parse(await readFile(first.form));
+  assert.ok("artComparison" in form && !("styleComparison" in form));
+  const report = {...form,coverage:"斜侧与联动",artComparison:"原图笑口上缘偏差",criticalGaps:[],findings:[issue]};
+  assert.equal((await input("submit",report)).technicalClear,false);
+  await writeFile(join(work,item.measurements),"{}");
+  assert.equal((await run("status")).changedProof,true);
+  await writeFile(join(work,"expression_art.json"),"{}");
+  assert.equal((await run("status")).changedTargets,true);
+  await assert.rejects(run("recheck"),/有变/);
+});
+test("expression defaults are checked before a player resets the right eye", async t=>{
+  const {run,self,asset} = await setup(t);
+  const out = new Output();
+  const names = ["blink","blinkRight","happy","sad","angry","relaxed","lookLeft","lookRight","lookUp","lookDown","surprised"];
+  const zeros = names.map(()=>0);
+  const mesh = {primitives:[{targets:names.map(()=>({}))}], extras:{targetNames:names}, weights:names.map(()=>1)};
+  Object.assign(out.doc,{
+    extensions:{VRMC_vrm:{specVersion:"1.0"}}, meshes:[mesh],
+    nodes:[{name:"head__Sclera_R",mesh:0},{name:"left",mesh:0,weights:zeros}], scenes:[{nodes:[0,1]}]
+  });
+  await writeFile(asset,out.bytes());
+  const report = await self();
+  const {active} = report.initialMorphs[0];
+  assert.deepEqual(active.map(row=>row.name),["head__Sclera_R"]);
+  assert.deepEqual(active[0].keys.map(k=>k.name),names);
+  assert.deepEqual((await run("status")).self.initialMorphs,report.initialMorphs);
+  mesh.weights = zeros;
+  await writeFile(asset,out.bytes());
+  assert.equal((await run("status")).state,"stale");
+  assert.deepEqual((await self()).initialMorphs[0].active,[]);
+  out.doc.nodes[0].weights = [...zeros.slice(0,-1),.3];
+  await writeFile(asset,out.bytes());
+  const [row] = (await self()).initialMorphs[0].active;
+  assert.equal(row.source,"node");
+  assert.deepEqual(row.keys,[{index:10,name:"surprised",value:.3}]);
+  out.doc.nodes[0].weights = [1];
+  await writeFile(asset,out.bytes());
+  await assert.rejects(self(),/默认权重/);
 });

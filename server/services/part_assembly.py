@@ -89,7 +89,7 @@ def prepare(store, pid, body, runner):
         with tempfile.TemporaryDirectory(dir=base) as tmp:
             task = rework._create(root, Path(tmp), project, dict(
                 stage="expressions", paths=sorted(rework.PAIR), goal="安装独立部件并复核随动",
-                preserve="保留身体、表情、材质和现有物理"))
+                preserve="保留身体、表情、材质和现有物理"), assembly=True)
             if task["origin"]["files"][rework.PREVIEW] != plan.get("target"):
                 raise InvalidInput("预览已变，请重新打开组装台。")
             directory = Path(tmp) / task["workspace"]
@@ -97,8 +97,6 @@ def prepare(store, pid, body, runner):
             with tempfile.TemporaryDirectory(dir=work) as build:
                 _build(Path(build), directory / "files", plan, packages, runner)
             (work / "assembly.json").write_text(json.dumps(plan, ensure_ascii=False), encoding="utf8")
-            task["assembly"] = True
-            rework._save(directory, task)
             _, _, report = rework._inspect(root, project, task, directory)
             if not report["can_accept"]:
                 raise InvalidInput("组装副本未通过检查 · " + "、".join(report["problems"]))

@@ -181,6 +181,23 @@ export function createRefsController({ navigate, getRevision, onMutated, openSet
   const filterBtns = Array.from(document.querySelectorAll(".ref-filter-btn"));
 
   let projectId = null;
+  const artStatus = document.getElementById("expressionArtStatus");
+  document.getElementById("copyExpressionArt")?.addEventListener("click", async () => {
+    if (!projectId) return;
+    const id = projectId, revision = getRevision();
+    const task = [
+      `第一阶段 · 表情设定图 · ${id} · rev ${revision}`,
+      "按 .agents/skills/character-multiview-refs/SKILL.md 和 docs/expression-art.md，先用 expression-art status 查现有目标。",
+      "以我确认的正面头图为准，用宿主内置生图或我给的原图，先补自然闭眼、闭眼张口大笑，再补生气、难过、惊讶、放松四格。",
+      "原图交给我判断结构和选图，别代审、修图、重画或代为确认。保留已确认格，禁止外发和付费。",
+    ].join("\n");
+    try {
+      await navigator.clipboard.writeText(task);
+      if (id === projectId) artStatus.textContent = "已复制，发给 Agent 后在对话里选图。";
+    } catch {
+      if (id === projectId) artStatus.textContent = task;
+    }
+  });
   let images = [];
   let reviewState = { slots: {}, defects: [], updated_at: null };
   let savedPrompts = {};
@@ -1276,6 +1293,7 @@ export function createRefsController({ navigate, getRevision, onMutated, openSet
     loadProjectData(data) {
       stopPolling();
       projectId = data.project.id;
+      if (artStatus) artStatus.textContent = "";
       images = data.reference_images || [];
       const rr = data.ref_review || {};
       reviewState = {

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from server.services import review_policy
+from server.services.vrm_diff import preview_expression_count
 from server.services.materials_and_assembly import inspect_texture_groups, load_material_styles, texture_preview_status
 from server.services.references import REF_SLOTS_ORDER, find_image_rel, load_character_profile, load_view_prefs
 from server.services.rigging import inspection_summary, resolve_rig_fbx_path
@@ -267,6 +268,11 @@ def build_stage56_payload(
             vrm_check = json.loads(check_fp.read_text(encoding="utf-8"))
         except Exception:
             vrm_check = {}
+
+    if preview == "exports/avatar_preview.vrm":
+        count = preview_expression_count(pdir)
+        if count is not None:
+            vrm_check = dict(vrm_check, base_expression_count=count)
 
     weight_fp = work_dir / "rig_weight_report.json"
     weight_report: Dict[str, Any] = {}

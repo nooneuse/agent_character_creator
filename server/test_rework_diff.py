@@ -28,7 +28,7 @@ def model(edit=lambda doc, blob: None):
     blob.extend(struct.pack("<12f", 1, *([0] * 11)))
     prim["targets"] = [{"POSITION": len(doc["accessors"])-1}]
     doc["extensions"]["VRMC_vrm"].update(
-        lookAt=dict(type="expression", rangeMapVerticalUp=dict(outputScale=1)),
+        specVersion="1.0", lookAt=dict(type="expression", rangeMapVerticalUp=dict(outputScale=1)),
         expressions=dict(preset=dict(blink=dict(morphTargetBinds=[dict(node=5, index=0, weight=1)]))))
     doc["materials"] = [dict(name="silk", extensions={"VRMC_materials_mtoon": dict(shadeMultiplyTexture=dict(index=0))})]
     prim["material"] = 0

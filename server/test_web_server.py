@@ -1569,20 +1569,32 @@ class TestWebServerRelease(unittest.TestCase):
         self.assertIn("Demo Avatar (Preview)", " ".join(rig_cmds[1]))
         rev = b_bv["revision"]
 
-        # 6. Expressions Agent bundle & local build (creates pre_expressions backup!)
+        # 6. No production or review before the creator selects all six drawings.
         st_eb, b_eb = self._request_json("/api/projects/demo/expressions/agent-bundle", {"notes": "微笑自然一点"})
         self.assertEqual(st_eb, 200)
         instruction = b_eb["agent_instruction"]
         self.assertEqual(b_eb["revision"], rev)
+        self.assertTrue(b_eb["needs_expression_art"])
+        self.assertNotIn("review", b_eb)
+        self.assertIn("微笑自然一点", instruction)
+        self.assertIn("补齐表情设定图", instruction)
+        self.assertNotIn("asset-register", instruction)
+        from server.test_expression_art import confirmed_art
+        rows = confirmed_art(pdir)
+        status, full = self._request_json("/api/projects/demo/expressions/agent-bundle",
+                                          {"notes": "微笑自然一点", "expected_revision": rev})
+        self.assertEqual(status, 200)
+        self.assertEqual(full["review"]["expressionArt"]["confirmed"], rows)
+        instruction = full["agent_instruction"]
         for anchor in (
             "projects/demo/work/character_vrm_ready.blend", "projects/demo/exports/avatar_preview.vrm",
             ".agents/skills/vrm-facial-expressions/SKILL.md", "Gold visor", "微笑自然一点",
             "首次制作", "局部返工", "同版 VRM", "跳过全量生成", "13 个预设绑定",
             "独立验收", "docs/expression-review.md", "agent_review.mjs self", "不继承上下文",
-            "封存第一印象", "不得转发本任务包", "原评审定向复验", "关键项未验证", "审美偏差",
-            "expression-style.md", "眼窝线", "刘海", "嘴角", "眨眼滑杆", "结构性错误", "原有缺陷", "复验", "验收通过后登记",
+            "封存第一印象", "不得转发本任务包", "原评审定向复验", "关键项未验证", "用户修注",
+            "expression-art.md", "眼窝线", "刘海", "嘴角", "眨眼滑杆", "结构性错误", "原有缺陷", "复验", "验收通过后登记",
             "表情结构检查", "面部参照", "鼻尖", "分件着色", "原材质", "眼线测量", "采样落点", "原件对照", "同位分层", "侧脸轮廓", "原貌轮廓", "闭眼与眼角", "睁眼对照", "眼线走势", "肤色连续性",
-            "睁眼、眨眼和笑眼", "自问", "静止唇缝", "口腔明暗", "远侧下眼睑", "眼睑截断眼线",
+            "睁眼、眨眼和笑眼", "确认图", "静止唇缝", "口腔明暗", "远侧下眼睑", "眼睑截断眼线",
             "四个对角极限", "完全睁眼", "半眨眼", "虹膜", "眼睑", "眼白", "回正",
             "work_character_vrm_ready", "export_avatar_preview", "--expected-revision",
         ):
@@ -1590,24 +1602,6 @@ class TestWebServerRelease(unittest.TestCase):
         # The brief is shared by first builds and local edits. Keep runnable recipes in the skill.
         self.assertNotIn("--python", instruction)
         self.assertNotIn("--migrate-legacy-eyeliner", instruction)
-
-        def _fake_expr_build(cmd, **kwargs):
-            Path(cmd[cmd.index("--blend") + 1]).write_bytes(b"BLENDER_EXPRESSIONS")
-            Path(cmd[cmd.index("--out-vrm-check-json") + 1]).write_text(
-                json.dumps({"humanoid_bone_count": 52, "bound_expression_count": 13}), encoding="utf-8"
-            )
-            Path(cmd[cmd.index("--out-vrm") + 1]).write_bytes(fake_glb)
-            Path(cmd[cmd.index("--out-qa-image") + 1]).write_bytes(b"QA")
-            return mock.MagicMock(returncode=0, stdout="ok", stderr="")
-
-        with mock.patch("server.web_server.subprocess.run", side_effect=_fake_expr_build):
-            st_ex, b_ex = self._confirmed_build("/api/projects/demo/expressions/build", {"expected_revision": rev})
-        self.assertEqual(st_ex, 200)
-        self.assertEqual((pdir / "work" / "character_vrm_pre_expressions.blend").read_bytes(), b"BLENDER_VRM_READY")
-        self.assertEqual((pdir / "work" / "character_vrm_ready.blend").read_bytes(), b"BLENDER_EXPRESSIONS")
-        self.assertTrue(b_ex["stage56_vrm"]["pre_expressions_backup_exists"])
-        self.assertEqual(b_ex["stage56_vrm"]["vrm_check"]["bound_expression_count"], 13)
-        self.assertEqual(b_ex["stage56_vrm"]["vrm_check"]["vrm_path"], str(pdir / "exports" / "avatar_preview.vrm"))
 
     def test_failed_expression_build_preserves_project_and_preview(self) -> None:
         pdir = self.store.project_dir("demo")
@@ -1624,32 +1618,16 @@ class TestWebServerRelease(unittest.TestCase):
         def snapshot():
             return {p.relative_to(pdir): p.read_bytes() for p in pdir.rglob("*") if p.is_file() and ".history" not in p.parts}
 
-        for failure in ("first build", "rebuild", "missing VRM", "missing report"):
-            with self.subTest(failure=failure):
-                if failure != "first build":
-                    backup.write_bytes(b"before expressions")
-                before = snapshot()
-
-                def fail_build(cmd, **kwargs):
-                    blend = Path(cmd[cmd.index("--blend") + 1])
-                    self.assertEqual(blend.read_bytes(), backup.read_bytes() if backup.exists() else ready.read_bytes())
-                    blend.write_bytes(b"partial edits")
-                    if failure != "missing VRM":
-                        Path(cmd[cmd.index("--out-vrm") + 1]).write_bytes(b"new VRM")
-                    if failure != "missing report":
-                        Path(cmd[cmd.index("--out-vrm-check-json") + 1]).write_text("{}")
-                    return mock.Mock(returncode=int(failure in ("first build", "rebuild")), stdout="", stderr="failed")
-
-                with mock.patch("server.web_server.subprocess.run", side_effect=fail_build) as run:
-                    status, _ = self._confirmed_build(
-                        "/api/projects/demo/expressions/build", {"expected_revision": project["revision"]}
-                    )
-                self.assertEqual(status, 500)
-                cmd = run.call_args.args[0]
-                self.assertEqual(cmd[cmd.index("--python") - 2:cmd.index("--python")], ["--python-exit-code", "1"])
-                self.assertEqual(self.store.get_project("demo"), project)
-                self.assertEqual(snapshot(), before)
-                self.assertTrue(list((pdir / ".history/snapshots").glob("*.json")))
+        for rebuild in (False, True):
+            if rebuild:
+                backup.write_bytes(b"before expressions")
+            before = snapshot()
+            status, error = self._request_json("/api/projects/demo/expressions/build",
+                                               {"expected_revision": project["revision"]})
+            self.assertEqual(status, 400)
+            self.assertIn("已停用", error["error"])
+            self.assertEqual(self.store.get_project("demo"), project)
+            self.assertEqual(snapshot(), before)
 
     def test_project_preview_routes_to_newer_registered_vrm(self) -> None:
         pdir = self.store.project_dir("demo")

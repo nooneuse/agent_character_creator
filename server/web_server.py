@@ -57,7 +57,6 @@ class ReusableThreadingServer(ThreadingHTTPServer):
         self.blender_runner = BlenderRunner(lambda: self.blender_bin)
         self.settings_store = settings_store or SettingsStore()
         self.openai_image_submit_lock = threading.Lock()
-        self.expression_publish_lock = threading.Lock()
         super().__init__(server_address, RequestHandlerClass)
 
 

@@ -187,7 +187,9 @@ def _path_parts(path: str) -> Tuple[str, ...]:
     return tuple(unquote(part) for part in path.split("/") if part)
 
 
-BUILD_ROUTES = {routes.PROJECT_POST_ROUTES[path].method: path for path in impact.OPERATIONS}
+# expressions/build survives as an impact preview and a read-only rejection for cached clients.
+BUILD_ROUTES = {routes.PROJECT_POST_ROUTES[path].method: path for path in impact.OPERATIONS
+                if path != "expressions/build"}
 
 # Only production briefs that can replace managed outputs need a build history.
 BUNDLE_STEPS = {
@@ -258,6 +260,9 @@ def local_endpoint(*, object_body: bool = True, conflict_revision: bool = True):
                     fields = impact.run(self.store, project_id, body, route, lambda: operation(self, project_id, body))
                 else:
                     fields = operation(self, project_id, body)
+                if fields.get("needs_expression_art"):
+                    self._send_json(HTTPStatus.OK, fields)
+                    return
                 step = BUNDLE_STEPS.get(operation.__name__)
                 if step and not (operation.__name__ == "_handle_rig_agent_bundle" and body.get("inspection_only")):
                     fields["agent_instruction"] += impact.agent_note(self.store, project_id, step)
@@ -986,10 +991,7 @@ class StudioHTTPHandler(BaseHTTPRequestHandler):
 
     @local_endpoint()
     def _handle_expressions_build(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
-        result = expressions.build(
-            self.store, project_id, body, self.blender_runner, self.server.expression_publish_lock
-        )
-        return self._with_project_views(project_id, result, "stage56_vrm", "files")
+        return expressions.build(self.store, project_id, body)
 
     @local_endpoint()
     def _handle_save_release_meta(self, project_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

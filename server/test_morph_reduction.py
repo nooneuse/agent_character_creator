@@ -23,12 +23,40 @@ class Poses(unittest.TestCase):
         source.vrm["expressions"]["preset"].clear()
         self.assertFalse(bindings(source, 5))
 
+    def test_player_binary_overrides_and_shared_morph_peaks(self):
+        # Verified against @pixiv/three-vrm-core 3.7.0, VRMExpressionManager.update().
+        names = ["happy", "blink"]
+        rules = {"happy": {"overrideBlink":"blend"}, "blink":{"isBinary":True}}
+        weights = samples(dict(names=names, presets={k:{k:1.} for k in names}, overrides=rules))["weights"]
+        self.assertNotIn((.5,.5), weights)
+        self.assertIn((.5,0), weights)
+        self.assertIn((0,1), weights)
+        self.assertTrue(all(w[1] in (0,1) for w in weights))
+        shared = dict(names=["a"], presets={k:{"a":1.} for k in names}, overrides={"happy":{"overrideBlink":"none"}})
+        self.assertIn((2.,), samples(shared)["weights"])
+        # A modifier on a separate mesh still attenuates a binary blink.
+        mapping = dict(names=["lid"], presets={"blink":{"lid":.8}}, overrides=rules)
+        self.assertEqual(set(samples(mapping)["weights"]), {(0.,),(1.,),(.8,)})
+        # All override amounts use the original mix, even for interacting channels.
+        mapping = dict(names=["blink","lookUp"], presets={"blink":{"blink":1.},"lookUp":{"lookUp":1.}},
+                       overrides={"blink":{"overrideLookAt":"blend"}, "lookUp":{"overrideBlink":"blend"}})
+        self.assertIn((0.,.5), samples(mapping)["weights"])
+
     def test_transition_mix_and_diagonal(self):
         roles = ["blink", "happy", "aa", "lookLeft", "lookUp"]
         poses = samples(dict(names=roles, presets={k: {k: 1.} for k in roles}))
         self.assertIn((.5, 0, 0, 1, 1), poses["weights"])
         self.assertIn((0, .5, .5, 0, 0), poses["weights"])
         self.assertIn((.25, 0, 0, 0, 0), poses["weights"])
+        self.assertIn((1, 1, 0, 0, 0), poses["weights"])
+        self.assertIn((0, 1, 1, 0, 0), poses["weights"])
+        for mood in ("happy", "relaxed"):
+            names = [mood, "blink", "aa"]
+            rules = {mood: dict(overrideBlink="block", overrideMouth="blend")}
+            mixes = samples(dict(names=names, presets={k:{k:1.} for k in names}, overrides=rules))["weights"]
+            self.assertNotIn((1,1,0), mixes)
+            self.assertNotIn((1,0,1), mixes)
+            self.assertIn((.75,0,.25), mixes)
         self.assertEqual(len(poses["labels"]), len(set(poses["weights"])))
 
 

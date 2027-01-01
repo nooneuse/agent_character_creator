@@ -5,7 +5,14 @@ import {mkdtemp, readFile, readdir, rm, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {Output} from "../web/part_glb.mjs";
-import {review} from "./expression_review.mjs";
+import {runRounds} from "./review_rounds.mjs";
+import {sha256} from "../web/part_fit.mjs";
+
+async function review([cmd, dir, input, ...args]) {
+  return runRounds(cmd, dir, {key:"vrm", fingerprint:async()=>sha256(await readFile(input)),
+    expression:true, subject:"这份角色表情与眼神", guide:"expression-review",
+    views:args, impression:input, report:args[0]});
+}
 
 const finding = (kind, confidence) => ({kind, confidence, evidence: "半眨，左转 30°，见图 2", impact: "眼尾断开"});
 const read = async path => JSON.parse(await readFile(path, "utf8"));
@@ -30,7 +37,7 @@ async function setup(t) {
   const {blind} = await run("start",model,image);
   const form = async (vrm) => {
     const request = vrm ? await run("recheck",vrm) : await run("first",first);
-    return {...await read(request.form),coverage:"整脸与斜侧，见 1.png",styleComparison:"造型遵从设定",criticalGaps:[]};
+    return {...await read(request.form),coverage:"整脸与斜侧，见 1.png",artComparison:"造型遵从设定",criticalGaps:[]};
   };
   const submit = async (report,vrm=model) => run("submit",vrm,await put("filled.json",JSON.stringify(report)));
   return {dir,blind,run,model,next,first,form,submit};
@@ -56,18 +63,20 @@ test("extra context in the blind packet requires a fresh first look", async t =>
   await assert.rejects(form(),/首看材料/);
 });
 
-test("style advice and minor observations do not block delivery", async t => {
+test("expression reviewers report fidelity instead of personal preferences", async t => {
   const {form,submit,run,model,next,dir} = await setup(t);
   const report = await form();
-  for (const missing of [{coverage:" "},{styleComparison:""},{criticalGaps:null},{findings:[{}]}])
+  for (const missing of [{coverage:" "},{artComparison:""},{criticalGaps:null},{findings:[{}]}])
     await assert.rejects(submit({...report,...missing}));
   const second = await setup(t);
   await assert.rejects(submit(await second.form()),/模板/);
   report.findings = [finding("style","confirmed"),finding("style","likely"),finding("note","confirmed")];
+  await assert.rejects(submit(report), /不评审美/);
+  report.findings = [finding("note","confirmed")];
   const result = await submit(report);
   assert.equal(result.technicalClear,true);
-  assert.equal(result.advice.length,1);
-  assert.equal(result.notes.length,2);
+  assert.equal(result.advice.length,0);
+  assert.equal(result.notes.length,1);
   assert.deepEqual(await run("status",model),result);
   await assert.rejects(submit(report),/已有/);
   await assert.rejects(run("status",next),/不一致/);

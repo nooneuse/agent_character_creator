@@ -113,6 +113,8 @@ class FaceTopologyTests(unittest.TestCase):
         project = self.store.get_project("demo")
         self.assertEqual(project["groups"]["texture_groups"]["head"]["parts"], ["head__hat"])
         self.assertEqual(project["assets"][head.SLOT]["source_meta"]["stage"], "face_topology")
+        from server.test_expression_art import confirmed_art
+        confirmed_art(self.root)
         prompt = expressions.agent_bundle(self.store, "demo", dict(expected_revision=self.rev))["agent_instruction"]
         for text in ["来源待核对", self.target, "眼尾上挑", "五元音", "25%"]:
             self.assertIn(text, prompt)

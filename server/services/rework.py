@@ -14,7 +14,8 @@ from pathlib import Path
 from server.services.materials_and_assembly import ASSEMBLY_SKILL, inspect_texture_groups, texture_preview_status
 from server.services.static_compare import comparison
 from server.project_store import _now_iso, _sha256_file
-from server.services import InvalidInput, attachment_repair, avatar_reduction, expression_reduction, expressions, face_topology, hair_rebuild, history, impact, notebook, reduction, review_policy, rework_diff, rigging, skirt_weights
+from server.services.vrm_diff import preview_expression_count
+from server.services import InvalidInput, expression_art, attachment_repair, avatar_reduction, expression_reduction, expressions, face_topology, hair_rebuild, history, impact, notebook, reduction, review_policy, rework_diff, rigging, skirt_weights
 
 STAGES = {
     "refs": "参考图", "candidates": "候选模型", "groups": "分件分组",
@@ -46,8 +47,11 @@ def _mirrors(state):
 
 
 def _choices(state):
-    return sorted(p for p in state["files"].keys() - set(_mirrors(state).values()) - {impact.GROUPS}
-                  if p != "textures/texturePlan.json" and not re.fullmatch(r"textures/batch[0-9a-f]{20}\.glb", p))
+    # History snapshots include the whole set. Only expression-art can publish
+    # a cell and its matching manifest together, including creator decisions.
+    managed = {impact.GROUPS, "textures/texturePlan.json", expression_art.ACTIVE, expression_art.PENDING}
+    return sorted(p for p in state["files"].keys() - set(_mirrors(state).values()) - managed
+                  if not p.startswith("work/expression_art/") and not re.fullmatch(r"textures/batch[0-9a-f]{20}\.glb", p))
 
 
 def _require_text(body, key):
@@ -89,12 +93,23 @@ def _origin(root, project, stage):
         for step, (_, owner, _) in impact.STEPS.items():
             if history._scope(owner) == scope:
                 for path, digest in observed[step]["inputs"].items():
-                    files.setdefault(path, digest)
+                    # Confirmed art is versioned by the expression review plan. A new
+                    # target allows a new round without rebasing the edited mesh.
+                    if not expression_art.is_input(path):
+                        files.setdefault(path, digest)
     return state, dict(files=files, config=history._hash(state["config"]),
                        assets={k: a["path"] for k, a in state["assets"].items()})
 
 
-def _create(root, base, project, body, *, reduce_options=None, avatar_plan=None, expression_plan=None, runner=None):
+def _expression_problem(root):
+    count = preview_expression_count(root, verify=True)
+    if count is None:
+        return "无法核验预览 VRM，请检查表情绑定的节点、索引、权重和形态键数据。"
+    if not count:
+        return "局部精修需要已有有效表情。首次制作请确认六张表情图后按图制作。"
+
+
+def _create(root, base, project, body, *, reduce_options=None, avatar_plan=None, expression_plan=None, runner=None, assembly=False):
     stage = body["stage"]
     state, origin = _origin(root, project, stage)
     paths = body.get("paths")
@@ -103,11 +118,19 @@ def _create(root, base, project, body, *, reduce_options=None, avatar_plan=None,
         raise InvalidInput("请从当前阶段选择已有工作文件，登记副本和正式发布包不可单独编辑。")
     if PAIR.intersection(paths) and not PAIR.issubset(paths):
         raise InvalidInput("角色场景和预览 VRM 必须成对返工，请先准备好两个文件。")
+    if stage == "expressions" and not assembly:
+        if not PAIR.issubset(paths):
+            raise InvalidInput("局部精修需要角色场景和预览 VRM。")
+        problem = _expression_problem(root)
+        if problem:
+            raise InvalidInput(problem)
     key = uuid.uuid4().hex
     task = dict(project=project["id"], workspace=key, stage=stage, status="open",
                 goal=_require_text(body, "goal"), preserve=_require_text(body, "preserve"),
                 created_at=_now_iso(), base_revision=project["revision"], feedback=[],
                 paths=sorted(set(paths)), origin=origin, expected=rework_diff.scope(body.get("expected", {})))
+    if assembly:
+        task["assembly"] = True
     if "hair_design" in body and "hair_rebuild" not in body:
         raise InvalidInput("头发建模方案需要指定重建范围。")
     if "hair_rebuild" in body:
@@ -148,20 +171,20 @@ def _create(root, base, project, body, *, reduce_options=None, avatar_plan=None,
                 task["expression_reduction"] = expression_reduction.build(pending, expression_plan, runner)
                 if avatar_reduction.source(root, project) != expression_plan["plan"]["source"]:
                     raise InvalidInput("试减期间表情来源已变化。")
-            review_policy.freeze(root, pending, task, body)
+            review_policy.freeze(root, pending, task, body, project)
         _save(pending, task)
         pending.rename(base / key)
     return task
 
 
-def _repair(directory, source, files, report, body, revision):
+def _repair(directory, source, files, report, body, project):
     if not report["can_accept"] or set(source["paths"]) != PAIR:
         raise InvalidInput("请先检查组装副本。")
     repair, fields = attachment_repair.selection(report.get("attachment_options"), body)
     key = uuid.uuid4().hex
     repair.update(source=source["workspace"], files={p: files[p]["sha256"] for p in PAIR})
     task = dict(project=source["project"], workspace=key, stage=source["stage"], status="open",
-                created_at=_now_iso(), base_revision=revision, feedback=[], paths=sorted(PAIR),
+                created_at=_now_iso(), base_revision=project["revision"], feedback=[], paths=sorted(PAIR),
                 origin=source["origin"], repair=repair, **fields)
     with tempfile.TemporaryDirectory(dir=directory.parent) as tmp:
         pending = Path(tmp) / key
@@ -174,7 +197,7 @@ def _repair(directory, source, files, report, body, revision):
                 shutil.copy2(src, dest)
                 history._check(dest, digest)
                 src = dest
-        review_policy.freeze(directory.parent.parent, pending, task, body)
+        review_policy.freeze(directory.parent.parent, pending, task, body, project)
         _save(pending, task)
         pending.rename(directory.parent / key)
     return task
@@ -259,7 +282,7 @@ def _instruction(task, directory, revision):
                   "\n含两份预览时可用「动态退步对照」复查，空清单不代表合格。"
                   "范围内的明确缺陷一并处理并复测，范围外问题记录交接。\n")
     elif task["stage"] == "expressions":
-        review = "按局部返工范围复查目标和受影响的联动。目录和交付以本返工任务为准。\n" + (expressions.EXPRESSION_CHECKS if "review" in task else expressions.EXPRESSION_REVIEW) + "\n"
+        review = "按局部返工范围复查目标和受影响的联动。目录和交付以本返工任务为准。\n" + expressions.EXPRESSION_CHECKS + "\n"
     return (f"# 局部返工 · {title} · {task['project']} · 基线 rev {task['base_revision']}\n"
             f"工作区 {task['workspace']} · 当前项目 rev {revision}\n"
             f"修改目标 · {task['goal']}\n必须保留 · {task['preserve']}\n"
@@ -302,7 +325,7 @@ def _scan(directory, paths, subdir="files"):
     return files, problems
 
 
-def _inspect(root, project, task, directory):
+def _inspect(root, project, task, directory, *, refresh_trial=False):
     state, origin = _origin(root, project, task["stage"])
     base = task["origin"]
     files, problems = _scan(directory, task["paths"])
@@ -352,6 +375,32 @@ def _inspect(root, project, task, directory):
     trial = task.get("expression_reduction")
     if trial and any(files.get(k, {}).get("sha256") != v for k, v in trial["files"].items()):
         problems.append("面部试减副本已变化，请重新试减。")
+    assembly = task["stage"] == "expressions" and attachment_repair.is_assembly(task, directory)
+    if task["stage"] == "expressions" and not (assembly or repair):
+        problem = _expression_problem(root)
+        if problem:
+            problems.append(problem)
+    refreshed = False
+    if task["stage"] == "expressions":
+        art = expression_art.targets(root, project)
+        if task.get("review", {}).get("expressionArt") != art:
+            if not trial:
+                problems.append("确认图或修注已变化，请继续返工刷新验收组并复核。")
+            elif refresh_trial and not problems and trial["met"]:
+                # Only the explicit inspection path can rotate the plan. Preserve
+                # the original grade, immutable candidate and prior verdicts.
+                if "review" in task:
+                    plan = dict(task["review"], expressionArt=art, revision=project["revision"])
+                    plan["previous_review"] = plan.pop("key")
+                    task["review"] = review_policy.save_plan(directory / "scratch", plan)
+                else:
+                    review_policy.freeze(root, directory, task, {}, project)
+                if "handoff" in task:
+                    task["handoff"]["stale"] = True
+                _save(directory, task)
+                refreshed = True
+            elif not problems:
+                problems.append("确认图或修注已变化，请刷新检查后按新目标复验。" if trial["met"] else "面部试减未达标，请重新试减。")
     face = None
     if "face_topology" in task and not problems:
         try:
@@ -374,6 +423,9 @@ def _inspect(root, project, task, directory):
     report = dict(changed=changed, mirrors=copies, problems=problems, token=token,
                   can_accept=bool(changed and not problems), directory=str(directory),
                   agent_instruction=_instruction(task, directory, project["revision"]))
+    if refreshed:
+        report["review_refreshed"] = True
+        report["agent_instruction"] += "确认图或修注已变化，试减文件保持不变。请按新验收编号重新核对。"
     if "avatar" in task or (trial and not trial["met"]):
         report["can_accept"] = False
     if task["stage"] == "expressions":
@@ -384,14 +436,13 @@ def _inspect(root, project, task, directory):
         report["hair"] = hair
     if draft:
         report["file_token"] = file_token
-        if (draft["files"] == history._hash(files) and draft["round"] == len(task["feedback"])
+        if (not draft.get("stale") and draft["files"] == history._hash(files) and draft["round"] == len(task["feedback"])
                 and report["can_accept"]):
             report["handoff"] = draft["note"]
         else:
             report["stale_handoff"] = True
-    if (assembled and not problems and not repair and not trial and task["stage"] == "expressions"
-            and set(task["paths"]) == PAIR):
-        options = attachment_repair.options(task, directory, root / PREVIEW, assembled)
+    if assembly and assembled and not problems and not repair and not trial and set(task["paths"]) == PAIR:
+        options = attachment_repair.options(root / PREVIEW, assembled)
         if options:
             report["attachment_options"] = options
     if PREVIEW in files and PREVIEW in reference and not ((repair or "avatar" in task) and problems):
@@ -699,14 +750,14 @@ def execute(store, pid, body, runner=None, *, studio=False):
         if "avatar" in task and action not in ("avatar-reduce", "inspect", "diff", "discard"):
             raise InvalidInput("整身试减稿只供对照，不可直接覆盖母版。")
         directory = base / task["workspace"]
-        state, files, report = _inspect(root, project, task, directory)
+        state, files, report = _inspect(root, project, task, directory, refresh_trial=action == "inspect")
         if action == "diff":
             _comparison(root, project, task, directory, report, body, runner)
         elif action not in ("create", "inspect", "reduce", "avatar-reduce", "expression-reduce"):
             if body.get("token") != report["token"]:
                 raise InvalidInput("工作区或原件已变化，请刷新并重新检查。")
             if action == "repair":
-                task = _repair(directory, task, files, report, body, revision)
+                task = _repair(directory, task, files, report, body, project)
                 directory = base / task["workspace"]
             elif action == "accept":
                 if "review_digest" in body:
@@ -743,7 +794,12 @@ def execute(store, pid, body, runner=None, *, studio=False):
                 if "reduction" in task:
                     raise InvalidInput("请从原件重新试减。")
                 task = _next_round(task, body, studio)
-                if "review" in task and "scope_change" in body:
+                if task["stage"] == "expressions":
+                    if "review" not in task:
+                        review_policy.freeze(root, directory, task, {}, project)
+                    task["review"]["expressionArt"] = expression_art.targets(root, project)
+                    task["review"]["feedback_digest"] = history._hash(task["feedback"])
+                if "review" in task and ("scope_change" in body or "expressionArt" in task["review"]):
                     plan = dict(task["review"], expected=task["expected"])
                     del plan["key"]
                     task["review"] = review_policy.save_plan(directory / "scratch", plan)
@@ -769,6 +825,13 @@ def execute(store, pid, body, runner=None, *, studio=False):
             report["agent_instruction"] += poses.brief(root)
         if not hair_rebuild.independent(task):
             report["agent_instruction"] += notebook.brief(store, pid, task["stage"])
+        if task["stage"] == "expressions":
+            art = expression_art.targets(root, project)
+            report["agent_instruction"] += expression_art.brief(art, local=True)
+            if task.get("review", {}).get("expressionArt") != art:
+                report["agent_instruction"] += ("试减稿请先解决检查问题并刷新检查，按最新目标重新验收。"
+                                                 if "expression_reduction" in task else
+                                                 "设定图已更换，请继续返工刷新验收组后再交付。")
         if "review" in task:
             report["review"] = task["review"]
             report["agent_instruction"] += review_policy.brief(root, task["review"])

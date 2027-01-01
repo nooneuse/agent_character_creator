@@ -462,6 +462,7 @@ export function setupRework(getProject) {
     if (task.reduction) ui("Sync").textContent = "请对照轮廓、线框和接缝。采用后保留分组与偏移，需重新导出并更新受影响的 UV 和贴图。";
     if (task.expression_reduction) {
       ui("Amend").hidden = ui("Continue").hidden = ui("Feedback").parentElement.hidden = true;
+      if (data.review_refreshed) ui("Sync").textContent = "设定有变，已保留试减稿并更新验收编号。请按新目标复验。";
       ui("Accept").textContent = "采用面部减面版";
       ui("Discard").textContent = "沿用未减版";
     }
