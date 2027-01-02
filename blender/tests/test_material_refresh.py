@@ -92,6 +92,55 @@ class MaterialRefresh(unittest.TestCase):
                         mat = bpy.data.objects[name].active_material
                         self.assertEqual(_extract_images_from_material(mat)["base"].name, expected, (name, mode))
 
+    def test_expression_materials_follow_splits_and_keep_protected_users(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        if not refresh._ensure_vrm_addon_enabled():
+            self.skipTest("VRM material bindings require the VRM add-on")
+        arm = bpy.data.armatures.new("rig")
+        bpy.context.scene.collection.objects.link(bpy.data.objects.new("AvatarArmature", arm))
+        arm.vrm_addon_extension.spec_version = "1.0"
+        happy = arm.vrm_addon_extension.vrm1.expressions.preset.happy
+        image = bpy.data.images.new("atlas", 4, 4)
+        image.pack()
+        shared = bpy.data.materials.new("acc_mat_head__head")
+        refresh._build_clean_mtoon_material(shared, image, is_skin=True, gloss=False)
+        other = shared.copy()
+        for mat, value in ((shared, 0.25), (other, 0.75)):
+            color = happy.material_color_binds.add()
+            color.material = mat
+            color.type = "shadeColor"
+            color.target_value = (value, 0.5, 1, 1)
+            uv = happy.texture_transform_binds.add()
+            uv.material = mat
+            uv.scale = (0.5, 1)
+            uv.offset = (value, 0)
+        for name, mat in (("A", shared), ("B", shared), ("EyelidCurtain_keep", shared), ("C", other)):
+            bpy.ops.mesh.primitive_cube_add()
+            obj = bpy.context.object
+            obj.name = name
+            obj.data.materials.append(mat)
+            obj["acc_texture_group"] = obj["acc_material_group"] = "head"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "split.blend")
+            cfg = Path(tmp) / "styles.json"
+            cfg.write_text(json.dumps({"part_overrides": {"B": {"mode": "mtoon_gloss"}}}))
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            for _ in range(2):
+                with patch.object(sys, "argv", ["blender", "--", "--blend", path, "--material-styles-json", str(cfg)]):
+                    refresh.main()
+                bpy.ops.wm.open_mainfile(filepath=path)
+                happy = bpy.data.armatures["rig"].vrm_addon_extension.vrm1.expressions.preset.happy
+                expected = {obj.active_material: 0.75 if obj.name == "C" else 0.25
+                            for obj in bpy.data.objects if obj.type == "MESH"}
+                self.assertEqual(len(expected), 4)
+                self.assertEqual(len(happy.material_color_binds), 4)
+                self.assertEqual(len(happy.texture_transform_binds), 4)
+                self.assertEqual({c.material: c.target_value[0] for c in happy.material_color_binds}, expected)
+                self.assertTrue(all(c.type == "shadeColor" for c in happy.material_color_binds))
+                self.assertEqual({t.material: t.offset[0] for t in happy.texture_transform_binds}, expected)
+                self.assertTrue(all(tuple(t.scale) == (0.5, 1) for t in happy.texture_transform_binds))
+
     def test_pbr_reads_active_base_color_before_disabled_mtoon_metadata(self):
         mat = bpy.data.materials.new("pbr")
         mat.use_nodes = True

@@ -368,6 +368,39 @@ def _resolve_style_for_obj(
     return mode, rough, metal
 
 
+def _expression_bindings():
+    """Visit material bindings on both preset and custom VRM 1.0 expressions."""
+    for arm in bpy.data.armatures:
+        extension = getattr(arm, "vrm_addon_extension", None)
+        if not extension or arm.library:
+            continue
+        expressions = extension.vrm1.expressions
+        for expr in expressions.all_name_to_expression_dict().values():
+            yield expr.material_color_binds, ("type", "target_value")
+            yield expr.texture_transform_binds, ("scale", "offset")
+
+
+def _retarget_bindings(bindings, replacements, active_mats):
+    for collection, fields in bindings:
+        # Appending can invalidate Blender RNA item references. Read by index
+        # and snapshot values before expanding a binding for a split material.
+        for i in range(len(collection)):
+            bind = collection[i]
+            source = bind.material
+            targets = replacements.get(source)
+            if not targets:
+                continue
+            values = {key: bind.type if key == "type" else tuple(getattr(bind, key)) for key in fields}
+            if source not in active_mats:
+                bind.material = targets[0]
+                targets = targets[1:]
+            for target in targets:
+                extra = collection.add()
+                extra.material = target
+                for key, value in values.items():
+                    setattr(extra, key, value)
+
+
 def main() -> None:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]
     parser = argparse.ArgumentParser(description="Hot-swap MToon/PBR materials by material_group without altering rig/expressions")
@@ -395,6 +428,8 @@ def main() -> None:
     styled_mats = {}
     assignments = []
     names = {}
+    bindings = list(_expression_bindings())
+    replacements = {bind.material: [] for group, _ in bindings for bind in group if bind.material}
 
     for obj in sorted([o for o in bpy.data.objects if o.type == "MESH"], key=lambda o: o.name):
         if _is_protected_obj(obj):
@@ -435,7 +470,9 @@ def main() -> None:
                     normal_img = recovered.get("normal")
 
             maps = (base_img, mr_img, normal_img) if mode == "pbr_gloss" else (base_img,)
-            sig = (texture_task, mat_grp, maps, mode, rough, metal)
+            # Two identically textured materials can animate independently.
+            bound = src_mat if src_mat in replacements else None
+            sig = (texture_task, mat_grp, maps, mode, rough, metal, bound)
             target_mat = styled_mats.get(sig)
             if target_mat is None:
                 mat_name = f"acc_mat_{tex_grp}__{mat_grp}"
@@ -446,6 +483,8 @@ def main() -> None:
                 else:
                     _build_clean_mtoon_material(target_mat, base_img, is_skin=is_skin, gloss=(mode == "mtoon_gloss"))
                 styled_mats[sig] = target_mat
+                if bound:
+                    replacements[bound].append(target_mat)
             assignments.append((obj, slot, target_mat))
 
     for obj, slot, target_mat in assignments:
@@ -455,6 +494,7 @@ def main() -> None:
 
     # Purge unused orphan materials left from previous modes (preserving protected materials)
     active_mats = {s.material for o in bpy.data.objects if o.type == "MESH" for s in o.material_slots if s.material}
+    _retarget_bindings(bindings, replacements, active_mats)
     for m in list(bpy.data.materials):
         if m not in active_mats and m.users == 0 and not _is_protected_mat(m):
             bpy.data.materials.remove(m)
