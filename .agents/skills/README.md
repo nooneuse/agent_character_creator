@@ -10,7 +10,7 @@ Codex 与 Antigravity 共享的工程化 Skill 目录，按阶段组织工作流
 - [阶段 2 · 候选模型](tripo-multiview-candidates/SKILL.md) — 导入、按需生成、任务找回、几何检查与用户选模
 - [阶段 3 · 拆件与分组](mesh-segmentation-and-grouping/SKILL.md) — 拆件输入核对、纹理 / 材质 / 物理分组、可选绑骨标注与导出交接
 - [阶段 4 · 贴图与组装](uv-texture-and-mtoon-assembly/SKILL.md) — 按组复用 UV、贴图与材质、局部视觉检查、比例调整和修补交接
-- [阶段 5 · 绑骨与物理](vrm-rigging-and-springbone/SKILL.md) — 骨架检查、分件权重、SpringBone、动作与饰品跟随验收、局部返工
+- [阶段 5 · 绑骨与物理](vrm-rigging-and-springbone/SKILL.md) — 骨架检查、分件权重、[动作参照与同帧修形](../../docs/rig-art.md)、SpringBone、动作与饰品跟随验收、局部返工
 - [vrm-facial-expressions/SKILL.md](vrm-facial-expressions/SKILL.md) — 阶段 6 按本角色六张确认图和修注制作表情，核对 13 个预设、视线、结构、联动与照图差异。
 - [vrm-release-export/SKILL.md](vrm-release-export/SKILL.md) — 阶段 7：用户显式署名与 VRM 1.0 许可元信息校验、512×512 头像渲染与 Shape Keys 归零、全贴图打包与同版本 `avatar.vrm` / `avatar.blend` / `bundle.zip` 导出与二进制校验
 

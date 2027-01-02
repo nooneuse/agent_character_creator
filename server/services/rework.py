@@ -278,7 +278,9 @@ def _instruction(task, directory, revision):
                   "仅用宿主内置生图，不另行上传或付费。不可用时说明限制。"
                   "核对共图保护区、重存比例后的效果，交付同机位对照。\n")
     elif task["stage"] == "rig":
-        review = ("实际改动区可能远离修复目标。精查限本次范围。\n" + rigging.BODY_REVIEW +
+        review = ("实际改动区可能远离修复目标。精查限本次范围。\n"
+                  + rigging.art_brief(task.get("review", {}).get("rigArt", {}).get("extraLimit", 2), local=True)
+                  + "\n" + rigging.BODY_REVIEW +
                   "\n含两份预览时可用「动态退步对照」复查，空清单不代表合格。"
                   "范围内的明确缺陷一并处理并复测，范围外问题记录交接。\n")
     elif task["stage"] == "expressions":
@@ -799,8 +801,21 @@ def execute(store, pid, body, runner=None, *, studio=False):
                         review_policy.freeze(root, directory, task, {}, project)
                     task["review"]["expressionArt"] = expression_art.targets(root, project)
                     task["review"]["feedback_digest"] = history._hash(task["feedback"])
-                if "review" in task and ("scope_change" in body or "expressionArt" in task["review"]):
-                    plan = dict(task["review"], expected=task["expected"])
+                migrate_rig = False
+                if task["stage"] == "rig":
+                    if "review" not in task:
+                        review_policy.freeze(root, directory, task, body, project)
+                    review = task["review"]
+                    if "rigArt" not in review:
+                        migrate_rig = True
+                        baseline = task.get("repair", task["origin"])["files"]
+                        review.update(schema=3, rigArt=dict(extraLimit=rigging.art_limit(body),
+                                                            source=baseline.get(PREVIEW)))
+                    elif "rig_art_extra_limit" in body:
+                        review["rigArt"]["extraLimit"] = rigging.art_limit(body)
+                if "review" in task and ("scope_change" in body or "expressionArt" in task["review"]
+                                         or migrate_rig):
+                    plan = dict(task["review"], expected=task.get("expected", {}))
                     del plan["key"]
                     task["review"] = review_policy.save_plan(directory / "scratch", plan)
                 _save(directory, task)
@@ -823,6 +838,8 @@ def execute(store, pid, body, runner=None, *, studio=False):
         if task["stage"] == "rig":
             from server.services import poses
             report["agent_instruction"] += poses.brief(root)
+            if "rigArt" not in task.get("review", {}):
+                report["agent_instruction"] += "旧工作区请先继续返工，保留原档位并刷新动作参照验收计划。\n"
         if not hair_rebuild.independent(task):
             report["agent_instruction"] += notebook.brief(store, pid, task["stage"])
         if task["stage"] == "expressions":
@@ -832,7 +849,7 @@ def execute(store, pid, body, runner=None, *, studio=False):
                 report["agent_instruction"] += ("试减稿请先解决检查问题并刷新检查，按最新目标重新验收。"
                                                  if "expression_reduction" in task else
                                                  "设定图已更换，请继续返工刷新验收组后再交付。")
-        if "review" in task:
+        if "review" in task and (task["stage"] != "rig" or "rigArt" in task["review"]):
             report["review"] = task["review"]
             report["agent_instruction"] += review_policy.brief(root, task["review"])
         return dict(revision=revision, task=_summary(task), **report)

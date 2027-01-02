@@ -123,6 +123,13 @@ function reportPanel(host, plan) {
       }
       for (const f of report.rollback || []) lines.push("回退版本 P00 · " + f.role + " · " + f.id + " · " + f.evidence);
       if (report.self) {
+        for (const row of report.self.rigComparison?.rows ?? []) {
+          if (row.notApplicable) lines.push(row.role + " · 无需动作参照 · " + row.notApplicable);
+          for (const [key,detail] of Object.entries(row.checks ?? {})) {
+            const state = {match:"符合", different:"有差异", unverified:"未核实"}[detail.result];
+            lines.push([row.role, key, "动作参照" + state, detail.check].join(" · "));
+          }
+        }
         if (report.self.p00Items) {
           for (const f of report.self.p00Items) lines.push("P00 未解决 " + (f.role ? f.role + " · " : "") + f.id + " · " + f.evidence);
           for (const f of report.self.p00FollowUp) lines.push("自查 P00 " + (f.role ? f.role + " · " : "") + f.id + " · " + f.evidence + " · " + f.result + " · " + f.check);

@@ -86,6 +86,13 @@ def location(root, workspace):
 
 
 def save_plan(folder, plan):
+    # The number of extra images can change mid-review. Keep it out of the
+    # immutable plan so the maker, reviewer and rollback history stay together.
+    limit = None
+    if "rigArt" in plan:
+        art = dict(plan["rigArt"])
+        limit = art.pop("extraLimit")
+        plan = dict(plan, rigArt=art)
     key = history._hash(plan)
     path = history._path(folder, f"agent-reviews/{key}/plan.json")
     if not path.exists():
@@ -96,6 +103,13 @@ def save_plan(folder, plan):
             pending.replace(path)
     if path.read_bytes() != history._encode(plan):
         raise InvalidInput("验收任务记录不一致。")
+    if limit is not None:
+        if not plan.get("workspace"):
+            with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+                pending = Path(tmp) / "limit"
+                pending.write_bytes(history._encode(limit))
+                pending.replace(path.parent / "rig-limit.json")
+        plan = dict(plan, rigArt=dict(art, extraLimit=limit))
     return dict(plan, key=key)
 
 
@@ -104,6 +118,10 @@ def freeze(root, pending, task, body, project):
     plan = dict(resolve(root, kind, body), project=task["project"], workspace=task["workspace"],
                 revision=task["base_revision"], scope=body.get("hair_rebuild", kind),
                 goal=task["goal"], preserve=task["preserve"], paths=task["paths"], expected=task.get("expected", {}))
+    if kind == "rig":
+        from server.services.rigging import art_limit
+        source = task.get("repair", task["origin"])["files"].get("exports/avatar_preview.vrm")
+        plan["rigArt"] = dict(extraLimit=art_limit(body), source=source)
     if kind == "expressions":
         plan["expressionArt"] = expression_art.targets(root, project)
     if kind == "face_topology":
@@ -121,6 +139,9 @@ def brief(root, plan):
             "\n仅在完整交付时执行一次，草稿、试算、准备与报价不派审。先逐稿看完整造型，原有缺陷也记录。"
             + CHECKS[plan["task"]] + "\n按 docs/agent-review.md 在本地记录同版成果与证据。"
             f"\n任务目录 {directory}\n用 node server/agent_review.mjs self 记录实际覆盖和未验项。")
+    if "rigArt" in plan:
+        text += ("按 docs/rig-art.md 在 rigComparison 逐稿列出参照与同帧复验。参照缺失据实标注，"
+                 "结构阻断单列。生图和对照拼图不进首看，封存后再提供。")
     if "expressionArt" in plan:
         if not plan.get("workspace") and not plan.get("readonly"):
             text += "正式验收的 files 至少包含 work/character_vrm_ready.blend 和 exports/avatar_preview.vrm。"
@@ -152,6 +173,11 @@ def brief(root, plan):
 def attach(root, pid, kind, body, fields, *, readonly=False):
     plan = dict(resolve(root, kind, body), project=pid, revision=fields["revision"],
                 scope=kind, readonly=readonly, brief_digest=history._hash(fields["agent_instruction"]))
+    if kind == "rig" and not readonly:
+        from server.services.rigging import art_brief, art_limit
+        limit = art_limit(body)
+        plan["rigArt"] = {"extraLimit": limit}
+        plan["brief_digest"] = history._hash(fields["agent_instruction"].replace(art_brief(limit), art_brief(0), 1))
     if kind == "expressions":
         plan["expressionArt"] = fields["expression_art"]
     if readonly and body.get("new_group"):
@@ -182,10 +208,16 @@ def status(root, pid, body, project):
     # A replacement head in another format may leave the old PNG on disk.
     if plan["task"] == "expressions" and plan.get("expressionArt") != expression_art.targets(root, project):
         return dict(review=plan, report=dict(state="stale", technicalClear=False, changedTargets=True))
-    if plan["task"] == "expressions" and plan.get("workspace"):
+    if plan["task"] == "rig" and not plan.get("readonly") and "rigArt" not in plan:
+        return dict(review=plan, report=dict(state="stale", technicalClear=False, changedTargets=True))
+    if plan["task"] in ("expressions", "rig") and plan.get("workspace"):
         task = json.loads(history._path(root, f".rework/{plan['workspace']}/task.json").read_bytes())["task"]
         if task.get("review", {}).get("key") != plan["key"]:
             return dict(review=plan, report=dict(state="stale", technicalClear=False, changedTargets=True))
+        if "rigArt" in plan:
+            plan["rigArt"]["extraLimit"] = task["review"]["rigArt"]["extraLimit"]
+    elif "rigArt" in plan and "extraLimit" not in plan["rigArt"]:
+        plan["rigArt"]["extraLimit"] = json.loads(history._path(path.parent, "rig-limit.json").read_bytes())
     if not (path.parent / "self-1").exists():
         return dict(review=plan, report=dict(state="new"))
     try:

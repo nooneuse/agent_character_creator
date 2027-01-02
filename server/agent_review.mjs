@@ -7,6 +7,7 @@ import {pathToFileURL} from "node:url";
 import {parse, requireValue as check} from "../web/part_glb.mjs";
 import {sha256} from "../web/part_fit.mjs";
 import {digest, exists, json, load, publish, read} from "./hair_checkpoint.mjs";
+import {rigEvidence} from "./rig_art_review.mjs";
 import {expressionVerdict} from "./expression_verdict.mjs";
 import {expressionDefaults} from "./expression_defaults.mjs";
 import {runRounds, previewRole} from "./review_rounds.mjs";
@@ -168,15 +169,25 @@ async function currentHead(project, expectedRevision) {
   return undefined;
 }
 
-// Only current, creator-approved targets can support a new expression review.
-async function sameTargets({plan,project}, key) {
+// Keep live image allowances separate from the plan hashed into every snapshot.
+async function sameTargets(ctx, key) {
+  const {plan,project,output} = ctx;
   const art = plan.expressionArt;
-  if (!art) return plan.task !== "expressions";
   try {
-    if (plan.workspace) {
+    const rig = plan.task === "rig" && !plan.readonly;
+    if (rig && !plan.rigArt && (plan.workspace || plan.scope === "rig")) return false;
+    if (plan.workspace && (rig || art)) {
       const {task} = await read(join(project, ".rework", plan.workspace, "task.json"));
       if (task.review?.key !== key) return false;
+      if (rig) {
+        const source = (task.repair ?? task.origin).files[preview];
+        if (plan.rigArt.source !== undefined && plan.rigArt.source !== source) return false;
+        ctx.rigArt = {source,extraLimit:task.review.rigArt.extraLimit};
+      }
+    } else if (rig && plan.rigArt) {
+      ctx.rigArt = {extraLimit:plan.rigArt.extraLimit ?? await read(join(output,"agent-reviews",key,"rig-limit.json"))};
     }
+    if (!art) return plan.task !== "expressions";
     if (await currentHead(project,plan.revision) !== art.neutral?.path) return false;
     const manifest = "work/expression_art.json";
     if (art.manifest ? (await file(project, manifest)).sha !== art.manifest : await exists(join(project, manifest)))
@@ -202,7 +213,8 @@ function expressionPreview(plan, assets, role) {
 
 // Evidence can be supplemented without changing the subject of an independent review.
 // The asset hash already pins each unique role to a path and its bytes.
-async function reviewIdentity(plan, assets, assetVersion, comparisons, structureRevision) {
+async function reviewIdentity(plan, assets, assetVersion, comparisons, structureRevision, rigComparison) {
+  if (rigComparison) return {version:await digest({assetVersion,rigComparison}),assetVersion};
   if (!comparisons) return {version:assetVersion};
   const roles = Object.fromEntries(Object.keys(comparisons).sort().map(key =>
     [key, expressionPreview(plan,assets,comparisons[key].role).role]));
@@ -294,8 +306,20 @@ async function expressionEvidence(ctx, rows, gaps, assets) {
   return results;
 }
 
+function checkRigViews(views,comparison) {
+  if (!comparison) return;
+  const {proof,rows} = comparison;
+  const outputs = new Set(rows.map(r=>r.comparison).filter(Boolean));
+  // Unchanged regions may have byte-identical before and after crops.
+  const current = new Set(proof.filter(p=>outputs.has(dirname(p.path))
+    && /-(native|color)\.png$/.test(p.path)).map(p=>p.sha));
+  const forbidden = new Set(proof.filter(p=>/-(compare|rigid|masked|target)\.png$/.test(p.path)
+    || (/-(native|color)\.png$/.test(p.path) && !current.has(p.sha))).map(p=>p.sha));
+  check(!views.some(v=>forbidden.has(v.sha)), "首看请只用本稿，修前图、参照和拼图留到封存后。");
+}
+
 async function selfCheck(dir, ctx, input, last, count, known) {
-  const {coverage, criticalGaps, files, evidence = [], artComparison, structureIssues, structureFollowUp = [],
+  const {coverage, criticalGaps, files, evidence = [], artComparison, rigComparison, structureIssues, structureFollowUp = [],
     openP00, p00FollowUp = []} = await read(input);
   // Require an explicit maker judgment on new rig plans. Keep old plans readable.
   const rig = {};
@@ -307,12 +331,16 @@ async function selfCheck(dir, ctx, input, last, count, known) {
   check(filled(coverage) && Array.isArray(criticalGaps) && criticalGaps.every(filled), "请记录实际覆盖和关键未验项。");
   const {assets, version:assetHash, initialMorphs} = await snapshot(ctx.root, ctx.plan, files);
   if (last) check(compatibleList(last,assets), "请沿用原交付清单的角色、顺序和路径。");
+  if (ctx.plan.rigArt) {
+    rig.rigComparison = await rigEvidence(ctx,previews(assets),rigComparison,file);
+    criticalGaps.push(...rig.rigComparison.gaps);
+  }
   if (ctx.plan.expressionArt) {
     Object.assign(rig, structureChanges(ctx.plan,last,assets,structureIssues,structureFollowUp));
     rig.artGaps = [];
     rig.artComparison = await expressionEvidence(ctx,artComparison,rig.artGaps,assets);
   }
-  const {version,assetVersion} = await reviewIdentity(ctx.plan,assets,assetHash,rig.artComparison,rig.structureRevision);
+  const {version,assetVersion} = await reviewIdentity(ctx.plan,assets,assetHash,rig.artComparison,rig.structureRevision,rig.rigComparison);
   if (rigReview(ctx.plan)) Object.assign(rig, rigChanges(last, count, openP00, p00FollowUp, assets, scopedRig(ctx.plan), known));
   check(Array.isArray(evidence) && (ctx.plan.method === "self" || evidence.length) && evidence.length <= 100, "请提供同版证据。");
   const views = [];
@@ -320,6 +348,7 @@ async function selfCheck(dir, ctx, input, last, count, known) {
     check(filled(conditions) && /\.png$/i.test(path) && !path.includes("agent-reviews/"), "请标明 PNG 机位及实际检查条件。");
     views.push({conditions, ...await file(ctx.output, path)});
   }
+  checkRigViews(views,rig.rigComparison);
   const record = {parent:last?.sha, binding:basename(dir), version, assetVersion, assets, coverage, criticalGaps, views, ...rig};
   check(Buffer.byteLength(json(record)) < 1000000, "自查记录过长，请精简证据并引用文件。");
   await publish(join(dir, "self-"+(count+1)), async () => record);
@@ -387,6 +416,16 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   const independent = ctx.plan.method === "independent";
   const session = join(dir, "review");
   const self = {initialMorphs, coverage:last.coverage, criticalGaps:last.criticalGaps, views:last.views, assets:last.assets};
+  if (last.rigComparison) {
+    self.rigComparison = last.rigComparison;
+    try {
+      for (const proof of last.rigComparison.proof)
+        check((await file(ctx.output,proof.path)).sha === proof.sha, "动作参照证据已变化。");
+    } catch {
+      check(cmd === "status", "动作参照证据与送验稿不符，请重新自查。");
+      return {state:"stale", technicalClear:false, changedProof:true};
+    }
+  }
   if (last.artComparison) {
     self.artComparison = last.artComparison;
     self.structureIssues = last.structureIssues ?? [];
@@ -412,7 +451,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   if (rigReview(ctx.plan)) Object.assign(self, {p00Items:last.p00Items, p00FollowUp:dispositions});
   // Old self records stored just the asset hash. Recalculate the review identity
   // even for those records so a pre-binding approval cannot sign a new target.
-  const {version,assetVersion,roles} = await reviewIdentity(ctx.plan,last.assets,assetHash,last.artComparison,last.structureRevision);
+  const {version,assetVersion,roles} = await reviewIdentity(ctx.plan,last.assets,assetHash,last.artComparison,last.structureRevision,last.rigComparison);
   if ((last.assetVersion ?? last.version) !== assetHash) {
     check(cmd === "status", "交付文件已变，请先更新自查。");
     return {state:"stale", version, previous:last.version};
@@ -421,6 +460,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   check(independent, "本次仅自查。");
   const views = [];
   if (cmd === "start") {
+    checkRigViews(last.views,last.rigComparison);
     for (const view of last.views) {
       check((await file(ctx.output, view.path)).sha === view.sha, "首看图已变，请重新自查。");
       views.push(join(ctx.output, view.path));
@@ -454,6 +494,11 @@ export async function agentReview([cmd, folder, input, ...rest]) {
       "在 coverage 记录机位和证据，关键缺证写入 criticalGaps，造型取舍与技术问题分开报。";
   }
   if (ctx.plan.task === "rig" && (cmd === "first" || cmd === "recheck")) {
+    if (last.rigComparison) {
+      result.rigComparisons = last.rigComparison.rows.map(({role,source,comparison,unavailable,notApplicable})=>
+        ({role,source,comparison,unavailable,notApplicable}));
+      result.next += " 首看已封存。按 docs/rig-art.md 独立复核原材质、分色与生成参照，styleComparison 记可用轮廓与偏差，勿按生图抹掉遮挡。";
+    }
     if (dispositions.length) result.p00FollowUp = dispositions;
     if (scopedRig(ctx.plan)) {
       result.previews = previews(last.assets);

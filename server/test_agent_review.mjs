@@ -13,7 +13,7 @@ import {summary} from "../web/agent_review.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 const issue = {kind:"technical", confidence:"confirmed", evidence:"侧面", impact:"缺口"};
-async function setup(t, task="expressions", method="independent", workspace=null, schema=1, readonly=false, expressionArt) {
+async function setup(t, task="expressions", method="independent", workspace=null, schema=1, readonly=false, expressionArt, rigArt) {
   const tmp = await realpath(await mkdtemp(join(tmpdir(),"review ")));
   t.after(()=>rm(tmp,{recursive:true, force:true}));
   const project = join(tmp,"demo"), owner = workspace ? join(project,".rework",workspace) : project;
@@ -33,12 +33,16 @@ async function setup(t, task="expressions", method="independent", workspace=null
     await mkdir(project,{recursive:true});
     await writeFile(join(project,"project.json"),JSON.stringify({id:"demo",revision:1,assets:{}}));
   }
-  const plan = {project:"demo", schema, task, method, workspace, readonly, expressionArt, paths:workspace ? files : undefined};
+  const plan = {project:"demo", schema, task, method, workspace, readonly, expressionArt, rigArt, paths:workspace ? files : undefined};
   if (expressionArt) plan.revision = 1;
   const bytes = Buffer.from(JSON.stringify(plan)), key = await sha256(bytes);
   const dir = join(work,"agent-reviews",key);
   await mkdir(dir,{recursive:true});
   await writeFile(join(dir,"plan.json"),bytes);
+  if (workspace && task==="rig") {
+    const origin={files:{"exports/avatar_preview.vrm":rigArt?.source ?? "initial"}};
+    await writeFile(join(owner,"task.json"),JSON.stringify({task:{origin,review:{key,rigArt}}}));
+  }
   const out = new Output();
   out.doc.extensions = {VRMC_vrm:{specVersion:"1.0"}};
   for (const f of files) {
@@ -170,7 +174,9 @@ test("a pending form cannot survive a change of deliverable", async t=>{
 });
 
 test("explicit rig blockers survive a clean independent report and never enter the blind packet", async t=>{
-  const {run, plan, self, form, input, asset, out} = await setup(t,"rig","independent","b".repeat(32),2);
+  const {run, plan, self:submit, form, input, asset, out} = await setup(t,"rig","independent","b".repeat(32),2,
+    false,undefined,{extraLimit:0});
+  const self = fields=>submit({rigComparison:[{role:"asset0",notApplicable:"仅挂点物理"}],...fields});
   await assert.rejects(self(), /openP00/);
   const openP00 = ["左肘 F195 夹扁"];
   await self({openP00,criticalGaps:["缺背面"]});
@@ -1159,4 +1165,76 @@ test("explicit original frames stay bound for different and unverified expressio
     await writeFile(join(work,"full.png"),png);
     assert.equal((await run("status")).changedProof,true);
   }
+});
+
+test("rig references pin the delivered preview and stay outside blind impressions",async t=>{
+  const {plan,reserve,record,inspect}=await import("./rig_art.mjs");
+  const source=await sha256(Buffer.from("accepted"));
+  const {self,work,run,asset,input}=await setup(t,"rig","independent","abc",3,false,undefined,{extraLimit:0,source});
+  const src=join(work,"src"), out=join(work,"out");
+  await mkdir(src); await mkdir(out);
+  const config={only:["hand"]}, shot=plan(config).shots[0];
+  const lock={world:Array(16).fill(1),projection:Array(16).fill(2)};
+  const images={color:await sha256(png),native:await sha256(png)};
+  const before=Buffer.concat([png,Buffer.from("old")]);
+  const base={schema:1,model:source,config,rows:[{shot,images:{...images,native:await sha256(before)},lock,guide:null}]};
+  const data={...base,source:base.model,model:await sha256(await readFile(asset))};
+  await writeFile(join(src,"source.json"),JSON.stringify(base));
+  for(const dir of [src,out]) for(const name of ["color","native"])
+    await writeFile(join(dir,"hand-"+name+".png"),png);
+  await writeFile(join(src,"hand-native.png"),before);
+  const compare=Buffer.concat([png,png]);
+  await writeFile(join(out,"hand-compare.png"),compare);
+  const target=join(work,"goal.png");
+  await writeFile(target,Buffer.concat([png,png,png]));
+  await reserve(src,"hand");
+  const receipt=await record(src,"hand",target);
+  data.sourceId=(await inspect(src)).id;
+  data.rows=[{shot,lock,guide:null,target:receipt.target,images:{...images,compare:await sha256(compare)}}];
+  const path=join(out,"comparison.json");
+  const rigComparison=[{role:"asset0",source:"src",comparison:"out",checks:{hand:{result:"different",check:"掌缘保留"}}}];
+  await writeFile(path,JSON.stringify({...data,model:"wrong"}));
+  await assert.rejects(self({openP00:[],rigComparison}),/rigComparison/);
+  await writeFile(path,JSON.stringify(data));
+  await assert.rejects(self({openP00:[],rigComparison,evidence:[{path:"goal.png",conditions:"误用参照"}]}),/首看/);
+  await writeFile(join(work,"copy.png"),before);
+  await assert.rejects(self({openP00:[],rigComparison,evidence:[{path:"copy.png",conditions:"误用修前"}]}),/首看/);
+  // A coherent pair from another model must still fail, even when the delivered VRM matches.
+  const {self:foreign,work:other}=await setup(t,"rig","self","abc",3,false,undefined,
+    {extraLimit:2,source:await sha256(Buffer.from("other"))});
+  const {cp}=await import("node:fs/promises");
+  for(const d of ["src","out"]) await cp(join(work,d),join(other,d),{recursive:true});
+  await assert.rejects(foreign({openP00:[],rigComparison}),/rigComparison/);
+  await self({openP00:[],rigComparison});
+  const start=await run("start");
+  assert.doesNotMatch(JSON.stringify(start),/rigComparisons|hand-compare|掌缘/);
+  const first=await input("first","先看全身");
+  assert.equal(first.rigComparisons[0].comparison,"out");
+  assert.doesNotMatch(JSON.stringify(first),/掌缘/);
+  await writeFile(join(src,"hand-target.png"),png);
+  assert.equal((await run("status")).state,"stale");
+  await assert.rejects(run("recheck"),/证据/);
+});
+
+test("missing rig art is explicit and only scoped work may skip non-body repairs",async t=>{
+  const full=await setup(t,"rig","self",null,3,false,undefined,{extraLimit:0});
+  await assert.rejects(full.self({openP00:[]}),/rigComparison/);
+  const skip={openP00:[],rigComparison:[{role:"asset0",notApplicable:"仅弹簧"}]};
+  await assert.rejects(full.self(skip));
+  const gap=await full.self({openP00:[],rigComparison:[{role:"asset0",unavailable:"宿主无生图"}]});
+  assert.deepEqual(gap.criticalGaps,["asset0 · 宿主无生图"]);
+  const local=await setup(t,"rig","self","abc",3,false,undefined,{extraLimit:0});
+  assert.deepEqual((await local.self(skip)).criticalGaps,[]);
+});
+
+test("superseded rig reviews cannot start, submit or self-check in a current workspace",async t=>{
+  const {work,run,self}=await setup(t,"rig","independent","abc",3,false,undefined,{extraLimit:2});
+  await self({openP00:[],rigComparison:[{role:"asset0",unavailable:"临时缺证"}]});
+  const path=join(work,"..","task.json");
+  const record=JSON.parse(await readFile(path));
+  record.task.review.key="new";
+  await writeFile(path,JSON.stringify(record));
+  assert.equal((await run("status")).state,"stale");
+  for(const cmd of ["self","start","submit","recheck","first"])
+    await assert.rejects(run(cmd,...(["self","submit","first"].includes(cmd)?["unused"]:[])),/刷新任务包/);
 });

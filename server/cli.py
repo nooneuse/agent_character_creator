@@ -442,6 +442,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_rework.add_argument("--expected-revision", type=int, required=True)
     p_rework.add_argument("--review-mode", choices=review_policy.MODES, default=argparse.SUPPRESS)
     p_rework.add_argument("--stage", choices=rework.STAGES)
+    p_rework.add_argument("--rig-art-extra-limit", type=int, default=argparse.SUPPRESS,
+                          help="Maximum optional motion references for rig creation or continuation")
     p_rework.add_argument("--path", dest="paths", action="append", help="Repeat for each editable relative path")
     for name in ("goal", "preserve", "workspace", "token", "feedback"):
         p_rework.add_argument("--" + name)

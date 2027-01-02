@@ -37,6 +37,16 @@ CAPABILITIES = {
     ],
     "5 运动与物理": [
         "test_poses.PoseLibraryTest.test_motion_and_baseline_drift",
+        "test_vrm_release_services.TestVrmReleaseServices.test_body_review_in_build_and_trial_but_not_skeleton_only",
+        "test_rework.ReworkTests.test_body_review_follows_rig_rework_only",
+        "six motion targets include fingertips and one continuous chest to waist view",
+        "chest guidance stays local and the optional small mask consumes the same slot",
+        "rig references pin the delivered preview and stay outside blind impressions",
+        "test_rework.ReworkTests.test_legacy_rig_workspaces_migrate_without_reopening_old_review",
+        "test_rework.ReworkTests.test_rig_limit_change_keeps_p00_and_uses_current_workspace",
+        "superseded rig reviews cannot start, submit or self-check in a current workspace",
+        "a recorded image survives interruption before its receipt without another generation",
+        "workspace reservations read the current cap and the repair baseline, including zero",
         "horizontal tests translate the root without moving a leg",
     ],
     "6 表情与视线": [

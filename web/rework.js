@@ -383,6 +383,8 @@ export function setupRework(getProject) {
     ui("FaceForm").hidden = ui("HairForm").hidden = ui("HairIntent").hidden = true;
     ui("Generic").hidden = ui("StageRow").hidden = false;
     ui("Goal").placeholder = placeholder;
+    ui("RigLimitRow").hidden = ui("Stage").value !== "rig";
+    ui("RigLimit").value = document.getElementById("rigArtExtraLimit").value ?? "2";
     textureDetail = undefined;
     current = null;
     ui("Review").hidden = true;
@@ -430,6 +432,8 @@ export function setupRework(getProject) {
     ui("Form").hidden = true;
     ui("Review").hidden = false;
     ui("Name").textContent = task.goal;
+    ui("NextLimitRow").hidden = task.stage !== "rig" || !!task.avatar;
+    ui("NextLimit").value = task.review?.rigArt?.extraLimit ?? document.getElementById("rigArtExtraLimit").value ?? 2;
     ui("Base").textContent = stageName(task) + " · 基线 rev " + task.base_revision +
       " · 第 " + (task.feedback.length + 1) + " 轮 · " + task.workspace.slice(0, 8);
     ui("Keep").textContent = "必须保留 · " + task.preserve +
@@ -679,6 +683,7 @@ export function setupRework(getProject) {
   };
   ui("Create").onclick = () => run("create", {
     ...reviewOptions("workspace"),
+    rig_art_extra_limit: ui("Stage").value === "rig" ? ui("RigLimit").valueAsNumber : undefined,
     stage: ui("Stage").value, goal: ui("Goal").value, preserve: ui("Preserve").value,
     face_topology: ui("FaceForm").hidden ? undefined : {
       sha256: ui("FaceForm").dataset.sha256, regions: checked("FaceRegions"), parts: checked("FaceParts"),
@@ -699,6 +704,7 @@ export function setupRework(getProject) {
   ui("Refresh").onclick = () => run("inspect", selected());
   ui("Continue").onclick = () => {
     const args = { ...selected(), feedback: ui("Feedback").value.trim() };
+    if (current.task.stage === "rig") args.rig_art_extra_limit = ui("NextLimit").valueAsNumber;
     const add = readScope("Add"), reason = ui("Reason").value.trim();
     if (!reason && !Object.keys(add).length) return run("continue", args);
     if (!reason || !Object.keys(add).length || Object.values(add).flat().includes("*")) {
