@@ -417,7 +417,7 @@ class TestLocalServices(unittest.TestCase):
         self.assertEqual([call.args[0] for call in run.call_args_list], [
             self.command("reapply_materials.py", "--blend", character, *flags),
             self.command("reapply_materials.py", "--blend", base, *flags),
-            self.command("apply_proportion.py", *self.preview_args()),
+            self.command("apply_proportion.py", *self.preview_args(), "--preserve-proportion"),
             self.command("reapply_materials.py", "--blend", ready, *flags, "--out-vrm", vrm,
                          "--out-vrm-check-json", self.work / "vrm_preview_check.json"),
         ])

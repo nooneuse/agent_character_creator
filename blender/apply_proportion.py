@@ -159,6 +159,9 @@ def _export_selected_glb(objs: List[bpy.types.Object], out_path: str) -> None:
 
 
 def cmd_export_preview(args: argparse.Namespace) -> None:
+    refresh = args.preserve_proportion and os.path.isfile(args.out_state_json)
+    if refresh and (args.overwrite_base or args.reset_params or not os.path.isfile(args.base_blend)):
+        raise ValueError("Preserving proportions requires the original assembly baseline")
     if args.overwrite_base or not os.path.exists(args.base_blend):
         os.makedirs(os.path.dirname(os.path.abspath(args.base_blend)), exist_ok=True)
         shutil.copy2(args.character_blend, args.base_blend)
@@ -172,9 +175,20 @@ def cmd_export_preview(args: argparse.Namespace) -> None:
     if not head_objs or not body_objs:
         raise RuntimeError("Baseline blend missing Tex_head/Tex_hair or body collections")
 
-    upper_objs = _collection_meshes(("Tex_upper_body",)) or body_objs
-    pivot = _compute_neck_pivot(upper_objs)
-    metrics = _compute_metrics(head_only, head_objs, body_objs)
+    if refresh:
+        # A repaired neck can have a new highest vertex. Its original pivot still
+        # defines both the head GLB origin and the saved head/body transform.
+        with open(args.out_state_json, encoding="utf-8") as f:
+            saved = json.load(f)
+        x, y, z = saved["pivot_world"]
+        valid = all(type(v) in (int, float) and math.isfinite(v) for v in (x, y, z))
+        if not valid or saved.get("pivot_three") != [x, z, -y]:
+            raise ValueError("Invalid or inconsistent saved neck pivot")
+        pivot = Vector((x, y, z))
+    else:
+        upper_objs = _collection_meshes(("Tex_upper_body",)) or body_objs
+        pivot = _compute_neck_pivot(upper_objs)
+        metrics = _compute_metrics(head_only, head_objs, body_objs)
 
     _convert_scene_to_preview_pbr()
 
@@ -190,6 +204,9 @@ def cmd_export_preview(args: argparse.Namespace) -> None:
 
     _export_selected_glb(head_objs, args.out_head_glb)
     print(f"Exported preview head GLB -> {args.out_head_glb}")
+
+    if refresh:
+        return  # Keep the exact saved parameters, measurements and any extra fields.
 
     existing_params = {
         "scale_mul": 1.0,
@@ -315,6 +332,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--out-head-glb", required=True)
     p_exp.add_argument("--out-state-json", required=True)
     p_exp.add_argument("--overwrite-base", action="store_true")
+    p_exp.add_argument("--preserve-proportion", action="store_true",
+                       help="Refresh materials in the existing preview coordinate frame")
     p_exp.add_argument(
         "--reset-params",
         action="store_true",

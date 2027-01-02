@@ -386,6 +386,8 @@ def _export_preview(runner: BlenderRunner, work: Path, *, overwrite_base: bool =
     ]
     if overwrite_base:
         args.append("--overwrite-base")
+    else:
+        args.append("--preserve-proportion")
     return runner.run(BLENDER_SCRIPTS / "apply_proportion.py", args)
 
 

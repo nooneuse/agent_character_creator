@@ -131,7 +131,8 @@ def blender_tests(binary):
     # GPL scripts run in separate processes. Each scene gets a clean startup.
     files = sorted(Path("blender/tests").glob("test_*.py"))
     required = {"test_eye_sclera.py", "test_vrm_gaze.py", "test_face_topology.py", "test_group_parts.py",
-                "test_regional_weights.py", "test_springbone_links.py", "test_texture_parts.py"}
+                "test_regional_weights.py", "test_springbone_links.py", "test_texture_parts.py",
+                "test_material_refresh.py"}
     missing = required.difference(script.name for script in files)
     if missing:
         print("缺少 Blender 基线文件", sorted(missing))

@@ -67,8 +67,14 @@ def _extract_images_from_material(mat: Optional[bpy.types.Material]) -> Dict[str
     ext = getattr(mat, "vrm_addon_extension", None)
     if ext and getattr(ext, "mtoon1", None):
         m1 = ext.mtoon1
+        # A copied MToon material can retain the atlas in its extension after
+        # the artist replaces the image node used by the VRM exporter.
+        if m1.enabled and mat.node_tree:
+            node = mat.node_tree.nodes.get("Mtoon1BaseColorTexture.Image")
+            if node and node.type == "TEX_IMAGE" and node.image:
+                out["base"] = node.image
         pbr_tex = getattr(m1.pbr_metallic_roughness.base_color_texture, "index", None)
-        if pbr_tex and getattr(pbr_tex, "source", None):
+        if out["base"] is None and pbr_tex and getattr(pbr_tex, "source", None):
             out["base"] = pbr_tex.source
         if out["base"] is None:
             shade_tex = getattr(m1.extensions.vrmc_materials_mtoon.shade_multiply_texture, "index", None)
