@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import struct
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -17,7 +19,7 @@ from server.blender_runner import BLENDER_SCRIPTS, BlenderRunner
 from server.project_store import ProjectNotFoundError, ProjectStore
 from server.services import (
     SAFE_SLOT_RE, UV_POLYGON_WARNING, BlenderStepError, InvalidInput, ProjectResult, StaleRevision,
-    checked_project, decode_base64_bytes, read_project, register_upload,
+    checked_project, decode_base64_bytes, publish_outputs, read_project, register_upload,
 )
 from server.services import texture_advice, texture_batches
 from server.services.candidates import format_handoff
@@ -409,12 +411,14 @@ def reapply_on_blend(
     ms_path: Path,
     groups_json: Path,
     textures_dir: Path,
+    out_blend: Path,
     out_vrm: Optional[Path] = None,
     out_check_json: Optional[Path] = None,
 ) -> subprocess.CompletedProcess[str]:
     cmd = [
         "--blend",
         str(blend_path),
+        "--out-blend", str(out_blend),
         "--material-styles-json",
         str(ms_path),
     ]
@@ -693,33 +697,45 @@ def save_material_styles(store: ProjectStore, project_id: str, body: Dict[str, A
     return {"material_styles": clean}
 
 
+_material_publish_lock = threading.Lock()
+
+
+def _refresh_state(path: Path, *, check_pivot: bool) -> Dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("invalid proportion state")
+        if check_pivot:
+            world, three = data["pivot_world"], data["pivot_three"]
+            for coords in (world, three):
+                if (not isinstance(coords, list) or len(coords) != 3 or
+                        not all(type(x) in (int, float) and math.isfinite(x) for x in coords)):
+                    raise ValueError("invalid pivot")
+            x, y, z = world
+            if three != [x, z, -y]:
+                raise ValueError("inconsistent pivot")
+        return data
+    except (OSError, KeyError, ValueError, TypeError, OverflowError) as exc:
+        raise InvalidInput("无法读取比例状态或颈部枢轴不一致，请先检查第 4 页比例记录。") from exc
+
+
 def reapply_materials(
     store: ProjectStore, project_id: str, body: Dict[str, Any], runner: BlenderRunner,
 ) -> ProjectResult:
     proj = checked_project(store, project_id, body)
-    expected_rev = proj["revision"]
-
     req_target = str(body.get("target") or "auto").strip().lower()
     if req_target not in ("auto", "character", "vrm", "both"):
         raise InvalidInput(f"无效的 target 参数: {req_target!r}")
 
     pdir = store.project_dir(project_id)
-    if isinstance(body.get("material_styles"), dict):
-        styles = write_material_styles(pdir, body["material_styles"])
-    else:
-        styles = load_material_styles(pdir)
-    ms_path = pdir / "work" / "material_styles.json"
-    if not ms_path.is_file():
-        styles = write_material_styles(pdir, styles)
-
-    groups_json = pdir / "parts" / "groups.json"
-    textures_dir = pdir / "textures"
-    char_blend = pdir / "work" / "character.blend"
-    base_blend = pdir / "work" / "character_assembly_base.blend"
-    vrm_ready_blend = pdir / "work" / "character_vrm_ready.blend"
-    state_json = pdir / "work" / "proportion_state.json"
+    work = pdir / "work"
+    char_blend = work / "character.blend"
+    base_blend = work / "character_assembly_base.blend"
+    vrm_ready_blend = work / "character_vrm_ready.blend"
+    state_json = work / "proportion_state.json"
     out_vrm = pdir / "exports" / "avatar_preview.vrm"
-    check_json = pdir / "work" / "vrm_preview_check.json"
 
     targets: List[str] = []
     if req_target == "character":
@@ -738,63 +754,78 @@ def reapply_materials(
         if not targets:
             raise InvalidInput("尚未找到 work/character.blend 或 work/character_vrm_ready.blend，无法热更新材质。")
 
-    updated_targets: List[str] = []
-    cur_rev = expected_rev
-    updated_proj = proj
+    preview = "character" in targets and base_blend.is_file()
+    has_state = state_json.is_file()
+    prop_state = _refresh_state(state_json, check_pivot=preview)
+    with tempfile.TemporaryDirectory(dir=pdir) as tmp:
+        stage = Path(tmp)
+        scratch = stage / "work"
+        scratch.mkdir()
+        outputs: Dict[Path, Path] = {}
+        registrations = []
+        ms_path = work / "material_styles.json"
+        if isinstance(body.get("material_styles"), dict) or not ms_path.is_file():
+            payload = body.get("material_styles")
+            styles = write_material_styles(stage, payload if isinstance(payload, dict) else load_material_styles(pdir))
+            ms_path = scratch / ms_path.name
+            outputs[work / ms_path.name] = ms_path
+        else:
+            styles = load_material_styles(pdir)
 
-    if "character" in targets:
-        proc_c = reapply_on_blend(runner, char_blend, ms_path, groups_json, textures_dir)
-        if proc_c.returncode != 0:
-            raise BlenderStepError(f"热更新 character.blend 材质失败 (exit {proc_c.returncode})", proc_c.stderr[-1200:])
-        if base_blend.is_file():
-            proc_b = reapply_on_blend(runner, base_blend, ms_path, groups_json, textures_dir)
-            if proc_b.returncode != 0:
-                raise BlenderStepError(f"热更新 character_assembly_base.blend 材质失败 (exit {proc_b.returncode})", proc_b.stderr[-1200:])
-            proc_exp = _export_preview(runner, pdir / "work")
-            if proc_exp.returncode != 0:
-                raise BlenderStepError(f"刷新第 4 页预览 GLB 失败 (exit {proc_exp.returncode})", proc_exp.stderr[-1200:])
-        updated_targets.append("character")
-        updated_proj = store.register_asset(
-            project_id,
-            "work_character_blend",
-            char_blend,
-            source_meta={"stage": "materials_reapplied", "preset": styles.get("preset")},
-            expected_revision=cur_rev,
-        )
-        cur_rev = int(updated_proj["revision"])
+        def refresh_blend(source: Path, *, vrm: bool = False) -> Path:
+            dest = scratch / source.name
+            result = reapply_on_blend(
+                runner, source, ms_path, pdir / "parts/groups.json", pdir / "textures", dest,
+                out_vrm=stage / out_vrm.name if vrm else None,
+                out_check_json=scratch / "vrm_preview_check.json" if vrm else None,
+            )
+            if result.returncode or not dest.is_file() or not dest.stat().st_size:
+                raise BlenderStepError(f"热更新 {source.name} 材质失败", result.stderr[-1200:])
+            outputs[source] = dest
+            return dest
 
-    if "vrm" in targets:
-        proc_v = reapply_on_blend(
-            runner,
-            vrm_ready_blend,
-            ms_path,
-            groups_json,
-            textures_dir,
-            out_vrm=out_vrm,
-            out_check_json=check_json,
-        )
-        if proc_v.returncode != 0:
-            raise BlenderStepError(f"无损热更新 VRM 材质失败 (exit {proc_v.returncode})", proc_v.stderr[-1200:])
-        updated_targets.append("vrm")
-        u1 = store.register_asset(
-            project_id,
-            "work_character_vrm_ready",
-            vrm_ready_blend,
-            source_meta={"stage": "materials_reapplied", "preset": styles.get("preset")},
-            expected_revision=cur_rev,
-        )
-        updated_proj = store.register_asset(
-            project_id,
-            "export_avatar_preview",
-            out_vrm,
-            source_meta={"stage": "preview_vrm_materials_reapplied", "preset": styles.get("preset")},
-            expected_revision=int(u1["revision"]),
-        )
+        meta = {"stage": "materials_reapplied", "preset": styles.get("preset")}
+        if "character" in targets:
+            registrations.append(("work_character_blend", refresh_blend(char_blend), meta))
+            if preview:
+                refresh_blend(base_blend)
+                staged_state = scratch / state_json.name
+                if has_state:
+                    staged_state.write_text(json.dumps(prop_state), encoding="utf-8")
+                result = _export_preview(runner, scratch)
+                if result.returncode:
+                    raise BlenderStepError("刷新第 4 页预览 GLB 失败", result.stderr[-1200:])
+                for name in ("preview_head.glb", "preview_body.glb"):
+                    outputs[work / name] = scratch / name
+                if not has_state:
+                    prop_state = _refresh_state(staged_state, check_pivot=True)
+                    outputs[state_json] = staged_state
 
-    prop_state = json.loads(state_json.read_text(encoding="utf-8")) if state_json.is_file() else {}
+        if "vrm" in targets:
+            registrations.append(("work_character_vrm_ready", refresh_blend(vrm_ready_blend, vrm=True), meta))
+            report = scratch / "vrm_preview_check.json"
+            try:
+                check = json.loads(report.read_text(encoding="utf-8"))
+                check["vrm_path"] = str(out_vrm)
+                report.write_text(json.dumps(check, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            except (OSError, ValueError, TypeError) as exc:
+                raise BlenderStepError("材质热更新未生成有效的 VRM 检查结果") from exc
+            outputs[work / report.name] = report
+            outputs[out_vrm] = stage / out_vrm.name
+            registrations.append(("export_avatar_preview", outputs[out_vrm],
+                                  dict(meta, stage="preview_vrm_materials_reapplied")))
+
+        # Publish source files, preview and registered copies together, after all workers succeed.
+        try:
+            if any(not f.is_file() or not f.stat().st_size for f in outputs.values()):
+                raise BlenderStepError("材质热更新产物不完整，未写回项目。")
+            updated_proj = publish_outputs(store, proj, stage, outputs, registrations, _material_publish_lock)
+        except OSError as exc:
+            raise BlenderStepError("保存材质热更新结果失败", str(exc)) from exc
+
     return ProjectResult(updated_proj, {
         "revision": updated_proj["revision"],
-        "updated_targets": updated_targets,
+        "updated_targets": targets,
         "material_styles": styles,
         "proportion_state": prop_state,
     })

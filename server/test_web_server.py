@@ -1716,17 +1716,22 @@ class TestWebServerRelease(unittest.TestCase):
 
         def _fake_reapply(cmd, **kwargs):
             cmds.append(list(cmd))
-            s = " ".join(cmd)
-            if "reapply_materials.py" in s and "--out-vrm" in cmd:
-                prev_vrm = pdir / "exports" / "avatar_preview.vrm"
+            def output(flag):
+                return Path(cmd[cmd.index(flag) + 1])
+
+            if "--out-blend" in cmd:
+                output("--out-blend").write_bytes(b"BLENDER_STYLED")
+            if "--out-vrm" in cmd:
+                prev_vrm = output("--out-vrm")
                 prev_vrm.write_bytes(fake_glb)
                 os.utime(prev_vrm, (1_700_000_100, 1_700_000_100))
-                (pdir / "work" / "vrm_preview_check.json").write_text(
+                output("--out-vrm-check-json").write_text(
                     json.dumps({"humanoid_bone_count": 52, "bound_expression_count": 13}), encoding="utf-8"
                 )
-            elif "apply_proportion.py" in s:
-                (pdir / "work" / "preview_body.glb").write_bytes(fake_glb)
-                (pdir / "work" / "preview_head.glb").write_bytes(fake_glb)
+            elif "export-preview" in cmd:
+                output("--out-body-glb").write_bytes(fake_glb)
+                output("--out-head-glb").write_bytes(fake_glb)
+                output("--out-state-json").write_text('{"pivot_world":[0,0,1],"pivot_three":[0,1,0]}')
             return mock.MagicMock(returncode=0, stdout="ok", stderr="")
 
         with mock.patch("server.web_server.subprocess.run", side_effect=_fake_reapply):
