@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Local evidence only. The host handles any actual image generation.
 import {isDeepStrictEqual} from "node:util";
-import {mkdir,readFile} from "node:fs/promises";
+import {link,mkdir,mkdtemp,readFile,rm} from "node:fs/promises";
 import {save,read,json as encode} from "./hair_checkpoint.mjs";
-import {join} from "node:path";
+import {join,resolve,sep} from "node:path";
 import {pathToFileURL} from "node:url";
 import {readModel,sha,withStudio} from "./studio_page.mjs";
 
@@ -12,7 +12,7 @@ const presets={
   elbow:["wave",58,"rightElbow",0,1.9,0,0,0,"屈肘的内折与外侧肘尖"],
   hip:["squat",117,"leftHip",122,.52,6,0,0,"前伸半蹲时骨盆到近侧大腿的承托"],
   knee:["crouch",225,"leftLeg",90,1.7,1,0,0,"屈膝的膝盖、腘窝与上下腿衔接"],
-  hand:["wrist",90,"leftHand",45,1.35,0,.03,.035,"屈腕的腕口、掌根和掌缘，保留所有指尖的落点与间距"],
+  hand:["wrist",90,"leftHand",45,1.35,0,.03,.035,"伸腕的腕口、掌根和掌缘，保留所有指尖的落点与间距"],
   torso:["lift",126,"torso",74,1.54,0,0,0,"提物前屈的胸廓、腋侧、胸下缘至腰腹和骨盆的连续过渡"],
 };
 export const fixed=Object.keys(presets);
@@ -26,6 +26,7 @@ function shot(key,options,extra=false) {
   const [mode,frame,region,angle,zoom,tilt,x,y,focus]=extra ? [] : presets[key];
   keys(options,["frame","angle","zoom","tilt","x","y","region","mask",...(extra?["mode","focus","reason"]:[])]);
   const s={key,mode,frame,region,angle,zoom,tilt:tilt??0,x:x??0,y:y??0,focus,...options};
+  if(key==="hand" && s.frame!==90) s.focus=s.focus.replace("伸腕",s.frame===60?"屈腕":"手腕");
   check(!extra || text(s.reason),"自主参照需要说明缺口。");
   check(text(s.focus) && text(s.mode) && Number.isSafeInteger(s.frame) && s.frame>=0 &&
     [s.angle,s.zoom,s.tilt,s.x,s.y].every(Number.isFinite) && s.zoom>0 && s.zoom<=12 &&
@@ -69,10 +70,30 @@ function png(bytes) {
   return bytes;
 }
 
+// Older captures used the wrong motion name. Keep their exact digests and
+// camera locks, but supply the corrected instruction for new reservations.
+export function matchesShots(shots,rows) {
+  return isDeepStrictEqual(shots,rows.map(({shot})=>{
+    if(shot.key==="hand" && shot.focus===presets.hand.at(-1).replace("伸腕","屈腕"))
+      return {...shot,focus:shots.find(s=>s.key==="hand")?.focus};
+    return shot;
+  }));
+}
+
+async function workspaceArt(dir) {
+  const parts=resolve(dir).split(sep);
+  const index=parts.lastIndexOf(".rework");
+  if(index<0 || parts[index+2]!=="scratch") return;
+  const {task}=await read(join(parts.slice(0,index+2).join(sep),"task.json"));
+  const source=(task.repair ?? task.origin).files["exports/avatar_preview.vrm"];
+  check(task.review?.rigArt && source,"请先继续返工并核对改前 VRM。");
+  return {source,extraLimit:task.review.rigArt.extraLimit};
+}
+
 export async function inspect(dir) {
   const data=await read(join(dir,"source.json"));
   const {shots,extraLimit}=plan(data.config);
-  check(data.schema===1 && isDeepStrictEqual(shots,data.rows.map(r=>r.shot)),"底稿清单不匹配。");
+  check(data.schema===1 && matchesShots(shots,data.rows),"底稿清单不匹配。");
   const id=sha(encode(data)),slots=[];
   for(const {shot:s,images,guide} of data.rows) {
     for(const type of ["native","color",...(guide?["rigid"]:[]),...(s.mask?["masked"]:[])]) {
@@ -83,36 +104,59 @@ export async function inspect(dir) {
     const reserved=await optional(pre+".reserve.json"), image=await optional(pre+"-target.png");
     if(reserved) check(isDeepStrictEqual(JSON.parse(reserved),{id,key:s.key}),"预约与输入不匹配。");
     const receipt=await optional(pre+"-target.json");
-    if(image || receipt) check(reserved && image && receipt &&
-      isDeepStrictEqual(JSON.parse(receipt),{id,key:s.key,target:sha(image)}),"参照文件或回执不匹配。");
-    slots.push({key:s.key,state:image?"recorded":reserved?"reserved":"available",target:image?sha(png(image)):null});
+    if(image || receipt) check(reserved && image && (!receipt ||
+      isDeepStrictEqual(JSON.parse(receipt),{id,key:s.key,target:sha(image)})),"参照文件或回执不匹配。");
+    if(image && !receipt)
+      slots.push({key:s.key,state:"pendingReceipt",pending:sha(png(image)),target:null});
+    else slots.push({key:s.key,state:image?"recorded":reserved?"reserved":"available",target:image?sha(png(image)):null});
   }
-  return {source:data.model,extraLimit,id,slots,data};
+  const art=await workspaceArt(dir);
+  if(art) check(data.model===art.source,"动作参照与返工改前 VRM 不符。");
+  return {source:data.model,extraLimit:art?.extraLimit ?? extraLimit,id,slots,data};
 }
 
 export async function reserve(dir,key) {
-  const {id,slots,data}=await inspect(dir);
+  const {id,slots,data,extraLimit}=await inspect(dir);
   check(slots.some(s=>s.key===key && s.state==="available"),"槽位不存在或已用，先查 status，勿重复生图。");
-  const {shot:s,guide}=data.rows.find(r=>r.shot.key===key);
+  const {guide}=data.rows.find(r=>r.shot.key===key);
+  const s=plan(data.config).shots.find(shot=>shot.key===key);
+  if(!fixed.includes(key)) {
+    const used=slots.filter(slot=>!fixed.includes(slot.key) && slot.state!=="available").length;
+    check(used<extraLimit,"已达本轮自主参照上限。");
+  }
   const inputs=[key+(s.mask?"-masked":"-color")+".png"];
   if(guide) inputs.push(key+"-rigid.png");
-  await save(join(dir,key+".reserve.json"),encode({id,key}));
+  await install(join(dir,key+".reserve.json"),encode({id,key}));
   return {key,inputs,prompt:prompt(s,guide),warning:s.region==="torso" && !guide?"缺少胸廓随动依据，须人工复核。":null};
 }
+// Publish complete files without overwriting a concurrent writer.
+async function install(path,bytes) {
+  const stage=await mkdtemp(path+".tmp-");
+  try {
+    const file=join(stage,"complete");
+    await save(file,bytes);
+    await link(file,path);
+  } finally {
+    await rm(stage,{recursive:true,force:true});
+  }
+}
+
 export async function record(dir,key,path) {
   const {id,slots}=await inspect(dir);
-  check(slots.some(s=>s.key===key && s.state==="reserved"),"请先预约，已登记图不得覆盖。");
+  const slot=slots.find(s=>s.key===key);
+  check(["reserved","pendingReceipt"].includes(slot?.state),"请先预约，已登记图不得覆盖。");
   const image=png(await readFile(path)), target=sha(image);
-  check(!slots.some(s=>s.target===target),"同图不能占多个槽位。");
-  await save(join(dir,key+"-target.png"),image);
-  await save(join(dir,key+"-target.json"),encode({id,key,target}));
+  check(!slots.some(s=>s!==slot && (s.target===target || s.pending===target)),"同图不能占多个槽位。");
+  if(slot.pending) check(slot.pending===target,"待补回执的原图不符，请核对已保存的 PNG。");
+  else await install(join(dir,key+"-target.png"),image);
+  await install(join(dir,key+"-target.json"),encode({id,key,target}));
   return {key,target};
 }
 
 async function capture(model,output,config,source) {
-  const {shots}=plan(config);
-  const bytes=await readModel(model), hash=sha(bytes);
   const old=source && await inspect(source);
+  const shots=old ? old.data.rows.map(r=>r.shot) : plan(config).shots;
+  const bytes=await readModel(model), hash=sha(bytes);
   if(old) check(isDeepStrictEqual(old.data.config,config),"取景配置已变化。");
   await mkdir(output);
   return withStudio(async(page,banks,offline)=>{

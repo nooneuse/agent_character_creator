@@ -94,6 +94,7 @@ REWORK = {
             "expected_revision": {"type": "integer"},
             "review_mode": {"type": "string", "enum": list(review_policy.MODES)},
             "stage": {"type": "string", "enum": list(rework.STAGES)},
+            "rig_art_extra_limit": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
             "paths": {"type": "array", "items": {"type": "string"}},
             "note": NOTE,
             "goal": {"type": "string"},

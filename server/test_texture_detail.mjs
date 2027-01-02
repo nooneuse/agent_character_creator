@@ -12,6 +12,7 @@ function fixture(t, choices) {
   const controls = {}, requests = [];
   let open, hair;
   const element = () => ({
+    get valueAsNumber() { return Number(this.value); },
     children: [], classList: { toggle() {} }, add() {}, showModal() {},
     append(...nodes) { this.children.push(...nodes); },
     replaceChildren() { this.children = []; },
@@ -107,11 +108,19 @@ test("editing both fields preserves the mode, which clears for other kinds of re
     assert.equal(body.texture_detail, mode);
     assert.deepEqual(body.paths.sort(), [...assembly].sort());
   }
+  controls.rigArtExtraLimit.value = "0";
   controls.rwStage.value = "rig";
   await controls.rwStage.onchange();
   assert.equal(controls.rwGoal.value, "减弱高光");
-  assert.equal((await submit()).texture_detail, undefined);
+  assert.equal(controls.rwRigLimitRow.hidden, false);
+  const rig = await submit();
+  assert.equal(rig.texture_detail, undefined);
+  assert.equal(rig.rig_art_extra_limit, 0);
+  controls.rwRigLimit.value = "5";
+  assert.equal((await submit()).rig_art_extra_limit, 5);
   await open({ mode: "hair" });
+  assert.equal(controls.rwRigLimitRow.hidden, true);
+  assert.equal((await submit()).rig_art_extra_limit, undefined);
   await open({ path: source, group: "batch123", part: "collar" });
   const uv = await submit();
   assert.equal(uv.texture_detail, undefined);

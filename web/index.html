@@ -1564,6 +1564,9 @@
                 <label>编发<select id="rwHairBraid"></select></label>
               </div>
             </section>
+            <label id="rwRigLimitRow" hidden>本次返工自主参照上限（张）
+              <input id="rwRigLimit" type="number" min="0" step="1" value="2" required>
+            </label>
             <label>修改目标<textarea id="rwGoal" rows="2" maxlength="800" placeholder="例如，减轻转身时后裙穿腿的问题"></textarea></label>
             <label>必须保留<textarea id="rwPreserve" rows="2" maxlength="800" placeholder="例如，保留表情、眼神、发型和其他部位的权重"></textarea></label>
             <section id="rwHairIntent" hidden>
@@ -1621,6 +1624,9 @@
               <label>补充原因<textarea id="rwReason" rows="2" maxlength="800" placeholder="例如，修复抬腿时两片网格的接缝分离"></textarea></label>
             </details>
             <div id="rwDecision">
+              <label id="rwNextLimitRow" hidden>自主参照总上限（含已预约张数）
+                <input id="rwNextLimit" type="number" min="0" step="1" value="2" required>
+              </label>
               <label>继续修改意见<textarea id="rwFeedback" rows="2" maxlength="800" placeholder="可补充下一轮要求，沿用当前副本"></textarea></label>
               <div class="rw-actions">
                 <button id="rwDiscard" class="ghost-btn">放弃返工</button>

@@ -175,9 +175,76 @@ class ReworkTests(unittest.TestCase):
             self.assertIn("extraLimit=5", current["agent_instruction"])
         updated = self.call("continue", workspace=self.key, token=report["token"], feedback="不要补图",
                             rig_art_extra_limit=0)
-        self.assertNotEqual(updated["review"]["key"], report["review"]["key"])
+        self.assertEqual(updated["review"]["key"], report["review"]["key"])
+        self.assertEqual(updated["review"]["rigArt"]["extraLimit"], 0)
+        self.assertEqual(updated["review"]["rigArt"]["source"], _sha256_file(self.preview))
         self.assertEqual(updated["review"]["mode"], "quick")
         self.assertIn("extraLimit=0", updated["agent_instruction"])
+
+    def test_legacy_rig_workspaces_migrate_without_reopening_old_review(self):
+        from server.services import review_policy
+        for has_review in (False, True):
+            self.start(review_mode="quick")
+            task = rework._read(self.path.parent, self.key, "demo")
+            task.pop("expected")
+            old = task.pop("review")
+            if has_review:
+                old.pop("rigArt")
+                old.pop("key")
+                old.update(schema=2)
+                task["review"] = review_policy.save_plan(self.path/"scratch", old)
+                key = task["review"]["key"]
+            rework._save(self.path, task)
+            state = self.inspect()
+            self.assertNotIn("review", state)
+            self.assertIn("旧工作区", state["agent_instruction"])
+            self.assertNotIn("agent_review.mjs self", state["agent_instruction"])
+            current = self.call("continue", workspace=self.key, token=state["token"], feedback="复核腕部")
+            self.assertEqual(current["review"]["schema"], 3)
+            self.assertEqual(current["review"]["expected"], {})
+            self.assertEqual(current["review"]["rigArt"]["source"], _sha256_file(self.preview))
+            if has_review:
+                self.assertEqual(current["review"]["mode"], "quick")
+                old_dir = self.path/"scratch"/"agent-reviews"/key
+                cli = ["node", "server/agent_review.mjs"]
+                http = review_policy.status(self.root, "demo", dict(key=key, workspace=self.key), self.project)
+                self.assertEqual(http["report"]["state"], "stale")
+                self.assertEqual(json.loads(subprocess.check_output([*cli,"status",old_dir]))["state"], "stale")
+                result = subprocess.run([*cli,"self",old_dir, self.path/"unused.json"], capture_output=True)
+                self.assertIn("刷新任务包", result.stderr.decode())
+
+    def test_rig_limit_change_keeps_p00_and_uses_current_workspace(self):
+        from server.services import review_policy
+        subprocess.check_call(["node", "--input-type=module", "-e", """
+            import {Output} from './web/part_glb.mjs';
+            import {writeFile} from 'node:fs/promises';
+            const out = new Output();
+            out.doc.extensions = {VRMC_vrm:{specVersion:'1.0'}};
+            await writeFile(process.argv[1], out.bytes());
+        """, str(self.preview)])
+        draft = self.start(rig_art_extra_limit=5, review_mode="quick")
+        data = dict(files=[dict(role=p, path=p) for p in self.inputs["paths"]],
+                    coverage="腕口", criticalGaps=[], openP00=["左腕断开"],
+                    rigComparison=[dict(role=rework.PREVIEW, unavailable="测试缺图")])
+        folder = self.path/"scratch"
+        def submit(review):
+            (folder/"self.json").write_text(json.dumps(data))
+            return subprocess.run(["node", "server/agent_review.mjs", "self",
+                                   folder/"agent-reviews"/review["key"], folder/"self.json"],
+                                  capture_output=True, text=True)
+        self.assertEqual(submit(draft["review"]).returncode, 0)
+        cli = [sys.executable, "-m", "server.cli", "--projects-root", str(self.root.parent),
+               "rework", "continue", "--id", "demo", "--expected-revision", "1", "--workspace", self.key,
+               "--token", draft["token"], "--feedback", "不再补图", "--rig-art-extra-limit", "0"]
+        current = json.loads(subprocess.check_output(cli))
+        self.assertEqual(current["review"]["rigArt"]["extraLimit"], 0)
+        data["openP00"] = []
+        self.assertIn("p00FollowUp", submit(current["review"]).stderr)
+        body = dict(workspace=self.key, key=draft["review"]["key"])
+        status = review_policy.status(self.root, "demo", body, self.project)
+        self.assertEqual(status["report"]["self"]["openP00"], ["左腕断开"])
+        self.assertEqual(status["review"]["rigArt"]["extraLimit"], 0)
+        self.assertEqual(self.inspect()["review"], current["review"])
 
     def test_body_review_follows_rig_rework_only(self):
         draft = self.start()

@@ -169,15 +169,25 @@ async function currentHead(project, expectedRevision) {
   return undefined;
 }
 
-// Only current, creator-approved targets can support a new expression review.
-async function sameTargets({plan,project}, key) {
+// Keep live image allowances separate from the plan hashed into every snapshot.
+async function sameTargets(ctx, key) {
+  const {plan,project,output} = ctx;
   const art = plan.expressionArt;
-  if (!art) return plan.task !== "expressions";
   try {
-    if (plan.workspace) {
+    const rig = plan.task === "rig" && !plan.readonly;
+    if (rig && !plan.rigArt && (plan.workspace || plan.scope === "rig")) return false;
+    if (plan.workspace && (rig || art)) {
       const {task} = await read(join(project, ".rework", plan.workspace, "task.json"));
       if (task.review?.key !== key) return false;
+      if (rig) {
+        const source = (task.repair ?? task.origin).files[preview];
+        if (plan.rigArt.source !== undefined && plan.rigArt.source !== source) return false;
+        ctx.rigArt = {source,extraLimit:task.review.rigArt.extraLimit};
+      }
+    } else if (rig && plan.rigArt) {
+      ctx.rigArt = {extraLimit:plan.rigArt.extraLimit ?? await read(join(output,"agent-reviews",key,"rig-limit.json"))};
     }
+    if (!art) return plan.task !== "expressions";
     if (await currentHead(project,plan.revision) !== art.neutral?.path) return false;
     const manifest = "work/expression_art.json";
     if (art.manifest ? (await file(project, manifest)).sha !== art.manifest : await exists(join(project, manifest)))
@@ -296,6 +306,18 @@ async function expressionEvidence(ctx, rows, gaps, assets) {
   return results;
 }
 
+function checkRigViews(views,comparison) {
+  if (!comparison) return;
+  const {proof,rows} = comparison;
+  const outputs = new Set(rows.map(r=>r.comparison).filter(Boolean));
+  // Unchanged regions may have byte-identical before and after crops.
+  const current = new Set(proof.filter(p=>outputs.has(dirname(p.path))
+    && /-(native|color)\.png$/.test(p.path)).map(p=>p.sha));
+  const forbidden = new Set(proof.filter(p=>/-(compare|rigid|masked|target)\.png$/.test(p.path)
+    || (/-(native|color)\.png$/.test(p.path) && !current.has(p.sha))).map(p=>p.sha));
+  check(!views.some(v=>forbidden.has(v.sha)), "首看请只用本稿，修前图、参照和拼图留到封存后。");
+}
+
 async function selfCheck(dir, ctx, input, last, count, known) {
   const {coverage, criticalGaps, files, evidence = [], artComparison, rigComparison, structureIssues, structureFollowUp = [],
     openP00, p00FollowUp = []} = await read(input);
@@ -326,9 +348,7 @@ async function selfCheck(dir, ctx, input, last, count, known) {
     check(filled(conditions) && /\.png$/i.test(path) && !path.includes("agent-reviews/"), "请标明 PNG 机位及实际检查条件。");
     views.push({conditions, ...await file(ctx.output, path)});
   }
-  if (rig.rigComparison)
-    check(!views.some(v=>rig.rigComparison.proof.some(p=>p.sha===v.sha &&
-      /-(compare|rigid|masked|target)\.png$/.test(p.path))),"首看请只用本稿，参照和拼图留到封存后。");
+  checkRigViews(views,rig.rigComparison);
   const record = {parent:last?.sha, binding:basename(dir), version, assetVersion, assets, coverage, criticalGaps, views, ...rig};
   check(Buffer.byteLength(json(record)) < 1000000, "自查记录过长，请精简证据并引用文件。");
   await publish(join(dir, "self-"+(count+1)), async () => record);
@@ -440,6 +460,7 @@ export async function agentReview([cmd, folder, input, ...rest]) {
   check(independent, "本次仅自查。");
   const views = [];
   if (cmd === "start") {
+    checkRigViews(last.views,last.rigComparison);
     for (const view of last.views) {
       check((await file(ctx.output, view.path)).sha === view.sha, "首看图已变，请重新自查。");
       views.push(join(ctx.output, view.path));

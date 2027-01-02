@@ -70,3 +70,58 @@ test("concurrent requests cannot reserve the same shot twice and drift invalidat
   await writeFile(join(dir,"torso-rigid.png"),"other");
   await assert.rejects(inspect(dir),/底图已变/);
 });
+
+test("a recorded image survives interruption before its receipt without another generation",async t=>{
+  const dir=await fixture(t);
+  await reserve(dir,"torso");
+  const path=join(dir,"torso-target.png");
+  await writeFile(path,png);
+  assert.equal((await inspect(dir)).slots[0].state,"pendingReceipt");
+  await assert.rejects(reserve(dir,"torso"),/已用/);
+  const other=join(dir,"different.png");
+  await writeFile(other,Buffer.concat([png,png]));
+  await assert.rejects(record(dir,"torso",other),/不符/);
+  assert.deepEqual(await readFile(path),png);
+  await record(dir,"torso",path);
+  assert.equal((await inspect(dir)).slots[0].state,"recorded");
+});
+
+test("wrist instructions match the motion frame, including previously captured views",async t=>{
+  const dir=await fixture(t);
+  const config={only:["hand"]};
+  const shot=plan(config).shots[0];
+  assert.match(shot.focus,/伸腕/);
+  assert.match(plan({...config,overrides:{hand:{frame:60}}}).shots[0].focus,/屈腕/);
+  shot.focus=shot.focus.replace("伸腕","屈腕");
+  const images={native:sha(png),color:sha(png)};
+  for(const k of Object.keys(images)) await writeFile(join(dir,"hand-"+k+".png"),png);
+  await writeFile(join(dir,"source.json"),JSON.stringify({schema:1,config,rows:[{shot,images}]}));
+  assert.match((await reserve(dir,"hand")).prompt,/伸腕/);
+});
+
+test("workspace reservations read the current cap and the repair baseline, including zero",async t=>{
+  const {mkdir}=await import("node:fs/promises");
+  const owner=join(await fixture(t),".rework","test");
+  const dir=join(owner,"scratch","motion-in");
+  await mkdir(dir,{recursive:true});
+  const config={only:[],extras:[extra,{...extra,frame:34}]};
+  const images={color:sha(png),native:sha(png)};
+  const rows=plan(config).shots.map(shot=>({shot,images}));
+  for(const {shot} of rows) for(const k of Object.keys(images))
+    await writeFile(join(dir,shot.key+"-"+k+".png"),png);
+  await writeFile(join(dir,"source.json"),JSON.stringify({schema:1,model:"base",config,rows}));
+  const snap=id=>({files:{"exports/avatar_preview.vrm":id}});
+  const set=(extraLimit,base="base")=>writeFile(join(owner,"task.json"),JSON.stringify({
+    task:{origin:snap("other"),repair:snap(base),review:{rigArt:{extraLimit}}}
+  }));
+  await set(2,"incorrect");
+  await assert.rejects(reserve(dir,"extra1"),/改前/);
+  await set(0);
+  assert.equal((await inspect(dir)).extraLimit,0);
+  await assert.rejects(reserve(dir,"extra1"),/上限/);
+  await set(1);
+  await reserve(dir,"extra1");
+  await assert.rejects(reserve(dir,"extra2"),/上限/);
+  await set(2);
+  await reserve(dir,"extra2");
+});

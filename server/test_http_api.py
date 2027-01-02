@@ -110,6 +110,9 @@ class TestHTTPBoundary(unittest.TestCase):
         self.assertIn("extraLimit=0", trial["agent_instruction"])
         larger = post("rig/agent-bundle", rig_art_extra_limit=5)
         self.assertEqual(larger["review"]["rigArt"], {"extraLimit": 5})
+        self.assertEqual(larger["review"]["key"], rig["review"]["key"])
+        current = post("review", action="status", key=rig["review"]["key"])
+        self.assertEqual(current["review"]["rigArt"], {"extraLimit": 5})
         self.assertIn("extraLimit=5", larger["agent_instruction"])
         self.assertNotIn("rigArt", post("review", action="plan", task="rig")["review"])
         default = post("review", action="plan", task="rig")["review"]

@@ -801,15 +801,21 @@ def execute(store, pid, body, runner=None, *, studio=False):
                         review_policy.freeze(root, directory, task, {}, project)
                     task["review"]["expressionArt"] = expression_art.targets(root, project)
                     task["review"]["feedback_digest"] = history._hash(task["feedback"])
+                migrate_rig = False
                 if task["stage"] == "rig":
                     if "review" not in task:
                         review_policy.freeze(root, directory, task, body, project)
                     review = task["review"]
-                    if "rigArt" not in review or "rig_art_extra_limit" in body:
-                        review["rigArt"] = {"extraLimit": rigging.art_limit(body)}
+                    if "rigArt" not in review:
+                        migrate_rig = True
+                        baseline = task.get("repair", task["origin"])["files"]
+                        review.update(schema=3, rigArt=dict(extraLimit=rigging.art_limit(body),
+                                                            source=baseline.get(PREVIEW)))
+                    elif "rig_art_extra_limit" in body:
+                        review["rigArt"]["extraLimit"] = rigging.art_limit(body)
                 if "review" in task and ("scope_change" in body or "expressionArt" in task["review"]
-                                         or "rigArt" in task["review"]):
-                    plan = dict(task["review"], expected=task["expected"])
+                                         or migrate_rig):
+                    plan = dict(task["review"], expected=task.get("expected", {}))
                     del plan["key"]
                     task["review"] = review_policy.save_plan(directory / "scratch", plan)
                 _save(directory, task)
@@ -843,7 +849,7 @@ def execute(store, pid, body, runner=None, *, studio=False):
                 report["agent_instruction"] += ("试减稿请先解决检查问题并刷新检查，按最新目标重新验收。"
                                                  if "expression_reduction" in task else
                                                  "设定图已更换，请继续返工刷新验收组后再交付。")
-        if "review" in task:
+        if "review" in task and (task["stage"] != "rig" or "rigArt" in task["review"]):
             report["review"] = task["review"]
             report["agent_instruction"] += review_policy.brief(root, task["review"])
         return dict(revision=revision, task=_summary(task), **report)

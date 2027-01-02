@@ -34,7 +34,7 @@ def art_limit(body):
 def art_brief(limit, *, local=False):
     scope = ("局部返工只用同版副本的改前 VRM，only 仅选涉及的部位。纯物理、挂点或与人体变形无关的任务跳过生图。"
              if local else
-             "初绑、旧角色重绑和试做均冻结本轮未经手修的首轮绑定 VRM。固定六图为肩、肘、髋、膝、屈腕到指尖、前屈胸腹合图。")
+             "初绑、旧角色重绑和试做均冻结本轮未经手修的首轮绑定 VRM。固定六图为肩、肘、髋、膝、伸腕到指尖、前屈胸腹合图。")
     return (scope + f"本轮自主参照最多 {limit} 张，配置 extraLimit={limit}。只为未覆盖的疑点补图，每张写明原因。")
 
 

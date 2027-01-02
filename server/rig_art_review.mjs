@@ -3,7 +3,7 @@
 import {isDeepStrictEqual as equal} from "node:util";
 import {join} from "node:path";
 import {readFile} from "node:fs/promises";
-import {fixed,plan} from "./rig_art.mjs";
+import {fixed,matchesShots,plan} from "./rig_art.mjs";
 import {sha} from "./studio_page.mjs";
 import {json} from "./hair_checkpoint.mjs";
 
@@ -14,6 +14,7 @@ function requireThat(value) {
 
 export async function rigEvidence(ctx,previews,input,file) {
   requireThat(Array.isArray(input) && input.length===previews.length);
+  const art=ctx.rigArt ?? ctx.plan.rigArt;
   const gaps=[], rows=[], proof=new Map();
   let sourceId,targets;
   async function pin(path,expected) {
@@ -51,11 +52,13 @@ export async function rigEvidence(ctx,previews,input,file) {
     requireThat(equal(targets,goals) && new Set(goals.filter(Boolean)).size===goals.filter(Boolean).length);
     requireThat(id===sourceId && src.schema===1 && out.schema===1 && out.sourceId===id &&
       out.source===src.model && out.model===asset.sha && equal(src.banks,out.banks) && equal(src.config,out.config));
-    const {shots,extraLimit}=plan(src.config);
-    requireThat(extraLimit<=ctx.plan.rigArt.extraLimit && equal(src.rows.map(r=>r.shot),shots) &&
-      equal(out.rows.map(r=>r.shot),shots));
+    if(ctx.plan.workspace) requireThat(text(art.source) && src.model===art.source);
+    const {shots}=plan(src.config);
+    requireThat(matchesShots(shots,src.rows) &&
+      equal(out.rows.map(r=>r.shot),src.rows.map(r=>r.shot)));
     if(!ctx.plan.workspace) requireThat(fixed.every(key=>shots.some(s=>s.key===key)));
     const checks={};
+    let used=0;
     for(const [i,{key,mask,region}] of shots.entries()) {
       const before=src.rows[i], after=out.rows[i];
       requireThat(before.lock?.world?.length===16 && before.lock?.projection?.length===16 &&
@@ -65,6 +68,15 @@ export async function rigEvidence(ctx,previews,input,file) {
         await pin(prefix+"-"+type+".png",before.images[type]);
       for(const type of ["color","native","compare"])
         await pin(row.comparison+"/"+key+"-"+type+".png",after.images[type]);
+      if(!fixed.includes(key)) {
+        const reservation=prefix+".reserve.json";
+        try {
+          await pin(reservation,sha(json({id,key})));
+          used++;
+        } catch(error) {
+          if(error.code!=="ENOENT" || after.target) throw error;
+        }
+      }
       if(after.target) {
         await pin(prefix+"-target.png",after.target);
         await pin(prefix+"-target.json",sha(json({id,key,target:after.target})));
@@ -77,6 +89,7 @@ export async function rigEvidence(ctx,previews,input,file) {
       if(detail.result==="unverified" && after.target) gap(key+" 未验证");
       checks[key]={result:detail.result,check:detail.check};
     }
+    requireThat(used<=art.extraLimit);
     rows.push({role:asset.role,source:row.source,comparison:row.comparison,checks});
   }
   return {rows,proof:[...proof.values()],gaps};
