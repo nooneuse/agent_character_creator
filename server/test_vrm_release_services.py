@@ -136,6 +136,7 @@ class TestVrmReleaseServices(unittest.TestCase):
             with self.subTest(options=options):
                 prompt = rigging.agent_bundle(self.store, "demo", options)["agent_instruction"]
                 if options.get("inspection_only"):
+                    self.assertNotIn("rig_art", prompt)
                     self.assertNotIn("全身快查", prompt)
                     self.assertNotIn("server.body_candidate", prompt)
                     self.assertNotIn("全身关键姿态", prompt)
@@ -151,7 +152,10 @@ class TestVrmReleaseServices(unittest.TestCase):
                 self.assertNotIn("只交一份", review)
                 self.assertEqual("可只交 VRM" in review, bool(options.get("trial")))
                 self.assertEqual("交接同版工作场景与预览" in review, not options.get("trial"))
-                steps = ["独立初检", "自行派单", "集中修复", "独立验收"]
+                self.assertNotIn("自行派单", review)
+                self.assertIn("固定六图", review)
+                self.assertIn("extraLimit=2", review)
+                steps = ["冻结底稿并选取机位", "按图确定修形目标", "在副本实现目标", "锁定同帧复验"]
                 positions = [review.index(step) for step in steps]
                 self.assertEqual(positions, sorted(positions))
                 for cue in ("保护动作与复验条件", "成因待查不降级", "新增退步", "P00 未解决先报不合格"):
@@ -159,7 +163,7 @@ class TestVrmReleaseServices(unittest.TestCase):
                 self.assertLess(review.index("--body"), review.index("--profiles"))
                 self.assertEqual(review.count(rigging.BODY_REVIEW), 1)
                 self.assertEqual([s for s in rigging.BODY_REVIEW.splitlines() if s.startswith("### ")],
-                                 ["### 观察", "### 调查", "### 试验", "### 复验"])
+                                 ["### " + s for s in steps])
                 for flag in ("--seed", "--variant", "--point", "--bones", "--direction", "--mix"):
                     self.assertIn(flag, rigging.BODY_REVIEW)
                 for cue in ("全身快查", "docs/body-motion.md", "--body-diff", "--clip", "点选实际表面",
@@ -181,6 +185,18 @@ class TestVrmReleaseServices(unittest.TestCase):
                             "先单看候选", "两端衔接", "动态轮廓", "形变筛查", "线索不限定检查与修复范围", "贴图定位", "扫描标记仅供复核", "证据不足标为未验证", "最终全部显示", "单独记录残余穿插"):
                     self.assertIn(cue, review)
         self.assertEqual(before, self.snapshot())
+
+    def test_rig_art_extra_limit_is_per_request(self):
+        for value in (True, None, -1, 1.5, "5", 2**53):
+            with self.assertRaises(InvalidInput):
+                rigging.agent_bundle(self.store, "demo", {"rig_art_extra_limit": value})
+        (self.store.project_dir("demo") / "exports/avatar_preview.vrm").write_bytes(b"existing")
+        for limit in (0, 5):
+            prompt = rigging.agent_bundle(self.store, "demo", {"rig_art_extra_limit": limit})["agent_instruction"]
+            self.assertIn(f"extraLimit={limit}", prompt)
+            self.assertIn("旧角色重绑", prompt)
+            self.assertIn("固定六图", prompt)
+            self.assertIn("同轮跨稿复用", prompt)
 
     def test_full_bundle_distinguishes_active_release_from_working_pair(self):
         self.rig_inputs()

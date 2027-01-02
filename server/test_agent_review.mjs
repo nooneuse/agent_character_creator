@@ -13,7 +13,7 @@ import {summary} from "../web/agent_review.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 const issue = {kind:"technical", confidence:"confirmed", evidence:"侧面", impact:"缺口"};
-async function setup(t, task="expressions", method="independent", workspace=null, schema=1, readonly=false, expressionArt) {
+async function setup(t, task="expressions", method="independent", workspace=null, schema=1, readonly=false, expressionArt, rigArt) {
   const tmp = await realpath(await mkdtemp(join(tmpdir(),"review ")));
   t.after(()=>rm(tmp,{recursive:true, force:true}));
   const project = join(tmp,"demo"), owner = workspace ? join(project,".rework",workspace) : project;
@@ -33,7 +33,7 @@ async function setup(t, task="expressions", method="independent", workspace=null
     await mkdir(project,{recursive:true});
     await writeFile(join(project,"project.json"),JSON.stringify({id:"demo",revision:1,assets:{}}));
   }
-  const plan = {project:"demo", schema, task, method, workspace, readonly, expressionArt, paths:workspace ? files : undefined};
+  const plan = {project:"demo", schema, task, method, workspace, readonly, expressionArt, rigArt, paths:workspace ? files : undefined};
   if (expressionArt) plan.revision = 1;
   const bytes = Buffer.from(JSON.stringify(plan)), key = await sha256(bytes);
   const dir = join(work,"agent-reviews",key);
@@ -1159,4 +1159,53 @@ test("explicit original frames stay bound for different and unverified expressio
     await writeFile(join(work,"full.png"),png);
     assert.equal((await run("status")).changedProof,true);
   }
+});
+
+test("rig references pin the delivered preview and stay outside blind impressions",async t=>{
+  const {plan,reserve,record,inspect}=await import("./rig_art.mjs");
+  const {self,work,run,asset,input}=await setup(t,"rig","independent","abc",3,false,undefined,{extraLimit:2});
+  const src=join(work,"src"), out=join(work,"out");
+  await mkdir(src); await mkdir(out);
+  const config={only:["hand"]}, shot=plan(config).shots[0];
+  const lock={world:Array(16).fill(1),projection:Array(16).fill(2)};
+  const images={color:await sha256(png),native:await sha256(png)};
+  const base={schema:1,model:"initial",config,rows:[{shot,images,lock,guide:null}]};
+  const data={...base,source:base.model,model:await sha256(await readFile(asset))};
+  await writeFile(join(src,"source.json"),JSON.stringify(base));
+  for(const dir of [src,out]) for(const name of ["color","native"])
+    await writeFile(join(dir,"hand-"+name+".png"),png);
+  const compare=Buffer.concat([png,png]);
+  await writeFile(join(out,"hand-compare.png"),compare);
+  const target=join(work,"goal.png");
+  await writeFile(target,Buffer.concat([png,png,png]));
+  await reserve(src,"hand");
+  const receipt=await record(src,"hand",target);
+  data.sourceId=(await inspect(src)).id;
+  data.rows=[{shot,lock,guide:null,target:receipt.target,images:{...images,compare:await sha256(compare)}}];
+  const path=join(out,"comparison.json");
+  const rigComparison=[{role:"asset0",source:"src",comparison:"out",checks:{hand:{result:"different",check:"掌缘保留"}}}];
+  await writeFile(path,JSON.stringify({...data,model:"wrong"}));
+  await assert.rejects(self({openP00:[],rigComparison}),/rigComparison/);
+  await writeFile(path,JSON.stringify(data));
+  await assert.rejects(self({openP00:[],rigComparison,evidence:[{path:"goal.png",conditions:"误用参照"}]}),/首看/);
+  await self({openP00:[],rigComparison});
+  const start=await run("start");
+  assert.doesNotMatch(JSON.stringify(start),/rigComparisons|hand-compare|掌缘/);
+  const first=await input("first","先看全身");
+  assert.equal(first.rigComparisons[0].comparison,"out");
+  assert.doesNotMatch(JSON.stringify(first),/掌缘/);
+  await writeFile(join(src,"hand-target.png"),png);
+  assert.equal((await run("status")).state,"stale");
+  await assert.rejects(run("recheck"),/证据/);
+});
+
+test("missing rig art is explicit and only scoped work may skip non-body repairs",async t=>{
+  const full=await setup(t,"rig","self",null,3,false,undefined,{extraLimit:0});
+  await assert.rejects(full.self({openP00:[]}),/rigComparison/);
+  const skip={openP00:[],rigComparison:[{role:"asset0",notApplicable:"仅弹簧"}]};
+  await assert.rejects(full.self(skip));
+  const gap=await full.self({openP00:[],rigComparison:[{role:"asset0",unavailable:"宿主无生图"}]});
+  assert.deepEqual(gap.criticalGaps,["asset0 · 宿主无生图"]);
+  const local=await setup(t,"rig","self","abc",3,false,undefined,{extraLimit:0});
+  assert.deepEqual((await local.self(skip)).criticalGaps,[]);
 });

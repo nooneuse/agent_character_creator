@@ -167,6 +167,18 @@ class ReworkTests(unittest.TestCase):
         self.assertFalse(self.inspect()["can_accept"])
         self.assertEqual(self.scene.read_bytes(), b"BLENDER original")
 
+    def test_rig_art_limit_survives_rework_and_explicit_updates_keep_grade(self):
+        draft = self.start(rig_art_extra_limit=5, review_mode="quick")
+        report = self.inspect()
+        for current in (draft, report):
+            self.assertEqual(current["review"]["rigArt"]["extraLimit"], 5)
+            self.assertIn("extraLimit=5", current["agent_instruction"])
+        updated = self.call("continue", workspace=self.key, token=report["token"], feedback="不要补图",
+                            rig_art_extra_limit=0)
+        self.assertNotEqual(updated["review"]["key"], report["review"]["key"])
+        self.assertEqual(updated["review"]["mode"], "quick")
+        self.assertIn("extraLimit=0", updated["agent_instruction"])
+
     def test_body_review_follows_rig_rework_only(self):
         draft = self.start()
         self.assertNotIn("expression_review.mjs start", draft["agent_instruction"])
@@ -178,7 +190,9 @@ class ReworkTests(unittest.TestCase):
             for cue in ("人体形态与自然运动优先", "当前版本能否交付", "相对基线有何变化", "基线已有的缺陷"):
                 self.assertIn(cue, result["agent_instruction"])
             self.assertIn("目标及受牵连部位", result["agent_instruction"])
-            self.assertIn("自行派单", result["agent_instruction"])
+            self.assertIn("only 仅选涉及的部位", result["agent_instruction"])
+            self.assertNotIn("固定六图", result["agent_instruction"])
+            self.assertIn("rig_art.mjs compare", result["agent_instruction"])
             self.assertIn("openP00", result["agent_instruction"])
             self.assertIn("hostForm", result["agent_instruction"])
             self.assertIn("另请新上下文制作员", result["agent_instruction"])

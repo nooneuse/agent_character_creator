@@ -140,8 +140,8 @@ export function createVrmGuide(navigate, syncJob, clearBundles) {
     } else if (agent) {
       describe("rig", trialOnly ? "仅试做 · 保留当前版" : preview ? "已有预览 · 重新制作" : "模型已就绪",
         trialOnly ? "先试做一版绑定" : "让角色动起来",
-        (preview && !trialOnly ? "重新制作可能覆盖已有表情和物理。" : "让 Agent 准备骨架、检查关节并设置衣物摆动。") +
-        "生成任务包本身不扣费。");
+        (preview && !trialOnly ? "重新制作可能覆盖已有表情和物理。" : "让 Agent 准备骨架并设置衣物摆动。") +
+        "首轮绑定后按动作参照修形，使用宿主内置生图。生成任务包本身不扣费。");
     } else {
       describe("rig", api ? "Tripo API" : "本地导入", !ready ? "先导出绑骨模型" : api ? "核对绑骨任务" : "导入骨架",
         !ready ? "导出不带头发和饰品的模型，保存骨架与当前身体的比例关系。"

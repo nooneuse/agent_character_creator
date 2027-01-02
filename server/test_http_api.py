@@ -104,7 +104,14 @@ class TestHTTPBoundary(unittest.TestCase):
         self.assertEqual(rig["review"]["mode"], "fine")
         self.assertEqual(rig["review"]["method"], "independent")
         self.assertIn("hostForm", rig["agent_instruction"])
-        self.assertNotIn("review", post("rig/agent-bundle", trial=True))
+        self.assertEqual(rig["review"]["rigArt"], {"extraLimit": 2})
+        trial = post("rig/agent-bundle", trial=True, rig_art_extra_limit=0)
+        self.assertNotIn("review", trial)
+        self.assertIn("extraLimit=0", trial["agent_instruction"])
+        larger = post("rig/agent-bundle", rig_art_extra_limit=5)
+        self.assertEqual(larger["review"]["rigArt"], {"extraLimit": 5})
+        self.assertIn("extraLimit=5", larger["agent_instruction"])
+        self.assertNotIn("rigArt", post("review", action="plan", task="rig")["review"])
         default = post("review", action="plan", task="rig")["review"]
         separate = post("review", action="plan", task="rig", new_group=True)["review"]
         self.assertNotEqual(default["key"], separate["key"])

@@ -37,6 +37,11 @@ CAPABILITIES = {
     ],
     "5 运动与物理": [
         "test_poses.PoseLibraryTest.test_motion_and_baseline_drift",
+        "test_vrm_release_services.TestVrmReleaseServices.test_body_review_in_build_and_trial_but_not_skeleton_only",
+        "test_rework.ReworkTests.test_body_review_follows_rig_rework_only",
+        "six motion targets include fingertips and one continuous chest to waist view",
+        "chest guidance stays local and the optional small mask consumes the same slot",
+        "rig references pin the delivered preview and stay outside blind impressions",
         "horizontal tests translate the root without moving a leg",
     ],
     "6 表情与视线": [

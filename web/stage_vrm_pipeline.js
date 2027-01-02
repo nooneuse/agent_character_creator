@@ -537,7 +537,12 @@ export function createVrmPipelineController({
     exprBundle.clear();
   }
   rigTrialMode?.addEventListener("change", () => { rigBundle.clear(); guide?.renderRig(); });
-  rigAgentBundleBtn?.addEventListener("click", () => rigBundle.generate({ trial: rigTrialMode.checked }));
+  const rigArtLimit = document.getElementById("rigArtExtraLimit");
+  rigArtLimit?.addEventListener("input", () => rigBundle.clear());
+  rigAgentBundleBtn?.addEventListener("click", () => {
+    if (rigArtLimit && !rigArtLimit.reportValidity()) return;
+    rigBundle.generate({ trial: rigTrialMode.checked, rig_art_extra_limit: rigArtLimit?.valueAsNumber ?? 2 });
+  });
   rigFixBundleBtn?.addEventListener("click", () => rigBundle.generate({ inspection_only: true }));
   exprAgentBundleBtn?.addEventListener("click", () => exprBundle.generate());
 
@@ -659,6 +664,7 @@ export function createVrmPipelineController({
       if (guide) {
         rigChannelSelect.value = "agent_bundle";
         rigTrialMode.checked = false;
+        if (rigArtLimit) rigArtLimit.value = "2";
         rigAgentNotesInput.value = exprAgentNotesInput.value = "";
         document.getElementById("rigMethod").open = document.getElementById("exprMethod").open = false;
       }

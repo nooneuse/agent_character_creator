@@ -104,6 +104,9 @@ def freeze(root, pending, task, body, project):
     plan = dict(resolve(root, kind, body), project=task["project"], workspace=task["workspace"],
                 revision=task["base_revision"], scope=body.get("hair_rebuild", kind),
                 goal=task["goal"], preserve=task["preserve"], paths=task["paths"], expected=task.get("expected", {}))
+    if kind == "rig":
+        from server.services.rigging import art_limit
+        plan["rigArt"] = {"extraLimit": art_limit(body)}
     if kind == "expressions":
         plan["expressionArt"] = expression_art.targets(root, project)
     if kind == "face_topology":
@@ -121,6 +124,9 @@ def brief(root, plan):
             "\n仅在完整交付时执行一次，草稿、试算、准备与报价不派审。先逐稿看完整造型，原有缺陷也记录。"
             + CHECKS[plan["task"]] + "\n按 docs/agent-review.md 在本地记录同版成果与证据。"
             f"\n任务目录 {directory}\n用 node server/agent_review.mjs self 记录实际覆盖和未验项。")
+    if "rigArt" in plan:
+        text += ("按 docs/rig-art.md 在 rigComparison 逐稿列出参照与同帧复验。参照缺失据实标注，"
+                 "结构阻断单列。生图和对照拼图不进首看，封存后再提供。")
     if "expressionArt" in plan:
         if not plan.get("workspace") and not plan.get("readonly"):
             text += "正式验收的 files 至少包含 work/character_vrm_ready.blend 和 exports/avatar_preview.vrm。"
@@ -152,6 +158,9 @@ def brief(root, plan):
 def attach(root, pid, kind, body, fields, *, readonly=False):
     plan = dict(resolve(root, kind, body), project=pid, revision=fields["revision"],
                 scope=kind, readonly=readonly, brief_digest=history._hash(fields["agent_instruction"]))
+    if kind == "rig" and not readonly:
+        from server.services.rigging import art_limit
+        plan["rigArt"] = {"extraLimit": art_limit(body)}
     if kind == "expressions":
         plan["expressionArt"] = fields["expression_art"]
     if readonly and body.get("new_group"):
@@ -182,7 +191,7 @@ def status(root, pid, body, project):
     # A replacement head in another format may leave the old PNG on disk.
     if plan["task"] == "expressions" and plan.get("expressionArt") != expression_art.targets(root, project):
         return dict(review=plan, report=dict(state="stale", technicalClear=False, changedTargets=True))
-    if plan["task"] == "expressions" and plan.get("workspace"):
+    if plan["task"] in ("expressions", "rig") and plan.get("workspace"):
         task = json.loads(history._path(root, f".rework/{plan['workspace']}/task.json").read_bytes())["task"]
         if task.get("review", {}).get("key") != plan["key"]:
             return dict(review=plan, report=dict(state="stale", technicalClear=False, changedTargets=True))
