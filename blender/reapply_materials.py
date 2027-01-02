@@ -65,10 +65,16 @@ def _extract_images_from_material(mat: Optional[bpy.types.Material]) -> Dict[str
         return out
 
     ext = getattr(mat, "vrm_addon_extension", None)
-    if ext and getattr(ext, "mtoon1", None):
-        m1 = ext.mtoon1
+    m1 = getattr(ext, "mtoon1", None)
+    if m1:
+        # A copied MToon material can retain the atlas in its extension after
+        # the artist replaces the image node used by the VRM exporter.
+        if m1.enabled and mat.node_tree:
+            node = mat.node_tree.nodes.get("Mtoon1BaseColorTexture.Image")
+            if node and node.type == "TEX_IMAGE" and node.image:
+                out["base"] = node.image
         pbr_tex = getattr(m1.pbr_metallic_roughness.base_color_texture, "index", None)
-        if pbr_tex and getattr(pbr_tex, "source", None):
+        if out["base"] is None and pbr_tex and getattr(pbr_tex, "source", None):
             out["base"] = pbr_tex.source
         if out["base"] is None:
             shade_tex = getattr(m1.extensions.vrmc_materials_mtoon.shade_multiply_texture, "index", None)
@@ -91,10 +97,17 @@ def _extract_images_from_material(mat: Optional[bpy.types.Material]) -> Dict[str
                     return found
         return None
 
-    bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    # Studio's PBR shader is wired directly to the active material output.
+    # Disabled MToon metadata can still reference the previous atlas.
+    output = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output), None)
+    surface = output.inputs.get("Surface") if output else None
+    bsdf = surface.links[0].from_node if surface and surface.is_linked else None
+    if not bsdf or bsdf.type != "BSDF_PRINCIPLED":
+        bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
     if bsdf is not None:
-        if out["base"] is None and "Base Color" in bsdf.inputs and bsdf.inputs["Base Color"].is_linked:
-            out["base"] = _trace_tex_image(bsdf.inputs["Base Color"].links[0].from_node)
+        color = bsdf.inputs.get("Base Color")
+        if color and color.is_linked and (out["base"] is None or not (m1 and m1.enabled)):
+            out["base"] = _trace_tex_image(color.links[0].from_node) or out["base"]
         for sock_name in ("Roughness", "Metallic"):
             if out["mr"] is None and sock_name in bsdf.inputs and bsdf.inputs[sock_name].is_linked:
                 out["mr"] = _trace_tex_image(bsdf.inputs[sock_name].links[0].from_node)
@@ -355,10 +368,44 @@ def _resolve_style_for_obj(
     return mode, rough, metal
 
 
+def _expression_bindings():
+    """Visit material bindings on both preset and custom VRM 1.0 expressions."""
+    for arm in bpy.data.armatures:
+        extension = getattr(arm, "vrm_addon_extension", None)
+        if not extension or arm.library:
+            continue
+        expressions = extension.vrm1.expressions
+        for expr in expressions.all_name_to_expression_dict().values():
+            yield expr.material_color_binds, ("type", "target_value")
+            yield expr.texture_transform_binds, ("scale", "offset")
+
+
+def _retarget_bindings(bindings, replacements, active_mats):
+    for collection, fields in bindings:
+        # Appending can invalidate Blender RNA item references. Read by index
+        # and snapshot values before expanding a binding for a split material.
+        for i in range(len(collection)):
+            bind = collection[i]
+            source = bind.material
+            targets = replacements.get(source)
+            if not targets:
+                continue
+            values = {key: bind.type if key == "type" else tuple(getattr(bind, key)) for key in fields}
+            if source not in active_mats:
+                bind.material = targets[0]
+                targets = targets[1:]
+            for target in targets:
+                extra = collection.add()
+                extra.material = target
+                for key, value in values.items():
+                    setattr(extra, key, value)
+
+
 def main() -> None:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]
     parser = argparse.ArgumentParser(description="Hot-swap MToon/PBR materials by material_group without altering rig/expressions")
     parser.add_argument("--blend", required=True, help="Target .blend file (character.blend or character_vrm_ready.blend)")
+    parser.add_argument("--out-blend", help="Write to a staging file instead of replacing the source")
     parser.add_argument("--material-styles-json", required=True, help="work/material_styles.json")
     parser.add_argument("--groups-json", default="", help="Optional parts/groups.json to sync material_groups")
     parser.add_argument("--textures-dir", default="", help="Optional textures/ directory to recover 4K PBR maps")
@@ -376,9 +423,13 @@ def main() -> None:
     synced_cnt = _sync_material_groups_from_json(os.path.abspath(args.groups_json)) if args.groups_json else 0
 
     pbr_cache: Dict[str, Dict[str, Optional[bpy.types.Image]]] = {}
-    styled_mats: Dict[Tuple[str, str, str, str, float, float], bpy.types.Material] = {}
-    base_mats_seen = 0
-    reapplied_slots = 0
+    # Build replacements without touching any source. A later slot or a
+    # protected object can still reference the original material by identity.
+    styled_mats = {}
+    assignments = []
+    names = {}
+    bindings = list(_expression_bindings())
+    replacements = {bind.material: [] for group, _ in bindings for bind in group if bind.material}
 
     for obj in sorted([o for o in bpy.data.objects if o.type == "MESH"], key=lambda o: o.name):
         if _is_protected_obj(obj):
@@ -418,39 +469,52 @@ def main() -> None:
                 if normal_img is None:
                     normal_img = recovered.get("normal")
 
-            base_key = base_img.name if base_img is not None else "no_base"
-            sig = (texture_task, mat_grp, base_key, mode, round(rough, 3), round(metal, 3))
-
+            maps = (base_img, mr_img, normal_img) if mode == "pbr_gloss" else (base_img,)
+            # Two identically textured materials can animate independently.
+            bound = src_mat if src_mat in replacements else None
+            sig = (texture_task, mat_grp, maps, mode, rough, metal, bound)
             target_mat = styled_mats.get(sig)
             if target_mat is None:
                 mat_name = f"acc_mat_{tex_grp}__{mat_grp}"
-                existing = bpy.data.materials.get(mat_name)
-                if existing is not None and existing not in styled_mats.values():
-                    target_mat = existing
-                else:
-                    target_mat = bpy.data.materials.new(name=mat_name)
+                target_mat = bpy.data.materials.new(name=mat_name)
+                names[target_mat] = mat_name
                 if mode == "pbr_gloss":
                     _build_clean_pbr_material(target_mat, base_img, mr_img, normal_img, rough, metal)
                 else:
                     _build_clean_mtoon_material(target_mat, base_img, is_skin=is_skin, gloss=(mode == "mtoon_gloss"))
                 styled_mats[sig] = target_mat
-                base_mats_seen += 1
+                if bound:
+                    replacements[bound].append(target_mat)
+            assignments.append((obj, slot, target_mat))
 
-            slot.material = target_mat
-            reapplied_slots += 1
+    for obj, slot, target_mat in assignments:
+        if obj.data.users > 1 and slot.link == "DATA":
+            slot.link = "OBJECT"
+        slot.material = target_mat
 
     # Purge unused orphan materials left from previous modes (preserving protected materials)
     active_mats = {s.material for o in bpy.data.objects if o.type == "MESH" for s in o.material_slots if s.material}
+    _retarget_bindings(bindings, replacements, active_mats)
     for m in list(bpy.data.materials):
         if m not in active_mats and m.users == 0 and not _is_protected_mat(m):
             bpy.data.materials.remove(m)
 
+    # Reclaim canonical names only after old, unused materials are gone.
+    for material, name in names.items():
+        if name not in bpy.data.materials:
+            material.name = name
+
     sanitize_vrm_materials_and_uvs()
     bpy.ops.file.pack_all()
-    bpy.ops.wm.save_as_mainfile(filepath=blend_path)
+    if args.out_blend:
+        # Studio moves this file back beside the source. Keep relative asset paths.
+        blend_path = os.path.abspath(args.out_blend)
+        bpy.ops.wm.save_as_mainfile(filepath=blend_path, copy=True, relative_remap=False)
+    else:
+        bpy.ops.wm.save_as_mainfile(filepath=blend_path)
     print(
         f"Reapplied materials to {blend_path}: synced_groups={synced_cnt}, "
-        f"styled_materials={base_mats_seen}, slots_updated={reapplied_slots}, vrm_addon={vrm_addon_available}"
+        f"styled_materials={len(styled_mats)}, slots_updated={len(assignments)}, vrm_addon={vrm_addon_available}"
     )
 
     if args.out_vrm:

@@ -389,6 +389,84 @@ class TestLocalServices(unittest.TestCase):
         self.assertEqual(self.store.get_project("demo")["revision"], 1)
         self.assertFalse((self.work / "character.blend").exists())
 
+    @staticmethod
+    def _fake_refresh(cmd, **kwargs):
+        def write(flag, content):
+            Path(cmd[cmd.index(flag) + 1]).write_bytes(content)
+
+        if "--out-blend" in cmd:
+            write("--out-blend", b"styled " + Path(cmd[cmd.index("--blend") + 1]).read_bytes())
+        if "--out-vrm" in cmd:
+            write("--out-vrm", b"new preview")
+            write("--out-vrm-check-json", b'{"vrm_path": "temporary"}')
+        if "export-preview" in cmd:
+            write("--out-head-glb", b"head")
+            write("--out-body-glb", b"body")
+            if not Path(cmd[cmd.index("--out-state-json") + 1]).exists():
+                write("--out-state-json", b'{"pivot_world":[0,0,1],"pivot_three":[0,1,0]}')
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def test_material_refresh_late_failure_keeps_source_previews_and_registry(self):
+        for filename in ("character.blend", "character_assembly_base.blend", "character_vrm_ready.blend",
+                         "material_styles.json", "preview_body.glb", "preview_head.glb", "vrm_preview_check.json"):
+            (self.work / filename).write_bytes(b"original")
+        (self.pdir / "exports/avatar_preview.vrm").write_bytes(b"old preview")
+        body = {"expected_revision": 1, "target": "both", "material_styles": {"preset": "custom"}}
+
+        def contents():
+            return {f: f.read_bytes() for f in self.pdir.rglob("*") if f.is_file()}
+
+        before = contents()
+        for failure in ("export-preview", "--out-vrm", "missing", "manifest"):
+            with self.subTest(failure=failure):
+                def worker(cmd, **kwargs):
+                    result = self._fake_refresh(cmd)
+                    if failure in cmd:
+                        result.returncode = 1
+                    if failure == "missing" and "--out-vrm" in cmd:
+                        Path(cmd[cmd.index("--out-vrm") + 1]).unlink()
+                    return result
+
+                replace = Path.replace
+
+                def publish(source, dest):
+                    if failure == "manifest" and dest == self.store.manifest_path("demo"):
+                        raise OSError("manifest write failed")
+                    return replace(source, dest)
+
+                with patch("server.blender_runner.subprocess.run", side_effect=worker), \
+                        patch.object(Path, "replace", publish), self.assertRaises(BlenderStepError):
+                    materials.reapply_materials(self.store, "demo", body, self.runner)
+                self.assertEqual(contents(), before)
+
+    def test_material_refresh_rejects_bad_pivot_before_any_write(self):
+        state = self.work / "proportion_state.json"
+        for filename in ("character.blend", "character_assembly_base.blend", "character_vrm_ready.blend",
+                         "material_styles.json", "preview_body.glb", "preview_head.glb"):
+            (self.work / filename).write_bytes(b"original")
+        run = self.mock_blender(self._fake_refresh)
+        body = {"expected_revision": 1, "target": "both", "material_styles": {"preset": "custom"}}
+
+        def contents():
+            return {f: f.read_bytes() for f in self.pdir.rglob("*") if f.is_file()}
+
+        valid = {"pivot_world": [0, 0, 1.34], "pivot_three": [0, 1.34, 0]}
+        for bad in (dict(valid, pivot_three=[0, 1.4, 0]), dict(valid, pivot_world=[0, 0]),
+                    dict(valid, pivot_three=[False, 1.34, 0]), dict(valid, pivot_world=[0, 0, float("inf")]),
+                    {}, None, "broken"):
+            with self.subTest(bad=bad):
+                state.write_text(bad if isinstance(bad, str) else json.dumps(bad))
+                before = contents()
+                with self.assertRaisesRegex(InvalidInput, "比例"):
+                    materials.reapply_materials(self.store, "demo", body, self.runner)
+                run.assert_not_called()
+                self.assertEqual(contents(), before)
+
+        state.write_text(json.dumps(valid))
+        result = materials.reapply_materials(self.store, "demo", dict(body, target="character"), self.runner)
+        self.assertEqual(result.fields["proportion_state"], valid)
+        self.assertEqual(result.project["revision"], 2)
+
     def test_material_draft_and_reapply_on_existing_blends(self):
         saved = materials.save_material_styles(self.store, "demo", {"preset": "custom"})
         style_file = self.work / "material_styles.json"
@@ -403,24 +481,30 @@ class TestLocalServices(unittest.TestCase):
         groups.write_text("{}")
         vrm = self.pdir / "exports/avatar_preview.vrm"
 
-        def reapply(cmd, **kwargs):
-            if "--out-vrm" in cmd:
-                vrm.touch()
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-
-        run = self.mock_blender(reapply)
+        run = self.mock_blender(self._fake_refresh)
         result = materials.reapply_materials(self.store, "demo", {"expected_revision": 1}, self.runner)
         self.assertEqual(result.fields["updated_targets"], ["character", "vrm"])
         self.assertEqual(result.project["revision"], 4)
         self.assertEqual(list(result.project["assets"]), ["work_character_blend", "work_character_vrm_ready", "export_avatar_preview"])
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(len(commands), 4)
+        scratch = Path(commands[0][commands[0].index("--out-blend") + 1]).parent
+        self.assertNotEqual(scratch, self.work)
+        self.assertFalse(scratch.exists())
         flags = ["--material-styles-json", style_file, "--groups-json", groups, "--textures-dir", self.pdir / "textures"]
-        self.assertEqual([call.args[0] for call in run.call_args_list], [
-            self.command("reapply_materials.py", "--blend", character, *flags),
-            self.command("reapply_materials.py", "--blend", base, *flags),
-            self.command("apply_proportion.py", *self.preview_args()),
-            self.command("reapply_materials.py", "--blend", ready, *flags, "--out-vrm", vrm,
-                         "--out-vrm-check-json", self.work / "vrm_preview_check.json"),
+        preview = [scratch / v.name if isinstance(v, Path) else v for v in self.preview_args()]
+        self.assertEqual(commands, [
+            self.command("reapply_materials.py", "--blend", character, "--out-blend", scratch / character.name, *flags),
+            self.command("reapply_materials.py", "--blend", base, "--out-blend", scratch / base.name, *flags),
+            self.command("apply_proportion.py", *preview, "--preserve-proportion"),
+            self.command("reapply_materials.py", "--blend", ready, "--out-blend", scratch / ready.name, *flags,
+                         "--out-vrm", scratch.parent / vrm.name, "--out-vrm-check-json", scratch / "vrm_preview_check.json"),
         ])
+        self.assertEqual(vrm.read_bytes(), b"new preview")
+        self.assertEqual(json.loads((self.work / "vrm_preview_check.json").read_text())["vrm_path"], str(vrm))
+        self.assertEqual((self.work / "preview_head.glb").read_bytes(), b"head")
+        for slot, path in zip(result.project["assets"], (character, ready, vrm)):
+            self.assertEqual((self.pdir / result.project["assets"][slot]["path"]).read_bytes(), path.read_bytes())
 
     def test_group_brief_uses_available_parts_without_requesting_a_new_split(self):
         before = self.store.get_project("demo")

@@ -33,6 +33,8 @@ CAPABILITIES = {
         "test_stage_approvals.AllowanceTests.test_no_implicit_switch_or_unverified_budget",
         "test_texture_batches.TextureBatches.test_changed_geometry_never_falls_back_to_parent",
         "test_web_server.TestWebServerRelease.test_material_groups_and_non_destructive_reapply",
+        "test_local_services.TestLocalServices.test_material_refresh_rejects_bad_pivot_before_any_write",
+        "test_local_services.TestLocalServices.test_material_refresh_late_failure_keeps_source_previews_and_registry",
         "identical open-rim readings can hide a step in the nape below the rim",
     ],
     "5 运动与物理": [
@@ -131,7 +133,8 @@ def blender_tests(binary):
     # GPL scripts run in separate processes. Each scene gets a clean startup.
     files = sorted(Path("blender/tests").glob("test_*.py"))
     required = {"test_eye_sclera.py", "test_vrm_gaze.py", "test_face_topology.py", "test_group_parts.py",
-                "test_regional_weights.py", "test_springbone_links.py", "test_texture_parts.py"}
+                "test_regional_weights.py", "test_springbone_links.py", "test_texture_parts.py",
+                "test_material_refresh.py"}
     missing = required.difference(script.name for script in files)
     if missing:
         print("缺少 Blender 基线文件", sorted(missing))
